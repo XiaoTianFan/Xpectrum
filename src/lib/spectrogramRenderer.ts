@@ -34,14 +34,22 @@ export function createSpectrogramRenderer(canvas: HTMLCanvasElement): Spectrogra
 
   const resources = createResources(gl);
   let hasTexture = false;
+  const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
 
   gl.useProgram(resources.program);
   gl.uniform1i(resources.textureLocation, 0);
-  gl.clearColor(0.96, 0.96, 0.95, 1);
+  gl.clearColor(242 / 255, 240 / 255, 237 / 255, 1);
 
   return {
     mode: 'webgl2',
     uploadSpectrogram(data) {
+      const textureData = prepareTextureData(data, maxTextureSize);
+      if (!textureData) {
+        hasTexture = false;
+        this.renderViewport();
+        return;
+      }
+
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, resources.texture);
       gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
@@ -49,18 +57,22 @@ export function createSpectrogramRenderer(canvas: HTMLCanvasElement): Spectrogra
         gl.TEXTURE_2D,
         0,
         gl.RGBA,
-        data.frames,
-        data.bins,
+        textureData.frames,
+        textureData.bins,
         0,
         gl.RGBA,
         gl.UNSIGNED_BYTE,
-        data.pixels,
+        textureData.pixels,
       );
       hasTexture = true;
       this.renderViewport();
     },
 
     updateSpectrogramTile(data) {
+      if (data.frames <= 0 || data.bins <= 0 || data.x < 0 || data.y < 0) {
+        return;
+      }
+
       if (!hasTexture) {
         this.uploadSpectrogram(data);
         return;
@@ -138,7 +150,7 @@ function createResources(gl: WebGL2RenderingContext): RendererResources {
 
     void main() {
       vec4 sampleValue = texture(u_spectrogram, v_texCoord);
-      outColor = vec4(sampleValue.rgb, sampleValue.a * 0.82);
+      outColor = vec4(sampleValue.rgb, 1.0);
     }`,
   );
 
@@ -204,4 +216,44 @@ function compileShader(gl: WebGL2RenderingContext, type: number, source: string)
   }
 
   return shader;
+}
+
+function prepareTextureData(data: SpectrogramTextureData, maxTextureSize: number): SpectrogramTextureData | null {
+  const frames = Math.floor(data.frames);
+  const bins = Math.floor(data.bins);
+
+  if (frames <= 0 || bins <= 0 || data.pixels.length < frames * bins * 4) {
+    return null;
+  }
+
+  if (frames <= maxTextureSize && bins <= maxTextureSize) {
+    return {
+      pixels: data.pixels,
+      frames,
+      bins,
+    };
+  }
+
+  const targetFrames = Math.max(1, Math.min(frames, maxTextureSize));
+  const targetBins = Math.max(1, Math.min(bins, maxTextureSize));
+  const pixels = new Uint8ClampedArray(targetFrames * targetBins * 4);
+
+  for (let y = 0; y < targetBins; y++) {
+    const sourceY = Math.min(bins - 1, Math.floor((y / targetBins) * bins));
+    for (let x = 0; x < targetFrames; x++) {
+      const sourceX = Math.min(frames - 1, Math.floor((x / targetFrames) * frames));
+      const sourceOffset = (sourceY * frames + sourceX) * 4;
+      const targetOffset = (y * targetFrames + x) * 4;
+      pixels[targetOffset] = data.pixels[sourceOffset];
+      pixels[targetOffset + 1] = data.pixels[sourceOffset + 1];
+      pixels[targetOffset + 2] = data.pixels[sourceOffset + 2];
+      pixels[targetOffset + 3] = data.pixels[sourceOffset + 3];
+    }
+  }
+
+  return {
+    pixels,
+    frames: targetFrames,
+    bins: targetBins,
+  };
 }

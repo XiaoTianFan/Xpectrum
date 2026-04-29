@@ -51,7 +51,7 @@ export function inverseFft(real: Float32Array, imag: Float32Array) {
 }
 
 export function stft(buffer: Float32Array, windowSize: number, hopSize: number) {
-  const frames = Math.floor((buffer.length - windowSize) / hopSize) + 1;
+  const frames = Math.max(1, Math.floor((buffer.length - windowSize) / hopSize) + 1);
   const outReal: Float32Array[] = [];
   const outImag: Float32Array[] = [];
   
@@ -65,7 +65,7 @@ export function stft(buffer: Float32Array, windowSize: number, hopSize: number) 
     const r = new Float32Array(windowSize);
     const im = new Float32Array(windowSize);
     for (let j = 0; j < windowSize; j++) {
-      r[j] = buffer[offset + j] * window[j];
+      r[j] = (buffer[offset + j] ?? 0) * window[j];
     }
     fft(r, im);
     outReal.push(r);

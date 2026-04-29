@@ -161,6 +161,22 @@ export function getSelectionPlaybackRange(selections: SelectionArea[], duration:
   };
 }
 
+export async function seekPlaybackToProgress(progressPercent: number) {
+  const state = useAppStore.getState();
+  const currentAudioState = state.currentHistoryIndex >= 0 ? state.audioHistory[state.currentHistoryIndex] : null;
+  const currentBuffer = currentAudioState?.audioBuffer ?? null;
+
+  if (!currentBuffer) return;
+
+  const currentBufferKey = getBufferKey(currentAudioState, state.currentHistoryIndex);
+  const nextOffset = (clampProgress(progressPercent) / 100) * currentBuffer.duration;
+  seekToSeconds(nextOffset, currentBuffer.duration, currentBuffer.sampleRate);
+
+  if (state.isPlaying) {
+    await startWorkletPlayback(currentBuffer, currentBufferKey, pauseOffsetSeconds);
+  }
+}
+
 async function startWorkletPlayback(buffer: AudioBuffer, bufferKey: string | null, offsetSeconds: number) {
   await ensurePlaybackGraph(buffer, bufferKey);
   if (!audioCtx || !workletNode) return;

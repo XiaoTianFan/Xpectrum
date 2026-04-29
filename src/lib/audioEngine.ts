@@ -3,6 +3,8 @@ import { stft, istft } from './fft';
 
 export const WINDOW_SIZE = 2048;
 export const HOP_SIZE = 512;
+const SPECTROGRAM_BACKGROUND = { r: 242, g: 240, b: 237 };
+const SPECTROGRAM_FOREGROUND = { r: 0, g: 47, b: 167 };
 
 export interface SpectrogramData {
   imageUrl: string;
@@ -59,46 +61,41 @@ export async function processAudioToSpectrogram(buffer: AudioBuffer): Promise<Sp
   const imgData = ctx.createImageData(frames, bins);
   
   let maxMag = 0;
-  const mags = new Float32Array(frames * bins);
+  const channelMags = Array.from({ length: channels }, () => new Float32Array(frames * bins));
   
   // Calculate magnitudes
-  for (let i = 0; i < frames; i++) {
-    for (let j = 0; j < bins; j++) {
-      // We render frequencies from bottom (0Hz) to top (Nyquist), 
-      // so we invert the Y axis when mapping to canvas.
-      let mag = 0;
-      for (const analysis of channelAnalyses) {
-        mag += Math.sqrt(analysis.real[i][j] * analysis.real[i][j] + analysis.imag[i][j] * analysis.imag[i][j]);
+  for (let channel = 0; channel < channels; channel++) {
+    const analysis = channelAnalyses[channel];
+    const mags = channelMags[channel];
+
+    for (let frame = 0; frame < frames; frame++) {
+      for (let bin = 0; bin < bins; bin++) {
+        const mag = Math.sqrt(analysis.real[frame][bin] * analysis.real[frame][bin] + analysis.imag[frame][bin] * analysis.imag[frame][bin]);
+        mags[frame * bins + bin] = mag;
+        if (mag > maxMag) maxMag = mag;
       }
-      mag /= channels;
-      mags[i * bins + j] = mag;
-      if (mag > maxMag) maxMag = mag;
     }
   }
   
   const maxDb = 20 * Math.log10(Math.max(maxMag, 1e-10));
   const minDb = maxDb - 80; // 80dB dynamic range
   
-  // Map magnitudes to pixel brightness (grayscale)
-  for (let i = 0; i < frames; i++) {
-    for (let j = 0; j < bins; j++) {
-      const mag = mags[i * bins + j];
-      const db = 20 * Math.log10(Math.max(mag, 1e-10));
-      
-      let intensity = (db - minDb) / (maxDb - minDb);
-      intensity = Math.max(0, Math.min(1, intensity));
-      
-      // Spectrogram normally renders low frequencies at the bottom (y = height - 1)
-      const x = i;
-      const y = bins - 1 - j; 
-      
-      const idx = (y * frames + x) * 4;
-      const val = Math.floor(intensity * 255);
-      
-      // Monochromatic grey, mimicking the stylistic grey output
-      imgData.data[idx] = val;
-      imgData.data[idx + 1] = val;
-      imgData.data[idx + 2] = val;
+  fillSpectrogramBackground(imgData.data);
+
+  if (channels === 2) {
+    drawChannelSpectrogram(channelMags[0], imgData.data, frames, bins, 0, Math.floor(bins / 2), minDb, maxDb);
+    drawChannelSpectrogram(channelMags[1], imgData.data, frames, bins, Math.floor(bins / 2), bins - Math.floor(bins / 2), minDb, maxDb);
+  } else {
+    drawChannelSpectrogram(channelMags[0], imgData.data, frames, bins, 0, bins, minDb, maxDb);
+  }
+
+  if (channels === 2) {
+    const dividerY = Math.floor(bins / 2);
+    for (let x = 0; x < frames; x++) {
+      const idx = (dividerY * frames + x) * 4;
+      imgData.data[idx] = 209;
+      imgData.data[idx + 1] = 206;
+      imgData.data[idx + 2] = 199;
       imgData.data[idx + 3] = 255;
     }
   }
@@ -117,6 +114,50 @@ export async function processAudioToSpectrogram(buffer: AudioBuffer): Promise<Sp
     stftReal: channelAnalyses.map((analysis) => analysis.real),
     stftImag: channelAnalyses.map((analysis) => analysis.imag)
   };
+}
+
+function fillSpectrogramBackground(pixels: Uint8ClampedArray) {
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    pixels[offset] = SPECTROGRAM_BACKGROUND.r;
+    pixels[offset + 1] = SPECTROGRAM_BACKGROUND.g;
+    pixels[offset + 2] = SPECTROGRAM_BACKGROUND.b;
+    pixels[offset + 3] = 255;
+  }
+}
+
+function drawChannelSpectrogram(
+  magnitudes: Float32Array,
+  pixels: Uint8ClampedArray,
+  frames: number,
+  bins: number,
+  displayTop: number,
+  displayHeight: number,
+  minDb: number,
+  maxDb: number,
+) {
+  if (displayHeight <= 0) return;
+
+  for (let frame = 0; frame < frames; frame++) {
+    for (let displayRow = 0; displayRow < displayHeight; displayRow++) {
+      const sourceBin = Math.min(
+        bins - 1,
+        Math.max(0, Math.round((1 - displayRow / Math.max(1, displayHeight - 1)) * (bins - 1))),
+      );
+      const mag = magnitudes[frame * bins + sourceBin];
+      const db = 20 * Math.log10(Math.max(mag, 1e-10));
+      const intensity = Math.max(0, Math.min(1, (db - minDb) / Math.max(1e-10, maxDb - minDb)));
+      const idx = ((displayTop + displayRow) * frames + frame) * 4;
+
+      pixels[idx] = mixChannel(SPECTROGRAM_BACKGROUND.r, SPECTROGRAM_FOREGROUND.r, intensity);
+      pixels[idx + 1] = mixChannel(SPECTROGRAM_BACKGROUND.g, SPECTROGRAM_FOREGROUND.g, intensity);
+      pixels[idx + 2] = mixChannel(SPECTROGRAM_BACKGROUND.b, SPECTROGRAM_FOREGROUND.b, intensity);
+      pixels[idx + 3] = 255;
+    }
+  }
+}
+
+function mixChannel(background: number, foreground: number, amount: number) {
+  return Math.round(background + (foreground - background) * amount);
 }
 
 export function drawMaskCanvas(selections: SelectionArea[], width: number, height: number): Uint8ClampedArray {

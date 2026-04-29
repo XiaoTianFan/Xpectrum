@@ -13,6 +13,7 @@ import {
 } from '../lib/spectrogramView';
 import { createSpectrogramRenderer, SpectrogramRenderer } from '../lib/spectrogramRenderer';
 import { applyGainEdit } from '../lib/gainEditCommand';
+import { seekPlaybackToProgress } from '../lib/useAudioPlayback';
 
 const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
@@ -75,6 +76,11 @@ export function SpectrogramCanvas() {
         e.preventDefault();
         redo();
       }
+
+      if (e.code === 'Space' && !isEditableKeyboardTarget(e.target)) {
+        e.preventDefault();
+        useAppStore.getState().togglePlayback();
+      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -127,7 +133,7 @@ export function SpectrogramCanvas() {
 
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, canvasSize.width, canvasSize.height);
-    ctx.fillStyle = '#f5f5f4';
+    ctx.fillStyle = '#F2F0ED';
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
     drawGrid(ctx, canvasSize.width, canvasSize.height);
 
@@ -176,6 +182,11 @@ export function SpectrogramCanvas() {
 
     if (!activeTool) {
       clearSelections();
+      if (containerRef.current && currentAudioState?.audioBuffer) {
+        const rect = containerRef.current.getBoundingClientRect();
+        const point = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+        void seekPlaybackToProgress(point.x * 100);
+      }
       return;
     }
 
@@ -270,7 +281,7 @@ export function SpectrogramCanvas() {
 
   return (
     <main
-      className="flex-1 relative bg-stone-100 overflow-hidden cursor-crosshair touch-none"
+      className="flex-1 relative bg-surface-main overflow-hidden cursor-crosshair touch-none"
       ref={containerRef}
       onPointerDown={startSelection}
       onPointerMove={updateSelection}
@@ -308,13 +319,19 @@ export function SpectrogramCanvas() {
       {isDrawing && currentSelection ? renderSelection(currentSelection, canvasSize) : null}
 
       <div
-        className="absolute top-0 bottom-0 w-px bg-brand-blue z-20 shadow-[0_0_8px_rgba(0,47,167,0.4)] pointer-events-none"
+        className="absolute top-0 bottom-0 w-px bg-stone-800 z-20 shadow-[0_0_8px_rgba(41,37,36,0.35)] pointer-events-none"
         style={{ left: `${playheadProgress}%` }}
       >
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[4px] border-r-[4px] border-t-[6px] border-l-transparent border-r-transparent border-t-brand-blue" />
+        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[4px] border-r-[4px] border-t-[6px] border-l-transparent border-r-transparent border-t-stone-800" />
       </div>
     </main>
   );
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null) {
+  if (!(target instanceof HTMLElement)) return false;
+  const tagName = target.tagName.toLowerCase();
+  return tagName === 'input' || tagName === 'textarea' || tagName === 'select' || tagName === 'button' || target.isContentEditable;
 }
 
 function drawGrid(ctx: CanvasRenderingContext2D, width: number, height: number) {
