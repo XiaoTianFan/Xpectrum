@@ -1,0 +1,34 @@
+@import "tailwindcss";
+
+@theme {
+  --color-brand-blue: #002FA7;
+  --color-brand-blue-hover: #001e73;
+  --color-surface-main: #F2F0ED;
+  --color-surface-panel: #EAE7E2;
+  --color-surface-border: #D1CEC7;
+
+  --font-epilogue: 'Epilogue', sans-serif;
+  --font-manrope: 'Manrope', sans-serif;
+}
+
+@layer base {
+  body {
+    @apply font-manrope text-stone-800 bg-stone-100 overflow-hidden;
+  }
+}
+
+.material-symbols-outlined {
+  font-family: 'Material Symbols Outlined';
+  font-weight: normal;
+  font-style: normal;
+  font-size: 24px;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  display: inline-block;
+  white-space: nowrap;
+  word-wrap: normal;
+  direction: ltr;
+  -webkit-font-feature-settings: 'liga';
+  -webkit-font-smoothing: antialiased;
+}
