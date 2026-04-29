@@ -6,7 +6,7 @@ export function Footer() {
   const { jumpToStart, jumpToEnd } = useAudioPlayback();
 
   return (
-    <footer className="bg-surface-main font-epilogue uppercase text-[10px] tracking-[0.2em] font-medium fixed bottom-0 w-full border-t border-surface-border flex justify-between items-center px-12 h-12 z-50 shrink-0">
+    <footer className="bg-surface-main font-epilogue uppercase text-[10px] tracking-[0.2em] font-medium w-full border-t border-surface-border flex justify-between items-center px-12 h-12 z-50 shrink-0 relative">
       <div className="text-stone-400">SpectroEdit v1.0</div>
       
       <div className="flex items-center gap-8 absolute left-1/2 -translate-x-1/2">
@@ -62,4 +62,3 @@ export function Footer() {
     </footer>
   );
 }
-

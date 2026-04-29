@@ -12,8 +12,21 @@
 }
 
 @layer base {
+  html,
+  body,
+  #root {
+    width: 100vw;
+    height: 100vh;
+    overflow: hidden;
+  }
+
+  * {
+    box-sizing: border-box;
+  }
+
   body {
     @apply font-manrope text-stone-800 bg-stone-100 overflow-hidden;
+    margin: 0;
   }
 }
 

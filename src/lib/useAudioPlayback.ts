@@ -16,7 +16,8 @@ export function useAudioPlayback() {
     isPlaying, 
     setIsPlaying, 
     setPlayheadProgress,
-    volume
+    volume,
+    selections
   } = useAppStore();
 
   const currentAudioState = currentHistoryIndex >= 0 ? audioHistory[currentHistoryIndex] : null;
@@ -102,9 +103,34 @@ export function useAudioPlayback() {
     return () => cancelAnimationFrame(animationFrameId);
   }, [isPlaying, currentAudioState?.audioBuffer]);
 
+  const getSelectionTimeRange = () => {
+    if (!currentAudioState?.audioBuffer || selections.length === 0) {
+      return null;
+    }
+
+    let start = 1;
+    let end = 0;
+    for (const selection of selections) {
+      const selectionStart = Math.min(selection.startX, selection.endX);
+      const selectionEnd = Math.max(selection.startX, selection.endX);
+      start = Math.min(start, selectionStart);
+      end = Math.max(end, selectionEnd);
+    }
+
+    if (end <= start) return null;
+    const duration = currentAudioState.audioBuffer.duration;
+    return {
+      startSeconds: start * duration,
+      endSeconds: end * duration,
+      startProgress: start * 100,
+      endProgress: end * 100,
+    };
+  };
+
   const jumpToStart = () => {
-    pauseOffset = 0;
-    setPlayheadProgress(0);
+    const range = getSelectionTimeRange();
+    pauseOffset = range?.startSeconds ?? 0;
+    setPlayheadProgress(range?.startProgress ?? 0);
     if (isPlaying) {
       setIsPlaying(false);
       setTimeout(() => setIsPlaying(true), 10);
@@ -113,8 +139,9 @@ export function useAudioPlayback() {
 
   const jumpToEnd = () => {
     if (currentAudioState?.audioBuffer) {
-      pauseOffset = currentAudioState.audioBuffer.duration;
-      setPlayheadProgress(100);
+      const range = getSelectionTimeRange();
+      pauseOffset = range?.endSeconds ?? currentAudioState.audioBuffer.duration;
+      setPlayheadProgress(range?.endProgress ?? 100);
       if (isPlaying) setIsPlaying(false);
     }
   };

@@ -64,8 +64,12 @@ export function LeftPanel() {
           pushAudioHistory({
             audioBuffer: newAudioBuffer,
             spectrogramUrl: newSpectrogram.imageUrl,
+            spectrogramPixels: newSpectrogram.pixels,
             frames: newSpectrogram.frames,
             bins: newSpectrogram.bins,
+            duration: newSpectrogram.duration,
+            sampleRate: newSpectrogram.sampleRate,
+            channels: newSpectrogram.channels,
             stftReal: newSpectrogram.stftReal,
             stftImag: newSpectrogram.stftImag
           });
@@ -100,7 +104,7 @@ export function LeftPanel() {
   };
 
   return (
-    <aside className="bg-surface-panel font-epilogue text-sm tracking-wide left-0 h-full w-[25vw] border-r border-surface-border flex flex-col pt-[32px] pb-[32px] ml-[0px] px-4 gap-4 shrink-0 z-10 relative">
+    <aside className="bg-surface-panel font-epilogue text-sm tracking-wide left-0 h-full w-[clamp(280px,25vw,360px)] border-r border-surface-border flex flex-col pt-[32px] pb-[32px] ml-[0px] px-4 gap-4 shrink-0 z-10 relative">
       <div className="text-brand-blue font-black text-xs uppercase tracking-widest px-2">Tools</div>
 
       {/* Tabs */}
@@ -139,10 +143,6 @@ export function LeftPanel() {
               <ToolButton tool="frequency" icon="water" label="Frequency" activeTool={activeTool} onSelect={setActiveTool} />
               <ToolButton tool="lasso" icon="gesture" label="Lasso" activeTool={activeTool} onSelect={setActiveTool} />
               <ToolButton tool="brush" icon="brush" label="Brush" activeTool={activeTool} onSelect={setActiveTool} />
-              <button className="bg-transparent border border-stone-300 text-stone-600 flex flex-col items-center justify-center p-3 rounded-sm gap-1 hover:bg-white hover:border-stone-400 transition-colors opacity-50 cursor-not-allowed">
-                <span className="material-symbols-outlined text-[20px]">ink_eraser</span>
-                <span className="text-[10px] font-medium">Eraser</span>
-              </button>
             </div>
           </div>
           

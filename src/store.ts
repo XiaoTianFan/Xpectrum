@@ -12,15 +12,20 @@ export interface SelectionArea {
   points?: { x: number; y: number }[]; // For lasso/brush, normalized 0..1
   gain?: number;
   brushSize?: number;
+  brushSizeNorm?: number;
 }
 
 export interface AudioHistoryState {
   audioBuffer: AudioBuffer | null;
   spectrogramUrl: string | null;
-  stftReal: Float32Array[] | null;
-  stftImag: Float32Array[] | null;
+  spectrogramPixels: Uint8ClampedArray | null;
+  stftReal: Float32Array[][] | null;
+  stftImag: Float32Array[][] | null;
   frames: number;
   bins: number;
+  duration: number;
+  sampleRate: number;
+  channels: number;
 }
 
 interface AppState {
@@ -41,6 +46,7 @@ interface AppState {
   
   selections: SelectionArea[];
   addSelection: (selection: SelectionArea) => void;
+  replaceSelections: (selection: SelectionArea) => void;
   clearSelections: () => void;
   
   // Unified history for Audio states
@@ -52,6 +58,7 @@ interface AppState {
 
   isPlaying: boolean;
   setIsPlaying: (playing: boolean) => void;
+  togglePlayback: () => void;
   playheadProgress: number; // 0..100
   setPlayheadProgress: (progress: number) => void;
   
@@ -80,6 +87,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   
   selections: [],
   addSelection: (sel) => set((state) => ({ selections: [...state.selections, sel] })),
+  replaceSelections: (sel) => set({ selections: [sel] }),
   clearSelections: () => set({ selections: [] }),
   
   audioHistory: [],
@@ -112,6 +120,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   
   isPlaying: false,
   setIsPlaying: (playing: boolean) => set({ isPlaying: playing }),
+  togglePlayback: () => set((state) => ({ isPlaying: !state.isPlaying })),
   
   playheadProgress: 0,
   setPlayheadProgress: (progress) => set({ playheadProgress: progress }),

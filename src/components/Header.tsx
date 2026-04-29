@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { ChangeEvent, useRef } from 'react';
 import { useAppStore } from '../store';
 import { decodeAudioFile, processAudioToSpectrogram } from '../lib/audioEngine';
 
@@ -10,7 +10,7 @@ export function Header() {
     fileInputRef.current?.click();
   };
 
-  const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -20,14 +20,23 @@ export function Header() {
       // We create a temporary AudioContext just to decode (or we could use the shared one, but this is clean)
       const audioCtx = new AudioContext();
       const audioBuffer = await decodeAudioFile(file, audioCtx);
+
+      if (audioBuffer.numberOfChannels > 2) {
+        alert("Xpectrum v1 supports mono and stereo files only. Please choose a file with one or two channels.");
+        return;
+      }
       
       const spectrogramData = await processAudioToSpectrogram(audioBuffer);
       
       pushAudioHistory({
         audioBuffer,
         spectrogramUrl: spectrogramData.imageUrl,
+        spectrogramPixels: spectrogramData.pixels,
         frames: spectrogramData.frames,
         bins: spectrogramData.bins,
+        duration: spectrogramData.duration,
+        sampleRate: spectrogramData.sampleRate,
+        channels: spectrogramData.channels,
         stftReal: spectrogramData.stftReal,
         stftImag: spectrogramData.stftImag
       });

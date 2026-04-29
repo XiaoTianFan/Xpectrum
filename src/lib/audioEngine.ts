@@ -6,12 +6,14 @@ export const HOP_SIZE = 512;
 
 export interface SpectrogramData {
   imageUrl: string;
+  pixels: Uint8ClampedArray;
   frames: number;
   bins: number;
   duration: number;
   sampleRate: number;
-  stftReal: Float32Array[];
-  stftImag: Float32Array[];
+  channels: number;
+  stftReal: Float32Array[][];
+  stftImag: Float32Array[][];
 }
 
 export async function decodeAudioFile(file: File, audioCtx: AudioContext): Promise<AudioBuffer> {
@@ -20,10 +22,12 @@ export async function decodeAudioFile(file: File, audioCtx: AudioContext): Promi
 }
 
 export async function processAudioToSpectrogram(buffer: AudioBuffer): Promise<SpectrogramData> {
-  // Using only the first channel for simplicity
-  const channelData = buffer.getChannelData(0);
-  
-  const { real, imag, frames } = stft(channelData, WINDOW_SIZE, HOP_SIZE);
+  const channels = buffer.numberOfChannels;
+  const channelAnalyses = Array.from({ length: channels }, (_, channelIndex) =>
+    stft(buffer.getChannelData(channelIndex), WINDOW_SIZE, HOP_SIZE)
+  );
+
+  const frames = channelAnalyses[0].frames;
   const bins = WINDOW_SIZE / 2; // Nyquist limit
   
   // Create an offscreen canvas to render the spectrogram
@@ -42,7 +46,11 @@ export async function processAudioToSpectrogram(buffer: AudioBuffer): Promise<Sp
     for (let j = 0; j < bins; j++) {
       // We render frequencies from bottom (0Hz) to top (Nyquist), 
       // so we invert the Y axis when mapping to canvas.
-      const mag = Math.sqrt(real[i][j] * real[i][j] + imag[i][j] * imag[i][j]);
+      let mag = 0;
+      for (const analysis of channelAnalyses) {
+        mag += Math.sqrt(analysis.real[i][j] * analysis.real[i][j] + analysis.imag[i][j] * analysis.imag[i][j]);
+      }
+      mag /= channels;
       mags[i * bins + j] = mag;
       if (mag > maxMag) maxMag = mag;
     }
@@ -80,12 +88,14 @@ export async function processAudioToSpectrogram(buffer: AudioBuffer): Promise<Sp
   
   return {
     imageUrl,
+    pixels: new Uint8ClampedArray(imgData.data),
     frames,
     bins,
     duration: buffer.duration,
     sampleRate: buffer.sampleRate,
-    stftReal: real,
-    stftImag: imag
+    channels,
+    stftReal: channelAnalyses.map((analysis) => analysis.real),
+    stftImag: channelAnalyses.map((analysis) => analysis.imag)
   };
 }
 
@@ -125,7 +135,9 @@ export function drawMaskCanvas(selections: SelectionArea[], width: number, heigh
       ctx.closePath();
       ctx.fill();
     } else if (sel.type === 'brush' && sel.points && sel.points.length > 0) {
-      ctx.lineWidth = sel.brushSize || 10; // default brush size fallback
+      ctx.lineWidth = sel.brushSizeNorm
+        ? sel.brushSizeNorm * Math.min(width, height)
+        : sel.brushSize || 10;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
@@ -141,15 +153,15 @@ export function drawMaskCanvas(selections: SelectionArea[], width: number, heigh
 }
 
 export function applyEditsToSTFT(
-  real: Float32Array[],
-  imag: Float32Array[],
+  real: Float32Array[][],
+  imag: Float32Array[][],
   selections: SelectionArea[],
   frames: number,
   bins: number
 ) {
   // Deep copy so we don't mutate the history state
-  const newReal = real.map(frame => new Float32Array(frame));
-  const newImag = imag.map(frame => new Float32Array(frame));
+  const newReal = real.map(channel => channel.map(frame => new Float32Array(frame)));
+  const newImag = imag.map(channel => channel.map(frame => new Float32Array(frame)));
   
   const maskPixels = drawMaskCanvas(selections, frames, bins);
   
@@ -172,15 +184,17 @@ export function applyEditsToSTFT(
           // If we want blended gain based on mask antialiasing (like brush edges)
           const weight = maskAlpha / 255;
           const currentFactor = 1.0 + (factor - 1.0) * weight;
-          
-          newReal[i][j] *= currentFactor;
-          newImag[i][j] *= currentFactor;
-          
-          // Mirror bin
-          if (j > 0 && j < bins) {
-            const mirrorBin = WINDOW_SIZE - j;
-            newReal[i][mirrorBin] *= currentFactor;
-            newImag[i][mirrorBin] *= currentFactor;
+
+          for (let channel = 0; channel < newReal.length; channel++) {
+            newReal[channel][i][j] *= currentFactor;
+            newImag[channel][i][j] *= currentFactor;
+
+            // Mirror bin
+            if (j > 0 && j < bins) {
+              const mirrorBin = WINDOW_SIZE - j;
+              newReal[channel][i][mirrorBin] *= currentFactor;
+              newImag[channel][i][mirrorBin] *= currentFactor;
+            }
           }
         }
       }
@@ -192,16 +206,18 @@ export function applyEditsToSTFT(
 
 export function buildAudioBufferFromSTFT(
   audioCtx: AudioContext,
-  real: Float32Array[],
-  imag: Float32Array[],
+  real: Float32Array[][],
+  imag: Float32Array[][],
   duration: number,
   sampleRate: number
 ): AudioBuffer {
   const expectedLength = Math.ceil(duration * sampleRate);
-  const outFloat = istft(real, imag, WINDOW_SIZE, HOP_SIZE, expectedLength);
-  
-  const newBuffer = audioCtx.createBuffer(1, expectedLength, sampleRate);
-  newBuffer.copyToChannel(outFloat, 0);
+  const newBuffer = audioCtx.createBuffer(real.length, expectedLength, sampleRate);
+
+  real.forEach((channelReal, channelIndex) => {
+    const outFloat = istft(channelReal, imag[channelIndex], WINDOW_SIZE, HOP_SIZE, expectedLength);
+    newBuffer.copyToChannel(outFloat, channelIndex);
+  });
   
   return newBuffer;
 }
