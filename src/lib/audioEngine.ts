@@ -16,6 +16,26 @@ export interface SpectrogramData {
   stftImag: Float32Array[][];
 }
 
+export interface SelectionMaskDescriptor {
+  maskPixels: Uint8ClampedArray;
+  dirtyFrameRange: { start: number; end: number };
+  dirtyBinRange: { start: number; end: number };
+  hasMask: boolean;
+}
+
+export interface GainEditResult {
+  stftReal: Float32Array[][];
+  stftImag: Float32Array[][];
+  dirtyFrameRange: { start: number; end: number };
+  dirtyBinRange: { start: number; end: number };
+  hasMask: boolean;
+}
+
+export interface BufferBuildResult {
+  audioBuffer: AudioBuffer;
+  clippedSamples: number;
+}
+
 export async function decodeAudioFile(file: File, audioCtx: AudioContext): Promise<AudioBuffer> {
   const arrayBuffer = await file.arrayBuffer();
   return await audioCtx.decodeAudioData(arrayBuffer);
@@ -152,48 +172,82 @@ export function drawMaskCanvas(selections: SelectionArea[], width: number, heigh
   return ctx.getImageData(0, 0, width, height).data;
 }
 
-export function applyEditsToSTFT(
+export function createSelectionMaskDescriptor(
+  selections: SelectionArea[],
+  frames: number,
+  bins: number
+): SelectionMaskDescriptor {
+  const maskPixels = drawMaskCanvas(selections, frames, bins);
+  let minFrame = frames;
+  let maxFrame = -1;
+  let minBin = bins;
+  let maxBin = -1;
+
+  for (let frame = 0; frame < frames; frame++) {
+    for (let bin = 0; bin < bins; bin++) {
+      const visualY = bins - 1 - bin;
+      const offset = (visualY * frames + frame) * 4;
+
+      if (maskPixels[offset] > 0) {
+        minFrame = Math.min(minFrame, frame);
+        maxFrame = Math.max(maxFrame, frame);
+        minBin = Math.min(minBin, bin);
+        maxBin = Math.max(maxBin, bin);
+      }
+    }
+  }
+
+  return {
+    maskPixels,
+    hasMask: maxFrame >= 0 && maxBin >= 0,
+    dirtyFrameRange: {
+      start: minFrame === frames ? 0 : minFrame,
+      end: maxFrame < 0 ? 0 : maxFrame,
+    },
+    dirtyBinRange: {
+      start: minBin === bins ? 0 : minBin,
+      end: maxBin < 0 ? 0 : maxBin,
+    },
+  };
+}
+
+export function applyGainEditToSTFT(
   real: Float32Array[][],
   imag: Float32Array[][],
   selections: SelectionArea[],
   frames: number,
-  bins: number
-) {
+  bins: number,
+  gainDb: number
+): GainEditResult {
   // Deep copy so we don't mutate the history state
   const newReal = real.map(channel => channel.map(frame => new Float32Array(frame)));
   const newImag = imag.map(channel => channel.map(frame => new Float32Array(frame)));
-  
-  const maskPixels = drawMaskCanvas(selections, frames, bins);
-  
-  for (const sel of selections) {
-    if (!sel.gain) continue;
-    
-    // Scale factor
-    const factor = Math.pow(10, sel.gain / 20);
-    
-    for (let i = 0; i < frames; i++) {
-      for (let j = 0; j < bins; j++) {
-        // Y was inverted when drawing (visual Y=0 is j=bins-1)
-        const y = bins - 1 - j;
-        const x = i;
-        
-        const offset = (y * frames + x) * 4;
-        const maskAlpha = maskPixels[offset]; // red channel is fine (white on black)
-        
+
+  const mask = createSelectionMaskDescriptor(selections, frames, bins);
+  const factor = Math.pow(10, gainDb / 20);
+
+  if (mask.hasMask) {
+    for (let frame = mask.dirtyFrameRange.start; frame <= mask.dirtyFrameRange.end; frame++) {
+      for (let bin = mask.dirtyBinRange.start; bin <= mask.dirtyBinRange.end; bin++) {
+        // Y was inverted when drawing (visual Y=0 is bin=bins-1)
+        const visualY = bins - 1 - bin;
+        const offset = (visualY * frames + frame) * 4;
+        const maskAlpha = mask.maskPixels[offset];
+
         if (maskAlpha > 0) {
-          // If we want blended gain based on mask antialiasing (like brush edges)
           const weight = maskAlpha / 255;
           const currentFactor = 1.0 + (factor - 1.0) * weight;
 
           for (let channel = 0; channel < newReal.length; channel++) {
-            newReal[channel][i][j] *= currentFactor;
-            newImag[channel][i][j] *= currentFactor;
+            newReal[channel][frame][bin] *= currentFactor;
+            newImag[channel][frame][bin] *= currentFactor;
 
-            // Mirror bin
-            if (j > 0 && j < bins) {
-              const mirrorBin = WINDOW_SIZE - j;
-              newReal[channel][i][mirrorBin] *= currentFactor;
-              newImag[channel][i][mirrorBin] *= currentFactor;
+            // Preserve phase and real-signal conjugate symmetry by applying the
+            // same magnitude factor to the mirrored FFT bin.
+            if (bin > 0 && bin < bins) {
+              const mirrorBin = WINDOW_SIZE - bin;
+              newReal[channel][frame][mirrorBin] *= currentFactor;
+              newImag[channel][frame][mirrorBin] *= currentFactor;
             }
           }
         }
@@ -201,7 +255,13 @@ export function applyEditsToSTFT(
     }
   }
   
-  return { newReal, newImag };
+  return {
+    stftReal: newReal,
+    stftImag: newImag,
+    dirtyFrameRange: mask.dirtyFrameRange,
+    dirtyBinRange: mask.dirtyBinRange,
+    hasMask: mask.hasMask,
+  };
 }
 
 export function buildAudioBufferFromSTFT(
@@ -210,14 +270,36 @@ export function buildAudioBufferFromSTFT(
   imag: Float32Array[][],
   duration: number,
   sampleRate: number
-): AudioBuffer {
+): BufferBuildResult {
   const expectedLength = Math.ceil(duration * sampleRate);
   const newBuffer = audioCtx.createBuffer(real.length, expectedLength, sampleRate);
+  let clippedSamples = 0;
 
   real.forEach((channelReal, channelIndex) => {
     const outFloat = istft(channelReal, imag[channelIndex], WINDOW_SIZE, HOP_SIZE, expectedLength);
+    for (let index = 0; index < outFloat.length; index++) {
+      if (outFloat[index] > 1) {
+        outFloat[index] = 1;
+        clippedSamples++;
+      } else if (outFloat[index] < -1) {
+        outFloat[index] = -1;
+        clippedSamples++;
+      }
+    }
     newBuffer.copyToChannel(outFloat, channelIndex);
   });
   
-  return newBuffer;
+  return { audioBuffer: newBuffer, clippedSamples };
 }
+
+export const applyEditsToSTFT = (
+  real: Float32Array[][],
+  imag: Float32Array[][],
+  selections: SelectionArea[],
+  frames: number,
+  bins: number
+) => {
+  const gainDb = selections.find((selection) => selection.gain !== undefined)?.gain ?? 0;
+  const result = applyGainEditToSTFT(real, imag, selections, frames, bins, gainDb);
+  return { newReal: result.stftReal, newImag: result.stftImag };
+};

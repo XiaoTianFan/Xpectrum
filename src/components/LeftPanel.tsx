@@ -1,8 +1,8 @@
-import { useAppStore, ToolType, SelectionArea } from '../store';
+import { useAppStore, ToolType } from '../store';
 import { cn } from '../lib/utils';
-import { useState, useEffect, useRef } from 'react';
-import { applyEditsToSTFT, buildAudioBufferFromSTFT, processAudioToSpectrogram } from '../lib/audioEngine';
 import { saveAudioToWav } from '../lib/exportAudio';
+import { applyGainEdit } from '../lib/gainEditCommand';
+import { useState } from 'react';
 
 export function LeftPanel() {
   const {
@@ -19,87 +19,35 @@ export function LeftPanel() {
     selections,
     audioHistory,
     currentHistoryIndex,
-    pushAudioHistory,
-    setIsProcessing,
-    clearSelections
+    isProcessing,
+    processingWarning,
+    setProcessingWarning,
   } = useAppStore();
-
-  const isApplyingRef = useRef(false);
+  const [isSaving, setIsSaving] = useState(false);
 
   const handleApply = async () => {
-    if (selections.length > 0 && currentHistoryIndex >= 0 && !isApplyingRef.current) {
-      isApplyingRef.current = true;
-      const currentState = audioHistory[currentHistoryIndex];
-      // Keep a reference to the selections we're applying
-      const selectionsToApply = [...selections];
-      
-      if (!currentState.stftReal || !currentState.stftImag) {
-        isApplyingRef.current = false;
-        return;
-      }
-      
-      setIsProcessing(true);
-      setTimeout(async () => {
-        try {
-          const appliedSelections = selectionsToApply.map(s => ({ ...s, gain }));
-          const { newReal, newImag } = applyEditsToSTFT(
-            currentState.stftReal!, 
-            currentState.stftImag!, 
-            appliedSelections,
-            currentState.frames,
-            currentState.bins
-          );
-          
-          const audioCtx = new AudioContext(); // Use new context for render
-          const newAudioBuffer = buildAudioBufferFromSTFT(
-            audioCtx, 
-            newReal, 
-            newImag, 
-            currentState.audioBuffer!.duration,
-            currentState.audioBuffer!.sampleRate
-          );
-          
-          const newSpectrogram = await processAudioToSpectrogram(newAudioBuffer);
-          
-          pushAudioHistory({
-            audioBuffer: newAudioBuffer,
-            spectrogramUrl: newSpectrogram.imageUrl,
-            spectrogramPixels: newSpectrogram.pixels,
-            frames: newSpectrogram.frames,
-            bins: newSpectrogram.bins,
-            duration: newSpectrogram.duration,
-            sampleRate: newSpectrogram.sampleRate,
-            channels: newSpectrogram.channels,
-            stftReal: newSpectrogram.stftReal,
-            stftImag: newSpectrogram.stftImag
-          });
-          
-          if (editMode === 'instant') {
-            clearSelections();
-          }
-          
-        } catch (err) {
-          console.error("Failed to apply gain:", err);
-          alert("Error applying gain.");
-        } finally {
-          setIsProcessing(false);
-          isApplyingRef.current = false;
-        }
-      }, 50); // Small timeout to allow UI to render spinner/processing state
-    }
+    await applyGainEdit({ selections: [...selections], gainDb: gain, channelStrategy: 'all' });
   };
 
-  useEffect(() => {
-    if (editMode === 'instant' && selections.length > 0 && !isApplyingRef.current && gain !== 0) {
-      handleApply();
+  const handleSave = async () => {
+    if (currentHistoryIndex < 0) {
+      setProcessingWarning('No audio loaded to save.');
+      return;
     }
-  }, [selections, editMode]); // Intentionally omitting gain to not trigger on gain slide, wait you might want it to trigger on gain slide in instant mode? No, wait, if you release mouse in instant mode it commits.
 
-  const handleSave = () => {
-    if (currentHistoryIndex >= 0) {
-      saveAudioToWav(audioHistory[currentHistoryIndex]);
-    } else {
-      alert("No audio loaded to save.");
+    if (isProcessing || isSaving) return;
+
+    setIsSaving(true);
+    try {
+      const result = await saveAudioToWav(audioHistory[currentHistoryIndex]);
+      if (!result.ok) {
+        setProcessingWarning(result.error || 'Failed to save audio. Please try again.');
+        return;
+      }
+
+      setProcessingWarning(null);
+    } finally {
+      setIsSaving(false);
     }
   };
 
@@ -227,12 +175,17 @@ export function LeftPanel() {
             {editMode === 'manual' && (
               <button 
                 onClick={handleApply}
-                disabled={selections.length === 0}
+                disabled={selections.length === 0 || gain === 0 || isProcessing}
                 className="mt-2 text-xs bg-stone-200 enabled:hover:bg-stone-300 text-stone-800 py-1.5 rounded-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
               >
                 Apply Gain
               </button>
             )}
+            {processingWarning ? (
+              <div className="mt-2 border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] leading-4 text-amber-800">
+                {processingWarning}
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -250,9 +203,9 @@ export function LeftPanel() {
       <button 
         onClick={handleSave}
         className="mt-auto mb-[26px] w-full bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
-        disabled={currentHistoryIndex < 0}
+        disabled={currentHistoryIndex < 0 || isProcessing || isSaving}
       >
-        Save Audio
+        {isProcessing ? 'Processing' : isSaving ? 'Saving' : 'Save Audio'}
       </button>
     </aside>
   );

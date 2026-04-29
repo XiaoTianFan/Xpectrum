@@ -2,8 +2,10 @@ import { useAppStore } from '../store';
 import { useAudioPlayback } from '../lib/useAudioPlayback';
 
 export function Footer() {
-  const { isPlaying, togglePlayback, volume, setVolume } = useAppStore();
+  const { audioHistory, currentHistoryIndex, isPlaying, isProcessing, togglePlayback, volume, setVolume } = useAppStore();
   const { jumpToStart, jumpToEnd } = useAudioPlayback();
+  const hasAudio = currentHistoryIndex >= 0 && !!audioHistory[currentHistoryIndex]?.audioBuffer;
+  const transportDisabled = !hasAudio || isProcessing;
 
   return (
     <footer className="bg-surface-main font-epilogue uppercase text-[10px] tracking-[0.2em] font-medium w-full border-t border-surface-border flex justify-between items-center px-12 h-12 z-50 shrink-0 relative">
@@ -12,7 +14,7 @@ export function Footer() {
       <div className="flex items-center gap-8 absolute left-1/2 -translate-x-1/2">
         <div className="flex items-center gap-6">
           {/* Jump to start */}
-          <button onClick={jumpToStart} className="text-stone-400 hover:text-brand-blue cursor-pointer flex items-center justify-center transition-colors">
+          <button onClick={jumpToStart} disabled={transportDisabled} className="text-stone-400 enabled:hover:text-brand-blue disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center transition-colors">
             <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: '"FILL" 1' }}>skip_previous</span>
           </button>
           
@@ -20,14 +22,15 @@ export function Footer() {
             {/* Play/Pause */}
             <button 
               onClick={togglePlayback}
-              className={`text-brand-blue hover:text-brand-blue-hover cursor-pointer flex items-center justify-center transition-colors`}
+              disabled={transportDisabled}
+              className="text-brand-blue enabled:hover:text-brand-blue-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center transition-colors"
             >
               <span className="material-symbols-outlined text-[24px]" style={{ fontVariationSettings: '"FILL" 1' }}>{isPlaying ? 'pause' : 'play_arrow'}</span>
             </button>
           </div>
 
           {/* Jump to end */}
-          <button onClick={jumpToEnd} className="text-stone-400 hover:text-brand-blue cursor-pointer flex items-center justify-center transition-colors">
+          <button onClick={jumpToEnd} disabled={transportDisabled} className="text-stone-400 enabled:hover:text-brand-blue disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center transition-colors">
             <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: '"FILL" 1' }}>skip_next</span>
           </button>
         </div>

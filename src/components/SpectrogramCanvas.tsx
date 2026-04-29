@@ -12,6 +12,7 @@ import {
   pointerToNormalizedPoint,
 } from '../lib/spectrogramView';
 import { createSpectrogramRenderer, SpectrogramRenderer } from '../lib/spectrogramRenderer';
+import { applyGainEdit } from '../lib/gainEditCommand';
 
 const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
@@ -31,6 +32,8 @@ export function SpectrogramCanvas() {
     audioHistory,
     currentHistoryIndex,
     isProcessing,
+    editMode,
+    gain,
   } = useAppStore();
 
   const containerRef = useRef<HTMLDivElement>(null);
@@ -235,7 +238,13 @@ export function SpectrogramCanvas() {
 
     if (draft && isValidSelection(draft)) {
       const committedSelection = normalizeSelection(draft as SelectionArea);
-      if (replaceOnCommitRef.current) {
+      if (editMode === 'instant') {
+        void applyGainEdit({
+          selections: [committedSelection],
+          gainDb: gain,
+          channelStrategy: 'all',
+        });
+      } else if (replaceOnCommitRef.current) {
         replaceSelections(committedSelection);
       } else {
         addSelection(committedSelection);
