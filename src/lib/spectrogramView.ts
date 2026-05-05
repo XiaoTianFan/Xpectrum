@@ -1,8 +1,17 @@
-import { SelectionArea, ToolType } from '../store';
+import type { SelectionArea, SpectrogramTimeView, ToolType } from '../store';
+
+export type FrequencyScale = 'linear' | 'mel';
+
+export const DEFAULT_FREQUENCY_SCALE: FrequencyScale = 'mel';
 
 export interface NormalizedPoint {
   x: number;
   y: number;
+}
+
+export interface ChannelPanePoint extends NormalizedPoint {
+  channelIndex: number;
+  coordinateSpace: 'full-canvas' | 'channel-local';
 }
 
 export interface SpectrogramMetrics {
@@ -24,10 +33,190 @@ export function clamp01(value: number) {
   return Math.max(0, Math.min(value, 1));
 }
 
+export function getViewSpan(view: SpectrogramTimeView) {
+  return Math.max(0, clamp01(view.endX) - clamp01(view.startX));
+}
+
+export function isSpectrogramViewZoomed(view: SpectrogramTimeView) {
+  return getViewSpan(view) < 0.999;
+}
+
+export function displayXToWorldX(displayX: number, view: SpectrogramTimeView) {
+  const startX = clamp01(Math.min(view.startX, view.endX));
+  return clamp01(startX + clamp01(displayX) * Math.max(getViewSpan(view), 0.0001));
+}
+
+export function worldXToDisplayX(worldX: number, view: SpectrogramTimeView) {
+  const startX = clamp01(Math.min(view.startX, view.endX));
+  const span = Math.max(getViewSpan(view), 0.0001);
+  return (clamp01(worldX) - startX) / span;
+}
+
+export function zoomTimeView(
+  view: SpectrogramTimeView,
+  anchorDisplayX: number,
+  deltaY: number,
+  limits: { minSpan?: number } = {},
+): SpectrogramTimeView {
+  const startX = clamp01(Math.min(view.startX, view.endX));
+  const span = Math.max(getViewSpan(view), 0.0001);
+  const anchor = clamp01(anchorDisplayX);
+  const anchorWorldX = startX + anchor * span;
+  const zoomFactor = Math.exp(deltaY * 0.001);
+  const minSpan = Math.max(0.0001, limits.minSpan ?? 0.01);
+  const nextSpan = Math.max(minSpan, Math.min(1, span * zoomFactor));
+
+  return clampTimeViewToBounds({
+    startX: anchorWorldX - anchor * nextSpan,
+    endX: anchorWorldX + (1 - anchor) * nextSpan,
+  });
+}
+
+export function panTimeView(
+  view: SpectrogramTimeView,
+  delta: number,
+): SpectrogramTimeView {
+  const span = getViewSpan(view);
+  if (span >= 0.999) return { startX: 0, endX: 1 };
+
+  const startX = Math.max(0, Math.min(1 - span, Math.min(view.startX, view.endX) + delta));
+  return { startX, endX: startX + span };
+}
+
+function clampTimeViewToBounds(view: SpectrogramTimeView): SpectrogramTimeView {
+  const span = Math.max(0.0001, Math.min(1, view.endX - view.startX));
+  let startX = view.startX;
+  let endX = view.endX;
+
+  if (startX < 0) {
+    endX -= startX;
+    startX = 0;
+  }
+
+  if (endX > 1) {
+    startX -= endX - 1;
+    endX = 1;
+  }
+
+  startX = Math.max(0, Math.min(1 - span, startX));
+  return { startX, endX: startX + span };
+}
+
 export function pointerToNormalizedPoint(clientX: number, clientY: number, rect: DOMRect): NormalizedPoint {
   return {
     x: clamp01((clientX - rect.left) / rect.width),
     y: clamp01((clientY - rect.top) / rect.height),
+  };
+}
+
+export function pointerToSelectionPoint(clientX: number, clientY: number, rect: DOMRect, channels: number): ChannelPanePoint {
+  const point = pointerToNormalizedPoint(clientX, clientY, rect);
+  return displayPointToSelectionPoint(point, channels);
+}
+
+export function displayPointToSelectionPoint(point: NormalizedPoint, channels: number): ChannelPanePoint {
+  if (channels !== 2) {
+    return {
+      ...point,
+      channelIndex: 0,
+      coordinateSpace: 'full-canvas',
+    };
+  }
+
+  const channelIndex = point.y < 0.5 ? 0 : 1;
+  const paneTop = channelIndex === 0 ? 0 : 0.5;
+
+  return {
+    x: point.x,
+    y: clamp01((point.y - paneTop) * 2),
+    channelIndex,
+    coordinateSpace: 'channel-local',
+  };
+}
+
+export function displayPointToPaneLocalPoint(point: NormalizedPoint, sourcePane: number, channels: number): NormalizedPoint {
+  if (channels !== 2) {
+    return point;
+  }
+
+  const paneTop = sourcePane === 0 ? 0 : 0.5;
+  return {
+    x: point.x,
+    y: clamp01((point.y - paneTop) * 2),
+  };
+}
+
+export function channelLocalYToDisplayY(localY: number, channelIndex: number, channels: number) {
+  if (channels !== 2) {
+    return clamp01(localY);
+  }
+
+  return clamp01(channelIndex * 0.5 + clamp01(localY) * 0.5);
+}
+
+export function selectionToDisplaySelections(selection: SelectionArea, channels: number): SelectionArea[] {
+  if (channels !== 2 || selection.coordinateSpace !== 'channel-local') {
+    return [selection];
+  }
+
+  const targetChannels = selection.channels === 'all'
+    ? [0, 1]
+    : selection.channels ?? [selection.sourcePane ?? 0];
+
+  return targetChannels.map((channelIndex) => selectionToDisplaySelection(selection, channelIndex, channels));
+}
+
+export function selectionToVisibleDisplaySelection(
+  selection: SelectionArea,
+  view: SpectrogramTimeView,
+): SelectionArea | null {
+  if (!selectionOverlapsView(selection, view)) return null;
+
+  return {
+    ...selection,
+    startX: worldXToDisplayX(selection.startX, view),
+    endX: worldXToDisplayX(selection.endX, view),
+    points: selection.points?.map((point) => ({
+      x: worldXToDisplayX(point.x, view),
+      y: point.y,
+    })),
+  };
+}
+
+function selectionOverlapsView(selection: SelectionArea, view: SpectrogramTimeView) {
+  if (selection.type === 'frequency') return true;
+
+  const points = selection.points;
+  const bounds = points && points.length > 0
+    ? points.reduce(
+        (current, point) => ({
+          minX: Math.min(current.minX, point.x),
+          maxX: Math.max(current.maxX, point.x),
+        }),
+        { minX: points[0].x, maxX: points[0].x },
+      )
+    : {
+        minX: Math.min(selection.startX, selection.endX),
+        maxX: Math.max(selection.startX, selection.endX),
+      };
+
+  const viewStart = Math.min(view.startX, view.endX);
+  const viewEnd = Math.max(view.startX, view.endX);
+  return bounds.maxX >= viewStart && bounds.minX <= viewEnd;
+}
+
+function selectionToDisplaySelection(selection: SelectionArea, channelIndex: number, channels: number): SelectionArea {
+  return {
+    ...selection,
+    id: `${selection.id}:${channelIndex}`,
+    startY: channelLocalYToDisplayY(selection.startY, channelIndex, channels),
+    endY: channelLocalYToDisplayY(selection.endY, channelIndex, channels),
+    points: selection.points?.map((point) => ({
+      x: point.x,
+      y: channelLocalYToDisplayY(point.y, channelIndex, channels),
+    })),
+    coordinateSpace: 'full-canvas',
+    sourcePane: channelIndex,
   };
 }
 
@@ -41,11 +230,28 @@ export function selectionToFrameRange(selection: Pick<SelectionArea, 'startX' | 
   };
 }
 
-export function selectionToBinRange(selection: Pick<SelectionArea, 'startY' | 'endY'>, bins: number) {
+export function selectionToBinRange(
+  selection: Pick<SelectionArea, 'startY' | 'endY'>,
+  bins: number,
+  sampleRate?: number,
+  frequencyScale: FrequencyScale = sampleRate ? DEFAULT_FREQUENCY_SCALE : 'linear',
+) {
   const visualTop = Math.min(selection.startY, selection.endY);
   const visualBottom = Math.max(selection.startY, selection.endY);
-  const topBin = Math.floor((1 - visualBottom) * Math.max(bins - 1, 0));
-  const bottomBin = Math.ceil((1 - visualTop) * Math.max(bins - 1, 0));
+  let topBin: number;
+  let bottomBin: number;
+
+  if (sampleRate) {
+    const nyquist = getNyquist(sampleRate);
+    const maxBin = Math.max(bins - 1, 0);
+    topBin = visualBottom >= 1
+      ? 0
+      : Math.floor((normalizedToFrequency(visualBottom, sampleRate, frequencyScale) / Math.max(nyquist, 1)) * maxBin);
+    bottomBin = Math.ceil((normalizedToFrequency(visualTop, sampleRate, frequencyScale) / Math.max(nyquist, 1)) * maxBin);
+  } else {
+    topBin = Math.floor((1 - visualBottom) * Math.max(bins - 1, 0));
+    bottomBin = Math.ceil((1 - visualTop) * Math.max(bins - 1, 0));
+  }
 
   return {
     start: Math.max(0, Math.min(topBin, Math.max(bins - 1, 0))),
@@ -57,8 +263,17 @@ export function normalizedToFrameIndex(x: number, frames: number) {
   return Math.round(clamp01(x) * Math.max(frames - 1, 0));
 }
 
-export function normalizedToBinIndex(y: number, bins: number) {
-  return Math.round((1 - clamp01(y)) * Math.max(bins - 1, 0));
+export function normalizedToBinIndex(
+  y: number,
+  bins: number,
+  sampleRate?: number,
+  frequencyScale: FrequencyScale = sampleRate ? DEFAULT_FREQUENCY_SCALE : 'linear',
+) {
+  if (!sampleRate) {
+    return Math.round((1 - clamp01(y)) * Math.max(bins - 1, 0));
+  }
+
+  return frequencyToBinIndex(normalizedToFrequency(y, sampleRate, frequencyScale), bins, sampleRate);
 }
 
 export function frameIndexToNormalized(frameIndex: number, frames: number) {
@@ -66,8 +281,17 @@ export function frameIndexToNormalized(frameIndex: number, frames: number) {
   return clamp01(frameIndex / (frames - 1));
 }
 
-export function binIndexToNormalized(binIndex: number, bins: number) {
+export function binIndexToNormalized(
+  binIndex: number,
+  bins: number,
+  sampleRate?: number,
+  frequencyScale: FrequencyScale = sampleRate ? DEFAULT_FREQUENCY_SCALE : 'linear',
+) {
   if (bins <= 1) return 1;
+  if (sampleRate) {
+    return frequencyToNormalized(binIndexToFrequency(binIndex, bins, sampleRate), sampleRate, frequencyScale);
+  }
+
   return clamp01(1 - binIndex / (bins - 1));
 }
 
@@ -75,8 +299,66 @@ export function normalizedToTime(x: number, duration: number) {
   return clamp01(x) * duration;
 }
 
-export function normalizedToFrequency(y: number, sampleRate: number) {
-  return (1 - clamp01(y)) * (sampleRate / 2);
+export function normalizedToFrequency(
+  y: number,
+  sampleRate: number,
+  frequencyScale: FrequencyScale = DEFAULT_FREQUENCY_SCALE,
+) {
+  const nyquist = getNyquist(sampleRate);
+  const normalizedY = clamp01(y);
+
+  if (frequencyScale === 'linear') {
+    return (1 - normalizedY) * nyquist;
+  }
+
+  return melToHz((1 - normalizedY) * hzToMel(nyquist));
+}
+
+export function frequencyToNormalized(
+  frequency: number,
+  sampleRate: number,
+  frequencyScale: FrequencyScale = DEFAULT_FREQUENCY_SCALE,
+) {
+  const nyquist = getNyquist(sampleRate);
+  if (nyquist <= 0) return 1;
+
+  if (frequencyScale === 'linear') {
+    return clamp01(1 - frequency / nyquist);
+  }
+
+  const nyquistMel = hzToMel(nyquist);
+  if (nyquistMel <= 0) return 1;
+
+  const safeFrequency = Math.max(0, Math.min(nyquist, frequency));
+  return clamp01(1 - hzToMel(safeFrequency) / nyquistMel);
+}
+
+export function binIndexToFrequency(binIndex: number, bins: number, sampleRate: number) {
+  if (bins <= 1) return 0;
+  return clamp01(binIndex / (bins - 1)) * getNyquist(sampleRate);
+}
+
+export function frequencyToBinIndex(frequency: number, bins: number, sampleRate: number) {
+  if (bins <= 1) return 0;
+  const nyquist = getNyquist(sampleRate);
+  if (nyquist <= 0) return 0;
+
+  return Math.max(0, Math.min(
+    Math.max(bins - 1, 0),
+    Math.round((Math.max(0, Math.min(frequency, nyquist)) / nyquist) * Math.max(bins - 1, 0)),
+  ));
+}
+
+function getNyquist(sampleRate: number) {
+  return Math.max(0, sampleRate / 2);
+}
+
+function hzToMel(frequency: number) {
+  return 2595 * Math.log10(1 + Math.max(0, frequency) / 700);
+}
+
+function melToHz(mel: number) {
+  return 700 * (Math.pow(10, Math.max(0, mel) / 2595) - 1);
 }
 
 export function formatTime(seconds: number) {
@@ -114,11 +396,25 @@ export function getTimeTicks(duration: number, count = 5) {
   });
 }
 
-export function getFrequencyTicks(sampleRate: number, count = 5) {
-  const nyquist = sampleRate / 2;
+export function getVisibleTimeTicks(duration: number, view: SpectrogramTimeView, count = 5) {
   return Array.from({ length: count }, (_, index) => {
     const progress = count === 1 ? 0 : index / (count - 1);
-    const frequency = nyquist * (1 - progress);
+    const worldProgress = displayXToWorldX(progress, view);
+    return {
+      progress,
+      label: formatTime(worldProgress * duration),
+    };
+  });
+}
+
+export function getFrequencyTicks(
+  sampleRate: number,
+  count = 5,
+  frequencyScale: FrequencyScale = DEFAULT_FREQUENCY_SCALE,
+) {
+  return Array.from({ length: count }, (_, index) => {
+    const progress = count === 1 ? 0 : index / (count - 1);
+    const frequency = normalizedToFrequency(progress, sampleRate, frequencyScale);
     return {
       progress,
       label: formatFrequency(frequency),
@@ -162,11 +458,15 @@ export function getNormalizedBrushSize(brushSizePx: number, width: number, heigh
 }
 
 export function getDisplayBrushSize(selection: Pick<SelectionArea, 'brushSize' | 'brushSizeNorm'>, width: number, height: number) {
+  if (selection.brushSize) {
+    return selection.brushSize;
+  }
+
   if (selection.brushSizeNorm) {
     return selection.brushSizeNorm * Math.max(1, Math.min(width, height));
   }
 
-  return selection.brushSize ?? 10;
+  return 10;
 }
 
 export function normalizeSelection(selection: SelectionArea): SelectionArea {

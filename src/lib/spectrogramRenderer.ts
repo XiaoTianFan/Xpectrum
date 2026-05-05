@@ -4,6 +4,11 @@ export interface SpectrogramTextureData {
   bins: number;
 }
 
+export interface SpectrogramViewport {
+  startX: number;
+  endX: number;
+}
+
 interface RendererResources {
   program: WebGLProgram;
   positionBuffer: WebGLBuffer;
@@ -18,7 +23,7 @@ export interface SpectrogramRenderer {
   readonly mode: 'webgl2';
   uploadSpectrogram(data: SpectrogramTextureData): void;
   updateSpectrogramTile(data: SpectrogramTextureData & { x: number; y: number }): void;
-  renderViewport(): void;
+  renderViewport(view?: SpectrogramViewport): void;
   destroy(): void;
 }
 
@@ -95,7 +100,7 @@ export function createSpectrogramRenderer(canvas: HTMLCanvasElement): Spectrogra
       this.renderViewport();
     },
 
-    renderViewport() {
+    renderViewport(view = { startX: 0, endX: 1 }) {
       gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
       gl.clear(gl.COLOR_BUFFER_BIT);
       if (!hasTexture) return;
@@ -106,6 +111,7 @@ export function createSpectrogramRenderer(canvas: HTMLCanvasElement): Spectrogra
       gl.vertexAttribPointer(resources.positionLocation, 2, gl.FLOAT, false, 0, 0);
 
       gl.bindBuffer(gl.ARRAY_BUFFER, resources.texCoordBuffer);
+      gl.bufferData(gl.ARRAY_BUFFER, getTextureCoordinates(view), gl.DYNAMIC_DRAW);
       gl.enableVertexAttribArray(resources.texCoordLocation);
       gl.vertexAttribPointer(resources.texCoordLocation, 2, gl.FLOAT, false, 0, 0);
 
@@ -183,11 +189,11 @@ function createResources(gl: WebGL2RenderingContext): RendererResources {
   gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
 
   gl.bindBuffer(gl.ARRAY_BUFFER, texCoordBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 1, 1, 1, 0, 0, 1, 0]), gl.STATIC_DRAW);
+  gl.bufferData(gl.ARRAY_BUFFER, getTextureCoordinates({ startX: 0, endX: 1 }), gl.DYNAMIC_DRAW);
 
   gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
   gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
@@ -200,6 +206,12 @@ function createResources(gl: WebGL2RenderingContext): RendererResources {
     texCoordLocation: gl.getAttribLocation(program, 'a_texCoord'),
     textureLocation,
   };
+}
+
+function getTextureCoordinates(view: SpectrogramViewport) {
+  const startX = Math.max(0, Math.min(1, Math.min(view.startX, view.endX)));
+  const endX = Math.max(0, Math.min(1, Math.max(view.startX, view.endX)));
+  return new Float32Array([startX, 1, endX, 1, startX, 0, endX, 0]);
 }
 
 function compileShader(gl: WebGL2RenderingContext, type: number, source: string) {

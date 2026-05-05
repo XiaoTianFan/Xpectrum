@@ -1,15 +1,25 @@
 import { PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
-import { SelectionArea } from '../store';
+import { SelectionArea, SpectrogramTimeView } from '../store';
 import { useAppStore } from '../store';
 import {
   getFrequencyTicks,
   getDisplayBrushSize,
   getNormalizedBrushSize,
   getPointDistance,
-  getTimeTicks,
+  getViewSpan,
+  getVisibleTimeTicks,
   isAreaTool,
+  isSpectrogramViewZoomed,
   normalizeSelection,
   pointerToNormalizedPoint,
+  displayPointToSelectionPoint,
+  displayPointToPaneLocalPoint,
+  displayXToWorldX,
+  panTimeView,
+  selectionToDisplaySelections,
+  selectionToVisibleDisplaySelection,
+  worldXToDisplayX,
+  zoomTimeView,
 } from '../lib/spectrogramView';
 import { createSpectrogramRenderer, SpectrogramRenderer } from '../lib/spectrogramRenderer';
 import { applyGainEdit } from '../lib/gainEditCommand';
@@ -35,12 +45,15 @@ export function SpectrogramCanvas() {
     isProcessing,
     editMode,
     gain,
+    spectrogramView,
+    setSpectrogramView,
   } = useAppStore();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<SpectrogramRenderer | null>(null);
   const hasWebGlRef = useRef(true);
+  const uploadedPixelsRef = useRef<Uint8ClampedArray | null>(null);
   const draftSelectionRef = useRef<Partial<SelectionArea> | null>(null);
   const activePointerIdRef = useRef<number | null>(null);
   const replaceOnCommitRef = useRef(true);
@@ -50,10 +63,11 @@ export function SpectrogramCanvas() {
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
 
   const currentAudioState = currentHistoryIndex >= 0 ? audioHistory[currentHistoryIndex] : null;
+  const channelCount = currentAudioState?.channels ?? currentAudioState?.audioBuffer?.numberOfChannels ?? 1;
 
   const timeTicks = useMemo(
-    () => getTimeTicks(currentAudioState?.duration ?? currentAudioState?.audioBuffer?.duration ?? 20),
-    [currentAudioState?.audioBuffer?.duration, currentAudioState?.duration],
+    () => getVisibleTimeTicks(currentAudioState?.duration ?? currentAudioState?.audioBuffer?.duration ?? 20, spectrogramView),
+    [currentAudioState?.audioBuffer?.duration, currentAudioState?.duration, spectrogramView],
   );
 
   const frequencyTicks = useMemo(
@@ -115,16 +129,21 @@ export function SpectrogramCanvas() {
     }
 
     if (!currentAudioState?.spectrogramPixels || currentAudioState.frames <= 0 || currentAudioState.bins <= 0) {
-      rendererRef.current?.renderViewport();
+      uploadedPixelsRef.current = null;
+      rendererRef.current?.renderViewport(spectrogramView);
       return;
     }
 
     if (rendererRef.current) {
-      rendererRef.current.uploadSpectrogram({
-        pixels: currentAudioState.spectrogramPixels,
-        frames: currentAudioState.frames,
-        bins: currentAudioState.bins,
-      });
+      if (uploadedPixelsRef.current !== currentAudioState.spectrogramPixels) {
+        rendererRef.current.uploadSpectrogram({
+          pixels: currentAudioState.spectrogramPixels,
+          frames: currentAudioState.frames,
+          bins: currentAudioState.bins,
+        });
+        uploadedPixelsRef.current = currentAudioState.spectrogramPixels;
+      }
+      rendererRef.current.renderViewport(spectrogramView);
       return;
     }
 
@@ -154,7 +173,22 @@ export function SpectrogramCanvas() {
     ctx.globalAlpha = 0.82;
     ctx.globalCompositeOperation = 'multiply';
     ctx.imageSmoothingEnabled = false;
-    ctx.drawImage(sourceCanvas, 0, 0, canvasSize.width, canvasSize.height);
+    const sourceX = Math.floor(Math.min(spectrogramView.startX, spectrogramView.endX) * currentAudioState.frames);
+    const sourceWidth = Math.max(
+      1,
+      Math.ceil(Math.abs(spectrogramView.endX - spectrogramView.startX) * currentAudioState.frames),
+    );
+    ctx.drawImage(
+      sourceCanvas,
+      sourceX,
+      0,
+      Math.min(sourceWidth, currentAudioState.frames - sourceX),
+      currentAudioState.bins,
+      0,
+      0,
+      canvasSize.width,
+      canvasSize.height,
+    );
     ctx.globalAlpha = 1;
     ctx.globalCompositeOperation = 'source-over';
   }, [
@@ -163,6 +197,7 @@ export function SpectrogramCanvas() {
     currentAudioState?.bins,
     currentAudioState?.frames,
     currentAudioState?.spectrogramPixels,
+    spectrogramView,
   ]);
 
   useEffect(() => {
@@ -177,6 +212,38 @@ export function SpectrogramCanvas() {
     setCurrentSelection(nextSelection);
   };
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const handleWheel = (e: WheelEvent) => {
+      if (!containerRef.current) return;
+
+      const rect = containerRef.current.getBoundingClientRect();
+      const displayPoint = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+
+      if (e.ctrlKey || e.metaKey) {
+        e.preventDefault();
+        if (isProcessing || !currentAudioState) return;
+
+        setSpectrogramView(zoomTimeView(spectrogramView, displayPoint.x, e.deltaY, {
+          minSpan: Math.max(0.01, 4 / Math.max(currentAudioState.frames, 1)),
+        }));
+        return;
+      }
+
+      if (isProcessing || !currentAudioState || !isSpectrogramViewZoomed(spectrogramView)) return;
+
+      e.preventDefault();
+      const dominantDelta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      setSpectrogramView(panTimeView(spectrogramView, dominantDelta * getViewSpan(spectrogramView) * 0.0015));
+    };
+
+    const wheelOptions: AddEventListenerOptions = { passive: false, capture: true };
+    container.addEventListener('wheel', handleWheel, wheelOptions);
+    return () => container.removeEventListener('wheel', handleWheel, wheelOptions);
+  }, [currentAudioState, isProcessing, setSpectrogramView, spectrogramView]);
+
   const startSelection = (e: PointerEvent<HTMLDivElement>) => {
     if (isProcessing) return;
 
@@ -185,7 +252,7 @@ export function SpectrogramCanvas() {
       if (containerRef.current && currentAudioState?.audioBuffer) {
         const rect = containerRef.current.getBoundingClientRect();
         const point = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
-        void seekPlaybackToProgress(point.x * 100);
+        void seekPlaybackToProgress(displayXToWorldX(point.x, spectrogramView) * 100);
       }
       return;
     }
@@ -196,7 +263,12 @@ export function SpectrogramCanvas() {
     activePointerIdRef.current = e.pointerId;
 
     const rect = containerRef.current.getBoundingClientRect();
-    const point = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+    const displayPoint = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+    const point = displayPointToSelectionPoint(
+      { x: displayXToWorldX(displayPoint.x, spectrogramView), y: displayPoint.y },
+      channelCount,
+    );
+    const brushReferenceHeight = point.coordinateSpace === 'channel-local' ? rect.height / 2 : rect.height;
 
     replaceOnCommitRef.current = !e.metaKey && !e.ctrlKey;
 
@@ -210,8 +282,17 @@ export function SpectrogramCanvas() {
       points: activeTool === 'lasso' || activeTool === 'brush' ? [point] : undefined,
       brushSize,
       brushSizeNorm: activeTool === 'brush'
-        ? getNormalizedBrushSize(brushSize, rect.width, rect.height)
+        ? getNormalizedBrushSize(brushSize, rect.width, brushReferenceHeight)
         : undefined,
+      brushSizeXNorm: activeTool === 'brush'
+        ? (brushSize / Math.max(1, rect.width)) * getViewSpan(spectrogramView)
+        : undefined,
+      brushSizeYNorm: activeTool === 'brush'
+        ? brushSize / Math.max(1, brushReferenceHeight)
+        : undefined,
+      coordinateSpace: point.coordinateSpace,
+      channels: point.coordinateSpace === 'channel-local' ? 'all' : undefined,
+      sourcePane: point.coordinateSpace === 'channel-local' ? point.channelIndex : undefined,
     };
 
     setIsDrawing(true);
@@ -223,8 +304,15 @@ export function SpectrogramCanvas() {
     if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
 
     const rect = containerRef.current.getBoundingClientRect();
-    const point = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+    const displayPoint = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+    const worldDisplayPoint = {
+      x: displayXToWorldX(displayPoint.x, spectrogramView),
+      y: displayPoint.y,
+    };
     const draft = draftSelectionRef.current;
+    const point = draft.coordinateSpace === 'channel-local'
+      ? displayPointToPaneLocalPoint(worldDisplayPoint, draft.sourcePane ?? 0, channelCount)
+      : worldDisplayPoint;
 
     const nextSelection: Partial<SelectionArea> =
       draft.type === 'lasso' || draft.type === 'brush'
@@ -279,6 +367,9 @@ export function SpectrogramCanvas() {
     syncDraftSelection(null);
   };
 
+  const playheadDisplayX = worldXToDisplayX(playheadProgress / 100, spectrogramView);
+  const isPlayheadVisible = playheadDisplayX >= 0 && playheadDisplayX <= 1;
+
   return (
     <main
       className="flex-1 relative bg-surface-main overflow-hidden cursor-crosshair touch-none"
@@ -315,15 +406,28 @@ export function SpectrogramCanvas() {
         ))}
       </div>
 
-      {selections.map((selection) => renderSelection(selection, canvasSize))}
-      {isDrawing && currentSelection ? renderSelection(currentSelection, canvasSize) : null}
+      {selections
+        .flatMap((selection) => selectionToDisplaySelections(selection, channelCount))
+        .map((selection) => selectionToVisibleDisplaySelection(selection, spectrogramView))
+        .filter((selection): selection is SelectionArea => selection !== null)
+        .map((selection) => renderSelection(selection, canvasSize))}
+      {isDrawing && currentSelection ? renderSelectionCopies(currentSelection, channelCount, canvasSize, spectrogramView) : null}
 
-      <div
-        className="absolute top-0 bottom-0 w-px bg-stone-800 z-20 shadow-[0_0_8px_rgba(41,37,36,0.35)] pointer-events-none"
-        style={{ left: `${playheadProgress}%` }}
-      >
-        <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-[4px] border-r-[4px] border-t-[6px] border-l-transparent border-r-transparent border-t-stone-800" />
-      </div>
+      {channelCount === 2 ? (
+        <div className="absolute inset-y-0 right-4 flex flex-col justify-around text-[10px] font-mono font-bold text-stone-500 pointer-events-none select-none z-10">
+          <span>L</span>
+          <span>R</span>
+        </div>
+      ) : null}
+
+      {isPlayheadVisible ? (
+        <div
+          className="absolute top-0 bottom-0 w-px bg-stone-800 z-20 shadow-[0_0_8px_rgba(41,37,36,0.35)] pointer-events-none"
+          style={{ left: `${playheadDisplayX * 100}%` }}
+        >
+          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-[6px] border-l-transparent border-r-transparent border-t-stone-800" />
+        </div>
+      ) : null}
     </main>
   );
 }
@@ -438,6 +542,33 @@ function getPointBounds(points: { x: number; y: number }[]) {
   );
 }
 
+function renderSelectionCopies(
+  selection: Partial<SelectionArea>,
+  channelCount: number,
+  canvasSize: { width: number; height: number },
+  spectrogramView: SpectrogramTimeView,
+) {
+  if (
+    !selection.id ||
+    !selection.type ||
+    selection.startX === undefined ||
+    selection.startY === undefined ||
+    selection.endX === undefined ||
+    selection.endY === undefined
+  ) {
+    return renderSelection(selection, canvasSize);
+  }
+
+  const displaySelections = selection.coordinateSpace === 'channel-local'
+    ? selectionToDisplaySelections(selection as SelectionArea, channelCount)
+    : [selection];
+
+  return displaySelections
+    .map((displaySelection) => selectionToVisibleDisplaySelection(displaySelection as SelectionArea, spectrogramView))
+    .filter((displaySelection): displaySelection is SelectionArea => displaySelection !== null)
+    .map((displaySelection) => renderSelection(displaySelection, canvasSize));
+}
+
 function renderSelection(selection: Partial<SelectionArea>, canvasSize: { width: number; height: number }) {
   if (selection.startX === undefined || selection.startY === undefined || selection.endX === undefined || selection.endY === undefined) {
     return null;
@@ -478,7 +609,15 @@ function renderSelection(selection: Partial<SelectionArea>, canvasSize: { width:
 
     return (
       <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-30" viewBox="0 0 100 100" preserveAspectRatio="none" key={selection.id}>
-        <polygon points={pointsStr} fill="currentColor" stroke="currentColor" className="text-brand-blue/20 stroke-brand-blue" strokeWidth="0.5" strokeDasharray="2 2" />
+        <polygon
+          points={pointsStr}
+          fill="currentColor"
+          stroke="currentColor"
+          className="text-brand-blue/20 stroke-brand-blue"
+          strokeWidth={1}
+          vectorEffect="non-scaling-stroke"
+          strokeDasharray="2 2"
+        />
       </svg>
     );
   }

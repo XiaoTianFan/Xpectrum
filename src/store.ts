@@ -1,6 +1,13 @@
 import { create } from 'zustand';
 
 export type ToolType = 'rectangle' | 'time' | 'frequency' | 'lasso' | 'brush' | null;
+export type ChannelSelection = 'all' | number[];
+export type ChannelStrategy = 'all' | 'left' | 'right';
+
+export interface SpectrogramTimeView {
+  startX: number;
+  endX: number;
+}
 
 export interface SelectionArea {
   id: string;
@@ -13,6 +20,11 @@ export interface SelectionArea {
   gain?: number;
   brushSize?: number;
   brushSizeNorm?: number;
+  brushSizeXNorm?: number;
+  brushSizeYNorm?: number;
+  coordinateSpace?: 'full-canvas' | 'channel-local';
+  channels?: ChannelSelection;
+  sourcePane?: number;
 }
 
 export interface EditOperationMetadata {
@@ -21,7 +33,7 @@ export interface EditOperationMetadata {
   createdAt: number;
   gainDb?: number;
   selectionCount?: number;
-  channelStrategy?: 'all';
+  channelStrategy?: ChannelStrategy;
   dirtyFrameRange?: { start: number; end: number };
   dirtyBinRange?: { start: number; end: number };
   clippedSamples?: number;
@@ -54,6 +66,12 @@ interface AppState {
   
   activeTool: ToolType;
   setActiveTool: (tool: ToolType) => void;
+
+  spectrogramView: SpectrogramTimeView;
+  setSpectrogramView: (view: SpectrogramTimeView) => void;
+  resetSpectrogramView: () => void;
+  zoomSpectrogramView: (anchorDisplayX: number, deltaY: number, minSpan?: number) => void;
+  panSpectrogramView: (deltaX: number) => void;
   
   brushSize: number;
   setBrushSize: (size: number) => void;
@@ -67,7 +85,7 @@ interface AppState {
   audioHistory: AudioHistoryState[];
   currentHistoryIndex: number;
   loadAudioDocument: (state: AudioHistoryState) => void;
-  pushAudioHistory: (state: AudioHistoryState) => void;
+  pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean }) => void;
   undo: () => void;
   redo: () => void;
   processingWarning: string | null;
@@ -98,6 +116,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   
   activeTool: 'rectangle',
   setActiveTool: (tool) => set({ activeTool: tool }),
+
+  spectrogramView: { startX: 0, endX: 1 },
+  setSpectrogramView: (view) => set({ spectrogramView: normalizeSpectrogramView(view) }),
+  resetSpectrogramView: () => set({ spectrogramView: { startX: 0, endX: 1 } }),
+  zoomSpectrogramView: (anchorDisplayX, deltaY, minSpan = 0.01) => set((state) => ({
+    spectrogramView: zoomSpectrogramTimeView(state.spectrogramView, anchorDisplayX, deltaY, minSpan),
+  })),
+  panSpectrogramView: (deltaX) => set((state) => ({
+    spectrogramView: panSpectrogramTimeView(state.spectrogramView, deltaX),
+  })),
   
   brushSize: 10,
   setBrushSize: (size) => set({ brushSize: size }),
@@ -114,12 +142,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     audioHistory: [audioState],
     currentHistoryIndex: 0,
     selections: [],
+    spectrogramView: { startX: 0, endX: 1 },
     playheadProgress: 0,
     isPlaying: false,
     processingWarning: null,
   }),
   
-  pushAudioHistory: (audioState: AudioHistoryState) => set((state) => {
+  pushAudioHistory: (audioState: AudioHistoryState, options) => set((state) => {
     const newHistory = state.audioHistory.slice(0, state.currentHistoryIndex + 1);
     newHistory.push(audioState);
     if (newHistory.length > 50) newHistory.shift(); // Keep bounded while leaving enough room for editing sessions.
@@ -127,7 +156,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     return {
       audioHistory: newHistory,
       currentHistoryIndex: newHistory.length - 1,
-      selections: []
+      selections: options?.preserveSelections ? state.selections : []
     };
   }),
 
@@ -164,3 +193,53 @@ export const useAppStore = create<AppState>((set, get) => ({
   isProcessing: false,
   setIsProcessing: (proc) => set(proc ? { isProcessing: proc, isPlaying: false } : { isProcessing: proc }),
 }));
+
+function clamp01(value: number) {
+  if (!Number.isFinite(value)) return 0;
+  return Math.max(0, Math.min(value, 1));
+}
+
+function normalizeSpectrogramView(view: SpectrogramTimeView): SpectrogramTimeView {
+  const startX = clamp01(Math.min(view.startX, view.endX));
+  const endX = clamp01(Math.max(view.startX, view.endX));
+  if (endX <= startX) return { startX: 0, endX: 1 };
+  return { startX, endX };
+}
+
+function zoomSpectrogramTimeView(
+  view: SpectrogramTimeView,
+  anchorDisplayX: number,
+  deltaY: number,
+  minSpan: number,
+): SpectrogramTimeView {
+  const normalizedView = normalizeSpectrogramView(view);
+  const span = normalizedView.endX - normalizedView.startX;
+  const anchor = clamp01(anchorDisplayX);
+  const anchorWorldX = normalizedView.startX + anchor * span;
+  const zoomFactor = Math.exp(deltaY * 0.001);
+  const nextSpan = Math.max(Math.min(span * zoomFactor, 1), Math.max(0.0001, minSpan));
+  let startX = anchorWorldX - anchor * nextSpan;
+  let endX = startX + nextSpan;
+
+  if (startX < 0) {
+    endX -= startX;
+    startX = 0;
+  }
+
+  if (endX > 1) {
+    startX -= endX - 1;
+    endX = 1;
+  }
+
+  return normalizeSpectrogramView({ startX, endX });
+}
+
+function panSpectrogramTimeView(view: SpectrogramTimeView, deltaX: number): SpectrogramTimeView {
+  const normalizedView = normalizeSpectrogramView(view);
+  const span = normalizedView.endX - normalizedView.startX;
+  if (span >= 1) return { startX: 0, endX: 1 };
+
+  const maxStart = 1 - span;
+  const startX = Math.max(0, Math.min(maxStart, normalizedView.startX + deltaX));
+  return { startX, endX: startX + span };
+}

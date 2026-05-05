@@ -26,7 +26,7 @@ export function LeftPanel() {
   const [isSaving, setIsSaving] = useState(false);
 
   const handleApply = async () => {
-    await applyGainEdit({ selections: [...selections], gainDb: gain, channelStrategy: 'all' });
+    await applyGainEdit({ selections: [...selections], gainDb: gain, channelStrategy: 'all', preserveSelections: true });
   };
 
   const handleSave = async () => {
@@ -52,7 +52,7 @@ export function LeftPanel() {
   };
 
   return (
-    <aside className="bg-surface-panel font-epilogue text-sm tracking-wide left-0 h-full w-[clamp(280px,25vw,360px)] border-r border-surface-border flex flex-col pt-[32px] pb-[32px] ml-[0px] px-4 gap-4 shrink-0 z-10 relative">
+    <aside className="bg-surface-panel font-epilogue text-sm tracking-wide left-0 h-full w-[clamp(280px,25vw,360px)] border-r border-surface-border flex flex-col pt-[32px] pb-4 ml-[0px] px-4 gap-4 shrink-0 z-10 relative">
       <div className="text-brand-blue font-black text-xs uppercase tracking-widest px-2">Tools</div>
 
       {/* Tabs */}
@@ -98,10 +98,13 @@ export function LeftPanel() {
           {activeTool === 'brush' && (
             <div className="flex flex-col gap-3 p-3 bg-stone-200/50 border border-stone-300 rounded-sm">
               <div className="flex justify-between items-center">
-                <div className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">Brush Size</div>
+                <label htmlFor="edit-brush-size" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
+                  Brush Size
+                </label>
                 <div className="text-xs font-mono text-stone-600">{brushSize}px</div>
               </div>
-              <input 
+              <input
+                id="edit-brush-size"
                 type="range"
                 min="1"
                 max="50"
@@ -146,12 +149,15 @@ export function LeftPanel() {
           {/* Gain Slider */}
           <div className="flex flex-col gap-2">
             <div className="flex justify-between items-center">
-              <div className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Gain</div>
+              <label htmlFor="edit-gain" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                Gain
+              </label>
               <div className="text-xs font-mono text-stone-600">{gain > 0 ? `+${gain.toFixed(1)}` : gain.toFixed(1)} dB</div>
             </div>
             <div className="relative w-full h-2 bg-stone-300 rounded-full flex items-center group">
               {/* slider track */}
-              <input 
+              <input
+                id="edit-gain"
                 type="range"
                 min="-24"
                 max="24"
@@ -176,7 +182,7 @@ export function LeftPanel() {
               <button 
                 onClick={handleApply}
                 disabled={selections.length === 0 || gain === 0 || isProcessing}
-                className="mt-2 text-xs bg-stone-200 enabled:hover:bg-stone-300 text-stone-800 py-1.5 rounded-sm font-medium transition-colors disabled:opacity-50 cursor-pointer"
+                className="mt-2 text-xs bg-white border border-stone-400 text-stone-800 py-1.5 rounded-sm font-medium transition-colors enabled:hover:bg-stone-200 enabled:hover:border-stone-300 enabled:hover:text-stone-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
               >
                 Apply Gain
               </button>
@@ -202,7 +208,7 @@ export function LeftPanel() {
 
       <button 
         onClick={handleSave}
-        className="mt-auto mb-[26px] w-full bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
+        className="mt-auto w-full bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
         disabled={currentHistoryIndex < 0 || isProcessing || isSaving}
       >
         {isProcessing ? 'Processing' : isSaving ? 'Saving' : 'Save Audio'}

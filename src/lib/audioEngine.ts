@@ -1,5 +1,6 @@
-import { SelectionArea } from '../store';
+import { ChannelStrategy, SelectionArea } from '../store';
 import { stft, istft } from './fft';
+import { binIndexToNormalized, normalizedToBinIndex } from './spectrogramView';
 
 export const WINDOW_SIZE = 2048;
 export const HOP_SIZE = 512;
@@ -83,10 +84,10 @@ export async function processAudioToSpectrogram(buffer: AudioBuffer): Promise<Sp
   fillSpectrogramBackground(imgData.data);
 
   if (channels === 2) {
-    drawChannelSpectrogram(channelMags[0], imgData.data, frames, bins, 0, Math.floor(bins / 2), minDb, maxDb);
-    drawChannelSpectrogram(channelMags[1], imgData.data, frames, bins, Math.floor(bins / 2), bins - Math.floor(bins / 2), minDb, maxDb);
+    drawChannelSpectrogram(channelMags[0], imgData.data, frames, bins, 0, Math.floor(bins / 2), minDb, maxDb, buffer.sampleRate);
+    drawChannelSpectrogram(channelMags[1], imgData.data, frames, bins, Math.floor(bins / 2), bins - Math.floor(bins / 2), minDb, maxDb, buffer.sampleRate);
   } else {
-    drawChannelSpectrogram(channelMags[0], imgData.data, frames, bins, 0, bins, minDb, maxDb);
+    drawChannelSpectrogram(channelMags[0], imgData.data, frames, bins, 0, bins, minDb, maxDb, buffer.sampleRate);
   }
 
   if (channels === 2) {
@@ -134,15 +135,13 @@ function drawChannelSpectrogram(
   displayHeight: number,
   minDb: number,
   maxDb: number,
+  sampleRate: number,
 ) {
   if (displayHeight <= 0) return;
 
   for (let frame = 0; frame < frames; frame++) {
     for (let displayRow = 0; displayRow < displayHeight; displayRow++) {
-      const sourceBin = Math.min(
-        bins - 1,
-        Math.max(0, Math.round((1 - displayRow / Math.max(1, displayHeight - 1)) * (bins - 1))),
-      );
+      const sourceBin = normalizedToBinIndex(displayRow / Math.max(1, displayHeight - 1), bins, sampleRate);
       const mag = magnitudes[frame * bins + sourceBin];
       const db = 20 * Math.log10(Math.max(mag, 1e-10));
       const intensity = Math.max(0, Math.min(1, (db - minDb) / Math.max(1e-10, maxDb - minDb)));
@@ -196,17 +195,28 @@ export function drawMaskCanvas(selections: SelectionArea[], width: number, heigh
       ctx.closePath();
       ctx.fill();
     } else if (sel.type === 'brush' && sel.points && sel.points.length > 0) {
-      ctx.lineWidth = sel.brushSizeNorm
-        ? sel.brushSizeNorm * Math.min(width, height)
-        : sel.brushSize || 10;
+      const lineWidthX = sel.brushSizeXNorm
+        ? sel.brushSizeXNorm * width
+        : sel.brushSizeNorm
+          ? sel.brushSizeNorm * Math.min(width, height)
+          : sel.brushSize || 10;
+      const lineWidthY = sel.brushSizeYNorm
+        ? sel.brushSizeYNorm * height
+        : lineWidthX;
+      const scaleY = lineWidthX > 0 ? lineWidthY / lineWidthX : 1;
+
+      ctx.save();
+      ctx.scale(1, scaleY);
+      ctx.lineWidth = lineWidthX;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
       ctx.beginPath();
-      ctx.moveTo(sel.points[0].x * width, sel.points[0].y * height);
+      ctx.moveTo(sel.points[0].x * width, (sel.points[0].y * height) / scaleY);
       for (let i = 1; i < sel.points.length; i++) {
-        ctx.lineTo(sel.points[i].x * width, sel.points[i].y * height);
+        ctx.lineTo(sel.points[i].x * width, (sel.points[i].y * height) / scaleY);
       }
       ctx.stroke();
+      ctx.restore();
     }
   }
   
@@ -216,7 +226,8 @@ export function drawMaskCanvas(selections: SelectionArea[], width: number, heigh
 export function createSelectionMaskDescriptor(
   selections: SelectionArea[],
   frames: number,
-  bins: number
+  bins: number,
+  sampleRate: number,
 ): SelectionMaskDescriptor {
   const maskPixels = drawMaskCanvas(selections, frames, bins);
   let minFrame = frames;
@@ -226,7 +237,7 @@ export function createSelectionMaskDescriptor(
 
   for (let frame = 0; frame < frames; frame++) {
     for (let bin = 0; bin < bins; bin++) {
-      const visualY = bins - 1 - bin;
+      const visualY = Math.round(binIndexToNormalized(bin, bins, sampleRate) * Math.max(bins - 1, 0));
       const offset = (visualY * frames + frame) * 4;
 
       if (maskPixels[offset] > 0) {
@@ -258,20 +269,22 @@ export function applyGainEditToSTFT(
   selections: SelectionArea[],
   frames: number,
   bins: number,
-  gainDb: number
+  gainDb: number,
+  sampleRate = 44100,
+  channelStrategy: ChannelStrategy = 'all',
 ): GainEditResult {
   // Deep copy so we don't mutate the history state
   const newReal = real.map(channel => channel.map(frame => new Float32Array(frame)));
   const newImag = imag.map(channel => channel.map(frame => new Float32Array(frame)));
 
-  const mask = createSelectionMaskDescriptor(selections, frames, bins);
+  const mask = createSelectionMaskDescriptor(selections, frames, bins, sampleRate);
+  const targetChannels = getTargetChannelIndexes(newReal.length, channelStrategy);
   const factor = Math.pow(10, gainDb / 20);
 
-  if (mask.hasMask) {
+  if (mask.hasMask && targetChannels.length > 0) {
     for (let frame = mask.dirtyFrameRange.start; frame <= mask.dirtyFrameRange.end; frame++) {
       for (let bin = mask.dirtyBinRange.start; bin <= mask.dirtyBinRange.end; bin++) {
-        // Y was inverted when drawing (visual Y=0 is bin=bins-1)
-        const visualY = bins - 1 - bin;
+        const visualY = Math.round(binIndexToNormalized(bin, bins, sampleRate) * Math.max(bins - 1, 0));
         const offset = (visualY * frames + frame) * 4;
         const maskAlpha = mask.maskPixels[offset];
 
@@ -279,7 +292,7 @@ export function applyGainEditToSTFT(
           const weight = maskAlpha / 255;
           const currentFactor = 1.0 + (factor - 1.0) * weight;
 
-          for (let channel = 0; channel < newReal.length; channel++) {
+          for (const channel of targetChannels) {
             newReal[channel][frame][bin] *= currentFactor;
             newImag[channel][frame][bin] *= currentFactor;
 
@@ -301,8 +314,20 @@ export function applyGainEditToSTFT(
     stftImag: newImag,
     dirtyFrameRange: mask.dirtyFrameRange,
     dirtyBinRange: mask.dirtyBinRange,
-    hasMask: mask.hasMask,
+    hasMask: mask.hasMask && targetChannels.length > 0,
   };
+}
+
+function getTargetChannelIndexes(channelCount: number, strategy: ChannelStrategy) {
+  if (strategy === 'left') {
+    return channelCount > 0 ? [0] : [];
+  }
+
+  if (strategy === 'right') {
+    return channelCount > 1 ? [1] : [];
+  }
+
+  return Array.from({ length: channelCount }, (_, channelIndex) => channelIndex);
 }
 
 export function buildAudioBufferFromSTFT(

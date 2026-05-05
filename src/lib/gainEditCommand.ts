@@ -1,4 +1,4 @@
-import { SelectionArea, useAppStore } from '../store';
+import { ChannelStrategy, SelectionArea, useAppStore } from '../store';
 import {
   applyGainEditToSTFT,
   buildAudioBufferFromSTFT,
@@ -8,11 +8,12 @@ import {
 export interface ApplyGainEditOptions {
   selections: SelectionArea[];
   gainDb: number;
-  channelStrategy?: 'all';
+  channelStrategy?: ChannelStrategy;
+  preserveSelections?: boolean;
 }
 
 export async function applyGainEdit(options: ApplyGainEditOptions): Promise<boolean> {
-  const { selections, gainDb, channelStrategy = 'all' } = options;
+  const { selections, gainDb, channelStrategy = 'all', preserveSelections = false } = options;
   const {
     audioHistory,
     currentHistoryIndex,
@@ -39,12 +40,15 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
   setProcessingWarning(null);
 
   try {
+    await waitForNextPaint();
+
     const editResult = await applyGainEditWithEngine({
       stftReal: currentState.stftReal,
       stftImag: currentState.stftImag,
       selections,
       frames: currentState.frames,
       bins: currentState.bins,
+      sampleRate: currentState.sampleRate || currentState.audioBuffer.sampleRate,
       gainDb,
       channelStrategy,
     });
@@ -76,20 +80,23 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
       clippedSamples: rebuilt.clippedSamples,
     };
 
-    pushAudioHistory({
-      sourceFileName: currentState.sourceFileName,
-      audioBuffer: rebuilt.audioBuffer,
-      spectrogramUrl: newSpectrogram.imageUrl,
-      spectrogramPixels: newSpectrogram.pixels,
-      frames: newSpectrogram.frames,
-      bins: newSpectrogram.bins,
-      duration: newSpectrogram.duration,
-      sampleRate: newSpectrogram.sampleRate,
-      channels: newSpectrogram.channels,
-      stftReal: newSpectrogram.stftReal,
-      stftImag: newSpectrogram.stftImag,
-      operation,
-    });
+    pushAudioHistory(
+      {
+        sourceFileName: currentState.sourceFileName,
+        audioBuffer: rebuilt.audioBuffer,
+        spectrogramUrl: newSpectrogram.imageUrl,
+        spectrogramPixels: newSpectrogram.pixels,
+        frames: newSpectrogram.frames,
+        bins: newSpectrogram.bins,
+        duration: newSpectrogram.duration,
+        sampleRate: newSpectrogram.sampleRate,
+        channels: newSpectrogram.channels,
+        stftReal: newSpectrogram.stftReal,
+        stftImag: newSpectrogram.stftImag,
+        operation,
+      },
+      { preserveSelections },
+    );
 
     if (rebuilt.clippedSamples > 0) {
       setProcessingWarning(
@@ -113,8 +120,9 @@ interface EngineGainEditRequest {
   selections: SelectionArea[];
   frames: number;
   bins: number;
+  sampleRate: number;
   gainDb: number;
-  channelStrategy: 'all';
+  channelStrategy: ChannelStrategy;
 }
 
 async function applyGainEditWithEngine(request: EngineGainEditRequest) {
@@ -128,5 +136,15 @@ async function applyGainEditWithEngine(request: EngineGainEditRequest) {
     request.frames,
     request.bins,
     request.gainDb,
+    request.sampleRate,
+    request.channelStrategy,
   );
+}
+
+function waitForNextPaint() {
+  return new Promise<void>((resolve) => {
+    requestAnimationFrame(() => {
+      window.setTimeout(resolve, 0);
+    });
+  });
 }
