@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test:selection": "tsx src/lib/spectrogramView.test.ts"
+    "test:selection": "tsx src/lib/spectrogramView.test.ts",
+    "test:watermark": "tsx src/lib/watermarkEngine.test.ts"
   },
   "dependencies": {
     "@google/genai": "^1.29.0",

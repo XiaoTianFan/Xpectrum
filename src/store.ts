@@ -3,6 +3,7 @@ import { create } from 'zustand';
 export type ToolType = 'rectangle' | 'time' | 'frequency' | 'lasso' | 'brush' | null;
 export type ChannelSelection = 'all' | number[];
 export type ChannelStrategy = 'all' | 'left' | 'right';
+export type WatermarkStatus = 'idle' | 'embedded' | 'detected' | 'not-detected' | 'weak' | 'invalid';
 
 export interface SpectrogramTimeView {
   startX: number;
@@ -29,7 +30,7 @@ export interface SelectionArea {
 
 export interface EditOperationMetadata {
   id: string;
-  type: 'load' | 'gain';
+  type: 'load' | 'gain' | 'watermark-embed';
   createdAt: number;
   gainDb?: number;
   selectionCount?: number;
@@ -37,6 +38,10 @@ export interface EditOperationMetadata {
   dirtyFrameRange?: { start: number; end: number };
   dirtyBinRange?: { start: number; end: number };
   clippedSamples?: number;
+  watermarkPayload?: string;
+  watermarkStrength?: number;
+  watermarkFrequencyBand?: { minHz: number; maxHz: number };
+  watermarkRedundancy?: number;
 }
 
 export interface AudioHistoryState {
@@ -52,6 +57,27 @@ export interface AudioHistoryState {
   sampleRate: number;
   channels: number;
   operation?: EditOperationMetadata;
+}
+
+export interface FingerprintConfig {
+  payload: string;
+  secretKey: string;
+  detectorToken: string;
+  strength: number;
+  minFrequency: number;
+  maxFrequency: number;
+  redundancy: number;
+}
+
+export interface FingerprintDetectionResult {
+  status: WatermarkStatus;
+  payload: string | null;
+  confidence: number;
+  bitErrorRate: number | null;
+  validAuth: boolean;
+  detectedBits: number;
+  totalBits: number;
+  message: string;
 }
 
 interface AppState {
@@ -90,6 +116,17 @@ interface AppState {
   redo: () => void;
   processingWarning: string | null;
   setProcessingWarning: (warning: string | null) => void;
+
+  fingerprint: FingerprintConfig;
+  setFingerprintPayload: (payload: string) => void;
+  setFingerprintSecretKey: (secretKey: string) => void;
+  setFingerprintDetectorToken: (detectorToken: string) => void;
+  generateFingerprintSecretKey: () => void;
+  setFingerprintStrength: (strength: number) => void;
+  setFingerprintFrequencyBand: (band: { minFrequency: number; maxFrequency: number }) => void;
+  setFingerprintRedundancy: (redundancy: number) => void;
+  detectionResult: FingerprintDetectionResult | null;
+  setDetectionResult: (result: FingerprintDetectionResult | null) => void;
 
   isPlaying: boolean;
   setIsPlaying: (playing: boolean) => void;
@@ -146,6 +183,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     playheadProgress: 0,
     isPlaying: false,
     processingWarning: null,
+    detectionResult: null,
   }),
   
   pushAudioHistory: (audioState: AudioHistoryState, options) => set((state) => {
@@ -175,6 +213,43 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   processingWarning: null,
   setProcessingWarning: (warning) => set({ processingWarning: warning }),
+
+  fingerprint: {
+    payload: '',
+    secretKey: '',
+    detectorToken: '',
+    strength: 80,
+    minFrequency: 800,
+    maxFrequency: 6500,
+    redundancy: 8,
+  },
+  setFingerprintPayload: (payload) => set((state) => ({
+    fingerprint: { ...state.fingerprint, payload: payload.slice(0, 24) },
+  })),
+  setFingerprintSecretKey: (secretKey) => set((state) => ({
+    fingerprint: { ...state.fingerprint, secretKey: secretKey.slice(0, 96) },
+  })),
+  setFingerprintDetectorToken: (detectorToken) => set((state) => ({
+    fingerprint: { ...state.fingerprint, detectorToken: detectorToken.slice(0, 512) },
+  })),
+  generateFingerprintSecretKey: () => set((state) => ({
+    fingerprint: { ...state.fingerprint, secretKey: generateReadableKey() },
+  })),
+  setFingerprintStrength: (strength) => set((state) => ({
+    fingerprint: { ...state.fingerprint, strength: Math.max(60, Math.min(100, strength)) },
+  })),
+  setFingerprintFrequencyBand: (band) => set((state) => ({
+    fingerprint: {
+      ...state.fingerprint,
+      minFrequency: Math.max(80, Math.min(18000, band.minFrequency)),
+      maxFrequency: Math.max(120, Math.min(20000, band.maxFrequency)),
+    },
+  })),
+  setFingerprintRedundancy: (redundancy) => set((state) => ({
+    fingerprint: { ...state.fingerprint, redundancy: Math.max(1, Math.min(8, Math.round(redundancy))) },
+  })),
+  detectionResult: null,
+  setDetectionResult: (detectionResult) => set({ detectionResult }),
   
   isPlaying: false,
   setIsPlaying: (playing: boolean) => set({ isPlaying: playing }),
@@ -193,6 +268,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   isProcessing: false,
   setIsProcessing: (proc) => set(proc ? { isProcessing: proc, isPlaying: false } : { isProcessing: proc }),
 }));
+
+function generateReadableKey() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
 
 function clamp01(value: number) {
   if (!Number.isFinite(value)) return 0;

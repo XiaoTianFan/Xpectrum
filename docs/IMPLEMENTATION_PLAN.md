@@ -5,7 +5,7 @@
 Xpectrum is a one-page, full-viewport web app for spectrogram-centered audio work. The first production target has two major features:
 
 1. Manual spectrogram editing, where users select time/frequency regions and apply gain changes directly to the audio's STFT data.
-2. Spectrogram-based audio fingerprinting/watermarking, where users generate, embed, and detect marks for file identification.
+2. Spectrogram-based audio imprinting/watermarking, where users generate, embed, and detect provenance marks that are carried inside the audio itself.
 
 The current implementation already prototypes the main workspace, audio upload, spectrogram rendering, selection overlays, gain application, playback state, and WAV export. This plan maps the phases needed to turn that prototype into a coherent, extensible app.
 
@@ -99,7 +99,8 @@ The current implementation already prototypes the main workspace, audio upload, 
   - Watermark generation.
   - Watermark embedding/imprinting into spectrogram/audio data.
   - Watermark detection from an audio file.
-  - File identification metadata.
+  - Embedded provenance/file ID metadata carried by the watermark payload.
+- The architecture must not depend on local acoustic fingerprint indexes, catalog storage, or database-backed matching. Detection should operate from the uploaded audio plus the required detector configuration, such as a secret key and algorithm parameters.
 
 ## Target Architecture
 
@@ -191,7 +192,7 @@ Split state into explicit domains:
 - `selection`: active selection draft, committed selections, selection add/replace behavior, selection bounds in normalized time/frequency coordinates.
 - `editing`: gain value, edit mode, command history, undo/redo stack.
 - `playback`: playing state, cursor time, selected-region playback bounds, volume, current source node lifecycle.
-- `fingerprint`: watermark payload, algorithm config, generated mask/mark preview, embed/detect results.
+- `fingerprint`: watermark payload, secret/key material, algorithm config, generated mask/mark preview, embed/detect results, and detection confidence.
 
 For the first implementation pass this can remain one Zustand store, but the store should be reorganized into slices or at least grouped action sections so the audio pipeline is not tangled with UI state.
 
@@ -590,7 +591,7 @@ Acceptance:
 
 ## Phase 7: Fingerprint Placeholder UI
 
-Goal: create a real placeholder structure that will not need to be thrown away.
+Goal: create a real placeholder structure for embedded audio provenance that will not need to be thrown away.
 
 Tasks:
 
@@ -599,86 +600,103 @@ Tasks:
   - Embed watermark.
   - Detect watermark.
   - Payload/file ID field.
+  - Secret key field or generated key controls.
   - Strength control.
   - Frequency band control.
+  - Redundancy/robustness control.
   - Detection result panel.
+- Do not add local catalog indexing, hash database, or match-library controls.
 - Keep controls visually consistent with the Edit tab.
 - Add a `fingerprint` store slice with draft config fields, even if actions are no-op.
 - Add explanatory tooltips only where labels are ambiguous; avoid large in-app instructional copy.
 
 Acceptance:
 
-- Fingerprint tab visually communicates the planned workflow.
+- Fingerprint tab visually communicates the embedded watermark workflow.
 - No-op controls are clearly disabled or marked as unavailable.
 - Future implementation has obvious state/action attachment points.
 
-## Phase 8: Watermark Algorithm Research Spike
+## Phase 8: Embedded Watermark Algorithm Research Spike
 
-Status: suspended until watermarking product decisions are resumed.
+Status: active direction decided; implementation still pending durable DSP engine work.
 
-Goal: choose a practical first watermarking algorithm for browser implementation.
+Goal: choose a practical first embedded watermarking algorithm for browser implementation. The selected algorithm must imprint provenance into the audio itself and must not require local fingerprint indexes, catalog databases, or stored reference files for detection.
 
 Candidate approaches:
 
 - Spread-spectrum watermarking in selected STFT bins.
 - Quantization index modulation over spectral magnitudes.
-- Echo hiding in time domain, visualized in spectrogram but not truly spectrogram-native.
 - Pseudo-random spectral notch/boost pattern keyed by file ID.
+- Echo hiding in time domain, visualized in spectrogram but not truly spectrogram-native. Treat this as a fallback/reference approach, not the preferred first implementation.
 
 Evaluation criteria:
 
 - Robustness after WAV export and common transformations.
 - Audibility.
-- Detectability without the original file.
+- Blind/keyed detectability from the uploaded audio without the original file, a local index, or a reference database.
 - Browser performance.
 - Compatibility with manual spectrogram edits.
 - Ability to visualize the watermark region on the spectrogram.
+- Security against casual forgery or overwriting, especially when the detector key is not available to the attacker.
 
 Recommended first prototype:
 
-- Keyed pseudo-random spread-spectrum magnitude modulation over configurable time/frequency bins.
+- Keyed pseudo-random spread-spectrum or patchwork magnitude modulation over configurable time/frequency bins.
 - Inputs:
   - payload/file ID.
   - secret key or generated key.
   - strength.
   - frequency band.
   - redundancy count.
+  - payload coding profile, including CRC/HMAC and forward error correction.
 - Embed:
-  - Convert payload to bits.
-  - Generate deterministic bin positions from key.
-  - Apply small positive/negative magnitude deltas across redundant bins.
+  - Convert payload to a compact, versioned bitstream.
+  - Add integrity/authenticity bits such as CRC plus keyed HMAC truncated to the available capacity.
+  - Add forward error correction and interleaving.
+  - Generate deterministic STFT window/bin pairs from the key.
+  - Apply small positive/negative magnitude deltas across redundant bin pairs while preserving phase.
+  - Use psychoacoustic masking heuristics to avoid low-energy exposed regions and keep the imprint inaudible.
 - Detect:
-  - Recompute candidate positions from key.
-  - Estimate bit confidence from relative magnitude pattern.
-  - Return detected payload, confidence, and match status.
+  - Recompute candidate positions from key and algorithm config.
+  - Estimate local bit confidence from relative magnitude patterns.
+  - Aggregate evidence across windows so short excerpts, trims, and partial edits can still produce a result.
+  - Decode with error correction, validate CRC/HMAC, and return detected payload, confidence, bit error rate, and match status.
 
 Acceptance:
 
 - A short technical decision record exists in `docs`.
 - The first algorithm has clear limits and test files.
 - Any chosen algorithm is designed to run in the Rust WASM engine and share the same STFT/tile/chunk infrastructure as manual editing.
+- The selected design explicitly excludes passive acoustic fingerprinting databases and local catalog matching.
 
 ## Phase 9: Watermark Generation, Embedding, and Detection
 
-Status: suspended until watermarking product decisions are resumed.
+Status: pending Phase 8 decision record and durable DSP engine work.
 
-Goal: implement the first end-to-end fingerprint workflow.
+Goal: implement the first end-to-end embedded watermark workflow.
 
 Tasks:
 
 - Implement deterministic payload encoding/decoding.
+- Implement keyed payload authentication so a forged public ID alone is not treated as trusted provenance.
 - Implement watermark mask generation in STFT coordinates.
 - Show watermark preview overlay on the spectrogram before embedding.
-- Implement embed as an undoable command.
+- Implement embed as an undoable `watermark-embed` command.
 - Add detection path:
   - Detect against current audio.
   - Detect against newly uploaded audio.
-  - Show confidence and decoded ID.
+  - Show confidence, decoded ID, bit error rate, and authentication status.
 - Add collision/error handling:
   - Payload too long.
   - Audio too short.
   - Frequency range too narrow.
   - Strength likely audible.
+- Add a small robustness benchmark harness:
+  - WAV save/reload.
+  - mild resampling.
+  - light MP3/OGG-style compression where browser tooling allows it.
+  - small trims/crops.
+  - moderate manual spectrogram gain edits outside the embedded region.
 - Add tests around deterministic generation and decode behavior.
 
 Acceptance:
@@ -687,6 +705,7 @@ Acceptance:
 - User can embed it into the current audio.
 - User can save the watermarked file.
 - User can reload or upload a watermarked file and detect the ID with a confidence score.
+- No local index, fingerprint database, or reference catalog is needed for the workflow.
 
 ## Phase 10: Performance, Quality, and Testing
 
@@ -756,7 +775,7 @@ Outcome: the Fingerprint tab has the right control structure and state model, ev
 
 Includes phases 8-9.
 
-Outcome: generate, embed, save, reload, and detect a first watermark/fingerprint.
+Outcome: generate, embed, save, reload, and detect a first embedded watermark/fingerprint without local indexing or catalog storage.
 
 ### Milestone 5: Production Readiness
 
@@ -829,12 +848,16 @@ Decision: require AudioWorklet for the serious editor playback engine. The proto
 
 Robust watermarking is a signal-processing project by itself. A browser MVP should define success carefully.
 
-Decision status: suspended. Do not lock detection key requirements or robustness targets until watermarking is resumed.
+Decision: Xpectrum will pursue embedded/imprinted watermarking only. It will not maintain a passive acoustic fingerprint index, local catalog database, or reference-file matching architecture.
+
+Detector key decision: the first robust implementation should require a secret key or generated key material for trusted detection. Public file IDs may exist as payloads, but public IDs alone should not be treated as proof of provenance because they are easy to forge or overwrite.
+
+Initial robustness target: WAV save/reload, mild resampling, light lossy compression, short trims, and non-overlapping manual spectrogram edits. Voice-conversion, neural codec laundering, and generative resynthesis are out of scope for the first browser MVP, but the detector should expose confidence and bit error rate so those failures are measurable.
 
 ## Deferred Questions
 
-1. Watermarking deferred: should the detector eventually require a secret key, or should detection work only from an embedded public file ID?
-2. Watermarking deferred: what is the first robustness target for detection: WAV save/reload only, compression, trimming, resampling, or manual edits?
+1. What maximum payload size should v1 support after error correction and authentication bits are included?
+2. Should Xpectrum provide key export/import UX in v1, or should keys remain session-generated until a persistence model is designed?
 
 ## References
 

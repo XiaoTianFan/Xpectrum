@@ -2,6 +2,7 @@ import { useAppStore, ToolType } from '../store';
 import { cn } from '../lib/utils';
 import { saveAudioToWav } from '../lib/exportAudio';
 import { applyGainEdit } from '../lib/gainEditCommand';
+import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { useState } from 'react';
 
 export function LeftPanel() {
@@ -22,6 +23,13 @@ export function LeftPanel() {
     isProcessing,
     processingWarning,
     setProcessingWarning,
+    fingerprint,
+    setFingerprintPayload,
+    setFingerprintSecretKey,
+    setFingerprintDetectorToken,
+    generateFingerprintSecretKey,
+    setFingerprintStrength,
+    detectionResult,
   } = useAppStore();
   const [isSaving, setIsSaving] = useState(false);
 
@@ -50,6 +58,18 @@ export function LeftPanel() {
       setIsSaving(false);
     }
   };
+
+  const handleEmbedWatermark = async () => {
+    await embedFingerprintWatermark();
+  };
+
+  const handleDetectWatermark = async () => {
+    await detectFingerprintWatermark();
+  };
+
+  const hasAudio = currentHistoryIndex >= 0 && !!audioHistory[currentHistoryIndex]?.audioBuffer;
+  const canRunFingerprint = hasAudio && !isProcessing && fingerprint.payload.trim().length > 0 && fingerprint.secretKey.trim().length > 0;
+  const canDetectFingerprint = hasAudio && !isProcessing && fingerprint.detectorToken.trim().length > 0;
 
   return (
     <aside className="bg-surface-panel font-epilogue text-sm tracking-wide left-0 h-full w-[clamp(280px,25vw,360px)] border-r border-surface-border flex flex-col pt-[32px] pb-4 ml-[0px] px-4 gap-4 shrink-0 z-10 relative">
@@ -198,11 +218,106 @@ export function LeftPanel() {
 
       {/* Fingerprint Tab Content */}
       {activeTab === 'fingerprint' && (
-        <div className="flex flex-col gap-8 px-2 flex-1 mt-4">
-           <div className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">Watermark Settings</div>
-           <div className="p-4 border border-stone-300 rounded-sm text-xs text-stone-500 bg-stone-200/50 text-center">
-             Fingerprint functionality parameters will be loaded here.
-           </div>
+        <div className="flex flex-col gap-4 px-2 flex-1 mt-0 overflow-y-auto">
+          <div className="flex flex-col gap-3">
+            <div className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">Embedded ID</div>
+            <input
+              value={fingerprint.payload}
+              onChange={(event) => setFingerprintPayload(event.target.value)}
+              maxLength={24}
+              placeholder="PROJECT-0421-A"
+              className="w-full rounded-sm border border-stone-300 bg-white px-3 py-2 text-xs text-stone-800 outline-none focus:border-brand-blue"
+            />
+            <div className="text-[10px] text-stone-500">{fingerprint.payload.length}/24 characters</div>
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center justify-between">
+              <label htmlFor="fingerprint-key" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
+                Secret Key
+              </label>
+              <button
+                type="button"
+                onClick={generateFingerprintSecretKey}
+                className="text-[10px] font-bold uppercase tracking-widest text-brand-blue hover:text-brand-blue-hover"
+              >
+                Generate
+              </button>
+            </div>
+            <input
+              id="fingerprint-key"
+              value={fingerprint.secretKey}
+              onChange={(event) => setFingerprintSecretKey(event.target.value)}
+              placeholder="Required for embed and detect"
+              className="w-full rounded-sm border border-stone-300 bg-white px-3 py-2 font-mono text-xs text-stone-800 outline-none focus:border-brand-blue"
+            />
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <div className="flex justify-between items-center">
+              <label htmlFor="fingerprint-strength" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                Strength
+              </label>
+              <div className="text-xs font-mono text-stone-600">{fingerprint.strength}%</div>
+            </div>
+            <input
+              id="fingerprint-strength"
+              type="range"
+              min="60"
+              max="100"
+              value={fingerprint.strength}
+              onChange={(event) => setFingerprintStrength(parseInt(event.target.value, 10))}
+              className="w-full cursor-ew-resize accent-brand-blue"
+            />
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <label htmlFor="fingerprint-token" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
+              Detector Token
+            </label>
+            <textarea
+              id="fingerprint-token"
+              value={fingerprint.detectorToken}
+              onChange={(event) => setFingerprintDetectorToken(event.target.value)}
+              placeholder="Generated after a verified embed"
+              rows={3}
+              className="w-full resize-none rounded-sm border border-stone-300 bg-white px-3 py-2 font-mono text-[11px] leading-4 text-stone-800 outline-none focus:border-brand-blue"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              onClick={handleEmbedWatermark}
+              disabled={!canRunFingerprint}
+              className="text-xs bg-brand-blue border border-brand-blue text-white py-2 rounded-sm font-medium transition-colors enabled:hover:bg-brand-blue-hover disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Embed
+            </button>
+            <button
+              onClick={handleDetectWatermark}
+              disabled={!canDetectFingerprint}
+              className="text-xs bg-white border border-stone-400 text-stone-800 py-2 rounded-sm font-medium transition-colors enabled:hover:bg-stone-200 enabled:hover:border-stone-300 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+            >
+              Detect
+            </button>
+          </div>
+
+          {detectionResult ? (
+            <div className="border border-stone-300 bg-stone-200/50 px-3 py-3 text-xs text-stone-700">
+              <div className="mb-2 flex items-center justify-between gap-2">
+                <div className="text-[10px] font-bold uppercase tracking-widest text-stone-500">Result</div>
+                <div className="font-mono text-[10px] uppercase text-brand-blue">{detectionResult.status}</div>
+              </div>
+              <div className="space-y-1.5 font-mono text-[11px] leading-4">
+                <div>ID: {detectionResult.payload || '—'}</div>
+                <div>Auth: {detectionResult.validAuth ? 'valid' : 'not valid'}</div>
+                <div>Confidence: {Math.round(detectionResult.confidence * 100)}%</div>
+                <div>BER: {detectionResult.bitErrorRate === null ? '—' : `${Math.round(detectionResult.bitErrorRate * 1000) / 10}%`}</div>
+                <div>Evidence: {detectionResult.detectedBits}/{detectionResult.totalBits}</div>
+              </div>
+              <div className="mt-2 text-[11px] leading-4 text-stone-600">{detectionResult.message}</div>
+            </div>
+          ) : null}
         </div>
       )}
 
