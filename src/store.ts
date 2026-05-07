@@ -42,6 +42,10 @@ export interface EditOperationMetadata {
   watermarkStrength?: number;
   watermarkFrequencyBand?: { minHz: number; maxHz: number };
   watermarkRedundancy?: number;
+  watermarkBandProfile?: string;
+  watermarkKeyId?: string;
+  watermarkVerificationStatus?: string;
+  watermarkCarriers?: number;
 }
 
 export interface AudioHistoryState {
@@ -61,8 +65,8 @@ export interface AudioHistoryState {
 
 export interface FingerprintConfig {
   payload: string;
-  secretKey: string;
-  detectorToken: string;
+  privateEmbedKey: string;
+  publicDetectorToken: string;
   strength: number;
   minFrequency: number;
   maxFrequency: number;
@@ -119,9 +123,8 @@ interface AppState {
 
   fingerprint: FingerprintConfig;
   setFingerprintPayload: (payload: string) => void;
-  setFingerprintSecretKey: (secretKey: string) => void;
-  setFingerprintDetectorToken: (detectorToken: string) => void;
-  generateFingerprintSecretKey: () => void;
+  setFingerprintPrivateEmbedKey: (privateEmbedKey: string) => void;
+  setFingerprintPublicDetectorToken: (publicDetectorToken: string) => void;
   setFingerprintStrength: (strength: number) => void;
   setFingerprintFrequencyBand: (band: { minFrequency: number; maxFrequency: number }) => void;
   setFingerprintRedundancy: (redundancy: number) => void;
@@ -216,24 +219,21 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   fingerprint: {
     payload: '',
-    secretKey: '',
-    detectorToken: '',
+    privateEmbedKey: '',
+    publicDetectorToken: '',
     strength: 80,
     minFrequency: 800,
     maxFrequency: 6500,
-    redundancy: 8,
+    redundancy: 16,
   },
   setFingerprintPayload: (payload) => set((state) => ({
     fingerprint: { ...state.fingerprint, payload: payload.slice(0, 24) },
   })),
-  setFingerprintSecretKey: (secretKey) => set((state) => ({
-    fingerprint: { ...state.fingerprint, secretKey: secretKey.slice(0, 96) },
+  setFingerprintPrivateEmbedKey: (privateEmbedKey) => set((state) => ({
+    fingerprint: { ...state.fingerprint, privateEmbedKey: privateEmbedKey.slice(0, 4096) },
   })),
-  setFingerprintDetectorToken: (detectorToken) => set((state) => ({
-    fingerprint: { ...state.fingerprint, detectorToken: detectorToken.slice(0, 512) },
-  })),
-  generateFingerprintSecretKey: () => set((state) => ({
-    fingerprint: { ...state.fingerprint, secretKey: generateReadableKey() },
+  setFingerprintPublicDetectorToken: (publicDetectorToken) => set((state) => ({
+    fingerprint: { ...state.fingerprint, publicDetectorToken: publicDetectorToken.slice(0, 4096) },
   })),
   setFingerprintStrength: (strength) => set((state) => ({
     fingerprint: { ...state.fingerprint, strength: Math.max(60, Math.min(100, strength)) },
@@ -246,7 +246,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     },
   })),
   setFingerprintRedundancy: (redundancy) => set((state) => ({
-    fingerprint: { ...state.fingerprint, redundancy: Math.max(1, Math.min(8, Math.round(redundancy))) },
+    fingerprint: { ...state.fingerprint, redundancy: Math.max(8, Math.min(32, Math.round(redundancy))) },
   })),
   detectionResult: null,
   setDetectionResult: (detectionResult) => set({ detectionResult }),
@@ -268,12 +268,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   isProcessing: false,
   setIsProcessing: (proc) => set(proc ? { isProcessing: proc, isPlaying: false } : { isProcessing: proc }),
 }));
-
-function generateReadableKey() {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
-}
 
 function clamp01(value: number) {
   if (!Number.isFinite(value)) return 0;

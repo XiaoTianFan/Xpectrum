@@ -4,11 +4,12 @@ import {
   processAudioToSpectrogram,
 } from './audioEngine';
 import {
-  configFromDetectorToken,
-  createDetectorToken,
+  configFromPublicDetectorToken,
+  createPublicDetectorToken,
   detectWatermarkInSTFT,
   embedWatermarkInSTFT,
   getWatermarkCapacity,
+  readPublicDetectorToken,
 } from './watermarkEngine';
 
 export async function embedFingerprintWatermark(): Promise<boolean> {
@@ -18,7 +19,7 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
     fingerprint,
     pushAudioHistory,
     setDetectionResult,
-    setFingerprintDetectorToken,
+    setFingerprintPublicDetectorToken,
     setIsProcessing,
     setProcessingWarning,
     isProcessing,
@@ -43,7 +44,12 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
   try {
     await waitForNextPaint();
 
-    const embedConfig = { ...fingerprint, redundancy: Math.max(8, fingerprint.redundancy) };
+    const publicDetectorToken = await createPublicDetectorToken(fingerprint);
+    const embedConfig = {
+      ...fingerprint,
+      publicDetectorToken,
+    };
+    const tokenProfile = readPublicDetectorToken(publicDetectorToken);
     const capacity = getWatermarkCapacity(
       embedConfig,
       currentState.frames,
@@ -55,8 +61,7 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
       return false;
     }
 
-    const detectorToken = createDetectorToken(embedConfig);
-    const editResult = await embedWatermarkInSTFT({
+    let editResult = await embedWatermarkInSTFT({
       stftReal: currentState.stftReal,
       stftImag: currentState.stftImag,
       frames: currentState.frames,
@@ -66,29 +71,57 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
     });
 
     const audioCtx = new AudioContext();
-    const rebuilt = buildAudioBufferFromSTFT(
+    let rebuilt = buildAudioBufferFromSTFT(
       audioCtx,
       editResult.stftReal,
       editResult.stftImag,
       currentState.duration || currentState.audioBuffer.duration,
       currentState.sampleRate || currentState.audioBuffer.sampleRate,
     );
-    await audioCtx.close();
-
-    const newSpectrogram = await processAudioToSpectrogram(rebuilt.audioBuffer);
-    const verification = await detectWatermarkInSTFT({
+    let newSpectrogram = await processAudioToSpectrogram(rebuilt.audioBuffer);
+    let verification = await detectWatermarkInSTFT({
       stftReal: newSpectrogram.stftReal,
       stftImag: newSpectrogram.stftImag,
       frames: newSpectrogram.frames,
       bins: newSpectrogram.bins,
       sampleRate: newSpectrogram.sampleRate,
-      config: configFromDetectorToken(embedConfig, detectorToken),
+      config: configFromPublicDetectorToken(embedConfig, publicDetectorToken),
     });
 
-    if (verification.status !== 'detected' && verification.status !== 'weak') {
+    for (let pass = 0; pass < 2 && verification.status !== 'detected'; pass++) {
+      const reinforceBits = new Set(verification.lowConfidenceBits?.slice(0, 256) ?? []);
+      editResult = await embedWatermarkInSTFT({
+        stftReal: newSpectrogram.stftReal,
+        stftImag: newSpectrogram.stftImag,
+        frames: newSpectrogram.frames,
+        bins: newSpectrogram.bins,
+        sampleRate: newSpectrogram.sampleRate,
+        config: embedConfig,
+        targetBitIndexes: reinforceBits.size > 0 ? reinforceBits : undefined,
+      });
+      rebuilt = buildAudioBufferFromSTFT(
+        audioCtx,
+        editResult.stftReal,
+        editResult.stftImag,
+        currentState.duration || currentState.audioBuffer.duration,
+        currentState.sampleRate || currentState.audioBuffer.sampleRate,
+      );
+      newSpectrogram = await processAudioToSpectrogram(rebuilt.audioBuffer);
+      verification = await detectWatermarkInSTFT({
+        stftReal: newSpectrogram.stftReal,
+        stftImag: newSpectrogram.stftImag,
+        frames: newSpectrogram.frames,
+        bins: newSpectrogram.bins,
+        sampleRate: newSpectrogram.sampleRate,
+        config: configFromPublicDetectorToken(embedConfig, publicDetectorToken),
+      });
+    }
+    await audioCtx.close();
+
+    if (verification.status !== 'detected') {
       setDetectionResult(verification);
       setProcessingWarning(
-        'Watermark embedding did not survive audio rebuild verification. Increase strength or use a longer, denser audio file.',
+        'Watermark embedding did not survive verification. Increase strength, lower redundancy, or use a longer, denser audio file.',
       );
       return false;
     }
@@ -116,13 +149,17 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
           maxHz: embedConfig.maxFrequency,
         },
         watermarkRedundancy: embedConfig.redundancy,
+        watermarkBandProfile: tokenProfile.bandProfile,
+        watermarkKeyId: tokenProfile.keyId,
+        watermarkVerificationStatus: verification.status,
+        watermarkCarriers: editResult.carriersUsed,
         dirtyFrameRange: editResult.dirtyFrameRange,
         dirtyBinRange: editResult.dirtyBinRange,
         clippedSamples: rebuilt.clippedSamples,
       },
     });
 
-    setFingerprintDetectorToken(detectorToken);
+    setFingerprintPublicDetectorToken(publicDetectorToken);
     setDetectionResult({
       status: 'embedded',
       payload: verification.payload,
@@ -131,7 +168,7 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
       validAuth: true,
       detectedBits: verification.detectedBits,
       totalBits: verification.totalBits,
-      message: `Embedded and verified ${editResult.carriersUsed.toLocaleString()} keyed carrier pairs. Use the detector token for future detection.`,
+      message: `Embedded and verified ${editResult.carriersUsed.toLocaleString()} keyed carrier pairs. Share the public detector token to allow detection.`,
     });
 
     if (rebuilt.clippedSamples > 0) {
@@ -179,7 +216,7 @@ export async function detectFingerprintWatermark(): Promise<boolean> {
 
   try {
     await waitForNextPaint();
-    const detectConfig = configFromDetectorToken(fingerprint, fingerprint.detectorToken);
+    const detectConfig = configFromPublicDetectorToken(fingerprint, fingerprint.publicDetectorToken);
     const result = await detectWatermarkInSTFT({
       stftReal: currentState.stftReal,
       stftImag: currentState.stftImag,

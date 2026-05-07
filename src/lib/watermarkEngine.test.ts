@@ -2,76 +2,172 @@ import assert from 'node:assert/strict';
 import { stft, istft } from './fft';
 import { HOP_SIZE, WINDOW_SIZE } from './audioEngine';
 import {
-  configFromDetectorToken,
-  createDetectorToken,
+  configFromPublicDetectorToken,
+  createPublicDetectorToken,
   detectWatermarkInSTFT,
   embedWatermarkInSTFT,
+  generatePrivateEmbedKeyToken,
 } from './watermarkEngine';
 import { FingerprintConfig } from '../store';
 
 const sampleRate = 44100;
-const seconds = 8;
+const seconds = 45;
 const length = sampleRate * seconds;
 const source = makeTestSignal(length, sampleRate);
 const analysis = stft(source, WINDOW_SIZE, HOP_SIZE);
+const privateEmbedKey = await generatePrivateEmbedKeyToken();
 
-const config: FingerprintConfig = {
-  payload: 'PROJECT-0421-A',
-  secretKey: '00112233445566778899aabbccddeeff',
-  detectorToken: '',
-  strength: 80,
-  minFrequency: 800,
-  maxFrequency: 6500,
-  redundancy: 8,
-};
+assert.ok(privateEmbedKey.startsWith('xwm-sk1.'));
 
-const token = createDetectorToken(config);
-const detectConfig = configFromDetectorToken({ ...config, payload: '' }, token);
+const config = makeConfig(16);
+const publicDetectorToken = await createPublicDetectorToken(config);
+const detectConfig = configFromPublicDetectorToken({ ...config, payload: '' }, publicDetectorToken);
 
-assert.equal(detectConfig.secretKey, config.secretKey);
-assert.equal(detectConfig.minFrequency, config.minFrequency);
-assert.equal(detectConfig.maxFrequency, config.maxFrequency);
-assert.equal(detectConfig.redundancy, config.redundancy);
+assert.ok(publicDetectorToken.startsWith('xwm-pub1.'));
+assert.equal('d' in readTokenPayload(publicDetectorToken).publicJwk, false);
+assert.equal(detectConfig.redundancy, 16);
+assert.equal(detectConfig.privateEmbedKey, config.privateEmbedKey);
 
-const embedded = await embedWatermarkInSTFT({
-  stftReal: [analysis.real],
-  stftImag: [analysis.imag],
-  frames: analysis.frames,
-  bins: WINDOW_SIZE / 2,
-  sampleRate,
-  config,
-});
+await assertRebuildDetection(config, publicDetectorToken);
+await assertRedundancyRoundTrip(8);
+await assertRedundancyRoundTrip(32);
+await assertWrongPublicTokenFails(config, publicDetectorToken);
+await assertCapacityFailure();
 
-const rebuilt = istft(embedded.stftReal[0], embedded.stftImag[0], WINDOW_SIZE, HOP_SIZE, length);
-const rebuiltAnalysis = stft(rebuilt, WINDOW_SIZE, HOP_SIZE);
-const detected = await detectWatermarkInSTFT({
-  stftReal: [rebuiltAnalysis.real],
-  stftImag: [rebuiltAnalysis.imag],
-  frames: rebuiltAnalysis.frames,
-  bins: WINDOW_SIZE / 2,
-  sampleRate,
-  config: detectConfig,
-});
+async function assertRebuildDetection(baseConfig: FingerprintConfig, publicToken: string) {
+  const embedded = await embedWatermarkInSTFT({
+    stftReal: [analysis.real],
+    stftImag: [analysis.imag],
+    frames: analysis.frames,
+    bins: WINDOW_SIZE / 2,
+    sampleRate,
+    config: { ...baseConfig, publicDetectorToken: publicToken },
+  });
 
-assert.equal(detected.status, 'detected');
-assert.equal(detected.payload, config.payload);
-assert.equal(detected.validAuth, true);
+  const rebuilt = istft(embedded.stftReal[0], embedded.stftImag[0], WINDOW_SIZE, HOP_SIZE, length);
+  const rebuiltAnalysis = stft(rebuilt, WINDOW_SIZE, HOP_SIZE);
+  const detected = await detectWatermarkInSTFT({
+    stftReal: [rebuiltAnalysis.real],
+    stftImag: [rebuiltAnalysis.imag],
+    frames: rebuiltAnalysis.frames,
+    bins: WINDOW_SIZE / 2,
+    sampleRate,
+    config: configFromPublicDetectorToken(baseConfig, publicToken),
+  });
 
-const wrongConfig = {
-  ...configFromDetectorToken({ ...config, payload: '' }, token),
-  minFrequency: 1200,
-  maxFrequency: 7200,
-};
-const wrongSettings = await detectWatermarkInSTFT({
-  stftReal: [rebuiltAnalysis.real],
-  stftImag: [rebuiltAnalysis.imag],
-  frames: rebuiltAnalysis.frames,
-  bins: WINDOW_SIZE / 2,
-  sampleRate,
-  config: wrongConfig,
-});
+  assert.equal(detected.status, 'detected');
+  assert.equal(detected.payload, baseConfig.payload);
+  assert.equal(detected.validAuth, true);
+}
 
-assert.notEqual(wrongSettings.status, 'detected');
+async function assertRedundancyRoundTrip(redundancy: number) {
+  const currentConfig = makeConfig(redundancy);
+  const publicToken = await createPublicDetectorToken(currentConfig);
+  const embedded = await embedWatermarkInSTFT({
+    stftReal: [analysis.real],
+    stftImag: [analysis.imag],
+    frames: analysis.frames,
+    bins: WINDOW_SIZE / 2,
+    sampleRate,
+    config: { ...currentConfig, publicDetectorToken: publicToken },
+  });
+  const detected = await detectWatermarkInSTFT({
+    stftReal: embedded.stftReal,
+    stftImag: embedded.stftImag,
+    frames: analysis.frames,
+    bins: WINDOW_SIZE / 2,
+    sampleRate,
+    config: configFromPublicDetectorToken(currentConfig, publicToken),
+  });
+
+  assert.equal(detected.status, 'detected');
+  assert.equal(detected.validAuth, true);
+}
+
+async function assertWrongPublicTokenFails(baseConfig: FingerprintConfig, publicToken: string) {
+  const wrongPrivateKey = await generatePrivateEmbedKeyToken();
+  const wrongPublicToken = await createPublicDetectorToken({ ...baseConfig, privateEmbedKey: wrongPrivateKey });
+  const tamperedPublicToken = replacePublicKey(publicToken, wrongPublicToken);
+  const embedded = await embedWatermarkInSTFT({
+    stftReal: [analysis.real],
+    stftImag: [analysis.imag],
+    frames: analysis.frames,
+    bins: WINDOW_SIZE / 2,
+    sampleRate,
+    config: { ...baseConfig, publicDetectorToken: publicToken },
+  });
+  const detected = await detectWatermarkInSTFT({
+    stftReal: embedded.stftReal,
+    stftImag: embedded.stftImag,
+    frames: analysis.frames,
+    bins: WINDOW_SIZE / 2,
+    sampleRate,
+    config: configFromPublicDetectorToken(baseConfig, tamperedPublicToken),
+  });
+
+  assert.notEqual(detected.status, 'detected');
+  assert.equal(detected.validAuth, false);
+}
+
+async function assertCapacityFailure() {
+  const shortSource = makeTestSignal(sampleRate * 2, sampleRate);
+  const shortAnalysis = stft(shortSource, WINDOW_SIZE, HOP_SIZE);
+  const highRedundancyConfig = makeConfig(32);
+  const publicToken = await createPublicDetectorToken(highRedundancyConfig);
+
+  await assert.rejects(
+    () => embedWatermarkInSTFT({
+      stftReal: [shortAnalysis.real],
+      stftImag: [shortAnalysis.imag],
+      frames: shortAnalysis.frames,
+      bins: WINDOW_SIZE / 2,
+      sampleRate,
+      config: { ...highRedundancyConfig, publicDetectorToken: publicToken },
+    }),
+    /too short|redundancy/i,
+  );
+}
+
+function makeConfig(redundancy: number): FingerprintConfig {
+  return {
+    payload: 'PROJECT-0421-A',
+    privateEmbedKey,
+    publicDetectorToken: '',
+    strength: 80,
+    minFrequency: 800,
+    maxFrequency: 6500,
+    redundancy,
+  };
+}
+
+function replacePublicKey(originalToken: string, tokenWithReplacementKey: string) {
+  const original = readTokenPayload(originalToken);
+  const replacement = readTokenPayload(tokenWithReplacementKey);
+  return writePublicToken({ ...original, publicJwk: replacement.publicJwk, keyId: replacement.keyId });
+}
+
+function readTokenPayload(token: string) {
+  return JSON.parse(base64UrlDecode(token.slice('xwm-pub1.'.length)));
+}
+
+function writePublicToken(payload: unknown) {
+  return `xwm-pub1.${base64UrlEncode(JSON.stringify(payload))}`;
+}
+
+function base64UrlEncode(value: string) {
+  const bytes = new TextEncoder().encode(value);
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlDecode(value: string) {
+  const padded = value.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(value.length / 4) * 4, '=');
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+  for (let index = 0; index < binary.length; index++) bytes[index] = binary.charCodeAt(index);
+  return new TextDecoder().decode(bytes);
+}
 
 function makeTestSignal(size: number, rate: number) {
   const signal = new Float32Array(size);

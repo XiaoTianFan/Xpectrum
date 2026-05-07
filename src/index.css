@@ -22,12 +22,38 @@
 
   * {
     box-sizing: border-box;
+    scrollbar-width: thin;
+    scrollbar-color: rgb(120 113 108 / 0.45) transparent;
   }
 
   body {
     @apply font-manrope text-stone-800 bg-stone-100 overflow-hidden;
     margin: 0;
   }
+}
+
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: rgb(120 113 108 / 0.42);
+  background-clip: padding-box;
+  border: 2px solid transparent;
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(87 83 78 / 0.62);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
 }
 
 /* No font-size here: a global size would beat Tailwind @layer utilities. Size each span with text-* classes. */

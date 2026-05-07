@@ -1,4 +1,4 @@
-import { PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { CSSProperties, PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { SelectionArea, SpectrogramTimeView } from '../store';
 import { useAppStore } from '../store';
 import {
@@ -71,8 +71,17 @@ export function SpectrogramCanvas() {
   );
 
   const frequencyTicks = useMemo(
-    () => getFrequencyTicks(currentAudioState?.sampleRate ?? currentAudioState?.audioBuffer?.sampleRate ?? 40000),
+    () => getFrequencyTicks(currentAudioState?.sampleRate ?? currentAudioState?.audioBuffer?.sampleRate ?? 40000, 6),
     [currentAudioState?.audioBuffer?.sampleRate, currentAudioState?.sampleRate],
+  );
+  const frequencyScalePanes = useMemo(
+    () => channelCount === 2
+      ? [
+          { id: 'left', label: 'L', top: 0, height: 50 },
+          { id: 'right', label: 'R', top: 50, height: 50 },
+        ]
+      : [{ id: 'mono', label: null, top: 0, height: 100 }],
+    [channelCount],
   );
 
   useEffect(() => {
@@ -394,9 +403,33 @@ export function SpectrogramCanvas() {
         </div>
       ) : null}
 
-      <div className="absolute left-4 top-4 bottom-4 flex flex-col justify-between text-[10px] font-mono text-stone-500 pointer-events-none select-none z-10">
-        {frequencyTicks.map((tick) => (
-          <span key={`${tick.progress}-${tick.label}`}>{tick.label}</span>
+      <div className="absolute left-4 top-4 bottom-8 w-16 text-[10px] font-mono text-stone-500 pointer-events-none select-none z-10">
+        {frequencyScalePanes.map((pane) => (
+          <div
+            key={pane.id}
+            className="absolute left-0 right-0"
+            style={{ top: `${pane.top}%`, height: `${pane.height}%` }}
+          >
+            {pane.label ? (
+              <span className="absolute left-0 top-1/2 -translate-y-1/2 -translate-x-1/2 -rotate-90 rounded-sm bg-surface-main/80 px-1.5 py-0.5 text-[9px] font-bold text-stone-500 shadow-sm">
+                {pane.label}
+              </span>
+            ) : null}
+            <div className="absolute left-5 right-0 top-0 bottom-0">
+              {frequencyTicks.map((tick) => (
+                <div
+                  key={`${pane.id}-${tick.progress}-${tick.label}`}
+                  className="absolute left-0 flex items-center gap-1"
+                  style={getFrequencyTickStyle(tick.progress)}
+                >
+                  <span className="min-w-9 rounded-sm bg-surface-main/75 px-1 py-0.5 text-right leading-none shadow-sm">
+                    {tick.label}
+                  </span>
+                  <span className="h-px w-3 bg-stone-500/40" />
+                </div>
+              ))}
+            </div>
+          </div>
         ))}
       </div>
 
@@ -414,9 +447,10 @@ export function SpectrogramCanvas() {
       {isDrawing && currentSelection ? renderSelectionCopies(currentSelection, channelCount, canvasSize, spectrogramView) : null}
 
       {channelCount === 2 ? (
-        <div className="absolute inset-y-0 right-4 flex flex-col justify-around text-[10px] font-mono font-bold text-stone-500 pointer-events-none select-none z-10">
-          <span>L</span>
-          <span>R</span>
+        <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-stone-800/20 pointer-events-none z-10">
+          <div className="absolute right-4 top-1/2 -translate-y-1/2 rounded-sm bg-surface-main/80 px-1.5 py-0.5 text-[10px] font-mono font-bold text-stone-500 shadow-sm">
+            L / R
+          </div>
         </div>
       ) : null}
 
@@ -430,6 +464,18 @@ export function SpectrogramCanvas() {
       ) : null}
     </main>
   );
+}
+
+function getFrequencyTickStyle(progress: number): CSSProperties {
+  if (progress <= 0) {
+    return { top: 0 };
+  }
+
+  if (progress >= 1) {
+    return { top: '100%', transform: 'translateY(-100%)' };
+  }
+
+  return { top: `${progress * 100}%`, transform: 'translateY(-50%)' };
 }
 
 function isEditableKeyboardTarget(target: EventTarget | null) {

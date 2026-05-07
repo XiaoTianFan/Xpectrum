@@ -3,6 +3,7 @@ import { cn } from '../lib/utils';
 import { saveAudioToWav } from '../lib/exportAudio';
 import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
+import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
 import { useState } from 'react';
 
 export function LeftPanel() {
@@ -25,10 +26,10 @@ export function LeftPanel() {
     setProcessingWarning,
     fingerprint,
     setFingerprintPayload,
-    setFingerprintSecretKey,
-    setFingerprintDetectorToken,
-    generateFingerprintSecretKey,
+    setFingerprintPrivateEmbedKey,
+    setFingerprintPublicDetectorToken,
     setFingerprintStrength,
+    setFingerprintRedundancy,
     detectionResult,
   } = useAppStore();
   const [isSaving, setIsSaving] = useState(false);
@@ -67,9 +68,14 @@ export function LeftPanel() {
     await detectFingerprintWatermark();
   };
 
+  const handleGeneratePrivateKey = async () => {
+    setProcessingWarning(null);
+    setFingerprintPrivateEmbedKey(await generatePrivateEmbedKeyToken());
+  };
+
   const hasAudio = currentHistoryIndex >= 0 && !!audioHistory[currentHistoryIndex]?.audioBuffer;
-  const canRunFingerprint = hasAudio && !isProcessing && fingerprint.payload.trim().length > 0 && fingerprint.secretKey.trim().length > 0;
-  const canDetectFingerprint = hasAudio && !isProcessing && fingerprint.detectorToken.trim().length > 0;
+  const canRunFingerprint = hasAudio && !isProcessing && fingerprint.payload.trim().length > 0 && fingerprint.privateEmbedKey.trim().length > 0;
+  const canDetectFingerprint = hasAudio && !isProcessing && fingerprint.publicDetectorToken.trim().length > 0;
 
   return (
     <aside className="bg-surface-panel font-epilogue text-sm tracking-wide left-0 h-full w-[clamp(280px,25vw,360px)] border-r border-surface-border flex flex-col pt-[32px] pb-4 ml-[0px] px-4 gap-4 shrink-0 z-10 relative">
@@ -101,7 +107,7 @@ export function LeftPanel() {
 
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
-        <div className="flex flex-col gap-5 px-2 pl-[8px] mt-[0px] flex-1 overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
           {/* Selection Tools */}
           <div className="flex flex-col gap-2">
             <div className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</div>
@@ -174,30 +180,15 @@ export function LeftPanel() {
               </label>
               <div className="text-xs font-mono text-stone-600">{gain > 0 ? `+${gain.toFixed(1)}` : gain.toFixed(1)} dB</div>
             </div>
-            <div className="relative w-full h-2 bg-stone-300 rounded-full flex items-center group">
-              {/* slider track */}
-              <input
-                id="edit-gain"
-                type="range"
-                min="-24"
-                max="24"
-                step="0.1"
-                value={gain}
-                onChange={(e) => setGain(parseFloat(e.target.value))}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-ew-resize z-10 border-solid"
-              />
-              <div 
-                className="absolute h-full bg-brand-blue rounded-full pointer-events-none"
-                style={{ 
-                  left: gain < 0 ? `${(gain + 24) / 48 * 100}%` : '50%',
-                  right: gain > 0 ? `${100 - ((gain + 24) / 48 * 100)}%` : '50%'
-                }}
-              />
-              <div 
-                className="absolute w-1.5 h-3.5 bg-brand-blue rounded-sm shadow-sm pointer-events-none -translate-x-1/2"
-                style={{ left: `${(gain + 24) / 48 * 100}%` }}
-              />
-            </div>
+            <PanelSlider
+              id="edit-gain"
+              min={-24}
+              max={24}
+              step={0.1}
+              value={gain}
+              onChange={setGain}
+              fillMode="center"
+            />
             {editMode === 'manual' && (
               <button 
                 onClick={handleApply}
@@ -218,7 +209,7 @@ export function LeftPanel() {
 
       {/* Fingerprint Tab Content */}
       {activeTab === 'fingerprint' && (
-        <div className="flex flex-col gap-4 px-2 flex-1 mt-0 overflow-y-auto">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pr-1 mt-0">
           <div className="flex flex-col gap-3">
             <div className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">Embedded ID</div>
             <input
@@ -232,25 +223,27 @@ export function LeftPanel() {
           </div>
 
           <div className="flex flex-col gap-3">
-            <div className="flex items-center justify-between">
-              <label htmlFor="fingerprint-key" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-                Secret Key
+            <div className="flex items-center justify-between gap-2">
+              <label htmlFor="fingerprint-private-key" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
+                Private Embed Key
               </label>
               <button
                 type="button"
-                onClick={generateFingerprintSecretKey}
+                onClick={handleGeneratePrivateKey}
                 className="text-[10px] font-bold uppercase tracking-widest text-brand-blue hover:text-brand-blue-hover"
               >
                 Generate
               </button>
             </div>
-            <input
-              id="fingerprint-key"
-              value={fingerprint.secretKey}
-              onChange={(event) => setFingerprintSecretKey(event.target.value)}
-              placeholder="Required for embed and detect"
-              className="w-full rounded-sm border border-stone-300 bg-white px-3 py-2 font-mono text-xs text-stone-800 outline-none focus:border-brand-blue"
+            <textarea
+              id="fingerprint-private-key"
+              value={fingerprint.privateEmbedKey}
+              onChange={(event) => setFingerprintPrivateEmbedKey(event.target.value)}
+              placeholder="Required to create trusted marks"
+              rows={3}
+              className="w-full resize-none rounded-sm border border-stone-300 bg-white px-3 py-2 font-mono text-[11px] leading-4 text-stone-800 outline-none focus:border-brand-blue"
             />
+            <div className="text-[10px] leading-4 text-stone-500">Keep this private. It creates trusted marks.</div>
           </div>
 
           <div className="flex flex-col gap-3">
@@ -260,29 +253,44 @@ export function LeftPanel() {
               </label>
               <div className="text-xs font-mono text-stone-600">{fingerprint.strength}%</div>
             </div>
-            <input
+            <PanelSlider
               id="fingerprint-strength"
-              type="range"
               min="60"
               max="100"
               value={fingerprint.strength}
-              onChange={(event) => setFingerprintStrength(parseInt(event.target.value, 10))}
-              className="w-full cursor-ew-resize accent-brand-blue"
+              onChange={setFingerprintStrength}
             />
           </div>
 
           <div className="flex flex-col gap-3">
-            <label htmlFor="fingerprint-token" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
-              Detector Token
+            <div className="flex justify-between items-center">
+              <label htmlFor="fingerprint-redundancy" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                Redundancy
+              </label>
+              <div className="text-xs font-mono text-stone-600">{fingerprint.redundancy}x</div>
+            </div>
+            <PanelSlider
+              id="fingerprint-redundancy"
+              min={8}
+              max={32}
+              value={fingerprint.redundancy}
+              onChange={setFingerprintRedundancy}
+            />
+          </div>
+
+          <div className="flex flex-col gap-3">
+            <label htmlFor="fingerprint-public-token" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
+              Public Detector Token
             </label>
             <textarea
-              id="fingerprint-token"
-              value={fingerprint.detectorToken}
-              onChange={(event) => setFingerprintDetectorToken(event.target.value)}
-              placeholder="Generated after a verified embed"
+              id="fingerprint-public-token"
+              value={fingerprint.publicDetectorToken}
+              onChange={(event) => setFingerprintPublicDetectorToken(event.target.value)}
+              placeholder="Generated after a verified embed; paste here to detect"
               rows={3}
               className="w-full resize-none rounded-sm border border-stone-300 bg-white px-3 py-2 font-mono text-[11px] leading-4 text-stone-800 outline-none focus:border-brand-blue"
             />
+            <div className="text-[10px] leading-4 text-stone-500">Share this token to allow detection. It cannot create trusted marks.</div>
           </div>
 
           <div className="grid grid-cols-2 gap-2">
@@ -323,13 +331,71 @@ export function LeftPanel() {
 
       <button 
         onClick={handleSave}
-        className="mt-auto w-full bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
+        className="shrink-0 w-full bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
         disabled={currentHistoryIndex < 0 || isProcessing || isSaving}
       >
         {isProcessing ? 'Processing' : isSaving ? 'Saving' : 'Save Audio'}
       </button>
     </aside>
   );
+}
+
+function PanelSlider({
+  id,
+  min,
+  max,
+  step,
+  value,
+  onChange,
+  fillMode = 'start',
+}: {
+  id: string;
+  min: number | string;
+  max: number | string;
+  step?: number;
+  value: number;
+  onChange: (value: number) => void;
+  fillMode?: 'start' | 'center';
+}) {
+  const numericMin = Number(min);
+  const numericMax = Number(max);
+  const percent = getRangePercent(value, numericMin, numericMax);
+  const fillStyle = fillMode === 'center'
+    ? {
+        left: percent < 50 ? `${percent}%` : '50%',
+        right: percent > 50 ? `${100 - percent}%` : '50%',
+      }
+    : {
+        left: 0,
+        right: `${100 - percent}%`,
+      };
+
+  return (
+    <div className="relative flex h-6 w-full items-center group">
+      <input
+        id={id}
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="absolute inset-0 z-10 h-full w-full cursor-ew-resize opacity-0"
+      />
+      <div className="relative h-2 w-full rounded-full bg-stone-300 pointer-events-none">
+        <div className="absolute h-full rounded-full bg-brand-blue" style={fillStyle} />
+        <div
+          className="absolute top-1/2 h-3.5 w-1.5 -translate-x-1/2 -translate-y-1/2 rounded-sm bg-brand-blue shadow-sm transition-colors"
+          style={{ left: `${percent}%` }}
+        />
+      </div>
+    </div>
+  );
+}
+
+function getRangePercent(value: number, min: number, max: number) {
+  if (!Number.isFinite(value) || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 0;
+  return Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
 }
 
 function ToolButton({ tool, icon, label, activeTool, onSelect }: { tool: ToolType, icon: string, label: string, activeTool: ToolType, onSelect: (t: ToolType) => void }) {
