@@ -5,10 +5,12 @@ import {
   getFrequencyTicks,
   getDisplayBrushSize,
   getNormalizedBrushSize,
-  getPointDistance,
   getViewSpan,
   getVisibleTimeTicks,
-  isAreaTool,
+  measurePinch,
+  pinchTimeView,
+  type NormalizedPoint,
+  type Pinch,
   isSpectrogramViewZoomed,
   normalizeSelection,
   pointerToNormalizedPoint,
@@ -23,7 +25,7 @@ import {
 } from '../lib/spectrogramView';
 import { createSpectrogramRenderer, SpectrogramRenderer } from '../lib/spectrogramRenderer';
 import { applyGainEdit } from '../lib/gainEditCommand';
-import { seekPlaybackToProgress } from '../lib/useAudioPlayback';
+import { seekPlaybackToProgress, toggleAudioPlayback } from '../lib/useAudioPlayback';
 
 const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
@@ -53,26 +55,34 @@ export function SpectrogramCanvas() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<SpectrogramRenderer | null>(null);
   const hasWebGlRef = useRef(true);
+  const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const uploadedPixelsRef = useRef<Uint8ClampedArray | null>(null);
   const draftSelectionRef = useRef<Partial<SelectionArea> | null>(null);
-  const activePointerIdRef = useRef<number | null>(null);
+  const pointersRef = useRef(new Map<number, NormalizedPoint>());
+  const gestureRef = useRef<
+    | { kind: 'single'; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
+    | { kind: 'pinch'; start: Pinch; view: SpectrogramTimeView }
+    | null
+  >(null);
   const replaceOnCommitRef = useRef(true);
 
-  const [isDrawing, setIsDrawing] = useState(false);
   const [currentSelection, setCurrentSelection] = useState<Partial<SelectionArea> | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
 
   const currentAudioState = currentHistoryIndex >= 0 ? audioHistory[currentHistoryIndex] : null;
   const channelCount = currentAudioState?.channels ?? currentAudioState?.audioBuffer?.numberOfChannels ?? 1;
 
+  const minSpan = Math.max(0.01, 4 / Math.max(currentAudioState?.frames ?? 0, 1));
+  const timeTickCount = canvasSize.width < 480 ? 3 : 5;
+  const frequencyTickCount = Math.max(2, Math.min(6, Math.floor(canvasSize.height / channelCount / 36)));
   const timeTicks = useMemo(
-    () => getVisibleTimeTicks(currentAudioState?.duration ?? currentAudioState?.audioBuffer?.duration ?? 20, spectrogramView),
-    [currentAudioState?.audioBuffer?.duration, currentAudioState?.duration, spectrogramView],
+    () => getVisibleTimeTicks(currentAudioState?.duration ?? currentAudioState?.audioBuffer?.duration ?? 20, spectrogramView, timeTickCount),
+    [currentAudioState?.audioBuffer?.duration, currentAudioState?.duration, spectrogramView, timeTickCount],
   );
 
   const frequencyTicks = useMemo(
-    () => getFrequencyTicks(currentAudioState?.sampleRate ?? currentAudioState?.audioBuffer?.sampleRate ?? 40000, 6),
-    [currentAudioState?.audioBuffer?.sampleRate, currentAudioState?.sampleRate],
+    () => getFrequencyTicks(currentAudioState?.sampleRate ?? currentAudioState?.audioBuffer?.sampleRate ?? 40000, frequencyTickCount),
+    [currentAudioState?.audioBuffer?.sampleRate, currentAudioState?.sampleRate, frequencyTickCount],
   );
   const frequencyScalePanes = useMemo(
     () => channelCount === 2
@@ -102,7 +112,7 @@ export function SpectrogramCanvas() {
 
       if (e.code === 'Space' && !isEditableKeyboardTarget(e.target)) {
         e.preventDefault();
-        useAppStore.getState().togglePlayback();
+        toggleAudioPlayback();
       }
     };
 
@@ -127,8 +137,10 @@ export function SpectrogramCanvas() {
     if (!canvas || canvasSize.width <= 0 || canvasSize.height <= 0) return;
 
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.floor(canvasSize.width * dpr));
-    canvas.height = Math.max(1, Math.floor(canvasSize.height * dpr));
+    const width = Math.max(1, Math.floor(canvasSize.width * dpr));
+    const height = Math.max(1, Math.floor(canvasSize.height * dpr));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
     canvas.style.width = `${canvasSize.width}px`;
     canvas.style.height = `${canvasSize.height}px`;
 
@@ -165,20 +177,22 @@ export function SpectrogramCanvas() {
     ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
     drawGrid(ctx, canvasSize.width, canvasSize.height);
 
-    const sourceCanvas = document.createElement('canvas');
-    sourceCanvas.width = currentAudioState.frames;
-    sourceCanvas.height = currentAudioState.bins;
+    // Reuse the bitmap when pinching on devices without WebGL.
+    if (!sourceCanvasRef.current || uploadedPixelsRef.current !== currentAudioState.spectrogramPixels) {
+      const source = document.createElement('canvas');
+      source.width = currentAudioState.frames;
+      source.height = currentAudioState.bins;
+      const sourceCtx = source.getContext('2d');
+      if (!sourceCtx) return;
+      sourceCtx.putImageData(new ImageData(
+        new Uint8ClampedArray(currentAudioState.spectrogramPixels),
+        source.width,
+        source.height,
+      ), 0, 0);
+      sourceCanvasRef.current = source;
+      uploadedPixelsRef.current = currentAudioState.spectrogramPixels;
+    }
 
-    const sourceCtx = sourceCanvas.getContext('2d');
-    if (!sourceCtx) return;
-
-    const imageData = new ImageData(
-      new Uint8ClampedArray(currentAudioState.spectrogramPixels),
-      currentAudioState.frames,
-      currentAudioState.bins,
-    );
-
-    sourceCtx.putImageData(imageData, 0, 0);
     ctx.globalAlpha = 0.82;
     ctx.globalCompositeOperation = 'multiply';
     ctx.imageSmoothingEnabled = false;
@@ -188,7 +202,7 @@ export function SpectrogramCanvas() {
       Math.ceil(Math.abs(spectrogramView.endX - spectrogramView.startX) * currentAudioState.frames),
     );
     ctx.drawImage(
-      sourceCanvas,
+      sourceCanvasRef.current,
       sourceX,
       0,
       Math.min(sourceWidth, currentAudioState.frames - sourceX),
@@ -225,6 +239,19 @@ export function SpectrogramCanvas() {
     const container = containerRef.current;
     if (!container) return;
 
+    // Keep a fast stroke from starting a browser fling that consumes the
+    // next tap on a control. Pointer events handle all interaction here.
+    const preventNativeGesture = (event: TouchEvent) => {
+      if (event.cancelable) event.preventDefault();
+    };
+    container.addEventListener('touchstart', preventNativeGesture, { passive: false });
+    return () => container.removeEventListener('touchstart', preventNativeGesture);
+  }, []);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
     const handleWheel = (e: WheelEvent) => {
       if (!containerRef.current) return;
 
@@ -235,9 +262,7 @@ export function SpectrogramCanvas() {
         e.preventDefault();
         if (isProcessing || !currentAudioState) return;
 
-        setSpectrogramView(zoomTimeView(spectrogramView, displayPoint.x, e.deltaY, {
-          minSpan: Math.max(0.01, 4 / Math.max(currentAudioState.frames, 1)),
-        }));
+        setSpectrogramView(zoomTimeView(spectrogramView, displayPoint.x, e.deltaY, { minSpan }));
         return;
       }
 
@@ -251,28 +276,31 @@ export function SpectrogramCanvas() {
     const wheelOptions: AddEventListenerOptions = { passive: false, capture: true };
     container.addEventListener('wheel', handleWheel, wheelOptions);
     return () => container.removeEventListener('wheel', handleWheel, wheelOptions);
-  }, [currentAudioState, isProcessing, setSpectrogramView, spectrogramView]);
+  }, [currentAudioState, isProcessing, minSpan, setSpectrogramView, spectrogramView]);
 
-  const startSelection = (e: PointerEvent<HTMLDivElement>) => {
-    if (isProcessing) return;
+  const startGesture = (e: PointerEvent<HTMLDivElement>) => {
+    if (isProcessing || !currentAudioState || e.button !== 0) return;
 
-    if (!activeTool) {
-      clearSelections();
-      if (containerRef.current && currentAudioState?.audioBuffer) {
-        const rect = containerRef.current.getBoundingClientRect();
-        const point = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
-        void seekPlaybackToProgress(displayXToWorldX(point.x, spectrogramView) * 100);
-      }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const displayPoint = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+    e.currentTarget.setPointerCapture(e.pointerId);
+    const pointers = pointersRef.current;
+    pointers.set(e.pointerId, displayPoint);
+
+    if (pointers.size > 1) {
+      // Discard the draft, including in instant mode. Never turn the remaining
+      // finger back into a drawing or seek gesture when the other one lifts.
+      syncDraftSelection(null);
+      const [a, b] = pointers.values();
+      gestureRef.current = pointers.size === 2
+        ? { kind: 'pinch', start: measurePinch(a, b, rect.width, rect.height), view: spectrogramView }
+        : null;
       return;
     }
 
-    if (!containerRef.current) return;
+    gestureRef.current = { kind: 'single', start: displayPoint, view: spectrogramView, dragged: false };
+    if (!activeTool) return;
 
-    e.currentTarget.setPointerCapture(e.pointerId);
-    activePointerIdRef.current = e.pointerId;
-
-    const rect = containerRef.current.getBoundingClientRect();
-    const displayPoint = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
     const point = displayPointToSelectionPoint(
       { x: displayXToWorldX(displayPoint.x, spectrogramView), y: displayPoint.y },
       channelCount,
@@ -304,47 +332,64 @@ export function SpectrogramCanvas() {
       sourcePane: point.coordinateSpace === 'channel-local' ? point.channelIndex : undefined,
     };
 
-    setIsDrawing(true);
     syncDraftSelection(nextSelection);
   };
 
-  const updateSelection = (e: PointerEvent<HTMLDivElement>) => {
-    if (!isDrawing || !draftSelectionRef.current || !containerRef.current) return;
-    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
+  const updateGesture = (e: PointerEvent<HTMLDivElement>) => {
+    const gesture = gestureRef.current;
+    const pointers = pointersRef.current;
+    if (!gesture || !pointers.has(e.pointerId) || isProcessing) return;
 
-    const rect = containerRef.current.getBoundingClientRect();
+    const rect = e.currentTarget.getBoundingClientRect();
     const displayPoint = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
+    pointers.set(e.pointerId, displayPoint);
+    if (gesture.kind === 'pinch') {
+      const [a, b] = pointers.values();
+      const current = measurePinch(a, b, rect.width, rect.height);
+      setSpectrogramView(pinchTimeView(gesture.view, gesture.start, current, minSpan));
+      return;
+    }
+
+    const dx = displayPoint.x - gesture.start.x;
+    const dy = displayPoint.y - gesture.start.y;
+    if (!gesture.dragged && e.pointerType === 'touch' && Math.hypot(dx * rect.width, dy * rect.height) < 5) return;
+    gesture.dragged = gesture.dragged || dx !== 0 || dy !== 0;
+
+    const draft = draftSelectionRef.current;
+    if (!draft) {
+      if (gesture.dragged && isSpectrogramViewZoomed(gesture.view)) {
+        setSpectrogramView(panTimeView(gesture.view, -dx * getViewSpan(gesture.view)));
+      }
+      return;
+    }
+
     const worldDisplayPoint = {
-      x: displayXToWorldX(displayPoint.x, spectrogramView),
+      x: displayXToWorldX(displayPoint.x, gesture.view),
       y: displayPoint.y,
     };
-    const draft = draftSelectionRef.current;
     const point = draft.coordinateSpace === 'channel-local'
       ? displayPointToPaneLocalPoint(worldDisplayPoint, draft.sourcePane ?? 0, channelCount)
       : worldDisplayPoint;
 
-    const nextSelection: Partial<SelectionArea> =
-      draft.type === 'lasso' || draft.type === 'brush'
-        ? appendPathPoint(draft, point)
-        : {
-            ...draft,
-            endX: point.x,
-            endY: point.y,
-          };
-
-    syncDraftSelection(nextSelection);
+    syncDraftSelection(draft.type === 'lasso' || draft.type === 'brush'
+      ? appendPathPoint(draft, point, getViewSpan(gesture.view))
+      : { ...draft, endX: point.x, endY: point.y });
   };
 
-  const finishSelection = (e: PointerEvent<HTMLDivElement>) => {
-    if (!isDrawing) return;
-    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
-
+  const finishGesture = (e: PointerEvent<HTMLDivElement>) => {
+    const gesture = gestureRef.current;
+    if (!pointersRef.current.has(e.pointerId)) return;
+    if (gesture?.kind === 'single' && !isProcessing) updateGesture(e);
     const draft = draftSelectionRef.current;
-    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-      e.currentTarget.releasePointerCapture(e.pointerId);
-    }
+    cancelGesture(e);
+    if (!gesture || gesture.kind !== 'single' || isProcessing) return;
 
-    if (draft && isValidSelection(draft)) {
+    if (!gesture.dragged && (!draft || e.pointerType === 'touch')) {
+      if (!draft) clearSelections();
+      void seekPlaybackToProgress(displayXToWorldX(gesture.start.x, gesture.view) * 100);
+      return;
+    }
+    if (draft && isValidSelection(draft, getViewSpan(gesture.view))) {
       const committedSelection = normalizeSelection(draft as SelectionArea);
       if (editMode === 'instant') {
         void applyGainEdit({
@@ -357,42 +402,42 @@ export function SpectrogramCanvas() {
       } else {
         addSelection(committedSelection);
       }
-    } else if (draft?.type && isAreaTool(draft.type)) {
-      setActiveTool(null);
-    } else if (draft?.type === 'lasso' || draft?.type === 'brush') {
+    } else if (draft && e.pointerType !== 'touch') {
       setActiveTool(null);
     }
+  };
 
-    replaceOnCommitRef.current = true;
-    activePointerIdRef.current = null;
-    setIsDrawing(false);
+  const cancelGesture = (e: PointerEvent<HTMLDivElement>) => {
+    if (!pointersRef.current.delete(e.pointerId)) return;
+    gestureRef.current = null;
     syncDraftSelection(null);
   };
 
-  const cancelSelection = (e: PointerEvent<HTMLDivElement>) => {
-    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) return;
-    activePointerIdRef.current = null;
-    setIsDrawing(false);
+  useEffect(() => {
+    pointersRef.current.clear();
+    gestureRef.current = null;
     syncDraftSelection(null);
-  };
+  }, [currentAudioState, isProcessing, activeTool, canvasSize]);
 
   const playheadDisplayX = worldXToDisplayX(playheadProgress / 100, spectrogramView);
   const isPlayheadVisible = playheadDisplayX >= 0 && playheadDisplayX <= 1;
 
   return (
     <main
-      className="flex-1 relative bg-surface-main overflow-hidden cursor-crosshair touch-none"
+      className="flex-1 relative bg-surface-main overflow-hidden cursor-crosshair touch-none isolate"
       ref={containerRef}
-      onPointerDown={startSelection}
-      onPointerMove={updateSelection}
-      onPointerUp={finishSelection}
-      onPointerCancel={cancelSelection}
+      aria-label="Spectrogram"
+      onPointerDown={startGesture}
+      onPointerMove={updateGesture}
+      onPointerUp={finishGesture}
+      onPointerCancel={cancelGesture}
+      onLostPointerCapture={cancelGesture}
     >
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
 
       {!currentAudioState && !isProcessing ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center text-stone-400 font-mono text-sm uppercase tracking-widest pointer-events-none">
-          Click Upload to open an audio file
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-10 text-center text-stone-600 font-mono text-sm pointer-events-none">
+          Upload an audio file to get started
         </div>
       ) : null}
 
@@ -403,7 +448,7 @@ export function SpectrogramCanvas() {
         </div>
       ) : null}
 
-      <div className="absolute left-4 top-4 bottom-8 w-16 text-[10px] font-mono text-stone-500 pointer-events-none select-none z-10">
+      <div hidden={!currentAudioState} className="absolute left-3 inset-y-0 w-16 text-[10px] font-mono text-stone-500 pointer-events-none select-none z-10">
         {frequencyScalePanes.map((pane) => (
           <div
             key={pane.id}
@@ -415,12 +460,12 @@ export function SpectrogramCanvas() {
                 {pane.label}
               </span>
             ) : null}
-            <div className="absolute left-5 right-0 top-0 bottom-0">
+            <div className="absolute left-3 right-0 top-1 bottom-1">
               {frequencyTicks.map((tick) => (
                 <div
                   key={`${pane.id}-${tick.progress}-${tick.label}`}
                   className="absolute left-0 flex items-center gap-1"
-                  style={getFrequencyTickStyle(tick.progress)}
+                  style={getFrequencyTickStyle(tick.progress, pane.top + pane.height === 100)}
                 >
                   <span className="min-w-9 rounded-sm bg-surface-main/75 px-1 py-0.5 text-right leading-none shadow-sm">
                     {tick.label}
@@ -433,9 +478,9 @@ export function SpectrogramCanvas() {
         ))}
       </div>
 
-      <div className="absolute bottom-4 left-16 right-4 flex justify-between text-[10px] font-mono text-stone-500 pointer-events-none select-none z-10">
+      <div className={`absolute bottom-0 inset-x-1 ${currentAudioState ? 'flex' : 'hidden'} justify-between text-[10px] font-mono text-stone-600 pointer-events-none select-none z-10`}>
         {timeTicks.map((tick) => (
-          <span key={`${tick.progress}-${tick.label}`}>{tick.label}</span>
+          <span className="px-1 bg-surface-main/80 rounded-sm" key={`${tick.progress}-${tick.label}`}>{tick.label}</span>
         ))}
       </div>
 
@@ -444,7 +489,7 @@ export function SpectrogramCanvas() {
         .map((selection) => selectionToVisibleDisplaySelection(selection, spectrogramView))
         .filter((selection): selection is SelectionArea => selection !== null)
         .map((selection) => renderSelection(selection, canvasSize))}
-      {isDrawing && currentSelection ? renderSelectionCopies(currentSelection, channelCount, canvasSize, spectrogramView) : null}
+      {currentSelection ? renderSelectionCopies(currentSelection, channelCount, canvasSize, spectrogramView) : null}
 
       {channelCount === 2 ? (
         <div className="absolute inset-x-0 top-1/2 h-px -translate-y-1/2 bg-stone-800/20 pointer-events-none z-10">
@@ -454,7 +499,7 @@ export function SpectrogramCanvas() {
         </div>
       ) : null}
 
-      {isPlayheadVisible ? (
+      {currentAudioState && isPlayheadVisible ? (
         <div
           className="absolute top-0 bottom-0 w-px bg-stone-800 z-20 shadow-[0_0_8px_rgba(41,37,36,0.35)] pointer-events-none"
           style={{ left: `${playheadDisplayX * 100}%` }}
@@ -466,13 +511,13 @@ export function SpectrogramCanvas() {
   );
 }
 
-function getFrequencyTickStyle(progress: number): CSSProperties {
+function getFrequencyTickStyle(progress: number, lastPane: boolean): CSSProperties {
   if (progress <= 0) {
     return { top: 0 };
   }
 
   if (progress >= 1) {
-    return { top: '100%', transform: 'translateY(-100%)' };
+    return { bottom: lastPane ? 14 : 0 };
   }
 
   return { top: `${progress * 100}%`, transform: 'translateY(-50%)' };
@@ -506,36 +551,41 @@ function drawGrid(ctx: CanvasRenderingContext2D, width: number, height: number) 
   ctx.restore();
 }
 
-function isValidSelection(selection: Partial<SelectionArea>) {
+function isValidSelection(selection: Partial<SelectionArea>, span: number) {
   if (!selection.type || selection.startX === undefined || selection.startY === undefined || selection.endX === undefined || selection.endY === undefined) {
     return false;
   }
 
   if (selection.type === 'lasso') {
-    return isValidPathSelection(selection, 3);
+    return isValidPathSelection(selection, 3, span);
   }
 
   if (selection.type === 'brush') {
-    return isValidPathSelection(selection, 2);
+    return isValidPathSelection(selection, 2, span);
   }
 
   if (selection.type === 'time') {
-    return Math.abs(selection.endX - selection.startX) > MIN_AREA_SELECTION_DELTA;
+    return Math.abs(selection.endX - selection.startX) > MIN_AREA_SELECTION_DELTA * span;
   }
 
   if (selection.type === 'frequency') {
     return Math.abs(selection.endY - selection.startY) > MIN_AREA_SELECTION_DELTA;
   }
 
-  return Math.abs(selection.endX - selection.startX) > MIN_AREA_SELECTION_DELTA &&
+  return Math.abs(selection.endX - selection.startX) > MIN_AREA_SELECTION_DELTA * span &&
     Math.abs(selection.endY - selection.startY) > MIN_AREA_SELECTION_DELTA;
 }
 
-function appendPathPoint(selection: Partial<SelectionArea>, point: { x: number; y: number }) {
+// Evaluate minimum movement in the visible view, even at maximum time zoom.
+function displayDistance(a: NormalizedPoint, b: NormalizedPoint, span: number) {
+  return Math.hypot((a.x - b.x) / span, a.y - b.y);
+}
+
+function appendPathPoint(selection: Partial<SelectionArea>, point: NormalizedPoint, span: number) {
   const points = selection.points || [];
   const lastPoint = points[points.length - 1];
 
-  if (lastPoint && getPointDistance(lastPoint, point) < 0.002) {
+  if (lastPoint && displayDistance(lastPoint, point, span) < 0.002) {
     return {
       ...selection,
       endX: point.x,
@@ -551,13 +601,13 @@ function appendPathPoint(selection: Partial<SelectionArea>, point: { x: number; 
   };
 }
 
-function isValidPathSelection(selection: Partial<SelectionArea>, minimumPoints: number) {
+function isValidPathSelection(selection: Partial<SelectionArea>, minimumPoints: number, span: number) {
   const points = selection.points;
   if (!points || points.length < minimumPoints) return false;
 
   const bounds = getPointBounds(points);
   if (
-    Math.abs(bounds.maxX - bounds.minX) < MIN_AREA_SELECTION_DELTA &&
+    Math.abs(bounds.maxX - bounds.minX) < MIN_AREA_SELECTION_DELTA * span &&
     Math.abs(bounds.maxY - bounds.minY) < MIN_AREA_SELECTION_DELTA
   ) {
     return false;
@@ -565,7 +615,7 @@ function isValidPathSelection(selection: Partial<SelectionArea>, minimumPoints: 
 
   let totalDistance = 0;
   for (let index = 1; index < points.length; index++) {
-    totalDistance += getPointDistance(points[index - 1], points[index]);
+    totalDistance += displayDistance(points[index - 1], points[index], span);
   }
 
   return totalDistance >= MIN_PATH_SELECTION_DISTANCE;
@@ -636,16 +686,20 @@ function renderSelection(selection: Partial<SelectionArea>, canvasSize: { width:
     const pointsStr = selection.points.map((point) => `${point.x * 100},${point.y * 100}`).join(' ');
 
     if (selection.type === 'brush') {
-      const strokeWidth = getDisplayBrushSize(selection, canvasSize.width, canvasSize.height);
+      // Express the SVG axes in brush diameters so the stroke matches the
+      // audio mask when zooming or rotating to a different aspect ratio.
+      const fallback = getDisplayBrushSize(selection, canvasSize.width, canvasSize.height);
+      const width = selection.brushSizeXNorm ? 1 / selection.brushSizeXNorm : (canvasSize.width || 1) / fallback;
+      const height = selection.brushSizeYNorm ? 1 / selection.brushSizeYNorm : (canvasSize.height || 1) / fallback;
 
       return (
-        <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-30" viewBox={`0 0 ${canvasSize.width || 1} ${canvasSize.height || 1}`} preserveAspectRatio="none" key={selection.id}>
+        <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible z-30" viewBox={`0 0 ${width} ${height}`} preserveAspectRatio="none" key={selection.id}>
           <polyline
-            points={selection.points.map((point) => `${point.x * (canvasSize.width || 1)},${point.y * (canvasSize.height || 1)}`).join(' ')}
+            points={selection.points.map((point) => `${point.x * width},${point.y * height}`).join(' ')}
             fill="none"
             stroke="currentColor"
             className="text-brand-blue/40"
-            strokeWidth={strokeWidth}
+            strokeWidth={1}
             strokeLinecap="round"
             strokeLinejoin="round"
           />

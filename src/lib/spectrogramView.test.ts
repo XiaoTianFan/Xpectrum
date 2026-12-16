@@ -7,6 +7,10 @@ import {
   displayPointToSelectionPoint,
   normalizedToFrequency,
   panTimeView,
+  measurePinch,
+  pinchTimeView,
+  getViewSpan,
+  getVisibleTimeTicks,
   selectionToBinRange,
   selectionToDisplaySelections,
   selectionToVisibleDisplaySelection,
@@ -127,3 +131,36 @@ const zoomedSelection = selectionToVisibleDisplaySelection({
 assert.ok(zoomedSelection);
 assert.ok(Math.abs(zoomedSelection.startX - 0.25) < 1e-12);
 assert.ok(Math.abs(zoomedSelection.endX - 0.75) < 1e-12);
+
+// Distances use actual pixels, independent of the canvas aspect ratio.
+const diagonal = measurePinch({ x: 0, y: 0 }, { x: 0.5, y: 0.5 }, 300, 400);
+assert.deepEqual(diagonal, { centerX: 0.25, distance: 250 });
+assert.equal(measurePinch(monoPoint, monoPoint, 300, 400).distance, 1);
+
+const full = { startX: 0, endX: 1 };
+const center = { centerX: 0.5, distance: 100 };
+const spread = { centerX: 0.5, distance: 200 };
+const pinched = pinchTimeView(full, center, spread);
+assert.deepEqual(pinched, { startX: 0.25, endX: 0.75 });
+assert.deepEqual(pinchTimeView(pinched, spread, center), full);
+assert.deepEqual(pinchTimeView(full, spread, center), full);
+assert.deepEqual(pinchTimeView(full, center, spread, 4), full);
+
+const moved = { centerX: 0.75, distance: 100 };
+assert.deepEqual(pinchTimeView(pinched, center, moved), { startX: 0.125, endX: 0.625 });
+const simultaneous = pinchTimeView(pinched, center, { ...moved, distance: 200 });
+assert.equal(displayXToWorldX(0.75, simultaneous), displayXToWorldX(0.5, pinched));
+assert.equal(getViewSpan(simultaneous), 0.25);
+assert.equal(getViewSpan(pinchTimeView(simultaneous, center, spread, 0.25)), 0.25);
+assert.deepEqual(pinchTimeView(pinched, { ...center, centerX: 0 }, { ...center, centerX: 1 }),
+  { startX: 0, endX: 0.5 });
+
+const closeTicks = getVisibleTimeTicks(8, { startX: 0.5, endX: 0.51 }, 3);
+assert.deepEqual(closeTicks.map(tick => tick.label), ['0:04.000', '0:04.040', '0:04.080']);
+
+const [brush] = selectionToDisplaySelections({
+  ...stereoSelection, type: 'brush', brushSizeXNorm: 0.02, brushSizeYNorm: 0.04,
+}, 2);
+const visibleBrush = selectionToVisibleDisplaySelection(brush, pinched);
+assert.equal(visibleBrush?.brushSizeXNorm, 0.04);
+assert.equal(visibleBrush?.brushSizeYNorm, 0.02);

@@ -1,12 +1,14 @@
-import { useAppStore, ToolType } from '../store';
+import { useAppStore } from '../store';
 import { cn } from '../lib/utils';
 import { saveAudioToWav } from '../lib/exportAudio';
 import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
 import { useState } from 'react';
+import { Fingerprint, Pencil, Redo2, Undo2, X } from 'lucide-react';
+import { tools } from './MobileToolbar';
 
-export function LeftPanel() {
+export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const {
     activeTab,
     setActiveTab,
@@ -22,7 +24,8 @@ export function LeftPanel() {
     audioHistory,
     currentHistoryIndex,
     isProcessing,
-    processingWarning,
+    undo,
+    redo,
     setProcessingWarning,
     fingerprint,
     setFingerprintPayload,
@@ -78,48 +81,66 @@ export function LeftPanel() {
   const canDetectFingerprint = hasAudio && !isProcessing && fingerprint.publicDetectorToken.trim().length > 0;
 
   return (
-    <aside className="bg-surface-panel font-epilogue text-sm tracking-wide left-0 h-full w-[clamp(280px,25vw,360px)] border-r border-surface-border flex flex-col pt-[32px] pb-4 ml-[0px] px-4 gap-4 shrink-0 z-10 relative">
-      <div className="text-brand-blue font-black text-xs uppercase tracking-widest px-2">Tools</div>
+    <aside id="tools-panel" className={cn(
+      "absolute inset-y-0 left-0 w-full max-w-96 z-40 bg-surface-panel font-epilogue text-sm tracking-wide border-r border-surface-border flex-col p-3 gap-3 shrink-0 overflow-y-auto overscroll-contain",
+      "lg:flex lg:relative lg:w-[clamp(280px,25vw,360px)] lg:pt-6 lg:px-4 lg:gap-4",
+      open ? "flex" : "hidden",
+    )}>
+      <div className="flex items-center gap-1 px-2">
+        <div className="mr-auto text-brand-blue font-black text-xs uppercase tracking-widest">Tools</div>
+        <button aria-label="Undo" disabled={isProcessing || currentHistoryIndex <= 0} onClick={undo}
+          className="grid w-11 place-items-center disabled:opacity-40"><Undo2 size={18} /></button>
+        <button aria-label="Redo" disabled={isProcessing || currentHistoryIndex >= audioHistory.length - 1} onClick={redo}
+          className="grid w-11 place-items-center disabled:opacity-40"><Redo2 size={18} /></button>
+        <button aria-label="Close panel" className="grid w-11 place-items-center lg:hidden" onClick={onClose}><X size={20} /></button>
+      </div>
 
       {/* Tabs */}
-      <div className="flex bg-stone-200 p-1 pt-[4px] pb-[4px] rounded-sm w-full">
+      <div className="flex shrink-0 bg-stone-200 p-1 pt-[4px] pb-[4px] rounded-sm w-full">
         <button
           onClick={() => setActiveTab('edit')}
           className={cn(
-            "rounded-sm px-4 py-1.5 flex items-center gap-2 flex-1 justify-center active:scale-95 duration-150 cursor-pointer",
+            "rounded-sm px-2 py-1.5 flex items-center gap-2 flex-1 justify-center active:scale-95 duration-150 cursor-pointer",
             activeTab === 'edit' ? "bg-brand-blue text-white" : "text-stone-600 hover:bg-stone-300"
           )}
         >
-          <span className="material-symbols-outlined text-[18px]">edit</span>
+          <Pencil size={18} />
           Edit
         </button>
         <button
           onClick={() => setActiveTab('fingerprint')}
           className={cn(
-            "rounded-sm px-4 py-1.5 flex items-center gap-2 flex-1 justify-center active:scale-95 duration-150 cursor-pointer",
+            "rounded-sm px-2 py-1.5 flex items-center gap-2 flex-1 justify-center active:scale-95 duration-150 cursor-pointer",
             activeTab === 'fingerprint' ? "bg-brand-blue text-white" : "text-stone-600 hover:bg-stone-300"
           )}
         >
-          <span className="material-symbols-outlined text-[18px]">fingerprint</span>
+          <Fingerprint size={18} />
           Fingerprint
         </button>
       </div>
 
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
-        <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
-          {/* Selection Tools */}
-          <div className="flex flex-col gap-2">
+        <div className="flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
+          <div className="hidden lg:flex flex-col gap-2">
             <div className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</div>
             <div className="grid grid-cols-2 gap-2">
-              <ToolButton tool="rectangle" icon="rectangle" label="Rectangle" activeTool={activeTool} onSelect={setActiveTool} />
-              <ToolButton tool="time" icon="schedule" label="Time" activeTool={activeTool} onSelect={setActiveTool} />
-              <ToolButton tool="frequency" icon="water" label="Frequency" activeTool={activeTool} onSelect={setActiveTool} />
-              <ToolButton tool="lasso" icon="gesture" label="Lasso" activeTool={activeTool} onSelect={setActiveTool} />
-              <ToolButton tool="brush" icon="brush" label="Brush" activeTool={activeTool} onSelect={setActiveTool} />
+              {tools.map(({ tool, Icon, label }) => (
+                <button key={tool} aria-pressed={activeTool === tool}
+                  onClick={() => setActiveTool(tool === activeTool ? null : tool)}
+                  className={cn(
+                    "flex flex-col items-center justify-center p-3 rounded-sm gap-1 border transition-colors cursor-pointer",
+                    activeTool === tool
+                      ? "bg-white border-brand-blue text-brand-blue shadow-sm"
+                      : "border-stone-300 text-stone-600 hover:bg-white hover:border-stone-400"
+                  )}>
+                  <Icon size={20} />
+                  <span className="text-[10px] font-medium">{label}</span>
+                </button>
+              ))}
             </div>
           </div>
-          
+
           {/* Brush Size Toggle */}
           {activeTool === 'brush' && (
             <div className="flex flex-col gap-3 p-3 bg-stone-200/50 border border-stone-300 rounded-sm">
@@ -198,18 +219,13 @@ export function LeftPanel() {
                 Apply Gain
               </button>
             )}
-            {processingWarning ? (
-              <div className="mt-2 border border-amber-300 bg-amber-50 px-2 py-2 text-[11px] leading-4 text-amber-800">
-                {processingWarning}
-              </div>
-            ) : null}
           </div>
         </div>
       )}
 
       {/* Fingerprint Tab Content */}
       {activeTab === 'fingerprint' && (
-        <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-2 pr-1 mt-0">
+        <div className="flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-4 lg:overflow-y-auto px-2 pr-1 mt-0">
           <div className="flex flex-col gap-3">
             <div className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">Embedded ID</div>
             <input
@@ -371,7 +387,7 @@ function PanelSlider({
       };
 
   return (
-    <div className="relative flex h-6 w-full items-center group">
+    <div className="relative flex h-11 lg:h-6 w-full items-center group">
       <input
         id={id}
         type="range"
@@ -396,22 +412,4 @@ function PanelSlider({
 function getRangePercent(value: number, min: number, max: number) {
   if (!Number.isFinite(value) || !Number.isFinite(min) || !Number.isFinite(max) || max <= min) return 0;
   return Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
-}
-
-function ToolButton({ tool, icon, label, activeTool, onSelect }: { tool: ToolType, icon: string, label: string, activeTool: ToolType, onSelect: (t: ToolType) => void }) {
-  const isActive = activeTool === tool;
-  return (
-    <button
-      onClick={() => onSelect(tool === activeTool ? null : tool)} // toggle off if clicked again
-      className={cn(
-        "flex flex-col items-center justify-center p-3 rounded-sm gap-1 transition-colors cursor-pointer",
-        isActive 
-          ? "bg-white border border-brand-blue text-brand-blue shadow-sm" 
-          : "bg-transparent border border-stone-300 text-stone-600 hover:bg-white hover:border-stone-400"
-      )}
-    >
-      <span className="material-symbols-outlined text-[20px]">{icon}</span>
-      <span className="text-[10px] font-medium">{label}</span>
-    </button>
-  );
 }

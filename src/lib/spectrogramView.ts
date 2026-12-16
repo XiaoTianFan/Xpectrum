@@ -58,18 +58,38 @@ export function zoomTimeView(
   deltaY: number,
   limits: { minSpan?: number } = {},
 ): SpectrogramTimeView {
-  const startX = clamp01(Math.min(view.startX, view.endX));
-  const span = Math.max(getViewSpan(view), 0.0001);
-  const anchor = clamp01(anchorDisplayX);
-  const anchorWorldX = startX + anchor * span;
-  const zoomFactor = Math.exp(deltaY * 0.001);
-  const minSpan = Math.max(0.0001, limits.minSpan ?? 0.01);
-  const nextSpan = Math.max(minSpan, Math.min(1, span * zoomFactor));
+  return scaleTimeView(view, anchorDisplayX, anchorDisplayX, Math.exp(deltaY * 0.001), limits.minSpan);
+}
 
-  return clampTimeViewToBounds({
-    startX: anchorWorldX - anchor * nextSpan,
-    endX: anchorWorldX + (1 - anchor) * nextSpan,
-  });
+export interface Pinch {
+  centerX: number;
+  distance: number;
+}
+
+// Measure distance in CSS pixels so diagonal pinches work in either orientation.
+export function measurePinch(a: NormalizedPoint, b: NormalizedPoint, width: number, height: number): Pinch {
+  return {
+    centerX: (a.x + b.x) / 2,
+    distance: Math.max(1, Math.hypot((a.x - b.x) * width, (a.y - b.y) * height)),
+  };
+}
+
+export function pinchTimeView(view: SpectrogramTimeView, start: Pinch, current: Pinch, minSpan?: number) {
+  return scaleTimeView(view, start.centerX, current.centerX, start.distance / current.distance, minSpan);
+}
+
+function scaleTimeView(
+  view: SpectrogramTimeView,
+  fromX: number,
+  toX: number,
+  factor: number,
+  minSpan = 0.01,
+): SpectrogramTimeView {
+  // Keep the time under the original midpoint under the moving fingers.
+  const anchor = displayXToWorldX(fromX, view);
+  const span = Math.min(1, Math.max(0.0001, minSpan, getViewSpan(view) * factor));
+  const startX = anchor - clamp01(toX) * span;
+  return clampTimeViewToBounds({ startX, endX: startX + span });
 }
 
 export function panTimeView(
@@ -174,6 +194,7 @@ export function selectionToVisibleDisplaySelection(
 
   return {
     ...selection,
+    brushSizeXNorm: selection.brushSizeXNorm && selection.brushSizeXNorm / getViewSpan(view),
     startX: worldXToDisplayX(selection.startX, view),
     endX: worldXToDisplayX(selection.endX, view),
     points: selection.points?.map((point) => ({
@@ -202,13 +223,15 @@ function selectionOverlapsView(selection: SelectionArea, view: SpectrogramTimeVi
 
   const viewStart = Math.min(view.startX, view.endX);
   const viewEnd = Math.max(view.startX, view.endX);
-  return bounds.maxX >= viewStart && bounds.minX <= viewEnd;
+  const radius = (selection.brushSizeXNorm ?? 0) / 2;
+  return bounds.maxX + radius >= viewStart && bounds.minX - radius <= viewEnd;
 }
 
 function selectionToDisplaySelection(selection: SelectionArea, channelIndex: number, channels: number): SelectionArea {
   return {
     ...selection,
     id: `${selection.id}:${channelIndex}`,
+    brushSizeYNorm: selection.brushSizeYNorm && selection.brushSizeYNorm / channels,
     startY: channelLocalYToDisplayY(selection.startY, channelIndex, channels),
     endY: channelLocalYToDisplayY(selection.endY, channelIndex, channels),
     points: selection.points?.map((point) => ({
@@ -397,12 +420,16 @@ export function getTimeTicks(duration: number, count = 5) {
 }
 
 export function getVisibleTimeTicks(duration: number, view: SpectrogramTimeView, count = 5) {
+  const interval = duration * getViewSpan(view) / Math.max(1, count - 1);
+  const precision = interval < 0.1 ? 3 : interval < 1 ? 2 : interval < 2 ? 1 : 0;
+  const scale = 10 ** precision;
   return Array.from({ length: count }, (_, index) => {
     const progress = count === 1 ? 0 : index / (count - 1);
-    const worldProgress = displayXToWorldX(progress, view);
+    const units = Math.round(displayXToWorldX(progress, view) * duration * scale);
+    const fraction = precision ? '.' + String(units % scale).padStart(precision, '0') : '';
     return {
       progress,
-      label: formatTime(worldProgress * duration),
+      label: formatTime(units / scale) + fraction,
     };
   });
 }
