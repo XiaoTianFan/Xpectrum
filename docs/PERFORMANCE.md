@@ -17,23 +17,24 @@ of deterministic stereo PCM at 48 kHz.
 
 | Operation | PR #1 | Optimized | Speedup |
 | --- | ---: | ---: | ---: |
-| Analyze the entire recording | 4,689.9 ms | 70.8 ms | 66.2× |
-| 250 ms box | 7,127.0 ms | 5.2 ms | 1,370.6× |
-| 5 s box | 6,309.2 ms | 18.8 ms | 335.6× |
-| Frequency band across 60 s | 7,735.3 ms | 251.0 ms | 30.8× |
-| Analysis and both box edits | 18,349.6 ms | 91.6 ms | 200.3× |
-| **Combined** | 27,865.8 ms | 365.7 ms | 76.2× |
+| Analyze the entire recording | 3,809.45 ms | 55.25 ms | 68.9× |
+| 250 ms box | 7,284.50 ms | 7.25 ms | 1,004.8× |
+| 5 s box | 7,069.60 ms | 25.05 ms | 282.2× |
+| Frequency band across 60 s | 7,502.20 ms | 192.00 ms | 39.1× |
+| Analysis and both box edits | 17,897.90 ms | 101.20 ms | 176.9× |
+| **Combined** | 25,896.80 ms | 334.35 ms | 77.5× |
 
-Each row reports the median wall time across [ten trials](browser-trials.csv). Each version
+Each row reports the median wall time across [twelve trials](browser-trials.csv). Each version
 received a ten-second warm-up signal first. The order of the two versions
 alternated between trials. Both subtotals use medians of per-trial sums.
 **Combined** includes analysis and all three edits. It can differ from the
 sum of the four medians.
 
 Timing varied with machine load. The optimized combined trials ranged from
-114.6 to 751.3 ms, compared with 21.8 to 42.0 seconds for the reference.
-The two box edits exceeded 100× individually. Initial analysis and editing
-the full duration improved less because every window still needs processing.
+97.4 to 1,310.8 ms, compared with 22.8 to 29.9 seconds for the reference.
+Box edits benefit the most because processing is limited to the selected
+windows and their immediate neighbors. Full-duration edits still require
+analysis and synthesis across every window.
 
 Analysis starts with decoded audio and ends with the complete spectrogram
 data. The edit timer covers the application gain command through publication
@@ -76,7 +77,7 @@ npm ci --prefix ../xpectrum-reference
 npm run bench:dsp -- ../xpectrum-reference
 ```
 
-Open the printed local URL with `?seconds=60&repeats=10` appended and keep the
+Open the printed local URL with `?seconds=60&repeats=12` appended and keep the
 tab in the foreground. The page displays the individual trials, warm-up,
 medians, speed ratios and retained bytes. The reference can take several
 minutes and use substantial memory. Use `npm run bench:dsp` without a second
@@ -91,7 +92,8 @@ across the entire duration. All three span 18% to 65% of the Mel display height.
 - `npm run test:dsp` compares the compiled module with the reference FFT,
   verifies gain across worker boundaries, checks clipping and short files,
   compares incremental output with full analysis, and exercises the shipped
-  AudioWorklet with real page transfers and undo.
+  AudioWorklet with real page transfers and undo. The worker queue test
+  simulates out-of-order replies and a crash with two outstanding blocks.
 - `npm run test:watermark` checks signed fingerprints in both directions
   between the compact carrier band and full complex transforms.
 - `npm run test:selection` checks selection geometry, view transformations and

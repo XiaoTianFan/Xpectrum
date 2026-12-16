@@ -24,8 +24,11 @@ See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurement
 ## Processing and memory
 
 - `audioEngine.ts` splits a document into 256-frame tiles. The scheduler in
-  `src/lib/dsp/pool.ts` keeps one job in flight per worker and uses up to four
-  workers. They share the compiled module. Each has its own linear memory.
+  `src/lib/dsp/pool.ts` uses up to four workers. On long spans each worker
+  can queue one block behind the running block so the next transform need
+  not wait for a main-thread round trip. Replies carry a job index. If a
+  worker fails, the page recovers both blocks from the original PCM.
+  Workers share the compiled module and have separate linear memories.
   No cross-origin isolation or SharedArrayBuffer is needed.
 - The signal is Float32 PCM. A 2,048-sample Hann window advances by 512 samples.
   The real transform packs even and odd samples into a half-sized complex

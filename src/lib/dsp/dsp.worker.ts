@@ -1,13 +1,20 @@
 import { loadKernel } from './kernel';
-import { Job, processBlock } from './process';
+import { BlockResult, Job, processBlock } from './process';
+
+export type WorkerReply = {
+  id: number;
+  result: BlockResult | null;
+  recycled?: Float32Array[];
+} | { id: number; error: string };
 
 let kernel: ReturnType<typeof loadKernel>;
 
-self.onmessage = async (event: MessageEvent<Job | { module: WebAssembly.Module | null }>) => {
+self.onmessage = async (event: MessageEvent<(Job & { id: number }) | { module: WebAssembly.Module | null }>) => {
   if ('module' in event.data) {
     kernel = loadKernel(event.data.module);
     return;
   }
+  const { id } = event.data;
   try {
     const result = processBlock(await kernel, event.data);
     const buffers = result
@@ -15,8 +22,8 @@ self.onmessage = async (event: MessageEvent<Job | { module: WebAssembly.Module |
       : [];
     const recycled = event.data.gain ? undefined : event.data.samples;
     if (recycled) buffers.push(...recycled.map(s => s.buffer));
-    self.postMessage({ result, recycled }, { transfer: buffers as ArrayBuffer[] });
+    self.postMessage({ id, result, recycled } satisfies WorkerReply, { transfer: buffers as ArrayBuffer[] });
   } catch (error) {
-    self.postMessage({ error: String(error) });
+    self.postMessage({ id, error: String(error) } satisfies WorkerReply);
   }
 };

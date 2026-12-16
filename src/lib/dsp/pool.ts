@@ -1,5 +1,6 @@
 import { compileKernel, loadKernel } from './kernel';
 import { BlockResult, JobFactory, processBlock } from './process';
+import type { WorkerReply } from './dsp.worker';
 
 let fallback: ReturnType<typeof loadKernel> | undefined;
 
@@ -8,12 +9,17 @@ class Lane {
   private unavailable = false;
   private ready?: Promise<void>;
   private recycled?: Float32Array[];
+  private waiting = new Map<number, (reply?: WorkerReply) => void>();
 
   start() {
     if (this.worker || this.unavailable) return;
     try {
       this.worker = new Worker(new URL('./dsp.worker.ts', import.meta.url), { type: 'module' });
-      this.worker.onerror = () => this.disable();
+      this.worker.onerror = this.worker.onmessageerror = () => this.disable();
+      this.worker.onmessage = ({ data }: MessageEvent<WorkerReply>) => {
+        this.waiting.get(data.id)?.(data);
+        this.waiting.delete(data.id);
+      };
       this.ready = compileKernel().then(module => {
         this.worker?.postMessage({ module });
       }).catch(() => this.disable());
@@ -26,37 +32,35 @@ class Lane {
     this.worker?.terminate();
     this.worker = undefined;
     this.unavailable = true;
+    this.recycled = undefined;
+    // A failed worker may have both an active and a queued block. Retry
+    // both from immutable source pages, never from transferred samples.
+    for (const retry of this.waiting.values()) retry();
+    this.waiting.clear();
   }
 
-  async run(makeJob: JobFactory): Promise<BlockResult | null> {
+  async run(id: number, makeJob: JobFactory): Promise<BlockResult | null> {
     this.start();
     await this.ready;
     const worker = this.worker;
     if (worker) {
-      let processingError = false;
+      const job = makeJob(this.recycled);
+      if (!job.gain) this.recycled = undefined;
       try {
-        return await new Promise<BlockResult | null>((resolve, reject) => {
-          worker.onmessage = ({ data }) => {
-            if (data.recycled) this.recycled = data.recycled;
-            if (data.error) {
-              processingError = true;
-              reject(new Error(data.error));
-            } else resolve(data.result);
-          };
-          worker.onerror = reject;
-          worker.onmessageerror = reject;
-          const job = makeJob(this.recycled);
-          if (!job.gain) this.recycled = undefined;
-          worker.postMessage(job, job.samples.map(s => s.buffer));
+        const reply = await new Promise<WorkerReply | undefined>(resolve => {
+          this.waiting.set(id, resolve);
+          worker.postMessage({ id, ...job }, job.samples.map(s => s.buffer));
         });
+        if (reply && !('error' in reply)) {
+          if (reply.recycled) this.recycled = reply.recycled;
+          return reply.result;
+        }
       } catch {
-        // A blocked worker, missing OffscreenCanvas, or failed asset request
-        // must not lose an edit. Re-read the original immutable input.
-        if (!processingError) this.disable();
-      } finally {
-        worker.onmessage = worker.onerror = worker.onmessageerror = null;
+        this.disable();
       }
     }
+    // Retry unsupported operations (e.g. no OffscreenCanvas) on the page
+    // without retiring a worker that still handles other jobs.
     fallback ??= loadKernel();
     await new Promise(resolve => setTimeout(resolve, 0));
     return processBlock(await fallback, makeJob());
@@ -70,18 +74,19 @@ export function warmUpDsp() {
   for (const lane of lanes) lane.start();
 }
 
-// The UI serializes document mutations. Also serialize independent callers so
-// each worker has at most one outstanding request and no unbounded PCM queue.
+// Serialize document operations. On longer jobs, queue one block ahead per
+// worker so it can continue computing while the page handles the last reply.
 let pending = Promise.resolve();
 
 export function runJobs(jobs: JobFactory[]) {
   const results = new Array<BlockResult | null>(jobs.length);
   let next = 0;
   const work = pending.then(async () => {
-    const tasks = lanes.slice(0, jobs.length).map(async lane => {
+    const active = jobs.length >= lanes.length * 2 ? lanes.concat(lanes) : lanes.slice(0, jobs.length);
+    const tasks = active.map(async lane => {
       while (next < jobs.length) {
         const i = next++;
-        results[i] = await lane.run(jobs[i]);
+        results[i] = await lane.run(i, jobs[i]);
       }
     });
     const done = await Promise.allSettled(tasks);
