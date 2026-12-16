@@ -3,7 +3,7 @@ import { useAppStore } from '../store';
 import { decodeAudioFile, processAudioToSpectrogram } from '../lib/audioEngine';
 import { formatTime } from '../lib/spectrogramView';
 
-export function Header() {
+export function Header({ onUpload }: { onUpload: () => void }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const {
     loadAudioDocument,
@@ -38,6 +38,7 @@ export function Header() {
     const file = e.target.files?.[0];
     if (!file) return;
 
+    onUpload();
     let audioCtx: AudioContext | null = null;
 
     try {
@@ -78,7 +79,7 @@ export function Header() {
       console.error("Failed to load audio:", err);
       setProcessingWarning('Failed to load audio file. Please try another mono or stereo audio file.');
     } finally {
-      if (audioCtx?.state !== 'closed') {
+      if (audioCtx && audioCtx.state !== 'closed') {
         await audioCtx.close();
       }
       setIsProcessing(false);
@@ -88,26 +89,12 @@ export function Header() {
   };
 
   return (
-    <header className="relative bg-surface-main font-epilogue tracking-tight text-stone-800 flex justify-between items-center w-full px-8 h-16 shrink-0 z-20 border-b border-surface-border">
-      <div className="flex items-center gap-12">
-        <div className="text-[24px] leading-[39px] font-bold tracking-tighter text-brand-blue">Xpectrum</div>
-      </div>
-      <div
-        className={
-          hasAudio
-            ? 'pointer-events-none absolute left-1/2 top-1/2 max-w-[min(92vw,36rem)] -translate-x-1/2 -translate-y-1/2 truncate font-epilogue text-xl font-medium leading-7 tracking-tight tabular-nums text-stone-800'
-            : 'pointer-events-none absolute left-1/2 top-1/2 max-w-[min(92vw,36rem)] -translate-x-1/2 -translate-y-1/2 truncate font-epilogue text-xl font-medium leading-7 tracking-tight tabular-nums text-stone-500'
-        }
-      >
-        <span aria-hidden className="text-stone-400">
-          —
-        </span>
-        {' '}
-        <span>{timeLabel}</span>
-        {' '}
-        <span aria-hidden className="text-stone-400">
-          —
-        </span>
+    <header className="bg-surface-main font-epilogue tracking-tight flex justify-between items-center gap-2 px-3 h-13 lg:px-8 lg:h-16 shrink-0 border-b border-surface-border">
+      <div className="text-lg lg:text-2xl font-bold tracking-tighter text-brand-blue">Xpectrum</div>
+      <div className="truncate text-xs sm:text-base lg:text-xl font-medium tabular-nums" aria-label="Playback time">
+        <span aria-hidden className="hidden lg:inline text-stone-400">— </span>
+        {timeLabel}
+        <span aria-hidden className="hidden lg:inline text-stone-400"> —</span>
       </div>
       <label htmlFor="header-audio-upload" className="sr-only">
         Upload audio file
@@ -123,7 +110,7 @@ export function Header() {
       <button
         onClick={handleUploadClick}
         disabled={isProcessing}
-        className="font-epilogue tracking-tight text-sm font-normal leading-[19px] px-4 py-1.5 border border-stone-300 rounded-sm enabled:hover:text-brand-blue enabled:hover:border-brand-blue disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 cursor-pointer"
+        className="font-epilogue tracking-tight text-sm font-normal leading-[19px] px-3 min-h-11 lg:min-h-0 lg:px-4 py-1.5 border border-stone-300 rounded-sm enabled:hover:text-brand-blue enabled:hover:border-brand-blue disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 cursor-pointer"
       >
         Upload
       </button>

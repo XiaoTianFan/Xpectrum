@@ -1,83 +1,35 @@
+import { Pause, Play, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { useAppStore } from '../store';
-import { useAudioPlayback } from '../lib/useAudioPlayback';
+import { useAudioPlayback, toggleAudioPlayback } from '../lib/useAudioPlayback';
 
 export function Footer() {
-  const { audioHistory, currentHistoryIndex, isPlaying, isProcessing, togglePlayback, volume, setVolume } = useAppStore();
+  const { audioHistory, currentHistoryIndex, isPlaying, isProcessing, volume, setVolume } = useAppStore();
   const { jumpToStart, jumpToEnd } = useAudioPlayback();
-  const hasAudio = currentHistoryIndex >= 0 && !!audioHistory[currentHistoryIndex]?.audioBuffer;
-  const transportDisabled = !hasAudio || isProcessing;
+  const disabled = !audioHistory[currentHistoryIndex]?.audioBuffer || isProcessing;
+  const PlaybackIcon = isPlaying ? Pause : Play;
+  const VolumeIcon = volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
+  const skipStyle = 'grid size-11 place-items-center text-stone-600 enabled:hover:text-brand-blue disabled:opacity-40';
 
   return (
-    <footer className="bg-surface-main font-epilogue font-medium w-full border-t border-surface-border flex justify-between items-center px-8 h-16 z-50 shrink-0 relative">
-      <div className="text-stone-400 uppercase text-[10px] tracking-[0.2em]">Xpectrum v1.0</div>
-      
-      <div className="flex items-center gap-8 absolute left-1/2 -translate-x-1/2">
-        <div className="flex items-center gap-6">
-          {/* Jump to start */}
-          <button onClick={jumpToStart} disabled={transportDisabled} className="text-stone-400 enabled:hover:text-brand-blue disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center transition-colors">
-            <span
-              className="material-symbols-outlined leading-none"
-              style={{ fontVariationSettings: '"FILL" 1', fontSize: 28 }}
-            >
-              skip_previous
-            </span>
-          </button>
-          
-          <div className="flex items-center gap-4 border-l border-r border-stone-300 px-4">
-            {/* Play/Pause */}
-            <button 
-              onClick={togglePlayback}
-              disabled={transportDisabled}
-              className="text-brand-blue enabled:hover:text-brand-blue-hover disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center transition-colors"
-            >
-              <span
-                className="material-symbols-outlined leading-none"
-                style={{ fontVariationSettings: '"FILL" 1', fontSize: 36 }}
-              >
-                {isPlaying ? 'pause' : 'play_arrow'}
-              </span>
-            </button>
-          </div>
-
-          {/* Jump to end */}
-          <button onClick={jumpToEnd} disabled={transportDisabled} className="text-stone-400 enabled:hover:text-brand-blue disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex items-center justify-center transition-colors">
-            <span
-              className="material-symbols-outlined leading-none"
-              style={{ fontVariationSettings: '"FILL" 1', fontSize: 28 }}
-            >
-              skip_next
-            </span>
-          </button>
-        </div>
+    <footer aria-label="Playback" className="bg-surface-main border-t border-surface-border flex items-center justify-between gap-3 px-3 h-15 sm:grid sm:grid-cols-[1fr_auto_1fr] lg:px-8 lg:h-16 shrink-0">
+      <div className="hidden sm:block text-stone-400 uppercase text-[10px] tracking-[0.2em]">Xpectrum v1.0</div>
+      <div className="flex items-center gap-1 sm:gap-4">
+        <button aria-label="Jump to start" onClick={jumpToStart} disabled={disabled} className={skipStyle}>
+          <SkipBack size={20} fill="currentColor" />
+        </button>
+        <button aria-label={isPlaying ? 'Pause' : 'Play'} onClick={toggleAudioPlayback} disabled={disabled}
+          className="grid size-11 place-items-center rounded-full bg-brand-blue text-white enabled:hover:bg-brand-blue-hover disabled:opacity-40">
+          <PlaybackIcon size={22} className={isPlaying ? '' : 'ml-0.5'} fill="currentColor" />
+        </button>
+        <button aria-label="Jump to end" onClick={jumpToEnd} disabled={disabled} className={skipStyle}>
+          <SkipForward size={20} fill="currentColor" />
+        </button>
       </div>
-      
-      {/* Volume */}
-      <div className="flex items-center gap-3 w-48 justify-end group">
-        <span className="material-symbols-outlined text-stone-400 leading-none select-none" style={{ fontSize: 16 }}>
-          {volume === 0 ? 'volume_off' : volume < 50 ? 'volume_down' : 'volume_up'}
-        </span>
-        <div className="w-24 h-6 relative flex items-center cursor-ew-resize">
-          <input
-            type="range"
-            min="0"
-            max="100"
-            value={volume}
-            onChange={e => setVolume(parseInt(e.target.value))}
-            aria-label="Volume"
-            className="absolute inset-0 w-full h-full opacity-0 z-10 cursor-ew-resize"
-          />
-          <div className="w-full h-0.5 bg-stone-300 relative rounded-full pointer-events-none">
-            <div 
-              className="absolute left-0 h-full bg-stone-500 rounded-full"
-              style={{ width: `${volume}%` }}
-            />
-            {/* Custom weighted line thumb */}
-            <div 
-              className="absolute w-1.5 h-3.5 bg-stone-500 rounded-sm top-1/2 -translate-y-1/2 -translate-x-1/2 shadow-sm pointer-events-none group-hover:bg-brand-blue transition-colors"
-              style={{ left: `${volume}%` }}
-            />
-          </div>
-        </div>
+      <div className="flex items-center gap-2 min-w-0 justify-self-end text-stone-600">
+        <VolumeIcon size={18} className="shrink-0" />
+        <input type="range" min="0" max="100" value={volume} aria-label="Volume"
+          onChange={e => setVolume(e.target.valueAsNumber)}
+          className="h-11 w-24 min-w-0 accent-brand-blue" />
       </div>
     </footer>
   );

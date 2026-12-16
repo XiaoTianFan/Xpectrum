@@ -108,6 +108,15 @@ Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Four
 
 The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the uploaded audio and detector token.
 
+## Touch controls
+
+Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet. Choose **Upload**, then use the playback controls at the bottom.
+
+- Tap the spectrogram to seek. Drag with one finger to draw with the selected tool. **Box** selects a rectangle and **Freq** selects a frequency band.
+- Pinch to zoom the time axis. Slide two fingers together to pan. Adding a second finger cancels the current stroke without applying gain or removing a previous selection.
+- Tap **Fit** to see the entire file again, or **Clear** to discard the selection.
+- Open **Tools** for gain, brush size, undo and redo, fingerprinting, and WAV export. Tap **Tools** again to return to the canvas.
+
 ## Current Limitations
 
 - Xpectrum v1 is focused on mono and stereo audio files.
