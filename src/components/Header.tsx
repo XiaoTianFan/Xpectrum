@@ -1,37 +1,23 @@
 import { ChangeEvent, useRef } from 'react';
 import { useAppStore } from '../store';
-import { decodeAudioFile, processAudioToSpectrogram } from '../lib/audioEngine';
+import { decodeAudioFile, processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
 import { formatTime } from '../lib/spectrogramView';
 
 export function Header({ onUpload }: { onUpload: () => void }) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const {
-    loadAudioDocument,
-    isProcessing,
-    setIsProcessing,
-    setProcessingWarning,
-    playheadProgress,
-    audioHistory,
-    currentHistoryIndex,
-  } = useAppStore();
+  const isProcessing = useAppStore(state => state.isProcessing);
+  const { loadAudioDocument, setIsProcessing, setProcessingWarning } = useAppStore.getState();
 
-  const currentAudioState = currentHistoryIndex >= 0 ? audioHistory[currentHistoryIndex] : null;
-  const hasAudio = !!currentAudioState?.audioBuffer;
-  const duration = hasAudio
-    ? currentAudioState?.duration ??
-      currentAudioState?.audioBuffer?.duration ??
-      0
-    : 0;
-  const currentSeconds =
-    hasAudio && duration > 0
-      ? Math.max(0, Math.min(duration, (playheadProgress / 100) * duration))
-      : 0;
-  const timeLabel = hasAudio
-    ? `${formatTime(currentSeconds)} / ${formatTime(duration)}`
-    : '--:-- / --:--';
+  // Subscribe to the displayed second, so playhead ticks only move the cursor.
+  const timeLabel = useAppStore(state => {
+    const current = state.audioHistory[state.currentHistoryIndex];
+    if (!current) return '--:-- / --:--';
+    return `${formatTime(state.playheadProgress * current.duration / 100)} / ${formatTime(current.duration)}`;
+  });
 
   const handleUploadClick = () => {
     fileInputRef.current?.click();
+    warmUpDsp();
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -39,6 +25,7 @@ export function Header({ onUpload }: { onUpload: () => void }) {
     if (!file) return;
 
     onUpload();
+    warmUpDsp();
     let audioCtx: AudioContext | null = null;
 
     try {
@@ -58,16 +45,7 @@ export function Header({ onUpload }: { onUpload: () => void }) {
       
       loadAudioDocument({
         sourceFileName: file.name,
-        audioBuffer,
-        spectrogramUrl: spectrogramData.imageUrl,
-        spectrogramPixels: spectrogramData.pixels,
-        frames: spectrogramData.frames,
-        bins: spectrogramData.bins,
-        duration: spectrogramData.duration,
-        sampleRate: spectrogramData.sampleRate,
-        channels: spectrogramData.channels,
-        stftReal: spectrogramData.stftReal,
-        stftImag: spectrogramData.stftImag,
+        ...spectrogramData,
         operation: {
           id: crypto.randomUUID(),
           type: 'load',

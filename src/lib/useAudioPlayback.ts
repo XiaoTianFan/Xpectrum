@@ -1,12 +1,12 @@
-import { useEffect, useMemo } from 'react';
-import { AudioHistoryState, SelectionArea, useAppStore } from '../store';
+import { PcmAudio, playbackUpdate } from './dsp/pcm';
+import { useEffect } from 'react';
+import { SelectionArea, useAppStore } from '../store';
 
 let audioCtx: AudioContext | null = null;
 let workletNode: AudioWorkletNode | null = null;
 let gainNode: GainNode | null = null;
-let loadedBufferKey: string | null = null;
+let loadedBuffer: PcmAudio | null = null;
 let loadingGraphPromise: Promise<void> | null = null;
-let animationFrameId = 0;
 let pauseOffsetSeconds = 0;
 let latestWorkletPositionSeconds = 0;
 let endedPlayback = false;
@@ -35,28 +35,19 @@ function reportPlaybackError(error: unknown) {
 }
 
 export function useAudioPlayback() {
-  const {
-    audioHistory,
-    currentHistoryIndex,
-    isPlaying,
-    setIsPlaying,
-    setPlayheadProgress,
-    volume,
-    selections,
-  } = useAppStore();
+  const isPlaying = useAppStore(state => state.isPlaying);
+  const volume = useAppStore(state => state.volume);
+  const selections = useAppStore(state => state.selections);
+  const documentId = useAppStore(state => state.documentId);
+  const { setIsPlaying, setPlayheadProgress } = useAppStore.getState();
 
-  const currentAudioState = currentHistoryIndex >= 0 ? audioHistory[currentHistoryIndex] : null;
-  const currentBuffer = currentAudioState?.audioBuffer ?? null;
-  const documentId = audioHistory[0]?.operation?.id;
-  const currentBufferKey = useMemo(
-    () => getBufferKey(currentAudioState, currentHistoryIndex),
-    [currentAudioState, currentHistoryIndex],
-  );
-
+  const currentBuffer = useAppStore(state => state.audioHistory[state.currentHistoryIndex]?.audioBuffer);
   useEffect(() => {
     pauseOffsetSeconds = 0;
     latestWorkletPositionSeconds = 0;
     endedPlayback = false;
+    if (loadedBuffer) workletNode?.port.postMessage({ type: 'unload' });
+    loadedBuffer = null;
   }, [documentId]);
 
   useEffect(() => {
@@ -76,7 +67,7 @@ export function useAudioPlayback() {
     if (!useAppStore.getState().isPlaying) {
       workletNode?.port.postMessage({ type: 'seek', offsetSamples: secondsToSamples(pauseOffsetSeconds, currentBuffer.sampleRate) });
     }
-  }, [currentBuffer, currentBufferKey, setIsPlaying, setPlayheadProgress]);
+  }, [currentBuffer, setIsPlaying, setPlayheadProgress]);
 
   useEffect(() => {
     if (gainNode) {
@@ -95,21 +86,15 @@ export function useAudioPlayback() {
         setPlayheadProgress(0);
       }
 
-      void startWorkletPlayback(currentBuffer, currentBufferKey, pauseOffsetSeconds);
-      animationFrameId = requestAnimationFrame(updatePlayheadFromWorklet);
-      return () => cancelAnimationFrame(animationFrameId);
+      void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
+      return;
     }
 
     workletNode?.port.postMessage({ type: 'pause' });
     if (!endedPlayback) {
       pauseOffsetSeconds = latestWorkletPositionSeconds;
     }
-    cancelAnimationFrame(animationFrameId);
-  }, [currentBuffer, currentBufferKey, isPlaying]);
-
-  useEffect(() => {
-    return () => cancelAnimationFrame(animationFrameId);
-  }, []);
+  }, [currentBuffer, isPlaying]);
 
   const getSelectionTimeRange = () => {
     if (!currentBuffer || selections.length === 0) {
@@ -126,7 +111,7 @@ export function useAudioPlayback() {
     seekToSeconds(nextOffset, duration, currentBuffer?.sampleRate ?? 1);
 
     if (isPlaying && currentBuffer) {
-      void startWorkletPlayback(currentBuffer, currentBufferKey, pauseOffsetSeconds);
+      void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
     }
   };
 
@@ -149,13 +134,13 @@ export function useAudioPlayback() {
     seekToSeconds(nextOffset, currentBuffer.duration, currentBuffer.sampleRate);
 
     if (isPlaying) {
-      void startWorkletPlayback(currentBuffer, currentBufferKey, pauseOffsetSeconds);
+      void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
     }
   };
 
   const getAudioCtx = async () => {
     if (currentBuffer) {
-      await ensurePlaybackGraph(currentBuffer, currentBufferKey);
+      await ensurePlaybackGraph(currentBuffer);
     } else if (!audioCtx) {
       audioCtx = new AudioContext();
     }
@@ -196,18 +181,17 @@ export async function seekPlaybackToProgress(progressPercent: number) {
 
   if (!currentBuffer) return;
 
-  const currentBufferKey = getBufferKey(currentAudioState, state.currentHistoryIndex);
   const nextOffset = (clampProgress(progressPercent) / 100) * currentBuffer.duration;
   seekToSeconds(nextOffset, currentBuffer.duration, currentBuffer.sampleRate);
 
   if (state.isPlaying) {
-    await startWorkletPlayback(currentBuffer, currentBufferKey, pauseOffsetSeconds);
+    await startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
   }
 }
 
-async function startWorkletPlayback(buffer: AudioBuffer, bufferKey: string | null, offsetSeconds: number) {
+async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number) {
   try {
-    await ensurePlaybackGraph(buffer, bufferKey);
+    await ensurePlaybackGraph(buffer);
     if (!audioCtx || !workletNode) return;
     if (audioCtx.state !== 'running') await audioCtx.resume();
   } catch (error) {
@@ -227,7 +211,7 @@ async function startWorkletPlayback(buffer: AudioBuffer, bufferKey: string | nul
   });
 }
 
-async function ensurePlaybackGraph(buffer: AudioBuffer, bufferKey: string | null) {
+async function ensurePlaybackGraph(buffer: PcmAudio) {
   if (loadingGraphPromise) {
     await loadingGraphPromise;
   }
@@ -241,27 +225,17 @@ async function ensurePlaybackGraph(buffer: AudioBuffer, bufferKey: string | null
     } finally {
       loadingGraphPromise = null;
     }
-    loadedBufferKey = null;
+    loadedBuffer = null;
   }
 
-  if (loadedBufferKey !== bufferKey && workletNode) {
-    const channels = Array.from({ length: buffer.numberOfChannels }, (_, channelIndex) =>
-      new Float32Array(buffer.getChannelData(channelIndex)),
-    );
-    const transfer = channels.map((channel) => channel.buffer);
-    workletNode.port.postMessage(
-      {
-        type: 'load',
-        channels,
-        length: buffer.length,
-      },
-      transfer,
-    );
-    loadedBufferKey = bufferKey;
+  if (loadedBuffer !== buffer && workletNode) {
+    const { message, transfer } = playbackUpdate(loadedBuffer, buffer);
+    workletNode.port.postMessage(message, transfer);
+    loadedBuffer = buffer;
   }
 }
 
-function getPlaybackContext(buffer: AudioBuffer) {
+function getPlaybackContext(buffer: PcmAudio) {
   if (!audioCtx || audioCtx.state === 'closed' || audioCtx.sampleRate !== buffer.sampleRate) {
     stopPlaybackGraph();
     if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close();
@@ -270,7 +244,7 @@ function getPlaybackContext(buffer: AudioBuffer) {
   return audioCtx;
 }
 
-async function createPlaybackGraph(context: AudioContext, buffer: AudioBuffer) {
+async function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
   await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js`);
   if (context !== audioCtx) return;
 
@@ -296,6 +270,10 @@ async function createPlaybackGraph(context: AudioContext, buffer: AudioBuffer) {
 
     if (message.type === 'position') {
       latestWorkletPositionSeconds = clampSeconds(message.samples / sampleRate, duration);
+      if (state.isPlaying) {
+        pauseOffsetSeconds = latestWorkletPositionSeconds;
+        state.setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, duration));
+      }
     }
 
     if (message.type === 'ended') {
@@ -312,24 +290,16 @@ async function createPlaybackGraph(context: AudioContext, buffer: AudioBuffer) {
 
 function stopPlaybackGraph() {
   workletNode?.port.postMessage({ type: 'pause' });
-  if (workletNode) workletNode.port.onmessage = null;
+  if (workletNode) {
+    workletNode.port.onmessage = null;
+    workletNode.port.close();
+  }
   workletNode?.disconnect();
   gainNode?.disconnect();
 
   workletNode = null;
   gainNode = null;
-  loadedBufferKey = null;
-}
-
-function updatePlayheadFromWorklet() {
-  const state = useAppStore.getState();
-  const buffer = getCurrentBuffer();
-
-  if (!state.isPlaying || !buffer) return;
-
-  pauseOffsetSeconds = clampSeconds(latestWorkletPositionSeconds, buffer.duration);
-  state.setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, buffer.duration));
-  animationFrameId = requestAnimationFrame(updatePlayheadFromWorklet);
+  loadedBuffer = null;
 }
 
 function seekToSeconds(seconds: number, duration: number, sampleRate: number) {
@@ -347,19 +317,6 @@ function getCurrentBuffer() {
   const state = useAppStore.getState();
   const currentState = state.currentHistoryIndex >= 0 ? state.audioHistory[state.currentHistoryIndex] : null;
   return currentState?.audioBuffer ?? null;
-}
-
-function getBufferKey(audioState: AudioHistoryState | null, index: number) {
-  const buffer = audioState?.audioBuffer;
-  if (!buffer) return null;
-
-  return [
-    index,
-    audioState?.operation?.id ?? 'unknown',
-    buffer.length,
-    buffer.sampleRate,
-    buffer.numberOfChannels,
-  ].join(':');
 }
 
 function secondsToSamples(seconds: number, sampleRate: number) {

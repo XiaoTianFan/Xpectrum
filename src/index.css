@@ -89,3 +89,13 @@
     align-items: center;
   }
 }
+
+/* Local edits usually finish before the next paint. Avoid flashing the overlay. */
+.processing-overlay {
+  animation: show-processing 80ms 120ms backwards;
+}
+
+@keyframes show-processing {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}

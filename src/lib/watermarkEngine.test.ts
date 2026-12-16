@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { stft, istft } from './fft';
+import { processFingerprint } from './dsp/fingerprint';
+import { wasmKernel } from './dsp/kernel';
 import { HOP_SIZE, WINDOW_SIZE } from './audioEngine';
 import {
   configFromPublicDetectorToken,
@@ -58,6 +61,30 @@ async function assertRebuildDetection(baseConfig: FingerprintConfig, publicToken
   assert.equal(detected.status, 'detected');
   assert.equal(detected.payload, baseConfig.payload);
   assert.equal(detected.validAuth, true);
+
+  // Both directions must work across the full-complex and compact-band
+  // implementations, including a real inverse transform in each direction.
+  const bytes = await readFile(new URL('./dsp/kernel.wasm', import.meta.url));
+  const kernel = wasmKernel((await WebAssembly.instantiate(bytes)).instance);
+  const params = { frames: analysis.frames, sampleRate, config: { ...baseConfig, publicDetectorToken: publicToken } };
+  const check = await processFingerprint(kernel, {
+    ...params, config: { ...params.config, privateEmbedKey: '' }, embed: false, samples: [rebuilt],
+  });
+  assert.equal(check.detection.payload, baseConfig.payload);
+  assert.equal(check.detection.validAuth, true);
+
+  const compact = await processFingerprint(kernel, { ...params, embed: true, samples: [source.slice()] });
+  assert.ok(compact.edit);
+  const reference = stft(compact.edit.samples[0], WINDOW_SIZE, HOP_SIZE);
+  const verification = await detectWatermarkInSTFT({
+    ...params, bins: WINDOW_SIZE / 2, stftReal: [reference.real], stftImag: [reference.imag],
+  });
+  assert.equal(verification.payload, baseConfig.payload);
+  assert.equal(verification.validAuth, true);
+  const malformed = writePublicToken({ ...readTokenPayload(publicToken), maxFrequency: 'bad' });
+  await assert.rejects(processFingerprint(kernel, {
+    ...params, embed: false, samples: [source], config: { ...params.config, publicDetectorToken: malformed },
+  }), /frequency profile is invalid/);
 }
 
 async function assertRedundancyRoundTrip(redundancy: number) {

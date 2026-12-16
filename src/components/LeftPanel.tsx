@@ -9,32 +9,32 @@ import { Fingerprint, Pencil, Redo2, Undo2, X } from 'lucide-react';
 import { tools } from './MobileToolbar';
 
 export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const activeTab = useAppStore(state => state.activeTab);
+  const editMode = useAppStore(state => state.editMode);
+  const gain = useAppStore(state => state.gain);
+  const activeTool = useAppStore(state => state.activeTool);
+  const brushSize = useAppStore(state => state.brushSize);
+  const selections = useAppStore(state => state.selections);
+  const audioHistory = useAppStore(state => state.audioHistory);
+  const currentHistoryIndex = useAppStore(state => state.currentHistoryIndex);
+  const isProcessing = useAppStore(state => state.isProcessing);
+  const fingerprint = useAppStore(state => state.fingerprint);
+  const detectionResult = useAppStore(state => state.detectionResult);
   const {
-    activeTab,
     setActiveTab,
-    editMode,
     setEditMode,
-    gain,
     setGain,
-    activeTool,
     setActiveTool,
-    brushSize,
     setBrushSize,
-    selections,
-    audioHistory,
-    currentHistoryIndex,
-    isProcessing,
     undo,
     redo,
     setProcessingWarning,
-    fingerprint,
     setFingerprintPayload,
     setFingerprintPrivateEmbedKey,
     setFingerprintPublicDetectorToken,
     setFingerprintStrength,
     setFingerprintRedundancy,
-    detectionResult,
-  } = useAppStore();
+  } = useAppStore.getState();
   const [isSaving, setIsSaving] = useState(false);
 
   const handleApply = async () => {

@@ -1,0 +1,450 @@
+//! Fixed-size, four-frame real FFT for Xpectrum. See dsp/README.md for the ABI.
+//! Each SIMD lane is an independent Hann window, never a different audio channel.
+use std::arch::wasm32::*;
+use std::cell::RefCell;
+use std::f64::consts::TAU;
+
+const N: usize = 2048;
+const M: usize = N / 2;
+const HOP: usize = 512;
+const FRAMES: usize = 268; // 256 output frames plus overlap and SIMD alignment
+const SAMPLES: usize = (FRAMES - 1) * HOP + N;
+
+#[derive(Clone, Copy)]
+struct Complex {
+    r: v128,
+    i: v128,
+}
+
+impl Complex {
+    #[inline(always)]
+    fn add(self, other: Self) -> Self {
+        Self {
+            r: f32x4_add(self.r, other.r),
+            i: f32x4_add(self.i, other.i),
+        }
+    }
+
+    #[inline(always)]
+    fn sub(self, other: Self) -> Self {
+        Self {
+            r: f32x4_sub(self.r, other.r),
+            i: f32x4_sub(self.i, other.i),
+        }
+    }
+
+    #[inline(always)]
+    fn mul(self, (re, im): (f32, f32)) -> Self {
+        let a = f32x4_splat(re);
+        let b = f32x4_splat(im);
+        Self {
+            r: f32x4_sub(f32x4_mul(self.r, a), f32x4_mul(self.i, b)),
+            i: f32x4_add(f32x4_mul(self.i, a), f32x4_mul(self.r, b)),
+        }
+    }
+
+    #[inline(always)]
+    fn conj(self) -> Self {
+        Self {
+            r: self.r,
+            i: f32x4_neg(self.i),
+        }
+    }
+
+    #[inline(always)]
+    fn power(self) -> v128 {
+        f32x4_add(f32x4_mul(self.r, self.r), f32x4_mul(self.i, self.i))
+    }
+}
+
+#[inline(always)]
+fn read4(x: &[f32]) -> v128 {
+    f32x4(x[0], x[1], x[2], x[3])
+}
+
+#[inline(always)]
+fn write4(x: &mut [f32], value: v128) {
+    x[0] = f32x4_extract_lane::<0>(value);
+    x[1] = f32x4_extract_lane::<1>(value);
+    x[2] = f32x4_extract_lane::<2>(value);
+    x[3] = f32x4_extract_lane::<3>(value);
+}
+
+struct Plan {
+    window: [f32; N],
+    reverse: [usize; M],
+    roots: [(f32, f32); M],
+    split: [(f32, f32); M / 2 + 1],
+    fft: [Complex; M],
+    bins: [Complex; M + 1],
+    power: [v128; M],
+}
+
+impl Plan {
+    fn new() -> Self {
+        let zero = Complex {
+            r: f32x4_splat(0.),
+            i: f32x4_splat(0.),
+        };
+        Self {
+            window: std::array::from_fn(|i| {
+                (0.5 - 0.5 * (TAU * i as f64 / (N - 1) as f64).cos()) as f32
+            }),
+            reverse: std::array::from_fn(|i: usize| i.reverse_bits() >> (usize::BITS - M.ilog2())),
+            roots: std::array::from_fn(|k| {
+                let angle = -TAU * k as f64 / M as f64;
+                (angle.cos() as f32, angle.sin() as f32)
+            }),
+            // -i exp(-2 pi i k/N) / 2
+            split: std::array::from_fn(|k| {
+                let angle = -TAU * k as f64 / N as f64;
+                ((0.5 * angle.sin()) as f32, (-0.5 * angle.cos()) as f32)
+            }),
+            fft: [zero; M],
+            bins: [zero; M + 1],
+            power: [zero.r; M],
+        }
+    }
+
+    #[inline(always)]
+    fn radix4<const Q: usize>(&mut self) {
+        // The inputs are in binary bit-reversed order, hence B and C swap.
+        for block in self.fft.chunks_exact_mut(4 * Q) {
+            for j in 0..Q {
+                let k = j * (M / (4 * Q));
+                let a = block[j];
+                let mut b = block[j + Q];
+                let mut c = block[j + 2 * Q];
+                let mut d = block[j + 3 * Q];
+                if Q != 1 {
+                    b = b.mul(self.roots[2 * k]);
+                    c = c.mul(self.roots[k]);
+                    d = d.mul(self.roots[3 * k]);
+                }
+                let even = a.add(b);
+                let odd = c.add(d);
+                let diff = c.sub(d);
+                let rot = Complex {
+                    r: diff.i,
+                    i: f32x4_neg(diff.r),
+                };
+                block[j] = even.add(odd);
+                block[j + Q] = a.sub(b).add(rot);
+                block[j + 2 * Q] = even.sub(odd);
+                block[j + 3 * Q] = a.sub(b).sub(rot);
+            }
+        }
+    }
+
+    fn transform(&mut self) {
+        self.radix4::<1>();
+        self.radix4::<4>();
+        self.radix4::<16>();
+        self.radix4::<64>();
+        self.radix4::<256>();
+    }
+
+    fn forward(&mut self, input: &[f32]) {
+        let load = |j: usize| {
+            let v = f32x4(
+                input[j],
+                input[HOP + j],
+                input[2 * HOP + j],
+                input[3 * HOP + j],
+            );
+            f32x4_mul(v, f32x4_splat(self.window[j]))
+        };
+        for j in 0..M {
+            self.fft[self.reverse[j]] = Complex {
+                r: load(2 * j),
+                i: load(2 * j + 1),
+            };
+        }
+        self.transform();
+        // Unpack the even / odd real FFTs from a single half-size complex FFT.
+        let half = f32x4_splat(0.5);
+        for k in 0..=M / 2 {
+            let a = self.fft[k];
+            let b = self.fft[(M - k) % M].conj();
+            let sum = a.add(b);
+            let even = Complex {
+                r: f32x4_mul(sum.r, half),
+                i: f32x4_mul(sum.i, half),
+            };
+            let odd = a.sub(b).mul(self.split[k]);
+            self.bins[k] = even.add(odd);
+            self.bins[M - k] = even.sub(odd).conj();
+        }
+    }
+
+    fn inverse(&mut self, sums: &mut [f32]) {
+        let half = f32x4_splat(0.5);
+        for k in 0..=M / 2 {
+            let a = self.bins[k];
+            let b = self.bins[M - k].conj();
+            let sum = a.add(b);
+            let even = Complex {
+                r: f32x4_mul(sum.r, half),
+                i: f32x4_mul(sum.i, half),
+            };
+            let (r, i) = self.split[k];
+            let odd = a.sub(b).mul((r, -i));
+            self.fft[self.reverse[k]] = even.add(odd).conj();
+            if k > 0 {
+                self.fft[self.reverse[M - k]] = even.sub(odd);
+            }
+        }
+        self.transform();
+        for j in 0..N {
+            let z = self.fft[j / 2];
+            let sample = if j % 2 == 0 { z.r } else { f32x4_neg(z.i) };
+            let v = f32x4_mul(sample, f32x4_splat(self.window[j] / M as f32));
+            sums[j] += f32x4_extract_lane::<0>(v);
+            sums[HOP + j] += f32x4_extract_lane::<1>(v);
+            sums[2 * HOP + j] += f32x4_extract_lane::<2>(v);
+            sums[3 * HOP + j] += f32x4_extract_lane::<3>(v);
+        }
+    }
+}
+
+// A private workspace per worker. JS copies audio in/out via the offsets below.
+// No allocator calls, growing memories, or JS callbacks occur during processing.
+struct Kernel {
+    plan: Plan,
+    input: Box<[f32]>,
+    output: Box<[f32]>,
+    weights: Box<[u8]>,
+    levels: Box<[u16]>,
+    row_bins: [u16; M],
+    normalization: Box<[f32]>,
+    peaks: [f32; FRAMES],
+}
+
+impl Kernel {
+    fn new() -> Self {
+        Self {
+            plan: Plan::new(),
+            input: vec![0.; SAMPLES].into_boxed_slice(),
+            output: vec![0.; SAMPLES].into_boxed_slice(),
+            weights: vec![0; FRAMES * M].into_boxed_slice(),
+            levels: vec![0; FRAMES * M].into_boxed_slice(),
+            row_bins: [0; M],
+            normalization: vec![0.; 16 * HOP].into_boxed_slice(),
+            peaks: [0.; FRAMES],
+        }
+    }
+
+    fn analyze(&mut self, frames: usize, height: usize, top: usize) {
+        assert!(frames <= FRAMES && top + height <= M);
+        for f in (0..frames).step_by(4) {
+            self.plan.forward(&self.input[f * HOP..]);
+            let mut max = f32x4_splat(0.);
+            for k in 0..M {
+                let p = self.plan.bins[k].power();
+                max = f32x4_pmax(max, p);
+                // Keep the exponent and the high 8 mantissa bits of nonnegative power.
+                self.plan.power[k] = u32x4_shr(p, 15);
+            }
+            self.peaks[f] = f32x4_extract_lane::<0>(max);
+            self.peaks[f + 1] = f32x4_extract_lane::<1>(max);
+            self.peaks[f + 2] = f32x4_extract_lane::<2>(max);
+            self.peaks[f + 3] = f32x4_extract_lane::<3>(max);
+            let data = &mut self.levels[f * M..(f + 4) * M];
+            for y in 0..height {
+                let p = self.plan.power[self.row_bins[y] as usize];
+                data[top + y] = u32x4_extract_lane::<0>(p) as u16;
+                data[top + y + M] = u32x4_extract_lane::<1>(p) as u16;
+                data[top + y + M * 2] = u32x4_extract_lane::<2>(p) as u16;
+                data[top + y + M * 3] = u32x4_extract_lane::<3>(p) as u16;
+            }
+        }
+    }
+
+    // The watermark worker needs complex values only through its upper
+    // carrier bin. Reuse the PCM staging buffers for 64 short spectra.
+    fn read_band(&mut self, frames: usize, width: usize) {
+        assert!(frames <= 64 && width <= M);
+        for f in (0..frames).step_by(4) {
+            self.plan.forward(&self.input[f * HOP..]);
+            for k in 0..width {
+                let z = self.plan.bins[k];
+                for (part, v) in [z.r, z.i].into_iter().enumerate() {
+                    let base = (f * 2 + part) * width + k;
+                    self.output[base] = f32x4_extract_lane::<0>(v);
+                    self.output[base + 2 * width] = f32x4_extract_lane::<1>(v);
+                    self.output[base + 4 * width] = f32x4_extract_lane::<2>(v);
+                    self.output[base + 6 * width] = f32x4_extract_lane::<3>(v);
+                }
+            }
+        }
+    }
+
+    fn inverse_band(&mut self, frames: usize, width: usize) {
+        assert!(frames > 0 && frames <= 64 && width <= M);
+        let padded = frames.next_multiple_of(4);
+        self.input[frames * 2 * width..padded * 2 * width].fill(0.);
+        self.output[..(padded - 1) * HOP + N].fill(0.);
+        self.plan.bins[width..].fill(Complex {
+            r: f32x4_splat(0.),
+            i: f32x4_splat(0.),
+        });
+        for f in (0..frames).step_by(4) {
+            let get = |i: usize| {
+                f32x4(
+                    self.input[i],
+                    self.input[i + 2 * width],
+                    self.input[i + 4 * width],
+                    self.input[i + 6 * width],
+                )
+            };
+            for k in 0..width {
+                let i = f * 2 * width + k;
+                self.plan.bins[k] = Complex {
+                    r: get(i),
+                    i: get(i + width),
+                };
+            }
+            self.plan.inverse(&mut self.output[f * HOP..]);
+        }
+    }
+
+    // Add the windowed changes to the original PCM, in place. Shift the
+    // result to the beginning of input for the next analysis. The right-hand
+    // overlap must match the following block but only its owner counts clips.
+    fn mix(
+        &mut self,
+        offset: usize,
+        length: usize,
+        start: usize,
+        frames: usize,
+        owned: usize,
+    ) -> u32 {
+        assert!(length % HOP == 0 && owned % HOP == 0);
+        let zero = f32x4_splat(0.);
+        let one = f32x4_splat(1.);
+        let mut clips = 0;
+        for base in (0..length).step_by(HOP) {
+            let hop = start + base / HOP;
+            let first = (hop + 1).saturating_sub(frames);
+            let last = hop.min(3);
+            let norm = &self.normalization[(first * 4 + last) * HOP..][..HOP];
+            let delta = &self.output[offset + base..][..HOP];
+            for j in (0..HOP).step_by(4) {
+                let src = read4(&self.input[offset + base + j..]);
+                let change = read4(&delta[j..]);
+                let value = f32x4_add(src, f32x4_mul(change, read4(&norm[j..])));
+                let affected = f32x4_ne(change, zero);
+                if base < owned {
+                    let over = f32x4_gt(f32x4_abs(value), one);
+                    clips += i32x4_bitmask(v128_and(over, affected)).count_ones();
+                }
+                let clamped = f32x4_pmin(one, f32x4_pmax(f32x4_neg(one), value));
+                write4(
+                    &mut self.input[base + j..],
+                    v128_bitselect(clamped, src, affected),
+                );
+            }
+        }
+        clips
+    }
+
+    fn gain(&mut self, frames: usize, gain_delta: f32, repeated: bool) {
+        assert!(frames > 0 && frames <= FRAMES);
+        let padded = frames.next_multiple_of(4);
+        self.output[..(padded - 1) * HOP + N].fill(0.);
+        self.weights[frames * M..padded * M].fill(0);
+        let scale = f32x4_splat(gain_delta / 255.);
+        // A straight frequency band has the same weight in every window.
+        // Reuse the analysis scratch space until the next analyze call.
+        if repeated {
+            for k in 0..M {
+                self.plan.power[k] = f32x4_mul(f32x4_splat(self.weights[k] as f32), scale);
+            }
+        }
+        for f in (0..frames).step_by(4) {
+            self.plan.forward(&self.input[f * HOP..]);
+            if repeated {
+                if f + 4 > frames {
+                    let valid = i32x4_lt(i32x4(0, 1, 2, 3), i32x4_splat((frames - f) as i32));
+                    for v in &mut self.plan.power {
+                        *v = v128_and(*v, valid);
+                    }
+                }
+                for (x, factor) in self.plan.bins.iter_mut().zip(self.plan.power.iter()) {
+                    x.r = f32x4_mul(x.r, *factor);
+                    x.i = f32x4_mul(x.i, *factor);
+                }
+            } else {
+                let w = &self.weights[f * M..(f + 4) * M];
+                for k in 0..M {
+                    let alpha = f32x4(
+                        w[k] as f32,
+                        w[k + M] as f32,
+                        w[k + M * 2] as f32,
+                        w[k + M * 3] as f32,
+                    );
+                    let factor = f32x4_mul(alpha, scale);
+                    let x = &mut self.plan.bins[k];
+                    x.r = f32x4_mul(x.r, factor);
+                    x.i = f32x4_mul(x.i, factor);
+                }
+            }
+            self.plan.bins[M] = Complex {
+                r: f32x4_splat(0.),
+                i: f32x4_splat(0.),
+            };
+            self.plan.inverse(&mut self.output[f * HOP..]);
+        }
+    }
+}
+
+thread_local!(static KERNEL: RefCell<Kernel> = RefCell::new(Kernel::new()));
+
+#[no_mangle]
+pub fn input() -> *const f32 {
+    KERNEL.with_borrow(|k| k.input.as_ptr())
+}
+#[no_mangle]
+pub fn output() -> *const f32 {
+    KERNEL.with_borrow(|k| k.output.as_ptr())
+}
+#[no_mangle]
+pub fn weights() -> *const u8 {
+    KERNEL.with_borrow(|k| k.weights.as_ptr())
+}
+#[no_mangle]
+pub fn levels() -> *const u16 {
+    KERNEL.with_borrow(|k| k.levels.as_ptr())
+}
+#[no_mangle]
+pub fn normalization() -> *const f32 {
+    KERNEL.with_borrow(|k| k.normalization.as_ptr())
+}
+#[no_mangle]
+pub fn mix(offset: usize, length: usize, start: usize, frames: usize, owned: usize) -> u32 {
+    KERNEL.with_borrow_mut(|k| k.mix(offset, length, start, frames, owned))
+}
+#[no_mangle]
+pub fn row_bins() -> *const u16 {
+    KERNEL.with_borrow(|k| k.row_bins.as_ptr())
+}
+#[no_mangle]
+pub fn peaks() -> *const f32 {
+    KERNEL.with_borrow(|k| k.peaks.as_ptr())
+}
+#[no_mangle]
+pub fn analyze(frames: usize, height: usize, top: usize) {
+    KERNEL.with_borrow_mut(|k| k.analyze(frames, height, top));
+}
+#[no_mangle]
+pub fn gain(frames: usize, gain_delta: f32, repeated: bool) {
+    KERNEL.with_borrow_mut(|k| k.gain(frames, gain_delta, repeated));
+}
+#[no_mangle]
+pub fn read_band(frames: usize, width: usize) {
+    KERNEL.with_borrow_mut(|k| k.read_band(frames, width));
+}
+#[no_mangle]
+pub fn inverse_band(frames: usize, width: usize) {
+    KERNEL.with_borrow_mut(|k| k.inverse_band(frames, width));
+}

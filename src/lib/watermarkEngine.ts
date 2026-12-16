@@ -1,5 +1,5 @@
 import { FingerprintConfig } from '../store';
-import { WINDOW_SIZE } from './audioEngine';
+import { WINDOW_SIZE } from './dsp/kernel';
 
 const WATERMARK_VERSION = 2;
 const MAX_PAYLOAD_BYTES = 24;
@@ -177,25 +177,59 @@ export function configFromPublicDetectorToken(baseConfig: FingerprintConfig, tok
   };
 }
 
+type WatermarkParams = Pick<WatermarkDetectRequest, 'config' | 'frames' | 'bins' | 'sampleRate'>;
+type Spectrum = Pick<WatermarkDetectRequest, 'stftReal' | 'stftImag'>;
+
 export async function embedWatermarkInSTFT(request: WatermarkEmbedRequest): Promise<WatermarkEmbedResult> {
-  validateConfig(request.config, request.sampleRate, true);
-  const privateKey = readPrivateEmbedKey(request.config.privateEmbedKey);
-  const profile = watermarkProfileFromConfig(request.config);
+  const plan = await prepareWatermark(request, true);
+  return plan.embed!(request, request.targetBitIndexes);
+}
+
+export async function detectWatermarkInSTFT(request: WatermarkDetectRequest): Promise<WatermarkDetectResult> {
+  const plan = await prepareWatermark(request, false);
+  return plan.detect(request);
+}
+
+// Generate the carrier schedule once for both embedding and verification.
+// Reuse the signed packet across reinforcement passes. Re-signing would
+// change the ECDSA signature and encode a different bit sequence.
+export async function prepareWatermark(request: WatermarkParams, embed: boolean) {
+  const { config, sampleRate, frames, bins } = request;
+  validateConfig(config, sampleRate, embed);
+  const profile = watermarkProfileFromConfig(config);
+  const schedule = createCarrierSchedule(profile, FEC_BITS, frames, bins, sampleRate);
+  const width = frequencyToBin(profile.maxFrequency, bins, sampleRate) + 1;
+  const detect = (data: Spectrum) => readWatermark(data, profile, schedule);
+  if (!embed) return { width, detect, embed: null };
+
+  const privateKey = readPrivateEmbedKey(config.privateEmbedKey);
   if (profile.keyId !== privateKey.keyId) {
     throw new Error('Private embed key does not match the public detector token.');
   }
-
-  const packet = await encodePacket(request.config.payload, privateKey);
+  const packet = await encodePacket(config.payload, privateKey);
   const bits = encodeFecBits(bytesToBits(packet));
-  const schedule = createCarrierSchedule(profile, bits.length, request.frames, request.bins, request.sampleRate);
-  const targetDb = strengthToTargetDb(request.config.strength);
+  const targetDb = strengthToTargetDb(config.strength);
+  return {
+    width, detect,
+    embed: (data: Spectrum, targetBitIndexes?: Set<number>) =>
+      applyWatermark(data, schedule, bits, targetDb, targetBitIndexes),
+  };
+}
+
+function applyWatermark(
+  request: Spectrum,
+  schedule: ReturnType<typeof createCarrierSchedule>,
+  bits: number[],
+  targetDb: number,
+  targetBitIndexes?: Set<number>,
+) {
   const newReal = request.stftReal.map((channel) => channel.map((frame) => new Float32Array(frame)));
   const newImag = request.stftImag.map((channel) => channel.map((frame) => new Float32Array(frame)));
   const dirty = createDirtyTracker();
   let carriersUsed = 0;
 
   for (const carrier of schedule) {
-    if (request.targetBitIndexes && !request.targetBitIndexes.has(carrier.bitIndex)) continue;
+    if (targetBitIndexes && !targetBitIndexes.has(carrier.bitIndex)) continue;
     const bit = bits[carrier.bitIndex];
     const adjusted = applyDifferentialBit(newReal, newImag, carrier.frame, carrier.binA, carrier.binB, bit, targetDb);
     if (adjusted) {
@@ -215,11 +249,10 @@ export async function embedWatermarkInSTFT(request: WatermarkEmbedRequest): Prom
   };
 }
 
-export async function detectWatermarkInSTFT(request: WatermarkDetectRequest): Promise<WatermarkDetectResult> {
-  validateConfig({ ...request.config, payload: request.config.payload || 'x' }, request.sampleRate, false);
-  const profile = watermarkProfileFromConfig(request.config);
+async function readWatermark(
+  request: Spectrum, profile: WatermarkProfile, schedule: ReturnType<typeof createCarrierSchedule>,
+): Promise<WatermarkDetectResult> {
   const bitCount = FEC_BITS;
-  const schedule = createCarrierSchedule(profile, bitCount, request.frames, request.bins, request.sampleRate);
   const scores = new Float64Array(bitCount);
   const counts = new Uint16Array(bitCount);
 
@@ -360,7 +393,8 @@ function validateConfig(config: FingerprintConfig, sampleRate: number, requirePr
   }
 
   const token = readPublicDetectorToken(config.publicDetectorToken);
-  if (token.minFrequency >= token.maxFrequency) {
+  if (!Number.isFinite(token.minFrequency) || !Number.isFinite(token.maxFrequency) ||
+      token.minFrequency < 0 || token.minFrequency >= token.maxFrequency) {
     throw new Error('Watermark frequency profile is invalid.');
   }
 
@@ -508,15 +542,17 @@ function createCarrierSchedule(
 
   const carriers: Array<{ bitIndex: number; frame: number; binA: number; binB: number }> = [];
   const repeats = normalizeRedundancy(profile.redundancy);
-  const used = new Set<string>();
+  const used = new Set<number>();
+  const seedPrefix = hashString(`${profile.scheduleSeed}|wm-v${WATERMARK_VERSION}|${BAND_PROFILE}|${profile.redundancy}|`);
   const bandCount = 4;
   const bandWidth = Math.max(8, Math.floor(usableBins / bandCount));
 
   for (let bitIndex = 0; bitIndex < bitCount; bitIndex++) {
+    const bitSeed = hashString(`${bitIndex}|`, seedPrefix);
     for (let repeatIndex = 0; repeatIndex < repeats; repeatIndex++) {
+      const repeatSeed = hashString(`${repeatIndex}|`, bitSeed);
       for (let attempt = 0; attempt < SCHEDULE_ATTEMPTS; attempt++) {
-        const seed = `${profile.scheduleSeed}|wm-v${WATERMARK_VERSION}|${BAND_PROFILE}|${profile.redundancy}|${bitIndex}|${repeatIndex}|${attempt}`;
-        const random = mulberry32(hashString(seed));
+        const random = mulberry32(hashString(String(attempt), repeatSeed));
         const frame = 2 + Math.floor(random() * usableFrames);
         const bandIndex = (bitIndex + repeatIndex + attempt) % bandCount;
         const bandStart = minBin + 2 + Math.min(usableBins - 1, bandIndex * bandWidth);
@@ -525,9 +561,9 @@ function createCarrierSchedule(
         const binA = bandStart + Math.floor(random() * span);
         const gap = 4 + Math.floor(random() * 7);
         const binB = Math.min(maxBin - 1, binA + gap);
-        if (centerIsUsed(used, frame, binA) || centerIsUsed(used, frame, binB)) continue;
-        markCenterUsed(used, frame, binA);
-        markCenterUsed(used, frame, binB);
+        if (used.has(frame * bins + binA) || used.has(frame * bins + binB)) continue;
+        used.add(frame * bins + binA);
+        used.add(frame * bins + binB);
         carriers.push({ bitIndex, frame, binA, binB });
         break;
       }
@@ -563,8 +599,8 @@ function applyDifferentialBit(
 
     const highBin = bit === 1 ? binA : binB;
     const lowBin = bit === 1 ? binB : binA;
-    const highMag = patchMagnitude(real[channel], imag[channel], frame, highBin);
-    const lowMag = patchMagnitude(real[channel], imag[channel], frame, lowBin);
+    const highMag = bit === 1 ? magA : magB;
+    const lowMag = bit === 1 ? magB : magA;
     const totalMagnitude = Math.max(EPSILON, highMag + lowMag);
     const desiredHigh = totalMagnitude * (targetRatio / (1 + targetRatio));
     const desiredLow = totalMagnitude * (1 / (1 + targetRatio));
@@ -648,16 +684,8 @@ function forEachPatchCell(frameCount: number, centerFrame: number, centerBin: nu
   }
 }
 
-function centerIsUsed(used: Set<string>, centerFrame: number, centerBin: number) {
-  return used.has(`${centerFrame}:${centerBin}`);
-}
-
-function markCenterUsed(used: Set<string>, centerFrame: number, centerBin: number) {
-  used.add(`${centerFrame}:${centerBin}`);
-}
-
 function mirrorBin(real: Float32Array, imag: Float32Array, bin: number) {
-  if (bin <= 0 || bin >= WINDOW_SIZE / 2) return;
+  if (real.length < WINDOW_SIZE || bin <= 0 || bin >= WINDOW_SIZE / 2) return;
   const mirror = WINDOW_SIZE - bin;
   real[mirror] = real[bin];
   imag[mirror] = -imag[bin];
@@ -739,8 +767,7 @@ function crc32(bytes: Uint8Array) {
   return (crc ^ 0xffffffff) >>> 0;
 }
 
-function hashString(value: string) {
-  let hash = 2166136261;
+function hashString(value: string, hash = 2166136261) {
   for (let index = 0; index < value.length; index++) {
     hash ^= value.charCodeAt(index);
     hash = Math.imul(hash, 16777619);

@@ -1,3 +1,4 @@
+import type { PcmAudio } from './dsp/pcm';
 import { AudioHistoryState } from '../store';
 
 export interface SaveAudioResult {
@@ -54,7 +55,7 @@ export function getExportFileName(sourceFileName: string | null | undefined) {
   return `${sanitizeFileBaseName(baseName)}-xpectrum.wav`;
 }
 
-function encodePcm16Wav(buffer: AudioBuffer) {
+export function encodePcm16Wav(buffer: PcmAudio) {
   const numChannels = buffer.numberOfChannels;
   const sampleRate = buffer.sampleRate;
   const blockAlign = numChannels * BYTES_PER_SAMPLE;
@@ -84,17 +85,15 @@ function encodePcm16Wav(buffer: AudioBuffer) {
   writeString(view, 36, 'data');
   view.setUint32(40, dataSize, true);
 
-  const channelData = Array.from({ length: numChannels }, (_, channelIndex) =>
-    buffer.getChannelData(channelIndex),
-  );
-
   let offset = WAV_HEADER_BYTES;
-  for (let sampleIndex = 0; sampleIndex < buffer.length; sampleIndex++) {
-    for (let channelIndex = 0; channelIndex < numChannels; channelIndex++) {
-      const sample = Math.max(-1, Math.min(1, channelData[channelIndex][sampleIndex]));
-      const intSample = Math.round(sample < 0 ? sample * 0x8000 : sample * 0x7fff);
-      view.setInt16(offset, intSample, true);
-      offset += BYTES_PER_SAMPLE;
+  for (let page = 0; page < buffer.planes[0].length; page++) {
+    const channels = buffer.planes.map(plane => plane[page]);
+    for (let i = 0; i < channels[0].length; i++) {
+      for (let c = 0; c < numChannels; c++) {
+        const sample = Math.max(-1, Math.min(1, channels[c][i]));
+        view.setInt16(offset, Math.round(sample < 0 ? sample * 0x8000 : sample * 0x7fff), true);
+        offset += BYTES_PER_SAMPLE;
+      }
     }
   }
 

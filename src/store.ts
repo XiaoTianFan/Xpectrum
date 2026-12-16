@@ -1,3 +1,5 @@
+import type { PcmAudio } from './lib/dsp/pcm';
+import type { Spectrogram } from './lib/audioEngine';
 import { create } from 'zustand';
 
 export type ToolType = 'rectangle' | 'time' | 'frequency' | 'lasso' | 'brush' | null;
@@ -50,11 +52,8 @@ export interface EditOperationMetadata {
 
 export interface AudioHistoryState {
   sourceFileName: string | null;
-  audioBuffer: AudioBuffer | null;
-  spectrogramUrl: string | null;
-  spectrogramPixels: Uint8ClampedArray | null;
-  stftReal: Float32Array[][] | null;
-  stftImag: Float32Array[][] | null;
+  audioBuffer: PcmAudio;
+  spectrogram: Spectrogram;
   frames: number;
   bins: number;
   duration: number;
@@ -111,7 +110,8 @@ interface AppState {
   replaceSelections: (selection: SelectionArea) => void;
   clearSelections: () => void;
   
-  // Unified history for Audio states
+  // This stays stable when the oldest undo entries are evicted.
+  documentId: number;
   audioHistory: AudioHistoryState[];
   currentHistoryIndex: number;
   loadAudioDocument: (state: AudioHistoryState) => void;
@@ -175,10 +175,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   replaceSelections: (sel) => set({ selections: [sel] }),
   clearSelections: () => set({ selections: [] }),
   
+  documentId: 0,
   audioHistory: [],
   currentHistoryIndex: -1,
 
   loadAudioDocument: (audioState: AudioHistoryState) => set({
+    documentId: get().documentId + 1,
     audioHistory: [audioState],
     currentHistoryIndex: 0,
     selections: [],
@@ -202,13 +204,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   }),
 
   undo: () => set((state) => {
-    if (state.currentHistoryIndex > 0) {
+    if (!state.isProcessing && state.currentHistoryIndex > 0) {
       return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [] };
     }
     return state;
   }),
   redo: () => set((state) => {
-    if (state.currentHistoryIndex < state.audioHistory.length - 1) {
+    if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
       return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [] };
     }
     return state;

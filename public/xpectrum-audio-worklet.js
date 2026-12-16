@@ -11,12 +11,26 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
     this.port.onmessage = (event) => {
       const message = event.data;
 
+      if (message.type === 'unload') {
+        this.channels = [];
+        this.length = this.position = 0;
+        this.isPlaying = false;
+        return;
+      }
+
       if (message.type === 'load') {
         this.channels = message.channels || [];
         this.length = message.length || 0;
         this.position = Math.min(this.position, this.length);
         this.isPlaying = false;
         this.port.postMessage({ type: 'loaded', samples: this.position });
+        return;
+      }
+
+      if (message.type === 'patch') {
+        for (const { channel, offset, samples } of message.patches) {
+          this.channels[channel].set(samples, offset);
+        }
         return;
       }
 
@@ -51,23 +65,19 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
 
     const frames = output[0]?.length || 0;
 
-    for (let sampleIndex = 0; sampleIndex < frames; sampleIndex++) {
-      if (this.position >= this.length) {
-        for (let channelIndex = 0; channelIndex < output.length; channelIndex++) {
-          output[channelIndex].fill(0, sampleIndex);
-        }
-
-        this.isPlaying = false;
-        this.port.postMessage({ type: 'ended', samples: this.length });
-        return true;
-      }
-
-      for (let channelIndex = 0; channelIndex < output.length; channelIndex++) {
-        const sourceChannel = this.channels[Math.min(channelIndex, this.channels.length - 1)];
-        output[channelIndex][sampleIndex] = sourceChannel?.[this.position] || 0;
-      }
-
-      this.position++;
+    const count = Math.min(frames, this.length - this.position);
+    // One bounds check per channel, with no views allocated on the audio thread.
+    for (let channel = 0; channel < output.length; channel++) {
+      const source = this.channels[Math.min(channel, this.channels.length - 1)];
+      const dest = output[channel];
+      for (let i = 0; i < count; i++) dest[i] = source[this.position + i];
+      if (count < frames) dest.fill(0, count);
+    }
+    this.position += count;
+    if (this.position === this.length) {
+      this.isPlaying = false;
+      this.port.postMessage({ type: 'ended', samples: this.length });
+      return true;
     }
 
     this.reportCountdown--;

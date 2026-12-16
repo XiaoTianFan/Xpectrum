@@ -3,6 +3,7 @@ import type { SelectionArea } from '../store';
 import {
   displayXToWorldX,
   frequencyToNormalized,
+  formatTime,
   displayPointToPaneLocalPoint,
   displayPointToSelectionPoint,
   normalizedToFrequency,
@@ -17,6 +18,9 @@ import {
   worldXToDisplayX,
   zoomTimeView,
 } from './spectrogramView';
+
+assert.equal(formatTime(8 - 1 / 44100), '0:08');
+assert.equal(formatTime(7.999), '0:07');
 
 function assertPointClose(actual: { x: number; y: number }, expected: { x: number; y: number }) {
   assert.equal(actual.x, expected.x);

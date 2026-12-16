@@ -1,0 +1,109 @@
+// History shares unmodified PCM pages. No page is transferred to another thread:
+// jobs and the worklet receive owned copies so undo never points to detached data.
+export const PAGE_SIZE = 16384;
+
+export interface AudioPatch {
+  start: number;
+  // Owned by the result. A null channel is unchanged.
+  samples: (Float32Array | null)[];
+}
+
+export class PcmAudio {
+  readonly numberOfChannels: number;
+  readonly duration: number;
+
+  private constructor(
+    readonly sampleRate: number,
+    readonly length: number,
+    readonly planes: readonly (readonly Float32Array[])[],
+    private readonly contiguous?: readonly Float32Array[],
+  ) {
+    this.numberOfChannels = planes.length;
+    this.duration = length / sampleRate;
+  }
+
+  static from(buffer: AudioBuffer) {
+    const channels = Array.from({ length: buffer.numberOfChannels }, (_, c) => buffer.getChannelData(c));
+    return PcmAudio.fromChannels(channels, buffer.sampleRate);
+  }
+
+  static fromChannels(channels: Float32Array[], sampleRate: number) {
+    const length = channels[0].length;
+    const planes = channels.map(samples => Array.from({ length: Math.ceil(length / PAGE_SIZE) },
+      (_, i) => samples.subarray(i * PAGE_SIZE, (i + 1) * PAGE_SIZE)));
+    return new PcmAudio(sampleRate, length, planes, channels);
+  }
+
+  // The final FFT window of a short file is zero padded.
+  read(channel: number, start = 0, length = this.length - start, scratch?: Float32Array) {
+    if (this.contiguous && !scratch && start + length <= this.length) {
+      return this.contiguous[channel].slice(start, start + length);
+    }
+    const output = scratch && scratch.buffer.byteLength >= length * Float32Array.BYTES_PER_ELEMENT
+      ? new Float32Array(scratch.buffer, 0, length) : new Float32Array(length);
+    const end = Math.min(this.length, start + length);
+    for (let index = start; index < end;) {
+      const page = this.planes[channel][Math.floor(index / PAGE_SIZE)];
+      const offset = index % PAGE_SIZE;
+      const count = Math.min(end - index, page.length - offset);
+      output.set(page.subarray(offset, offset + count), index - start);
+      index += count;
+    }
+    if (end < start + length) output.fill(0, end - start, length);
+    return output;
+  }
+
+  withPatches(patches: AudioPatch[]) {
+    const planes = this.planes.map(plane => plane.slice());
+    for (const patch of patches) {
+      patch.samples.forEach((samples, c) => {
+        if (!samples) return;
+        const end = Math.min(this.length, patch.start + samples.length);
+        for (let index = patch.start; index < end;) {
+          const pageIndex = Math.floor(index / PAGE_SIZE);
+          const offset = index % PAGE_SIZE;
+          let page = planes[c][pageIndex];
+          const count = Math.min(end - index, page.length - offset);
+          const chunk = samples.subarray(index - patch.start, index - patch.start + count);
+          if (count === page.length) {
+            // Jobs own disjoint sample ranges. A complete page can adopt its
+            // transferred backing store without another allocation and copy.
+            planes[c][pageIndex] = chunk;
+          } else {
+            if (page === this.planes[c][pageIndex]) page = planes[c][pageIndex] = page.slice();
+            page.set(chunk, offset);
+          }
+          index += count;
+        }
+      });
+    }
+    return new PcmAudio(this.sampleRate, this.length, planes);
+  }
+}
+
+// Only copy changed pages when starting after an edit or undo. A full reload is
+// cheaper when changing documents or replacing more than half of the pages.
+export function playbackUpdate(previous: PcmAudio | null, next: PcmAudio) {
+  if (previous && previous.length === next.length && previous.numberOfChannels === next.numberOfChannels) {
+    const pages: { channel: number; index: number }[] = [];
+    next.planes.forEach((plane, channel) => {
+      plane.forEach((page, index) => {
+        if (previous.planes[channel][index] !== page) pages.push({ channel, index });
+      });
+    });
+    if (pages.length * 2 < next.planes.length * next.planes[0].length) {
+      const patches = pages.map(({ channel, index }) => ({
+        channel, offset: index * PAGE_SIZE, samples: next.planes[channel][index].slice(),
+      }));
+      return {
+        message: { type: 'patch' as const, patches },
+        transfer: patches.map(patch => patch.samples.buffer),
+      };
+    }
+  }
+  const channels = next.planes.map((_, c) => next.read(c));
+  return {
+    message: { type: 'load' as const, channels, length: next.length },
+    transfer: channels.map(channel => channel.buffer),
+  };
+}

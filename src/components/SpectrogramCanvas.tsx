@@ -31,32 +31,26 @@ const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
 
 export function SpectrogramCanvas() {
+  const activeTool = useAppStore(state => state.activeTool);
+  const brushSize = useAppStore(state => state.brushSize);
+  const selections = useAppStore(state => state.selections);
+  const isProcessing = useAppStore(state => state.isProcessing);
+  const editMode = useAppStore(state => state.editMode);
+  const gain = useAppStore(state => state.gain);
+  const spectrogramView = useAppStore(state => state.spectrogramView);
   const {
-    activeTool,
     setActiveTool,
-    brushSize,
-    selections,
     addSelection,
     replaceSelections,
     clearSelections,
     undo,
     redo,
-    playheadProgress,
-    audioHistory,
-    currentHistoryIndex,
-    isProcessing,
-    editMode,
-    gain,
-    spectrogramView,
     setSpectrogramView,
-  } = useAppStore();
+  } = useAppStore.getState();
 
   const containerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const rendererRef = useRef<SpectrogramRenderer | null>(null);
-  const hasWebGlRef = useRef(true);
-  const sourceCanvasRef = useRef<HTMLCanvasElement | null>(null);
-  const uploadedPixelsRef = useRef<Uint8ClampedArray | null>(null);
   const draftSelectionRef = useRef<Partial<SelectionArea> | null>(null);
   const pointersRef = useRef(new Map<number, NormalizedPoint>());
   const gestureRef = useRef<
@@ -68,21 +62,22 @@ export function SpectrogramCanvas() {
 
   const [currentSelection, setCurrentSelection] = useState<Partial<SelectionArea> | null>(null);
   const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const [software, setSoftware] = useState(false);
 
-  const currentAudioState = currentHistoryIndex >= 0 ? audioHistory[currentHistoryIndex] : null;
-  const channelCount = currentAudioState?.channels ?? currentAudioState?.audioBuffer?.numberOfChannels ?? 1;
+  const currentAudioState = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
+  const channelCount = currentAudioState?.channels ?? 1;
 
   const minSpan = Math.max(0.01, 4 / Math.max(currentAudioState?.frames ?? 0, 1));
   const timeTickCount = canvasSize.width < 480 ? 3 : 5;
   const frequencyTickCount = Math.max(2, Math.min(6, Math.floor(canvasSize.height / channelCount / 36)));
   const timeTicks = useMemo(
-    () => getVisibleTimeTicks(currentAudioState?.duration ?? currentAudioState?.audioBuffer?.duration ?? 20, spectrogramView, timeTickCount),
-    [currentAudioState?.audioBuffer?.duration, currentAudioState?.duration, spectrogramView, timeTickCount],
+    () => getVisibleTimeTicks(currentAudioState?.duration ?? 20, spectrogramView, timeTickCount),
+    [currentAudioState?.duration, spectrogramView, timeTickCount],
   );
 
   const frequencyTicks = useMemo(
-    () => getFrequencyTicks(currentAudioState?.sampleRate ?? currentAudioState?.audioBuffer?.sampleRate ?? 40000, frequencyTickCount),
-    [currentAudioState?.audioBuffer?.sampleRate, currentAudioState?.sampleRate, frequencyTickCount],
+    () => getFrequencyTicks(currentAudioState?.sampleRate ?? 40000, frequencyTickCount),
+    [currentAudioState?.sampleRate, frequencyTickCount],
   );
   const frequencyScalePanes = useMemo(
     () => channelCount === 2
@@ -132,6 +127,19 @@ export function SpectrogramCanvas() {
     return () => resizeObserver.disconnect();
   }, []);
 
+  // A canvas that has acquired WebGL cannot switch to 2D in place. Remount
+  // just the canvas if the browser evicts the context or rejects the shader.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    const fallback = () => setSoftware(true);
+    canvas?.addEventListener('webglcontextlost', fallback);
+    return () => {
+      canvas?.removeEventListener('webglcontextlost', fallback);
+      rendererRef.current?.destroy();
+      rendererRef.current = null;
+    };
+  }, [software]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || canvasSize.width <= 0 || canvasSize.height <= 0) return;
@@ -144,91 +152,15 @@ export function SpectrogramCanvas() {
     canvas.style.width = `${canvasSize.width}px`;
     canvas.style.height = `${canvasSize.height}px`;
 
-    if (!rendererRef.current && hasWebGlRef.current) {
-      rendererRef.current = createSpectrogramRenderer(canvas);
-      hasWebGlRef.current = rendererRef.current !== null;
+    try {
+      rendererRef.current ??= createSpectrogramRenderer(canvas, software);
+      if (currentAudioState) rendererRef.current.render(currentAudioState.spectrogram, spectrogramView);
+    } catch (error) {
+      if (software) throw error;
+      console.warn('Switching to Canvas 2D for the spectrogram', error);
+      setSoftware(true);
     }
-
-    if (!currentAudioState?.spectrogramPixels || currentAudioState.frames <= 0 || currentAudioState.bins <= 0) {
-      uploadedPixelsRef.current = null;
-      rendererRef.current?.renderViewport(spectrogramView);
-      return;
-    }
-
-    if (rendererRef.current) {
-      if (uploadedPixelsRef.current !== currentAudioState.spectrogramPixels) {
-        rendererRef.current.uploadSpectrogram({
-          pixels: currentAudioState.spectrogramPixels,
-          frames: currentAudioState.frames,
-          bins: currentAudioState.bins,
-        });
-        uploadedPixelsRef.current = currentAudioState.spectrogramPixels;
-      }
-      rendererRef.current.renderViewport(spectrogramView);
-      return;
-    }
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, canvasSize.width, canvasSize.height);
-    ctx.fillStyle = '#F2F0ED';
-    ctx.fillRect(0, 0, canvasSize.width, canvasSize.height);
-    drawGrid(ctx, canvasSize.width, canvasSize.height);
-
-    // Reuse the bitmap when pinching on devices without WebGL.
-    if (!sourceCanvasRef.current || uploadedPixelsRef.current !== currentAudioState.spectrogramPixels) {
-      const source = document.createElement('canvas');
-      source.width = currentAudioState.frames;
-      source.height = currentAudioState.bins;
-      const sourceCtx = source.getContext('2d');
-      if (!sourceCtx) return;
-      sourceCtx.putImageData(new ImageData(
-        new Uint8ClampedArray(currentAudioState.spectrogramPixels),
-        source.width,
-        source.height,
-      ), 0, 0);
-      sourceCanvasRef.current = source;
-      uploadedPixelsRef.current = currentAudioState.spectrogramPixels;
-    }
-
-    ctx.globalAlpha = 0.82;
-    ctx.globalCompositeOperation = 'multiply';
-    ctx.imageSmoothingEnabled = false;
-    const sourceX = Math.floor(Math.min(spectrogramView.startX, spectrogramView.endX) * currentAudioState.frames);
-    const sourceWidth = Math.max(
-      1,
-      Math.ceil(Math.abs(spectrogramView.endX - spectrogramView.startX) * currentAudioState.frames),
-    );
-    ctx.drawImage(
-      sourceCanvasRef.current,
-      sourceX,
-      0,
-      Math.min(sourceWidth, currentAudioState.frames - sourceX),
-      currentAudioState.bins,
-      0,
-      0,
-      canvasSize.width,
-      canvasSize.height,
-    );
-    ctx.globalAlpha = 1;
-    ctx.globalCompositeOperation = 'source-over';
-  }, [
-    canvasSize.height,
-    canvasSize.width,
-    currentAudioState?.bins,
-    currentAudioState?.frames,
-    currentAudioState?.spectrogramPixels,
-    spectrogramView,
-  ]);
-
-  useEffect(() => {
-    return () => {
-      rendererRef.current?.destroy();
-      rendererRef.current = null;
-    };
-  }, []);
+  }, [canvasSize, currentAudioState, spectrogramView, software]);
 
   const syncDraftSelection = (nextSelection: Partial<SelectionArea> | null) => {
     draftSelectionRef.current = nextSelection;
@@ -419,9 +351,6 @@ export function SpectrogramCanvas() {
     syncDraftSelection(null);
   }, [currentAudioState, isProcessing, activeTool, canvasSize]);
 
-  const playheadDisplayX = worldXToDisplayX(playheadProgress / 100, spectrogramView);
-  const isPlayheadVisible = playheadDisplayX >= 0 && playheadDisplayX <= 1;
-
   return (
     <main
       className="flex-1 relative bg-surface-main overflow-hidden cursor-crosshair touch-none isolate"
@@ -433,7 +362,8 @@ export function SpectrogramCanvas() {
       onPointerCancel={cancelGesture}
       onLostPointerCapture={cancelGesture}
     >
-      <canvas ref={canvasRef} className="absolute inset-0 w-full h-full pointer-events-none" />
+      <canvas key={software ? '2d' : 'gpu'} hidden={!currentAudioState} ref={canvasRef}
+        className="absolute inset-0 w-full h-full pointer-events-none" />
 
       {!currentAudioState && !isProcessing ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center px-10 text-center text-stone-600 font-mono text-sm pointer-events-none">
@@ -442,7 +372,7 @@ export function SpectrogramCanvas() {
       ) : null}
 
       {isProcessing ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center bg-stone-100/50 backdrop-blur-sm z-50 pointer-events-none">
+        <div className="processing-overlay absolute inset-0 flex flex-col items-center justify-center bg-stone-100/50 z-50 pointer-events-none">
           <div className="w-8 h-8 border-4 border-brand-blue border-t-transparent rounded-full animate-spin" />
           <div className="mt-4 text-xs font-bold tracking-widest text-brand-blue uppercase">Processing Audio</div>
         </div>
@@ -499,15 +429,22 @@ export function SpectrogramCanvas() {
         </div>
       ) : null}
 
-      {currentAudioState && isPlayheadVisible ? (
-        <div
-          className="absolute top-0 bottom-0 w-px bg-stone-800 z-20 shadow-[0_0_8px_rgba(41,37,36,0.35)] pointer-events-none"
-          style={{ left: `${playheadDisplayX * 100}%` }}
-        >
-          <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-[6px] border-l-transparent border-r-transparent border-t-stone-800" />
-        </div>
-      ) : null}
+      {currentAudioState && <Playhead view={spectrogramView} />}
     </main>
+  );
+}
+
+function Playhead({ view }: { view: SpectrogramTimeView }) {
+  const progress = useAppStore(state => state.playheadProgress);
+  const x = worldXToDisplayX(progress / 100, view);
+  if (x < 0 || x > 1) return null;
+  return (
+    <div
+      className="absolute top-0 bottom-0 w-px bg-stone-800 z-20 shadow-[0_0_8px_rgba(41,37,36,0.35)] pointer-events-none"
+      style={{ left: `${x * 100}%` }}
+    >
+      <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-[6px] border-l-transparent border-r-transparent border-t-stone-800" />
+    </div>
   );
 }
 
@@ -527,28 +464,6 @@ function isEditableKeyboardTarget(target: EventTarget | null) {
   if (!(target instanceof HTMLElement)) return false;
   const tagName = target.tagName.toLowerCase();
   return tagName === 'input' || tagName === 'textarea' || tagName === 'select' || tagName === 'button' || target.isContentEditable;
-}
-
-function drawGrid(ctx: CanvasRenderingContext2D, width: number, height: number) {
-  ctx.save();
-  ctx.strokeStyle = '#e5e5e5';
-  ctx.lineWidth = 1;
-
-  for (let x = 0; x <= width; x += 20) {
-    ctx.beginPath();
-    ctx.moveTo(x + 0.5, 0);
-    ctx.lineTo(x + 0.5, height);
-    ctx.stroke();
-  }
-
-  for (let y = 0; y <= height; y += 20) {
-    ctx.beginPath();
-    ctx.moveTo(0, y + 0.5);
-    ctx.lineTo(width, y + 0.5);
-    ctx.stroke();
-  }
-
-  ctx.restore();
 }
 
 function isValidSelection(selection: Partial<SelectionArea>, span: number) {

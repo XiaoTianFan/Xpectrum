@@ -17,7 +17,8 @@ The project is built as a client-side React application. Users can upload a mono
 - Playback transport with playhead tracking and volume control
 - WAV export of the current edited audio
 - Embedded fingerprint/watermark controls with payload, key generation, embed, and detect flows
-- WebGL-backed spectrogram rendering foundation
+- Tiled WebGL2 spectrogram with a Canvas 2D fallback
+- Worker-based WebAssembly SIMD analysis and incremental gain edits
 
 ## Tech Stack
 
@@ -28,7 +29,8 @@ The project is built as a client-side React application. Users can upload a mono
 - Zustand
 - Web Audio API
 - AudioWorklet
-- WebGL2
+- WebGL2 and Canvas 2D
+- Web Workers and WebAssembly SIMD with a JavaScript fallback
 
 ## Getting Started
 
@@ -76,6 +78,8 @@ npm run preview
 npm run lint
 npm run test:selection
 npm run test:watermark
+npm run test:dsp
+npm run bench:dsp
 ```
 
 - `dev` starts the Vite development server.
@@ -83,7 +87,10 @@ npm run test:watermark
 - `preview` serves the production build locally.
 - `lint` runs TypeScript checks with `tsc --noEmit`.
 - `test:selection` runs spectrogram view tests.
-- `test:watermark` runs watermark engine tests.
+- `test:watermark` checks embedding, detection and compatibility with the reference transform.
+- `test:dsp` checks the FFT, gain, history, worklet and WAV output.
+- `bench:dsp` builds and serves a separate [browser benchmark](docs/PERFORMANCE.md).
+- `build:dsp` rebuilds the checked-in module after changes to [the Rust kernel](dsp/README.md). Normal builds require only Node.js and npm.
 
 ## Project Structure
 
@@ -91,20 +98,25 @@ npm run test:watermark
 src/
   components/          React UI components
   lib/                 Audio, spectrogram, playback, export, and watermark logic
+    dsp/               WebAssembly module, worker pool, PCM pages and tests
   App.tsx              Application shell
   store.ts             Zustand application state
 
 public/
   xpectrum-audio-worklet.js
 
+bench/                 Standalone browser benchmark
+dsp/                   Rust source and kernel documentation
+
 docs/
+  PERFORMANCE.md
   DESIGN.md
   IMPLEMENTATION_PLAN.md
 ```
 
 ## How It Works
 
-Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Fourier transform data, renders a spectrogram, and lets users create visual selections over the time/frequency plane. Gain edits are applied to selected spectral regions and rebuilt into playable/exportable audio.
+Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Fourier transform data, renders a spectrogram, and lets users create visual selections over the time/frequency plane. Gain edits update the selected time spans and their overlapping windows. Undo history shares the unaffected audio pages and spectrogram tiles.
 
 The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the uploaded audio and detector token.
 
@@ -120,12 +132,14 @@ Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet
 ## Current Limitations
 
 - Xpectrum v1 is focused on mono and stereo audio files.
-- Large files may take time to process while the DSP pipeline is still being optimized.
+- Decoding and full-track operations still scale with the length of the recording. Large files and long histories can exhaust browser memory, especially on phones.
 - Watermark robustness is experimental and should be validated for your target audio workflow.
-- The long-term architecture is expected to move heavier DSP work into a worker-hosted WebAssembly engine.
+- Browsers that disable WebAssembly SIMD or dedicated workers use slower fallback paths.
 
 ## Documentation
 
+- [Browser performance and benchmarks](docs/PERFORMANCE.md)
+- [Audio engine and reproducible kernel build](dsp/README.md)
 - [Design System](docs/DESIGN.md)
 - [Implementation Plan](docs/IMPLEMENTATION_PLAN.md)
 
@@ -140,6 +154,7 @@ npm run lint
 npm run build
 npm run test:selection
 npm run test:watermark
+npm run test:dsp
 ```
 
 ## License

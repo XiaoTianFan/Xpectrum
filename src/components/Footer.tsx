@@ -3,9 +3,13 @@ import { useAppStore } from '../store';
 import { useAudioPlayback, toggleAudioPlayback } from '../lib/useAudioPlayback';
 
 export function Footer() {
-  const { audioHistory, currentHistoryIndex, isPlaying, isProcessing, volume, setVolume } = useAppStore();
+  const isPlaying = useAppStore(state => state.isPlaying);
+  const isProcessing = useAppStore(state => state.isProcessing);
+  const volume = useAppStore(state => state.volume);
+  const { setVolume } = useAppStore.getState();
   const { jumpToStart, jumpToEnd } = useAudioPlayback();
-  const disabled = !audioHistory[currentHistoryIndex]?.audioBuffer || isProcessing;
+  const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
+  const disabled = !loaded || isProcessing;
   const PlaybackIcon = isPlaying ? Pause : Play;
   const VolumeIcon = volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
   const skipStyle = 'grid size-11 place-items-center text-stone-600 enabled:hover:text-brand-blue disabled:opacity-40';

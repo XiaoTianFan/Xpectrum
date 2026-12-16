@@ -1,271 +1,226 @@
-export interface SpectrogramTextureData {
-  pixels: Uint8ClampedArray;
-  frames: number;
-  bins: number;
-}
-
-export interface SpectrogramViewport {
-  startX: number;
-  endX: number;
-}
-
-interface RendererResources {
-  program: WebGLProgram;
-  positionBuffer: WebGLBuffer;
-  texCoordBuffer: WebGLBuffer;
-  texture: WebGLTexture;
-  positionLocation: number;
-  texCoordLocation: number;
-  textureLocation: WebGLUniformLocation;
-}
+import type { Spectrogram, SpectrumTile } from './audioEngine';
+import type { SpectrogramTimeView } from '../store';
+import { BINS, BLOCK } from './dsp/kernel';
 
 export interface SpectrogramRenderer {
-  readonly mode: 'webgl2';
-  uploadSpectrogram(data: SpectrogramTextureData): void;
-  updateSpectrogramTile(data: SpectrogramTextureData & { x: number; y: number }): void;
-  renderViewport(view?: SpectrogramViewport): void;
+  render(data: Spectrogram, view: SpectrogramTimeView): void;
   destroy(): void;
 }
 
-export function createSpectrogramRenderer(canvas: HTMLCanvasElement): SpectrogramRenderer | null {
-  const gl = canvas.getContext('webgl2', {
-    alpha: true,
-    antialias: false,
-    depth: false,
-    preserveDrawingBuffer: false,
+// A single-channel texture with one extra column for filtering across seams.
+// Keep the GPU cache below 33 MiB even for very long recordings.
+const MAX_LAYERS = 128;
+const STRIDE = BLOCK + 1;
+
+// A packed level is the top 16 significant bits of a positive float's bit
+// pattern (exponent and 8 mantissa bits). Only the visible 80 dB need logs.
+function intensities(peak: number) {
+  const table = new Uint8Array(65536);
+  const power = new Float32Array(1);
+  const bits = new Uint32Array(power.buffer);
+  power[0] = Math.max(peak, 1e-20);
+  const last = bits[0] >>> 15;
+  const peakDb = 10 * Math.log10(power[0]);
+  table.fill(255, last + 1);
+  for (let i = last; i > 0; i--) {
+    bits[0] = i << 15;
+    const level = 1 + (10 * Math.log10(power[0]) - peakDb) / 80;
+    if (level <= 0) break;
+    table[i] = Math.round(level * 255);
+  }
+  return table;
+}
+
+export function createSpectrogramRenderer(canvas: HTMLCanvasElement, software = false): SpectrogramRenderer {
+  // This is an event-driven canvas. Preserve completed frames between paints
+  // (including on WebKit) and redraw just the changed columns after an edit.
+  const gl = !software && canvas.getContext('webgl2', {
+    antialias: false, depth: false, alpha: false, preserveDrawingBuffer: true,
   });
+  if (!gl) return canvasRenderer(canvas.getContext('2d')!);
 
-  if (!gl) return null;
-
-  const resources = createResources(gl);
-  let hasTexture = false;
-  const maxTextureSize = gl.getParameter(gl.MAX_TEXTURE_SIZE) as number;
-
-  gl.useProgram(resources.program);
-  gl.uniform1i(resources.textureLocation, 0);
-  gl.clearColor(242 / 255, 240 / 255, 237 / 255, 1);
-
-  return {
-    mode: 'webgl2',
-    uploadSpectrogram(data) {
-      const textureData = prepareTextureData(data, maxTextureSize);
-      if (!textureData) {
-        hasTexture = false;
-        this.renderViewport();
-        return;
-      }
-
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, resources.texture);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texImage2D(
-        gl.TEXTURE_2D,
-        0,
-        gl.RGBA,
-        textureData.frames,
-        textureData.bins,
-        0,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        textureData.pixels,
-      );
-      hasTexture = true;
-      this.renderViewport();
-    },
-
-    updateSpectrogramTile(data) {
-      if (data.frames <= 0 || data.bins <= 0 || data.x < 0 || data.y < 0) {
-        return;
-      }
-
-      if (!hasTexture) {
-        this.uploadSpectrogram(data);
-        return;
-      }
-
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, resources.texture);
-      gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
-      gl.texSubImage2D(
-        gl.TEXTURE_2D,
-        0,
-        data.x,
-        data.y,
-        data.frames,
-        data.bins,
-        gl.RGBA,
-        gl.UNSIGNED_BYTE,
-        data.pixels,
-      );
-      this.renderViewport();
-    },
-
-    renderViewport(view = { startX: 0, endX: 1 }) {
-      gl.viewport(0, 0, gl.canvas.width, gl.canvas.height);
-      gl.clear(gl.COLOR_BUFFER_BIT);
-      if (!hasTexture) return;
-
-      gl.useProgram(resources.program);
-      gl.bindBuffer(gl.ARRAY_BUFFER, resources.positionBuffer);
-      gl.enableVertexAttribArray(resources.positionLocation);
-      gl.vertexAttribPointer(resources.positionLocation, 2, gl.FLOAT, false, 0, 0);
-
-      gl.bindBuffer(gl.ARRAY_BUFFER, resources.texCoordBuffer);
-      gl.bufferData(gl.ARRAY_BUFFER, getTextureCoordinates(view), gl.DYNAMIC_DRAW);
-      gl.enableVertexAttribArray(resources.texCoordLocation);
-      gl.vertexAttribPointer(resources.texCoordLocation, 2, gl.FLOAT, false, 0, 0);
-
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, resources.texture);
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-    },
-
-    destroy() {
-      gl.deleteBuffer(resources.positionBuffer);
-      gl.deleteBuffer(resources.texCoordBuffer);
-      gl.deleteTexture(resources.texture);
-      gl.deleteProgram(resources.program);
-    },
-  };
-}
-
-function createResources(gl: WebGL2RenderingContext): RendererResources {
-  const vertexShader = compileShader(
-    gl,
-    gl.VERTEX_SHADER,
-    `#version 300 es
-    in vec2 a_position;
-    in vec2 a_texCoord;
-    out vec2 v_texCoord;
-
+  const program = gl.createProgram()!;
+  const vertex = compile(gl, gl.VERTEX_SHADER, `#version 300 es
+    out vec2 uv;
     void main() {
-      gl_Position = vec4(a_position, 0.0, 1.0);
-      v_texCoord = a_texCoord;
-    }`,
-  );
-
-  const fragmentShader = compileShader(
-    gl,
-    gl.FRAGMENT_SHADER,
-    `#version 300 es
-    precision mediump float;
-
-    uniform sampler2D u_spectrogram;
-    in vec2 v_texCoord;
-    out vec4 outColor;
-
+      vec2 p = vec2(gl_VertexID == 1 ? 2.0 : 0.0, gl_VertexID == 2 ? 2.0 : 0.0);
+      gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+      uv = vec2(p.x, 1.0 - p.y);
+    }`);
+  const fragment = compile(gl, gl.FRAGMENT_SHADER, `#version 300 es
+    precision highp float;
+    uniform highp sampler2DArray tiles;
+    uniform vec2 timeRange;
+    uniform float lastFrame;
+    uniform float layers;
+    in vec2 uv;
+    out vec4 color;
     void main() {
-      vec4 sampleValue = texture(u_spectrogram, v_texCoord);
-      outColor = vec4(sampleValue.rgb, 1.0);
-    }`,
-  );
-
-  const program = gl.createProgram();
-  if (!program) throw new Error('Unable to create WebGL program.');
-
-  gl.attachShader(program, vertexShader);
-  gl.attachShader(program, fragmentShader);
+      float f = clamp(mix(timeRange.x, timeRange.y, uv.x) - 0.5, 0.0, lastFrame);
+      float tile = floor(f / ${BLOCK}.0);
+      float column = (f - tile * ${BLOCK}.0 + 0.5) / ${STRIDE}.0;
+      float level = texture(tiles, vec3(uv.y, column, mod(tile, layers))).r;
+      vec3 rgb = mix(vec3(242,240,237), vec3(0,47,167), level);
+      color = vec4(rgb / 255.0, 1.0);
+    }`);
+  gl.attachShader(program, vertex);
+  gl.attachShader(program, fragment);
   gl.linkProgram(program);
+  gl.deleteShader(vertex);
+  gl.deleteShader(fragment);
+  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(program) ?? 'Shader link failed');
+  gl.useProgram(program);
+  const timeRange = gl.getUniformLocation(program, 'timeRange');
+  const lastFrame = gl.getUniformLocation(program, 'lastFrame');
+  const layers = gl.getUniformLocation(program, 'layers');
+  const target = gl.TEXTURE_2D_ARRAY;
+  const scratch = new Uint8Array(STRIDE * BINS);
+  let table: Uint8Array;
+  let lastPeak = -1;
+  let texture: WebGLTexture | null = null;
+  // Track the copied border independently. Its neighbor may have been
+  // edited and redrawn while this layer was outside the viewport.
+  let cached: ({ tile: SpectrumTile; border?: SpectrumTile } | undefined)[] = [];
+  let viewport: { start: number; end: number; width: number; height: number } | undefined;
 
-  gl.deleteShader(vertexShader);
-  gl.deleteShader(fragmentShader);
-
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
-    const info = gl.getProgramInfoLog(program) || 'unknown link error';
-    gl.deleteProgram(program);
-    throw new Error(`Unable to link WebGL program: ${info}`);
+  function upload(layer: number, count: number) {
+    gl.texSubImage3D(target, 0, 0, 0, layer, BINS, count, 1, gl.RED, gl.UNSIGNED_BYTE, scratch);
   }
 
-  const positionBuffer = gl.createBuffer();
-  const texCoordBuffer = gl.createBuffer();
-  const texture = gl.createTexture();
-  const textureLocation = gl.getUniformLocation(program, 'u_spectrogram');
-
-  if (!positionBuffer || !texCoordBuffer || !texture || !textureLocation) {
-    throw new Error('Unable to allocate WebGL resources.');
+  function pack(levels: Uint16Array, start: number, offset: number, length: number) {
+    for (let i = 0; i < length; i++) scratch[offset + i] = table[levels[start + i]];
   }
-
-  gl.bindBuffer(gl.ARRAY_BUFFER, positionBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-
-  gl.bindBuffer(gl.ARRAY_BUFFER, texCoordBuffer);
-  gl.bufferData(gl.ARRAY_BUFFER, getTextureCoordinates({ startX: 0, endX: 1 }), gl.DYNAMIC_DRAW);
-
-  gl.bindTexture(gl.TEXTURE_2D, texture);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 
   return {
-    program,
-    positionBuffer,
-    texCoordBuffer,
-    texture,
-    positionLocation: gl.getAttribLocation(program, 'a_position'),
-    texCoordLocation: gl.getAttribLocation(program, 'a_texCoord'),
-    textureLocation,
+    render(data, view) {
+      const depth = Math.min(MAX_LAYERS, data.tiles.length);
+      if (depth !== cached.length) {
+        gl.deleteTexture(texture);
+        texture = gl.createTexture();
+        gl.bindTexture(target, texture);
+        gl.texParameteri(target, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(target, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(target, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(target, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        gl.texStorage3D(target, 1, gl.R8, BINS, STRIDE, depth);
+        cached = new Array(depth);
+        gl.uniform1f(layers, depth);
+      }
+      if (lastPeak !== data.peakPower) {
+        lastPeak = data.peakPower;
+        table = intensities(lastPeak);
+        cached.fill(undefined);
+      }
+
+      const start = view.startX * data.frames;
+      const end = view.endX * data.frames;
+      const first = Math.max(0, Math.floor((start - 1) / BLOCK));
+      const last = Math.min(data.tiles.length, Math.ceil((end + 1) / BLOCK));
+      const { width, height } = canvas;
+      let left = 0;
+      let right = width;
+      if (last - first > depth) {
+        // Sample only screen columns for the overview. Zoom uses the original
+        // full-resolution tiles and never depends on this reduced view.
+        const columns = Math.min(canvas.width, depth * BLOCK);
+        for (let x = 0; x < columns; x++) {
+          const frame = Math.floor(start + (x + 0.5) * (end - start) / columns);
+          const tile = data.tiles[Math.floor(frame / BLOCK)];
+          const dest = x % BLOCK;
+          pack(tile.levels, (frame % BLOCK) * BINS, dest * BINS, BINS);
+          const layer = Math.floor(x / BLOCK);
+          if (dest === 0 && x > 0) {
+            gl.texSubImage3D(target, 0, 0, BLOCK, layer - 1, BINS, 1, 1, gl.RED, gl.UNSIGNED_BYTE, scratch);
+          }
+          if (dest === BLOCK - 1 || x === columns - 1) {
+            cached[layer] = undefined;
+            upload(layer, dest + 1);
+          }
+        }
+        gl.uniform1f(lastFrame, columns - 1);
+        gl.uniform2f(timeRange, 0, columns);
+        viewport = undefined;
+      } else {
+        let dirtyStart = Infinity, dirtyEnd = -Infinity;
+        for (let i = first; i < last; i++) {
+          const layer = i % depth;
+          const tile = data.tiles[i];
+          const next = data.tiles[i + 1];
+          const previous = cached[layer];
+          if (previous?.tile === tile && previous.border === next) continue;
+          pack(tile.levels, 0, 0, tile.levels.length);
+          if (next) pack(next.levels, 0, BLOCK * BINS, BINS);
+          upload(layer, next ? STRIDE : tile.peaks.length);
+          cached[layer] = { tile, border: next };
+          const changed = previous?.tile === tile ? i + 1 : i;
+          dirtyStart = Math.min(dirtyStart, changed * BLOCK - 1);
+          dirtyEnd = Math.max(dirtyEnd, (i + 1) * BLOCK + 1);
+        }
+        if (viewport?.start === start && viewport.end === end && viewport.width === width && viewport.height === height) {
+          const scale = width / (end - start);
+          left = Math.max(0, Math.floor((dirtyStart - start) * scale));
+          right = Math.min(width, Math.ceil((dirtyEnd - start) * scale));
+          if (right <= left) return;
+        }
+        viewport = { start, end, width, height };
+        gl.uniform1f(lastFrame, data.frames - 1);
+        gl.uniform2f(timeRange, start, end);
+      }
+      gl.viewport(0, 0, width, height);
+      gl.enable(gl.SCISSOR_TEST);
+      gl.scissor(left, 0, right - left, height);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    },
+    destroy() {
+      gl.deleteTexture(texture);
+      gl.deleteProgram(program);
+    },
   };
 }
 
-function getTextureCoordinates(view: SpectrogramViewport) {
-  const startX = Math.max(0, Math.min(1, Math.min(view.startX, view.endX)));
-  const endX = Math.max(0, Math.min(1, Math.max(view.startX, view.endX)));
-  return new Float32Array([startX, 1, endX, 1, startX, 0, endX, 0]);
-}
-
-function compileShader(gl: WebGL2RenderingContext, type: number, source: string) {
-  const shader = gl.createShader(type);
-  if (!shader) throw new Error('Unable to create WebGL shader.');
-
+function compile(gl: WebGL2RenderingContext, type: number, source: string) {
+  const shader = gl.createShader(type)!;
   gl.shaderSource(shader, source);
   gl.compileShader(shader);
-
-  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
-    const info = gl.getShaderInfoLog(shader) || 'unknown compile error';
-    gl.deleteShader(shader);
-    throw new Error(`Unable to compile WebGL shader: ${info}`);
-  }
-
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader) ?? 'Shader compilation failed');
   return shader;
 }
 
-function prepareTextureData(data: SpectrogramTextureData, maxTextureSize: number): SpectrogramTextureData | null {
-  const frames = Math.floor(data.frames);
-  const bins = Math.floor(data.bins);
-
-  if (frames <= 0 || bins <= 0 || data.pixels.length < frames * bins * 4) {
-    return null;
-  }
-
-  if (frames <= maxTextureSize && bins <= maxTextureSize) {
-    return {
-      pixels: data.pixels,
-      frames,
-      bins,
-    };
-  }
-
-  const targetFrames = Math.max(1, Math.min(frames, maxTextureSize));
-  const targetBins = Math.max(1, Math.min(bins, maxTextureSize));
-  const pixels = new Uint8ClampedArray(targetFrames * targetBins * 4);
-
-  for (let y = 0; y < targetBins; y++) {
-    const sourceY = Math.min(bins - 1, Math.floor((y / targetBins) * bins));
-    for (let x = 0; x < targetFrames; x++) {
-      const sourceX = Math.min(frames - 1, Math.floor((x / targetFrames) * frames));
-      const sourceOffset = (sourceY * frames + sourceX) * 4;
-      const targetOffset = (y * targetFrames + x) * 4;
-      pixels[targetOffset] = data.pixels[sourceOffset];
-      pixels[targetOffset + 1] = data.pixels[sourceOffset + 1];
-      pixels[targetOffset + 2] = data.pixels[sourceOffset + 2];
-      pixels[targetOffset + 3] = data.pixels[sourceOffset + 3];
-    }
-  }
-
+// Only rasterize the viewport in browsers without WebGL2. A compact lookup
+// table avoids repeating logarithms per screen pixel on every pan.
+function canvasRenderer(ctx: CanvasRenderingContext2D): SpectrogramRenderer {
+  const palette = new Uint32Array(65536);
+  const rgba = new Uint8ClampedArray(palette.buffer);
+  let lastPeak = -1;
+  let image: ImageData;
   return {
-    pixels,
-    frames: targetFrames,
-    bins: targetBins,
+    render(data, view) {
+      const { width, height } = ctx.canvas;
+      if (lastPeak !== data.peakPower) {
+        lastPeak = data.peakPower;
+        const table = intensities(lastPeak);
+        for (let i = 0; i < palette.length; i++) {
+          const k = table[i] / 255;
+          rgba[4*i] = 242 * (1-k);
+          rgba[4*i+1] = 240 - k * 193;
+          rgba[4*i+2] = 237 - k * 70;
+          rgba[4*i+3] = 255;
+        }
+      }
+      if (image?.width !== width || image?.height !== height) image = ctx.createImageData(width, height);
+      const out = new Uint32Array(image.data.buffer);
+      for (let x = 0; x < width; x++) {
+        const pos = view.startX + (x + 0.5) / width * (view.endX - view.startX);
+        const frame = Math.floor(pos * data.frames);
+        const tile = data.tiles[Math.floor(frame / BLOCK)];
+        const offset = (frame % BLOCK) * BINS;
+        for (let y = 0; y < height; y++) {
+          const row = Math.floor((y + 0.5) / height * BINS);
+          out[y * width + x] = palette[tile.levels[offset + row]];
+        }
+      }
+      ctx.putImageData(image, 0, 0);
+    },
+    destroy() {},
   };
 }

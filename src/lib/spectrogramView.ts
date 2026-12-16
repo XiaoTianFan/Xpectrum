@@ -387,7 +387,9 @@ function melToHz(mel: number) {
 export function formatTime(seconds: number) {
   if (!Number.isFinite(seconds) || seconds <= 0) return '0:00';
 
-  const wholeSeconds = Math.floor(seconds);
+  // A decoder can resample an exact second one sample short. Round to the
+  // same millisecond precision as the time axis before dropping fractions.
+  const wholeSeconds = Math.floor(Math.round(seconds * 1000) / 1000);
   const minutes = Math.floor(wholeSeconds / 60);
   const remainingSeconds = wholeSeconds % 60;
 
