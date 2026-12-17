@@ -53,6 +53,7 @@ Measurements begin when Metering first receives audio. To measure a whole record
 | Loudness | Choose an integrated, momentary (400 ms) or short-term (3 s) main reading, a response time and a standard or target. See below for gate and reference details. |
 | Correlation | Full-band or 3, 6, 10, 15 or 30 logarithmic bands, each from −1 to +1. Blue indicates positive correlation and orange indicates negative correlation. Bands without enough signal in either channel stay blank. Response sets the averaging time for power and cross-power. |
 | Frequency spectrum | Logarithmic, linear or Mel frequency axis, low and high limits, level floor, time averaging, smoothing and peak trace. Smoothing averages power across 1/24 to 1 octave. With smoothing off, each display bin uses the strongest FFT bin in its range. |
+| Pitch | Follow note names, octaves, frequencies and chord symbols on a scrolling staff. Choose single-note or chord detection, voice limit, A4 reference, accidentals, clef, history and response. |
 | Stereo image | A mid/side vectorscope, L/R Lissajous plot or polar envelope with automatic or fixed display gain. Select points, line or both for the first two modes. Mono is vertical in the vectorscope, a rising diagonal in L/R and centered in polar mode. |
 | Stereo spread | Bars or a line, adjustable band count and averaging time. Side power divided by total mid and side power approaches 0 for mono, 0.5 for uncorrelated signals of equal power, and 1 for opposite polarity. |
 | Waveform | Stacked channels, a two-color overlay or a mirrored peak envelope. Choose left/right or mid/side, 1–10 seconds and display gain. |
@@ -60,6 +61,17 @@ Measurements begin when Metering first receives audio. To measure a whole record
 | Live spectrogram | Display the last 5, 10, 20 or 30 seconds. Choose a level floor and blue, heat or grayscale colors. It always uses a full-range logarithmic scale independent of the spectrum meter. |
 
 For stereo files, mid = (L + R) / 2 and side = (L − R) / 2. A centered mono signal therefore keeps its amplitude on the mid channel. Mono files show a single channel. The frequency displays stop at 20 kHz or half the sample rate, whichever is lower. All gain and calibration settings here affect the meters only.
+
+### Pitch and staff notation
+
+Open **Metering** and look for **Pitch** after the frequency spectrum. Start file playback or choose a live input. The staff shows the current notes in blue on the right. Earlier groups move to the left in gray. Stacked notes sound together. **Staff history** keeps up to three or six recent changes as space permits, or just the current group. The spacing shows the order of changes. It does not measure rhythm or note duration.
+
+- **Single note** follows the most prominent estimated fundamental. The tuner shows the nearest note and octave, frequency in Hz and distance from that note in cents. Zero is in tune. A negative value is flat and a positive value is sharp. A semitone spans 100 cents.
+- **Chords** estimates simultaneous notes. Set the voice limit from two to six. Recognized groups get a chord symbol. **C/E** means C major with E in the bass. If a group has no matching chord, the meter still shows the individual notes.
+- **A4 reference** defaults to 440 Hz with twelve-tone equal temperament. **Accidentals** can follow the detected chord or use sharps or flats throughout. For example, the same frequency can appear as C♯4 or D♭4. **Clef** can follow the visible range or stay on treble, bass or the grand staff. These settings also update paused readings.
+- **Response** trades speed for stability. Choose Fast to catch quick changes or Steady to reduce flicker from short transients. **Reset** clears pitch tracking and staff history without changing playback or other meters.
+
+Pitch estimates use harmonic groups and stereo balance to distinguish voices. The search covers roughly 25 Hz to 4.5 kHz, limited by the source sample rate. A single instrument or a clear chord works best. Overlapping harmonics, unisons, doubled octaves, noise and dense arrangements can hide a note or suggest an extra one. The meter does not separate instruments into audio tracks or transcribe a full score.
 
 ### Loudness references
 
@@ -81,10 +93,10 @@ These are monitoring estimates. For delivery against a broadcast specification, 
 
 ## Browser performance
 
-One analysis worker handles the enabled meters. One packed stereo FFT supplies the spectrum, band correlation, spread and spectrogram. RMS, correlation and balance share power calculations. Loudness, history, true peak and dynamics share filters when their sessions start together. Resetting one separates its session without disturbing the others. Settings travel to the worker only when changed or starting a session. Histories use bounded rings and loudness gates use fixed histograms. Hiding all meters stops sending analysis blocks. If the browser blocks workers, the same calculations run locally on the page.
+One analysis worker handles the enabled meters. One packed stereo FFT supplies the spectrum, pitch, band correlation, spread and spectrogram. Pitch uses the unsmoothed bins independently of the spectrum controls. It checks up to 48 peaks and keeps at most six voices and six previous groups. Hiding Pitch skips that work. RMS, correlation and balance share power calculations. Loudness, history, true peak and dynamics share filters when their sessions start together. Resetting one separates its session without disturbing the others. Settings travel to the worker only when changed or starting a session. Histories use bounded rings and loudness gates use fixed histograms. Hiding all meters stops sending analysis blocks. If the browser blocks workers, the same calculations run locally on the page.
 
 The playback worklet reports exact played sample ranges around 25 times per second. Files above 16 MiB of decoded PCM use a rolling playback window of at most 4 MiB for stereo. If a browser suspends the page longer than the available lookahead, playback may briefly stall until more samples arrive. Rapid file updates are represented by a pair of sample indices until the worker can catch up. Live input uses four reusable blocks. Excess live input can be dropped if the page is stalled.
 
-Plots cache axes and scales, cap canvas backing resolution, skip offscreen draws and repaint loudness displays at their 100 ms update interval. The scrolling spectrogram writes new columns into a circular image. React does not re-render the dashboard on audio ticks.
+Plots cache axes and scales, cap canvas backing resolution, skip offscreen draws and repaint loudness displays at their 100 ms update interval. Pitch repaints only when the displayed reading or staff changes. The scrolling spectrogram writes new columns into a circular image. React does not re-render the dashboard on audio ticks.
 
 Run `npm run test:audio` for import, analyzer, live-worklet, queue and layout checks. Run `npm run test:dsp` for the playback worklet, including long-file chunk boundaries, edits, starvation and final samples.

@@ -10,7 +10,8 @@ The project is built as a client-side React application. Users can upload a mono
 
 - Spectrogram-centered audio workspace
 - Paged PCM and floating-point WAV import plus browser decoding for other formats
-- Thirteen [individually configurable meters](docs/METERING.md#customizing-one-meter) with independent resets and saved settings
+- Fourteen [individually configurable meters](docs/METERING.md#customizing-one-meter) with independent resets and saved settings
+- [Live pitch and staff notation](docs/METERING.md#pitch-and-staff-notation) with note names, tuning in cents and chord recognition
 - Mid/side levels, multi-band correlation, loudness standards and targets, adjustable spectrum, stereo imaging, waveform and live spectrogram
 - Permission-based tab or system audio capture where supported, with a separate microphone option
 - Mono and stereo file support for v1 workflows
@@ -137,6 +138,8 @@ Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet
 ## Metering
 
 Choose **Metering** to see the signal before the playback volume control. Drag the title of a meter to move it and the lower-right corner to resize it. Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
+
+The **Pitch** meter shows the current notes in blue and recent changes in gray. Choose **Single note** in its settings for a tuner or **Chords** to estimate up to six simultaneous pitches. Pause to inspect a chord, change the A4 reference or switch between sharps and flats.
 
 With no file open, choose **Share audio** and turn on audio in the browser's sharing prompt. Available sources depend on the OS and browser. iOS Safari cannot capture playback from other apps. Choose **Microphone** for a live external input or open a recording in Files.
 

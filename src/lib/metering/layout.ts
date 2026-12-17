@@ -87,10 +87,16 @@ export function readLayout(): Layout {
   const prefs = defaultLayout();
   try {
     const data = JSON.parse(localStorage.getItem(layoutKey) || '{}');
+    if (Array.isArray(data.hidden)) prefs.hidden = meterIds.filter(id => data.hidden.includes(id));
     if (Array.isArray(data.order)) {
       prefs.order = Array.from(new Set<MeterId>([...data.order, ...meterIds])).filter(id => meterIds.includes(id));
+      // Migrate existing dashboards without changing the user's relative order.
+      if (!data.order.includes('pitch')) {
+        prefs.order.splice(prefs.order.indexOf('pitch'), 1);
+        prefs.order.splice(prefs.order.indexOf('spectrum') + 1, 0, 'pitch');
+        if (prefs.hidden.length === meterIds.length - 1 && !prefs.hidden.includes('pitch')) prefs.hidden.push('pitch');
+      }
     }
-    if (Array.isArray(data.hidden)) prefs.hidden = meterIds.filter(id => data.hidden.includes(id));
     for (const mode of ['wide', 'medium', 'narrow'] as const) {
       for (const id of meterIds) {
         const size = data.sizes?.[mode]?.[id];

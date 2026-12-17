@@ -71,6 +71,15 @@ export const controls = {
     floor: scaleFloor,
     hold: field('Peak trace', 'decay', [['off', 'Off'], ['decay', 'Decay'], ['max', 'Hold']], true),
   },
+  pitch: {
+    mode: field('Detection', 'poly', [['poly', 'Chords'], ['solo', 'Single note']], true),
+    voices: field('Voice limit', 6, [2, 3, 4, 5, 6].map(n => [n, n + ' notes'])),
+    tuning: units('A4 reference', 440, [415, ...Array.from({ length: 21 }, (_, i) => 430 + i), 466], 'Hz'),
+    spelling: field('Accidentals', 'auto', [['auto', 'Auto'], ['sharp', '♯ Sharps'], ['flat', '♭ Flats']], true),
+    clef: field('Clef', 'auto', [['auto', 'Automatic'], ['treble', 'Treble'], ['bass', 'Bass'], ['grand', 'Grand staff']]),
+    trail: field('Staff history', 6, [[0, 'Current only'], [3, 'Last 3 changes'], [6, 'Last 6 changes']]),
+    response: field('Response', 60, [[0, 'Fast'], [60, 'Balanced'], [140, 'Steady']], true),
+  },
   image: {
     mode: field('Rendering', 'vector', [['vector', 'Vectorscope'], ['xy', 'L/R Lissajous'], ['polar', 'Polar envelope']]),
     gain: gain(true),

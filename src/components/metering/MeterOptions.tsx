@@ -22,6 +22,7 @@ function showField(id: MeterId, name: string, s: Settings) {
     if (name === 'units') return loudnessReference(s.loudness).target !== null;
   }
   if (id === 'correlation' && name === 'bands') return s.correlation.mode === 'bands';
+  if (id === 'pitch' && name === 'voices') return s.pitch.mode === 'poly';
   if (id === 'image' && name === 'trace') return s.image.mode !== 'polar';
   return true;
 }
@@ -42,6 +43,10 @@ function explanation(id: MeterId, s: Settings, rate: number, mono: boolean) {
       : 'Identical channels read +1. Opposite polarity reads −1. Use Multi-band to find phase issues by frequency.';
     case 'spectrum': return 'Response averages power over time. Smoothing averages neighboring frequencies.' +
       (maxHz(rate) < s.spectrum.high ? ' This source is limited to ' + maxHz(rate) / 1000 + ' kHz.' : '');
+    case 'pitch': return (s.pitch.mode === 'poly'
+      ? 'Chord mode estimates simultaneous notes. Overlapping harmonics can hide a voice or suggest an extra one.'
+      : 'Single note follows the strongest pitch. The tuner shows how sharp or flat it is in cents.') +
+      (s.pitch.trail ? ' Blue notes are current. Faded notes show recent changes.' : '');
     case 'image': return s.image.mode === 'xy' ? 'Left runs horizontally and right runs vertically. A rising diagonal indicates matching channels.' :
       s.image.mode === 'polar' ? 'The envelope groups samples by angle. A centered peak indicates mono. Side energy extends toward the edges.' :
       'Matching channels draw vertically. Opposite polarity draws horizontally. Auto fit adjusts to the signal.';

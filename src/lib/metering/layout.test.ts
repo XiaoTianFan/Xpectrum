@@ -7,9 +7,13 @@ test('automatic widths fill open space without changing stored sizes or order', 
   const l = defaultLayout();
   const desktop = geometry(1280, 530);
   const widths = () => [...arrange(l, desktop).values()].map(size => size.w);
+  assert.deepEqual(widths(), [3, 3, 3, 3, 6, 3, 3, 3, 3, 3, 3]);
+  l.hidden.push('pitch');
   assert.deepEqual(widths(), [3, 3, 3, 3, 6, 3, 3, 4, 4, 4]);
   l.sizes.wide.levels = { w: 4, h: 32 };
   assert.deepEqual(widths(), [4, 4, 4, 3, 6, 3, 3, 3, 3, 3]);
+  l.hidden.pop();
+  assert.deepEqual(widths(), [4, 4, 4, 3, 6, 3, 3, 3, 3, 3, 12]);
   assert.deepEqual(arrange(l, desktop).get('levels'), l.sizes.wide.levels);
   l.hidden = meterIds.filter(id => id !== 'spread');
   assert.deepEqual(widths(), [12]);
@@ -48,4 +52,12 @@ test('storage can be missing, blocked, corrupt or from a different meter catalog
   assert.equal(layout.order.length, meterIds.length);
   assert.deepEqual(layout.hidden, ['image']);
   assert.deepEqual(layout.sizes.wide.levels, { w: 12, h: 21 });
+  const old = meterIds.filter(id => id !== 'pitch').reverse();
+  value = JSON.stringify({ order: old, hidden: ['vu'] });
+  const migrated = readLayout();
+  assert.deepEqual(migrated.order.filter(id => id !== 'pitch'), old);
+  assert.equal(migrated.order.indexOf('pitch'), migrated.order.indexOf('spectrum') + 1);
+  assert.deepEqual(migrated.hidden, ['vu']);
+  value = JSON.stringify({ order: old, hidden: old });
+  assert.equal(readLayout().hidden.length, meterIds.length);
 });

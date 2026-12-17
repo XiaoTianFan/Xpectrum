@@ -3,6 +3,7 @@ import { HISTORY, MeterId, SPECTRUM_BINS, WAVE_COLUMNS } from '../../lib/meterin
 import { frequencyScale } from '../../lib/metering/frequency';
 import { defaults, type Settings } from '../../lib/metering/settings';
 import { drawProbe, plotWidth } from './frequencyProbe';
+import { pitchPlot } from './staff';
 import { Area, blue, channels, grid, hot, ink, instruments, label, line, soft } from './instruments';
 
 const palettes = {
@@ -229,7 +230,7 @@ function axis(area: Area, id: MeterId, range: HistoryScale) {
 export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: HistoryScale, waterfall?: Waterfall) {
   const { ctx: c, w, h, settings } = a;
   const multiband = id === 'correlation' && settings.correlation.mode === 'bands';
-  const instrument = multiband ? undefined : instruments[id];
+  const instrument = id === 'pitch' ? pitchPlot : multiband ? undefined : instruments[id];
   if (id === 'waterfall') waterfall.configure(settings.waterfall);
   base.width = c.canvas.width;
   base.height = c.canvas.height;

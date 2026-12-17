@@ -5,6 +5,7 @@ import type { MeterEngine } from '../../lib/metering/engine';
 import { historyScale, makePlot, type Waterfall } from './charts';
 import { balanceText, loudnessText, rmsValue, vuValue } from './instruments';
 import { frequencyScale } from '../../lib/metering/frequency';
+import { describePitch, samePitchDisplay } from '../../lib/metering/notation';
 import { observeProbe, probeCount } from './frequencyProbe';
 import type { Settings } from '../../lib/metering/settings';
 
@@ -22,6 +23,7 @@ const format = (n: number, unit = '') => Number.isFinite(n) ?
 
 function describe(id: MeterId, f: Readings | null, settings: Settings) {
   if (!f) return 'Waiting for audio';
+  if (id === 'pitch' && f.pitch) return describePitch(f.pitch.frequencies, settings.pitch);
   if (id === 'levels' || id === 'vu') {
     const { levels, vu } = settings;
     const show = (data: Readings['left']) => {
@@ -149,6 +151,8 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
       // LUFS values and their ring buffer only change every 100 ms.
       if ((id === 'loudness' || id === 'history' || id === 'dynamics') && data?.[id] &&
           frame?.[id]?.blocks === data[id].blocks) return;
+      if (id === 'pitch' && data?.pitch && frame?.pitch &&
+          samePitchDisplay(frame.pitch, data.pitch, settings.pitch)) return;
       frame = data;
       if (id === 'history') {
         const next = historyScale(frame, settings.history);

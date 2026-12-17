@@ -1,9 +1,10 @@
 import { fft } from '../fft';
+import { PitchTracker } from './pitch';
 import { maxHz, MIN_HZ, SPECTRUM_BINS } from './catalog';
 import { defaults, type Settings } from './settings';
 
 type Spectrum = Settings['spectrum'];
-type Plot = 'spectrum' | 'waterfall' | 'spread' | 'correlation';
+type Plot = 'spectrum' | 'waterfall' | 'spread' | 'correlation' | 'pitch';
 
 // Use the same transform for analysis, axis tick placement and screen readers.
 export function frequencyScale(rate: number, options: Spectrum = defaults.spectrum) {
@@ -129,6 +130,7 @@ export class Frequency {
   private waterfall?: Trace;
   private spread?: Bands;
   private correlation?: Bands;
+  private pitch?: PitchTracker;
   private remaining: Partial<Record<Plot, number>> = {};
 
   constructor(private rate: number) {
@@ -158,7 +160,7 @@ export class Frequency {
   }
 
   push(left: Float32Array, right: Float32Array, seconds: number, settings: Settings,
-    spectrum: boolean, waterfall: boolean, spread: boolean, correlation: boolean) {
+    { spectrum, waterfall, spread, correlation, pitch }: Record<Plot, boolean>) {
     const n = this.size;
     for (let i = 0; i < left.length; i++) {
       this.left[this.head] = left[i];
@@ -182,8 +184,8 @@ export class Frequency {
       const l = (lr * lr + li * li) * scale, r = (rr * rr + ri * ri) * scale;
       this.power[i] = l + r;
       if (sums) sums[i + 1] = sums[i] + l + r;
+      if (pitch || spread || correlation) this.leftPower[i] = l;
       if (spread || correlation) {
-        this.leftPower[i] = l;
         this.rightPower[i] = r;
         this.cross[i] = (lr * rr + li * ri) * scale;
       }
@@ -216,6 +218,12 @@ export class Frequency {
       bandCorrelation = this.correlation.push(this.leftPower, this.rightPower, this.cross,
         Math.exp(-1000 * seconds / settings.correlation.response), true);
     }
-    return { spectrum: levels, hold, waterfall: columns, spread: width, bandCorrelation };
+    // Use the original FFT bins, independent of the spectrum's zoom and smoothing.
+    // The FFT may stay active for other meters while Pitch is hidden.
+    // Don't transcribe that old window into a newly opened staff.
+    if (!pitch) this.reset('pitch');
+    else if (this.ready('pitch', left.length)) this.pitch ??= new PitchTracker(this.rate / n);
+    const notes = this.pitch?.push(this.power, seconds, settings.pitch, this.leftPower);
+    return { spectrum: levels, hold, waterfall: columns, spread: width, bandCorrelation, pitch: notes };
   }
 }

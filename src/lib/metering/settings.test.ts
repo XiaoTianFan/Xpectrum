@@ -224,7 +224,7 @@ test('every local reset preserves other filters, windows, traces, histories and 
       vu: [f.left.vu, f.right.vu], loudness: f.loudness, history: f.history, dynamics: f.dynamics,
       correlation: [f.correlation, f.bandCorrelation], spread: f.spread, balance: f.balance,
       truePeak: f.truePeak, waterfall: f.waterfall, spectrum: [f.spectrum, f.hold],
-      image: f.scope, waveform: f.wave,
+      image: f.scope, waveform: f.wave, pitch: f.pitch,
     });
     const actual = snapshot(testFrame), expected = snapshot(ref);
     for (const other of meterIds) {

@@ -2,6 +2,7 @@ import { MeterId, meterIds, WAVE_COLUMNS } from './catalog';
 import { Frequency } from './frequency';
 import { Loudness } from './loudness';
 import { TruePeak } from './truePeak';
+import type { PitchReading } from './pitch';
 import { defaults, needsFreshSamples, type Settings } from './settings';
 
 const db = (x: number) => x > 0 ? 20 * Math.log10(x) : -Infinity;
@@ -127,6 +128,7 @@ export interface Readings {
   wave?: ReturnType<Waveform['push']>;
   scope?: Float32Array;
   spectrum?: Float32Array;
+  pitch?: PitchReading;
   hold?: Float32Array;
   waterfall?: Float32Array;
   spread?: Float32Array;
@@ -174,7 +176,7 @@ export class Analyzer {
         this.correlation = new StereoPower();
         this.frequency?.reset(id);
         break;
-      case 'spread': case 'spectrum': case 'waterfall': this.frequency?.reset(id); break;
+      case 'spread': case 'spectrum': case 'waterfall': case 'pitch': this.frequency?.reset(id); break;
       case 'waveform': this.wave = undefined; break;
       // A vectorscope frame contains only the latest block of samples.
       case 'image': break;
@@ -252,9 +254,11 @@ export class Analyzer {
     this.measureProgram(frame, samples, enabled, dt, end);
     const spectrum = enabled.includes('spectrum'), waterfall = enabled.includes('waterfall');
     const spread = enabled.includes('spread');
-    if (spectrum || waterfall || spread || bands) {
+    const pitch = enabled.includes('pitch');
+    if (spectrum || waterfall || spread || bands || pitch) {
       this.frequency ??= new Frequency(this.rate);
-      Object.assign(frame, this.frequency.push(left, right, dt, s, spectrum, waterfall, spread, bands));
+      Object.assign(frame, this.frequency.push(left, right, dt, s,
+        { spectrum, waterfall, spread, correlation: bands, pitch }));
     } else this.frequency = undefined;
     return frame;
   }

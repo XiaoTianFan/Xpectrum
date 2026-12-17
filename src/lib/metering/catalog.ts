@@ -4,6 +4,7 @@ export const meters = {
   loudness: { name: 'Loudness', description: 'Integrated, momentary and short-term loudness', columns: 3 },
   correlation: { name: 'Correlation', description: 'Phase agreement across the mix or by band', columns: 3 },
   spectrum: { name: 'Frequency spectrum', description: 'Frequency response and peak hold · dBFS', columns: 6 },
+  pitch: { name: 'Pitch', description: 'Note names, tuning and chords on a live staff', columns: 3 },
   image: { name: 'Stereo image', description: 'Vectorscope, L/R Lissajous or polar envelope', columns: 3 },
   spread: { name: 'Stereo spread', description: 'Side energy as a share of power by frequency', columns: 3 },
   waveform: { name: 'Waveform', description: 'Stacked channels, overlay or peak envelope', columns: 4 },

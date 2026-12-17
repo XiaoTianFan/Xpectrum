@@ -1,0 +1,187 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Analyzer, type Readings } from './analyzer';
+import { defaults } from './settings';
+import { describePitch, samePitchDisplay, voicing } from './notation';
+import type { MeterId } from './catalog';
+
+const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
+const close = (actual: number, expected: number, tolerance = 0.15) =>
+  assert.ok(Math.abs(actual - expected) < tolerance, actual + ' differs from ' + expected);
+type Signal = (seconds: number) => number;
+const sine = (frequency: number, scale = 0.15): Signal => t => scale * Math.sin(2 * Math.PI * frequency * t);
+const mix = (...tones: Signal[]): Signal => t => tones.reduce((total, voice) => total + voice(t), 0);
+const chord = (...notes: number[]) => mix(...notes.map(n => sine(hz(n))));
+const pitches = (frame: Readings) => voicing(frame.pitch.frequencies, defaults.pitch).notes.map(n => n.midi);
+
+function play(analyzer: Analyzer, left: Signal, right?: Signal, meters: MeterId[] = ['pitch'], duration = 0.5) {
+  const rate = analyzer.rate;
+  let frame: Readings;
+  const count = Math.round(rate * duration);
+  const block = Math.floor(rate * 0.04);
+  for (let start = 0; start < count; start += block) {
+    const channel = (tone: Signal) => Float32Array.from({ length: Math.min(block, count - start) },
+      (_, i) => tone((start + i) / rate));
+    frame = analyzer.process(right ? [channel(left), channel(right)] : [channel(left)], meters);
+  }
+  return frame;
+}
+
+test('pitch interpolates off-bin fundamentals from bass to treble, preserving opposite-polarity stereo', () => {
+  for (const rate of [8000, 44100, 48000, 96000]) {
+    for (const midi of [21, 45, 60, 69, 89, 101]) {
+      const frequency = hz(midi);
+      const frame = play(new Analyzer(rate), sine(frequency), sine(frequency, -0.15), ['pitch'], 0.75);
+      assert.deepEqual(pitches(frame), [midi]);
+      close(frame.pitch.frequencies[0], frequency);
+      assert.equal(frame.spectrum, undefined);
+    }
+  }
+});
+
+test('strong upper partials and a missing fundamental are grouped into a single note', () => {
+  const frequency = hz(40);
+  for (const amplitudes of [[0.1, 1], [0.05, 0.15, 1, 0.55, 0.22], [0, 1, 0.75, 0.5]]) {
+    const tone = mix(...amplitudes.map((a, i) => sine(frequency * (i + 1), 0.3 * a)));
+    const frame = play(new Analyzer(48000), tone);
+    assert.deepEqual(pitches(frame), [40]);
+    close(frame.pitch.frequencies[0], frequency);
+  }
+});
+
+test('polyphonic detection separates chords, an inversion, a fifth, and six simultaneous pitches', () => {
+  for (const notes of [[60, 64, 67], [57, 60, 64, 67], [64, 67, 72], [55, 62], [50, 57, 60, 64, 66, 71]]) {
+    const frame = play(new Analyzer(48000), chord(...notes));
+    assert.deepEqual(pitches(frame), notes);
+    assert.ok(frame.pitch.frequencies.every(Number.isFinite));
+  }
+  // The upper G is almost exactly the third harmonic of the low C.
+  const open = play(new Analyzer(48000), chord(48, 64, 67));
+  assert.deepEqual(pitches(open), [48, 64, 67]);
+  const third = play(new Analyzer(48000), mix(sine(110), sine(330, 0.10)));
+  assert.deepEqual(pitches(third), [45]);
+  const stereo = play(new Analyzer(44100), sine(220), sine(440));
+  assert.deepEqual(pitches(stereo), [57, 69]);
+});
+
+test('a panned D4 close to the third partial of G2 remains audible in a wide G7', () => {
+  const notes = [43, 59, 62, 65];
+  const signal = (side: number) => mix(...notes.map((midi, i) => mix(...[1, 0.5, 0.28, 0.1].map(
+    (level, k) => sine(hz(midi) * (k + 1), 0.1 * level * (1 + side * (i - 1.5) * 0.12))))));
+  const frame = play(new Analyzer(48000), signal(-1), signal(1), ['pitch'], 1.6);
+  assert.deepEqual(pitches(frame), notes);
+  assert.equal(voicing(frame.pitch.frequencies, defaults.pitch).chord.symbol, 'G7');
+});
+
+test('silence, white noise, isolated impulses and very low levels do not produce notes', () => {
+  let seed = 2026;
+  const noise = () => ((seed = (1664525 * seed + 1013904223) >>> 0) / 2 ** 32 - 0.5) * 0.4;
+  for (const input of [() => 0, noise, (t: number) => t === 0.25 ? 1 : 0, sine(440, 0.00001)]) {
+    const data = play(new Analyzer(48000), input).pitch;
+    assert.deepEqual(data.frequencies, []);
+    assert.deepEqual(data.previous, []);
+  }
+});
+
+test('pitch history is bounded, holds stable notes once and clears independently of the shared FFT', () => {
+  const analyzer = new Analyzer(48000);
+  const reference = new Analyzer(48000);
+  const ids: MeterId[] = ['pitch', 'spectrum', 'waterfall', 'spread'];
+  let last: Readings;
+  for (const n of [60, 62, 64, 65, 67, 69, 71, 72, 72]) {
+    last = play(analyzer, chord(n), undefined, ids);
+    play(reference, chord(n), undefined, ids);
+  }
+  assert.equal(last.pitch.previous.length, 6);
+  assert.deepEqual(last.pitch.previous.map(group => voicing(group, defaults.pitch).notes[0].midi),
+    [62, 64, 65, 67, 69, 71]);
+  analyzer.resetMeter('pitch');
+  const block = [new Float32Array(1920)];
+  const after = analyzer.process(block, ids);
+  const baseline = reference.process(block, ids);
+  assert.equal(after.pitch, undefined);
+  for (const key of ['spectrum', 'waterfall', 'spread'] as const) assert.deepEqual(after[key], baseline[key]);
+  const fresh = play(analyzer, chord(69), undefined, ids);
+  assert.deepEqual(pitches(fresh), [69]);
+  assert.deepEqual(fresh.pitch.previous, []);
+  const off = play(analyzer, chord(60), undefined, ['spectrum']);
+  assert.equal(off.pitch, undefined);
+  const muted = play(analyzer, () => 0);
+  assert.deepEqual(muted.pitch, { frequencies: [], previous: [] });
+});
+
+test('retuning a held note and changing the spectrum display do not add a spurious staff entry', () => {
+  const analyzer = new Analyzer(48000);
+  const meters: MeterId[] = ['pitch', 'spectrum'];
+  const original = play(analyzer, sine(440), undefined, meters);
+  const pitch = { ...defaults.pitch, tuning: 415 };
+  const spectrum = { ...defaults.spectrum, low: 1000, smoothing: 1, response: 1000 } as const;
+  analyzer.configure({ ...defaults, pitch, spectrum });
+  const retuned = play(analyzer, sine(440), undefined, meters);
+  assert.equal(voicing(retuned.pitch.frequencies, pitch).notes[0].name, 'A♯4');
+  close(retuned.pitch.frequencies[0], original.pitch.frequencies[0], 0.001);
+  assert.deepEqual(retuned.pitch.previous, []);
+  const next = play(analyzer, sine(660), undefined, meters);
+  assert.equal(next.pitch.previous.length, 1);
+  close(next.pitch.previous[0][0], 440);
+});
+
+test('fast response follows a new note immediately, steady response waits for repeated evidence', () => {
+  const steady = new Analyzer(48000, { ...defaults, pitch: { ...defaults.pitch, response: 140 } });
+  const fast = new Analyzer(48000, { ...defaults, pitch: { ...defaults.pitch, response: 0 } });
+  const tone = sine(440);
+  const first = Float32Array.from({ length: 4800 }, (_, i) => tone(i / 48000));
+  assert.deepEqual(pitches(fast.process([first], ['pitch'])), [69]);
+  assert.deepEqual(pitches(steady.process([first], ['pitch'])), []);
+  assert.deepEqual(pitches(steady.process([first], ['pitch'])), [69]);
+});
+
+test('note names, cents, spelling and ledger positions follow the selected reference and clef-independent scale', () => {
+  const s = defaults.pitch;
+  const notes = (keys: number[], spelling = s.spelling) =>
+    voicing(keys.map(hz), { ...s, spelling }).notes.map(n => [n.name, n.step, n.accidental]);
+  assert.deepEqual(notes([60, 63, 67]), [['C4', 28, ''], ['E♭4', 30, '♭'], ['G4', 32, '']]);
+  assert.deepEqual(notes([62, 66, 69]), [['D4', 29, ''], ['F♯4', 31, '♯'], ['A4', 33, '']]);
+  assert.deepEqual(notes([61], 'flat'), [['D♭4', 29, '♭']]);
+  assert.deepEqual(notes([61], 'sharp'), [['C♯4', 28, '♯']]);
+  assert.equal(describePitch([432], { ...s, tuning: 432 }), 'A4 432.0 Hz, 0 cents');
+  assert.equal(describePitch([432], s), 'A4 432.0 Hz, -32 cents');
+  assert.equal(describePitch([442], s), 'A4 442.0 Hz, +8 cents');
+  assert.equal(describePitch([], s), 'No stable pitch');
+});
+
+test('static pitch readings skip redraws without losing cent, note, frequency or history changes', () => {
+  const s = defaults.pitch;
+  const data = { frequencies: [440], previous: [[110]] };
+  assert.ok(samePitchDisplay(data, structuredClone(data), s));
+  assert.ok(samePitchDisplay(data, { ...data, frequencies: [440.001] }, s));
+  assert.ok(!samePitchDisplay(data, { ...data, frequencies: [440.1] }, s)); // same cents
+  const bass = { ...data, frequencies: [27.5] };
+  assert.ok(!samePitchDisplay(bass, { ...data, frequencies: [27.51] }, s)); // same Hz to one decimal
+  const edge = hz(21.5);
+  assert.ok(!samePitchDisplay({ ...data, frequencies: [edge - 0.00001] },
+    { ...data, frequencies: [edge + 0.00001] }, s));
+  assert.ok(!samePitchDisplay(data, { ...data, previous: [[220]] }, s));
+  assert.ok(samePitchDisplay(data, { ...data, previous: [] }, { ...s, trail: 0 }));
+  assert.ok(!samePitchDisplay(data, { ...data, frequencies: [] }, s));
+  assert.ok(samePitchDisplay(data, { ...data, frequencies: [440, 554] }, { ...s, mode: 'solo' }));
+});
+
+test('chord names require complete pitch classes, allow inversions and respect solo mode and voice limits', () => {
+  const options = defaults.pitch;
+  const group = (...keys: number[]) => voicing(keys.map(hz), options);
+  assert.equal(group(64, 67, 72).chord.name, 'C major over E');
+  assert.equal(group(64, 67, 72).chord.symbol, 'C/E');
+  assert.equal(group(60, 63, 67).chord.symbol, 'Cm');
+  assert.equal(group(58, 62, 65).chord.symbol, 'B♭');
+  assert.equal(group(60, 64, 67, 71).chord.symbol, 'Cmaj7');
+  assert.equal(group(60, 63, 66).chord.symbol, 'Cdim');
+  assert.equal(group(50, 57, 60, 64, 66, 71).chord.symbol, 'D13');
+  assert.equal(group(60, 63, 67, 70, 74, 77).chord.symbol, 'Cm11');
+  assert.equal(group(59, 60, 61).chord, undefined);
+  assert.equal(group(60, 67).chord, undefined);
+  assert.equal(group(60, 64, 67, 72).chord.symbol, 'C');
+  const input = [67, 64, 60].map(hz);
+  assert.equal(voicing(input, { ...options, mode: 'solo' }).notes[0].name, 'G4');
+  assert.equal(voicing(input, { ...options, voices: 2 }).notes.length, 2);
+});
