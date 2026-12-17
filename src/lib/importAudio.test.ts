@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { decodeAudioFile } from './importAudio';
+import { AudioSample, AudioSampleSource, BufferTarget, MovOutputFormat, Output } from 'mediabunny';
+import { decodeAudioFile, decodeMediaFile } from './importAudio';
+import { trackBounds } from './trackTiming';
 import { PAGE_SIZE } from './dsp/pcm';
 
 function makeWave(bits: number, float: boolean, extended: boolean, length: number, channels = 2) {
@@ -119,4 +121,76 @@ test('RF64 and BW64 honor ds64 lengths and skip large metadata before the format
     view.setUint32(28, 65 * 6, true);
     await assert.rejects(decodeAudioFile(new File([bytes], 'partial.wav')), /incomplete/);
   }
+});
+
+test('track timing keeps the first real sample whether or not the decoder trimmed AAC priming', () => {
+  for (const frames of [240640, 241024, 241664]) {
+    const start = frames < 241024 ? 0 : 1024;
+    assert.deepEqual(trackBounds(frames, 48000, -1024 / 48000, 5), { start, length: 240000 });
+  }
+  assert.deepEqual(trackBounds(8192, 48000, 1.4, null), { start: 0, length: 8192 });
+  assert.deepEqual(trackBounds(8192, 48000, 0, 120), { start: 0, length: 8192 });
+});
+
+// In-memory QuickTime fixtures exercise the demuxer without codec support in Node.
+async function makeMovie(tracks: number[][]) {
+  const target = new BufferTarget();
+  const output = new Output({ format: new MovOutputFormat(), target });
+  const sources = tracks.map((_, i) => {
+    const source = new AudioSampleSource({ codec: 'pcm-f32' });
+    output.addAudioTrack(source, {
+      name: i ? 'Dub' : 'Original', languageCode: i ? 'fra' : 'eng', disposition: { default: i === tracks.length - 1 },
+    });
+    return source;
+  });
+  await output.start();
+  for (let n = 0; n < 7; n++) {
+    for (const [i, levels] of tracks.entries()) {
+      const data = new Float32Array(3000 * levels.length);
+      levels.forEach((v, c) => data.fill(v, c * 3000, (c + 1) * 3000));
+      const sample = new AudioSample({
+        data, format: 'f32-planar', numberOfChannels: levels.length, sampleRate: 48000, timestamp: 3000 * n / 48000,
+      });
+      await sources[i].add(sample);
+      sample.close();
+    }
+  }
+  await output.finalize();
+  return new File([target.buffer], 'from Files', { type: 'application/octet-stream' });
+}
+
+test('QuickTime import discovers all tracks by content and decodes the default or a specific alternate', async () => {
+  const file = await makeMovie([[.25, -.25], [.125]]);
+  const { pcm, tracks } = await decodeMediaFile(file);
+  assert.equal(tracks?.selected, 1);
+  assert.equal(tracks?.labels.length, 2);
+  assert.match(tracks.labels[1], /Dub.*FRA.*Mono/);
+  assert.equal(pcm.length, 21000);
+  assert.equal(pcm.sampleRate, 48000);
+  assert.ok(pcm.read(0).every(v => v === .125));
+  const other = await decodeMediaFile(tracks.file, undefined, 0);
+  assert.equal(other.tracks.selected, 0);
+  assert.equal(other.pcm.numberOfChannels, 2);
+  assert.ok(other.pcm.read(1).every(v => v === -.25));
+  assert.ok(other.pcm.read(0).every(v => v === .25));
+  await assert.rejects(decodeMediaFile(file, undefined, 8), /track/);
+  const controller = new AbortController();
+  controller.abort();
+  await assert.rejects(decodeMediaFile(file, { signal: controller.signal, update() {} }), { name: 'AbortError' });
+});
+
+test('non-finite floating point movie samples cannot corrupt the spectrogram', async () => {
+  const file = await makeMovie([[NaN, Infinity]]);
+  const { pcm } = await decodeMediaFile(file);
+  assert.ok(pcm.read(0).every(v => v === 0));
+  assert.ok(pcm.read(1).every(v => v === 0));
+});
+
+test('5.1 video import folds the center and surrounds into stereo without the LFE', async () => {
+  const file = await makeMovie([[.1, -.2, .3, .97, .4, -.5]]);
+  const { pcm, tracks } = await decodeMediaFile(file);
+  assert.ok(tracks?.downmixed);
+  assert.equal(pcm.numberOfChannels, 2);
+  assert.ok(pcm.read(0).every(v => Math.abs(v - (.1 + .7 * Math.SQRT1_2)) < 1e-6));
+  assert.ok(pcm.read(1).every(v => Math.abs(v - (-.2 - .2 * Math.SQRT1_2)) < 1e-6));
 });

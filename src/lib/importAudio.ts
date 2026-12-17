@@ -35,8 +35,7 @@ type Wave = {
 
 // Identify the container by its bytes. Files providers can supply an empty MIME
 // type, application/octet-stream, or a filename without an extension.
-async function waveHeader(file: Blob, progress?: JobProgress): Promise<Wave | null> {
-  const head = await read(file, 0, Math.min(65536, file.size), progress);
+async function waveHeader(file: Blob, head: DataView, progress?: JobProgress): Promise<Wave | null> {
   if (head.byteLength < 12 || head.getUint32(8) !== 0x57415645) return null; // WAVE
   const container = head.getUint32(0);
   if (container !== 0x52494646 && container !== 0x52463634 && container !== 0x42573634) return null; // RIFF/RF64/BW64
@@ -127,10 +126,38 @@ async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress) {
   return PcmAudio.fromPages(planes, rate, length);
 }
 
-export async function decodeAudioFile(file: File, progress?: JobProgress): Promise<PcmAudio> {
+export type AudioTracks = {
+  file: File;
+  selected: number;
+  labels: string[];
+  downmixed: boolean;
+};
+
+export type DecodedMedia = { pcm: PcmAudio; tracks?: AudioTracks };
+
+function mayContainVideo(file: File, head: DataView) {
+  if (head.byteLength >= 12) {
+    const tag = head.getUint32(0);
+    const box = String.fromCharCode(...new Uint8Array(head.buffer, 4, 4));
+    if (tag === 0x1a45dfa3 || ['ftyp', 'moov', 'mdat', 'wide', 'free', 'styp'].includes(box)) return true;
+    if (head.byteLength > 396 && ((head.getUint8(0) === 0x47 && head.getUint8(188) === 0x47) ||
+        (head.getUint8(4) === 0x47 && head.getUint8(196) === 0x47))) return true;
+  }
+  return file.type.startsWith('video/') || /\.(mov|mp4|m4v|qt|3gp[p2]?|3g2|mkv|webm|ogv|mka|ts|mts|m2ts)$/i.test(file.name);
+}
+
+export async function decodeMediaFile(file: File, progress?: JobProgress, track?: number): Promise<DecodedMedia> {
   if (!file.size) throw new AudioImportError('The file is empty. Download a local copy in Files and try again.');
-  const wave = await waveHeader(file, progress);
-  if (wave) return decodeWave(file, wave, progress);
+  const head = await read(file, 0, Math.min(65536, file.size), progress);
+  const wave = await waveHeader(file, head, progress);
+  if (wave) return { pcm: await decodeWave(file, wave, progress) };
+
+  if (mayContainVideo(file, head)) {
+    const { extractAudio } = await import('./videoAudio');
+    checkCancelled(progress);
+    const extracted = await extractAudio(file, head, progress, track);
+    if (extracted) return extracted;
+  }
 
   const data = await read(file, 0, file.size, progress);
   let decoded: AudioBuffer;
@@ -139,9 +166,13 @@ export async function decodeAudioFile(file: File, progress?: JobProgress): Promi
     const context = new OfflineAudioContext(1, 1, 48000);
     decoded = await context.decodeAudioData(data.buffer as ArrayBuffer);
   } catch {
-    throw new AudioImportError('This browser could not decode the file. Choose an audio file or export a mono or stereo PCM WAV.');
+    throw new AudioImportError('This browser could not decode the file. Choose another recording or export its audio as a mono or stereo WAV.');
   }
   checkCancelled(progress);
   if (decoded.numberOfChannels > 2) throw new AudioImportError(channelError);
-  return PcmAudio.from(decoded);
+  return { pcm: PcmAudio.from(decoded) };
+}
+
+export async function decodeAudioFile(file: File, progress?: JobProgress): Promise<PcmAudio> {
+  return (await decodeMediaFile(file, progress)).pcm;
 }

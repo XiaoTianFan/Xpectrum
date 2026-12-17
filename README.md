@@ -2,7 +2,7 @@
 
 Xpectrum is a browser-based spectrogram editor and audio meter. Switch between **Spectrogram** and **Metering** during playback, or use live input when no file is open. Audio processing stays on the device.
 
-The project is built as a client-side React application. Users can upload a mono or stereo audio file, generate a spectrogram, select regions of time and frequency, apply gain edits, play back the result, export a WAV file, and experiment with embedded audio fingerprinting for provenance workflows.
+The project is built as a client-side React application. Users can open an audio file or a video soundtrack, generate a spectrogram, select regions of time and frequency, apply gain edits, play back the result, export a WAV file, and experiment with embedded audio fingerprinting for provenance workflows.
 
 > Status: early v1 prototype. Core editing and watermarking workflows are being actively developed, and some DSP architecture is still evolving.
 
@@ -10,6 +10,7 @@ The project is built as a client-side React application. Users can upload a mono
 
 - Spectrogram-centered audio workspace
 - Paged PCM and floating-point WAV import plus browser decoding for other formats
+- [Local video audio extraction](#opening-videos) with a choice of soundtracks for multi-track recordings
 - Fourteen [individually configurable meters](docs/METERING.md#customizing-one-meter) with independent resets and saved settings
 - [Live pitch and staff notation](docs/METERING.md#pitch-and-staff-notation) with note names, tuning in cents, chord recognition and a configurable noise gate
 - Mid/side levels, multi-band correlation, loudness standards and targets, adjustable spectrum, stereo imaging, waveform and live spectrogram
@@ -18,7 +19,7 @@ The project is built as a client-side React application. Users can upload a mono
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools
 - Manual and instant gain editing modes
 - Undo and redo history for audio operations
-- Playback transport with playhead tracking and volume control
+- Playback transport with playhead tracking, [selection looping](#looping-a-selection) and volume control
 - WAV export of the current edited audio
 - Embedded fingerprint/watermark controls with payload, key generation, embed, and detect flows
 - Tiled WebGL2 spectrogram with a Canvas 2D fallback
@@ -31,7 +32,7 @@ The project is built as a client-side React application. Users can upload a mono
 - Vite
 - Tailwind CSS
 - Zustand
-- Web Audio API
+- Web Audio API, WebCodecs and [Mediabunny](public/third-party-notices.txt)
 - AudioWorklet
 - WebGL2 and Canvas 2D
 - Web Workers and WebAssembly SIMD with a JavaScript fallback
@@ -94,7 +95,7 @@ npm run bench:dsp
 - `test:selection` runs spectrogram view tests.
 - `test:watermark` checks embedding, detection and compatibility with the reference transform.
 - `test:dsp` checks the FFT, gain, history, worklet and WAV output.
-- `test:audio` checks WAV import, playback and capture routing, meter calculations, the live input worklet, layout persistence and delayed analysis.
+- `test:audio` checks WAV and video import, playback and capture routing, meter calculations, the live input worklet, layout persistence and delayed analysis.
 - `bench:dsp` builds and serves a separate [browser benchmark](docs/PERFORMANCE.md).
 - `build:dsp` rebuilds the checked-in module after changes to [the Rust kernel](dsp/README.md). Normal builds require only Node.js and npm.
 
@@ -126,6 +127,12 @@ Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Four
 
 The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the uploaded audio and detector token.
 
+## Opening videos
+
+Choose **Upload** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Save any edits as a WAV before switching. The original video stays on your device and is unchanged.
+
+Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
+
 ## Looping a selection
 
 Draw a region on the spectrogram, turn on **Loop** beside the playback controls, then press **Play**. The blue brackets show the repeating intervals. The player follows time only, so a narrow frequency selection still plays the full sound at those times.
@@ -155,7 +162,7 @@ On phones and tablets, **Play** requests media playback where supported. Opening
 
 ## Current Limitations
 
-- Xpectrum accepts mono and stereo audio files. There is no fixed file-size cap. Support for compressed formats depends on the browser.
+- Editing is mono or stereo. Supported surround video tracks are mixed to stereo. There is no fixed file-size cap. Support for compressed formats depends on the browser.
 - Decoding and full-track operations still scale with the length of the recording. Large files and long histories can exhaust browser memory, especially on phones.
 - Watermark robustness is experimental and should be validated for your target audio workflow.
 - Browsers that disable WebAssembly SIMD or dedicated workers use slower fallback paths.

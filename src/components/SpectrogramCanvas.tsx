@@ -375,7 +375,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         <div className="open-audio">
           <AudioLines size={44} strokeWidth={1.5} className="text-brand-blue" />
           <h2>Analyze audio</h2>
-          <p>Choose a mono or stereo WAV, MP3, or another format your browser supports. Audio stays on this device.</p>
+          <p>Open an audio or video file. Xpectrum extracts the sound from videos on this device.</p>
           <div>
             <button className="utility-button primary" onClick={chooseFile}><FolderOpen size={18} />Choose file</button>
             <button className="utility-button" onClick={openMeters}><SlidersVertical size={17} />Live meters</button>

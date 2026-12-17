@@ -1,4 +1,5 @@
 import type { PcmAudio } from './lib/dsp/pcm';
+import type { AudioTracks } from './lib/importAudio';
 import type { Spectrogram } from './lib/audioEngine';
 import { create } from 'zustand';
 
@@ -116,7 +117,8 @@ interface AppState {
   documentId: number;
   audioHistory: AudioHistoryState[];
   currentHistoryIndex: number;
-  loadAudioDocument: (state: AudioHistoryState) => void;
+  audioTracks: AudioTracks | null;
+  loadAudioDocument: (state: AudioHistoryState, tracks?: AudioTracks) => void;
   closeAudioDocument: () => void;
   pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean }) => void;
   undo: () => void;
@@ -186,11 +188,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearSelections: () => set({ selections: [], addingSelection: false }),
   
   documentId: 0,
+  audioTracks: null,
   audioHistory: [],
   currentHistoryIndex: -1,
 
   closeAudioDocument: () => set(state => state.isProcessing ? state : ({
     documentId: state.documentId + 1,
+    audioTracks: null,
     audioHistory: [],
     currentHistoryIndex: -1,
     addingSelection: false,
@@ -203,7 +207,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     detectionResult: null,
   })),
 
-  loadAudioDocument: (audioState: AudioHistoryState) => set({
+  loadAudioDocument: (audioState: AudioHistoryState, audioTracks = null) => set({
+    audioTracks,
     documentId: get().documentId + 1,
     audioHistory: [audioState],
     currentHistoryIndex: 0,

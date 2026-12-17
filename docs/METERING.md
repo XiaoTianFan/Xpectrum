@@ -2,14 +2,21 @@
 
 ## Opening a file
 
-Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** and select the recording in Files. If the provider shows a cloud icon or the file is still unavailable, download a local copy in Files first. Both controls use an unfiltered file picker. This prevents a provider's MIME label from making an otherwise valid WAV unselectable. Xpectrum checks the selected bytes locally. No file is sent to a server.
+Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** to browse Files or **Photo Library** for a video if the browser offers it. If the provider shows a cloud icon or the file is still unavailable, download a local copy in Files first. Both controls use an unfiltered file picker. This prevents a provider's MIME label from making an otherwise valid WAV unselectable. Xpectrum checks the selected bytes locally. No file is sent to a server.
 
 | Input | Handling |
 | --- | --- |
 | Mono or stereo RIFF WAV, RF64 and BW64 | Direct PCM decoding for unsigned 8-bit and signed 16-, 24- and 32-bit samples, plus 32- and 64-bit IEEE float, including WAVE_FORMAT_EXTENSIBLE |
 | Sample rates from 8 to 96 kHz for those WAVs | Preserve the original rate for editing, export, playback and metering |
-| Other rates, other encodings and compressed formats | Use the browser decoder at 48 kHz. Availability varies by browser and operating system. MP3, AAC/M4A, FLAC and Ogg support can differ across devices. |
-| More than two channels | Export a mono or stereo mix before opening it here. |
+| MOV, MP4, M4V, 3GP and QuickTime | Extract audio such as AAC or PCM from phone, tablet and desktop recordings. Video encoding such as HEVC or H.264 usually has no effect. |
+| WebM, MKV, Ogg video | Extract audio such as Opus, Vorbis, FLAC or AAC, subject to browser support. |
+| MPEG transport streams including TS, MTS and M2TS | Read local camera files with compatible audio such as AAC. Streaming playlists are unsupported. |
+| Other rates, encodings and compressed audio | Use the browser decoder at 48 kHz. MP3, M4A, FLAC and Ogg support can differ across devices. |
+| More than two channels | Supported surround video tracks are mixed to stereo. For a multichannel WAV, export a mono or stereo mix first. |
+
+Xpectrum reads video containers on demand, skips picture decoding, and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Save your edits as a WAV before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
+
+The direct path keeps the decoded sample rate from 8 to 96 kHz and reads samples into pages. When the browser lacks a direct decoder, Xpectrum tries to repackage the selected audio for the browser’s offline decoder. It can also try the original file with the system decoder for a single track. No microphone or screen capture is needed.
 
 There is **no fixed app-level file-size or duration limit**. The device has to hold the decoded audio, the spectrogram, edits and display buffers. A stereo 48 kHz track needs about 22 MiB of float PCM per minute before the spectrogram, even if the compressed file is small. WAV reads use chunks of at most 1 MiB. Browser-decoded files may require a complete encoded copy and a complete decoded buffer. If the browser runs short of memory, try a shorter excerpt or a lower sample rate.
 
@@ -17,7 +24,7 @@ There is **no fixed app-level file-size or duration limit**. The device has to h
 
 ## Choosing an input
 
-- **File playback.** Open a recording, press Play and switch between **Spectrogram** and **Metering**. File meters read the played samples including edits, before the listening volume control. Muting the player leaves measurements unchanged. Pause holds readings. Choose **Reset** to clear readings and history without moving the playhead.
+- **File playback.** Open a recording, press Play and switch between **Spectrogram** and **Metering**. File meters read the played samples including edits, before the listening volume control. Muting the player leaves measurements unchanged. Pause holds readings. With [Loop](../README.md#looping-a-selection) on, the meters follow the selected ranges, skip gaps and keep accumulating readings across repeats. Choose **Reset** to clear readings and history without moving the playhead.
 - **Shared audio.** With no recording open, choose **Share audio**, select a tab or a screen and enable audio sharing in the browser prompt. If the browser shares only video, Xpectrum releases the stream and explains how to try again. A website cannot grant itself access to system playback. Browser, OS and selected source determine whether an audio track is offered. Desktop Chromium with a shared audio tab is a good starting point. iOS Safari cannot listen to audio from other apps.
 - **Microphone.** Choose **Microphone** explicitly to analyze a connected input. The browser asks for permission. The app requests unprocessed audio when supported. Device processing, channel count and sample rate can still vary.
 

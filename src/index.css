@@ -168,6 +168,39 @@
   .view-switch button[aria-pressed=false]:hover, .utility-button:not(.primary):enabled:hover { background-color:#e6e3dc; }
   .utility-button.primary:hover { background-color:var(--color-brand-blue-hover); }
 }
+.audio-tracks {
+  display:flex;
+  flex-shrink:0;
+  align-items:center;
+  gap:8px;
+  padding:3px clamp(10px, 1.6vw, 32px);
+  min-height:42px;
+  background:var(--color-surface-main);
+  border-bottom:1px solid var(--color-surface-border);
+  font-size:13px;
+  font-weight:600;
+}
+.audio-tracks svg { flex-shrink:0; color:var(--color-brand-blue); }
+.audio-tracks label { white-space:nowrap; }
+.audio-tracks select {
+  min-width:0;
+  max-width:min(420px,52vw);
+  height:36px;
+  font:inherit;
+  background:white;
+  border:1px solid #a7a49f;
+  border-radius:5px;
+  padding:0 8px;
+  text-overflow:ellipsis;
+}
+.track-filename { margin-left:auto; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:#54504d; }
+@media (max-width:639px) {
+  .audio-tracks select { flex:1; max-width:none; }
+  .track-filename { display:none; }
+}
+@media (pointer:coarse) {
+  .audio-tracks select { height:44px; font-size:16px; }
+}
 .import-progress {
   position: fixed;
   z-index: 100;
