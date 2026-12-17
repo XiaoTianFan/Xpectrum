@@ -1,0 +1,147 @@
+import { PAGE_SIZE, PcmAudio } from './dsp/pcm';
+import type { JobProgress } from './dsp/pool';
+
+export class AudioImportError extends Error {}
+
+const channelError = 'Xpectrum supports mono and stereo. Export a one- or two-channel mix and try again.';
+const truncated = 'This WAV is incomplete. Download the original file in Files, then try again.';
+
+function checkCancelled(progress?: JobProgress) {
+  if (progress?.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+}
+
+async function read(file: Blob, start: number, length: number, progress?: JobProgress) {
+  checkCancelled(progress);
+  let bytes: ArrayBuffer;
+  try {
+    bytes = await file.slice(start, start + length).arrayBuffer();
+  } catch {
+    throw new AudioImportError('The file could not be read. Download it to this device in Files and try again.');
+  }
+  checkCancelled(progress);
+  if (bytes.byteLength !== length) throw new AudioImportError(truncated);
+  return new DataView(bytes);
+}
+
+type Wave = {
+  channels: number;
+  rate: number;
+  bits: number;
+  float: boolean;
+  stride: number;
+  offset: number;
+  length: number;
+};
+
+// Identify the container by its bytes. Files providers can supply an empty MIME
+// type, application/octet-stream, or a filename without an extension.
+async function waveHeader(file: Blob, progress?: JobProgress): Promise<Wave | null> {
+  const head = await read(file, 0, Math.min(65536, file.size), progress);
+  if (head.byteLength < 12 || head.getUint32(8) !== 0x57415645) return null; // WAVE
+  const container = head.getUint32(0);
+  if (container !== 0x52494646 && container !== 0x52463634 && container !== 0x42573634) return null; // RIFF/RF64/BW64
+  let format: DataView | undefined;
+  let offset = 0, bytes = 0, extendedSize = 0;
+  for (let pos = 12; pos + 8 <= file.size;) {
+    // Skip artwork, metadata and broadcast chunks without loading their payloads.
+    const chunk = pos + 48 <= head.byteLength
+      ? new DataView(head.buffer, pos, 48)
+      : await read(file, pos, Math.min(48, file.size - pos), progress);
+    const id = chunk.getUint32(0);
+    let size = chunk.getUint32(4, true);
+    const payload = pos + 8;
+    if (id === 0x64733634 && size >= 16 && chunk.byteLength >= 24) { // ds64
+      extendedSize = chunk.getUint32(16, true) + chunk.getUint32(20, true) * 2 ** 32;
+    } else if (id === 0x666d7420) { // fmt
+      if (size < 16 || chunk.byteLength < 24) throw new AudioImportError(truncated);
+      format = new DataView(chunk.buffer, chunk.byteOffset + 8, Math.min(size, chunk.byteLength - 8));
+    } else if (id === 0x64617461) { // data
+      offset = payload;
+      if (size === 0xffffffff) size = extendedSize || file.size - payload;
+      bytes = size;
+    }
+    if (size > file.size - payload) throw new AudioImportError(truncated);
+    if (format && offset) break;
+    pos = payload + size + (size & 1);
+  }
+  if (!format || !offset) throw new AudioImportError('This WAV is missing its format or audio data. Try exporting it again.');
+  if (!bytes) throw new AudioImportError('This WAV has no audio samples.');
+  const channels = format.getUint16(2, true);
+  if (channels !== 1 && channels !== 2) throw new AudioImportError(channelError);
+  let code = format.getUint16(0, true);
+  if (code === 0xfffe) { // WAVE_FORMAT_EXTENSIBLE
+    if (format.byteLength < 40 || format.getUint16(16, true) < 22) throw new AudioImportError(truncated);
+    if (format.getUint32(28) !== 0x00001000 || format.getUint32(32) !== 0x800000aa ||
+        format.getUint32(36) !== 0x00389b71) return null;
+    code = format.getUint32(24, true);
+  }
+  const rate = format.getUint32(4, true);
+  const bits = format.getUint16(14, true);
+  const stride = format.getUint16(12, true);
+  const float = code === 3;
+  // Unusual encodings (e.g. ADPCM) may be supported by the platform decoder.
+  if (!(float ? [32, 64] : code === 1 ? [8, 16, 24, 32] : []).includes(bits)) return null;
+  if (stride !== channels * bits / 8 || !rate || bytes % stride) throw new AudioImportError(truncated);
+  // Web Audio implementations can reject extreme rates for a playback context.
+  // Let the native decoder convert those to the fallback rate of 48 kHz.
+  if (rate < 8000 || rate > 96000) return null;
+  return { channels, rate, bits, float, stride, offset, length: bytes / stride };
+}
+
+function sampleReader(wave: Wave) {
+  if (wave.float) return wave.bits === 32
+    ? (data: DataView, i: number) => data.getFloat32(i, true)
+    : (data: DataView, i: number) => data.getFloat64(i, true);
+  switch (wave.bits) {
+    case 8: return (data: DataView, i: number) => (data.getUint8(i) - 128) / 128;
+    case 16: return (data: DataView, i: number) => data.getInt16(i, true) / 32768;
+    case 24: return (data: DataView, i: number) =>
+      (data.getUint16(i, true) + data.getInt8(i + 2) * 65536) / 8388608;
+    default: return (data: DataView, i: number) => data.getInt32(i, true) / 2147483648;
+  }
+}
+
+async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress) {
+  const { channels, rate, length, offset, stride } = wave;
+  const planes = Array.from({ length: channels }, () => [] as Float32Array[]);
+  const sample = sampleReader(wave);
+  // Cap encoded scratch at 1 MiB, independent of duration. Write directly into
+  // history pages so a full-size interleaved buffer is never needed.
+  const block = Math.floor(1048576 / stride / PAGE_SIZE) * PAGE_SIZE;
+  for (let start = 0; start < length; start += block) {
+    const count = Math.min(block, length - start);
+    const bytes = await read(file, offset + start * stride, count * stride, progress);
+    for (let channel = 0; channel < channels; channel++) {
+      let i = channel * (wave.bits / 8);
+      for (let page = 0; page < count; page += PAGE_SIZE) {
+        const pcm = new Float32Array(Math.min(PAGE_SIZE, count - page));
+        for (let j = 0; j < pcm.length; j++, i += stride) {
+          const value = sample(bytes, i);
+          pcm[j] = Number.isFinite(value) && Math.abs(value) <= 3.402823466e38 ? value : 0;
+        }
+        planes[channel].push(pcm);
+      }
+    }
+    progress?.update((start + count) / length);
+  }
+  return PcmAudio.fromPages(planes, rate, length);
+}
+
+export async function decodeAudioFile(file: File, progress?: JobProgress): Promise<PcmAudio> {
+  if (!file.size) throw new AudioImportError('The file is empty. Download a local copy in Files and try again.');
+  const wave = await waveHeader(file, progress);
+  if (wave) return decodeWave(file, wave, progress);
+
+  const data = await read(file, 0, file.size, progress);
+  let decoded: AudioBuffer;
+  try {
+    // Decoding doesn't need a running playback device or autoplay permission.
+    const context = new OfflineAudioContext(1, 1, 48000);
+    decoded = await context.decodeAudioData(data.buffer as ArrayBuffer);
+  } catch {
+    throw new AudioImportError('This browser could not decode the file. Choose an audio file or export a mono or stereo PCM WAV.');
+  }
+  checkCancelled(progress);
+  if (decoded.numberOfChannels > 2) throw new AudioImportError(channelError);
+  return PcmAudio.from(decoded);
+}

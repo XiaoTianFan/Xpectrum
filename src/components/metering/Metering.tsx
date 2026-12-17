@@ -1,0 +1,141 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { AudioLines, Mic, MonitorSpeaker, RotateCcw, SlidersHorizontal, Square, X } from 'lucide-react';
+import { useAppStore } from '../../store';
+import { observePlayback } from '../../lib/useAudioPlayback';
+import { MeterEngine } from '../../lib/metering/engine';
+import { canShareAudio, canUseMicrophone, CaptureStatus, LiveKind, startCapture } from '../../lib/metering/live';
+import { layoutKey, readLayout } from '../../lib/metering/layout';
+import { MeterGrid } from './MeterGrid';
+import { Configure } from './Configure';
+import { Waterfall } from './charts';
+import './metering.css';
+
+function LiveSource({ engine, setRate }: { engine: MeterEngine; setRate: (rate: number) => void }) {
+  const [live, setLive] = useState<CaptureStatus>(null);
+  const stop = useRef<() => void>(null);
+  const share = canShareAudio();
+  const mic = canUseMicrophone();
+  const begin = (kind: LiveKind) => {
+    stop.current?.();
+    stop.current = startCapture(kind, engine, status => {
+      setLive(status);
+      if (status?.rate) setRate(status.rate);
+    });
+  };
+  useEffect(() => () => stop.current?.(), []);
+  if (live && !live.error) {
+    const LabelIcon = live.kind === 'system' ? MonitorSpeaker : Mic;
+    return (
+      <div className="meter-source">
+        <LabelIcon size={21} />
+        <div className="meter-file" role="status">
+          <strong>{live.kind === 'system' ? 'Shared audio' : 'Microphone'}</strong>
+          <span>{!live.rate ? 'Connecting…' : live.muted ? 'Input muted' : 'Live · ' + live.rate / 1000 + ' kHz'}</span>
+        </div>
+        <button className="utility-button stop-input" onClick={() => stop.current?.()}>
+          <Square size={13} fill="currentColor" />{live.rate ? 'Stop' : 'Cancel'}
+        </button>
+      </div>
+    );
+  }
+  return (
+    <div className="meter-source live-choice">
+      {share && <button className="utility-button primary" onClick={() => begin('system')}>
+        <MonitorSpeaker size={17} />Share audio
+      </button>}
+      {mic && <button className={'utility-button' + (!share ? ' primary' : '')} onClick={() => begin('microphone')}>
+        <Mic size={16} />Microphone
+      </button>}
+      <span className="source-hint" role={live?.error ? 'alert' : undefined}>
+        {live?.error || (share
+          ? 'Choose a tab or screen and enable audio sharing.'
+          : !window.isSecureContext
+            ? 'Live input needs HTTPS. Upload a recording to analyze it here.'
+            : 'This browser can’t share system audio. ' + (mic ? 'Use the microphone or upload a file.' : 'Upload a file.'))}
+      </span>
+    </div>
+  );
+}
+
+export default function Metering({ active }: { active: boolean }) {
+  const file = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
+  const processing = useAppStore(state => state.isProcessing);
+  const [engine] = useState(() => new MeterEngine());
+  const [liveRate, setLiveRate] = useState(48000);
+  const [settings, setSettings] = useState(false);
+  const [layout, setLayout] = useState(readLayout);
+  const [stored, setStored] = useState(true);
+  const [reset, setReset] = useState(false);
+  // Keep the small circular image across view switches while paused. The
+  // large display canvases are released whenever the grid is unmounted.
+  const keepWaterfall = !layout.hidden.includes('waterfall') && (active || !!file);
+  const waterfall = useMemo(() => keepWaterfall ? new Waterfall() : undefined, [keepWaterfall, file]);
+
+  useEffect(() => () => engine.dispose(), [engine]);
+  useEffect(() => {
+    try {
+      localStorage.setItem(layoutKey, JSON.stringify(layout));
+    } catch {
+      setStored(false);
+    }
+  }, [layout]);
+  useEffect(() => {
+    const ids = layout.order.filter(id => !layout.hidden.includes(id));
+    // Keep the loudness session continuous during playback in the editor.
+    // All canvas work and frequency analysis stop when leaving this view.
+    engine.configure(active ? ids : file ? ids.filter(id => ['loudness', 'history', 'truePeak', 'dynamics'].includes(id)) : []);
+    if (!file && !active) engine.reset();
+    if (!active) setSettings(false);
+  }, [layout, engine, active, file]);
+  useEffect(() => {
+    engine.reset();
+    if (!file) return;
+    return observePlayback((pcm, from, to) => {
+      if (pcm === file.audioBuffer) engine.play(pcm, from, to);
+    });
+  }, [engine, file]);
+  useEffect(() => {
+    if (!reset) return;
+    const timer = window.setTimeout(() => setReset(false), 900);
+    return () => window.clearTimeout(timer);
+  }, [reset]);
+
+  if (!active) return null;
+  const closeFile = () => {
+    const state = useAppStore.getState();
+    if (state.audioHistory.length > 1 && !window.confirm('Close this recording and discard its edit history? Save any changes from the Spectrogram view first.')) return;
+    state.closeAudioDocument();
+  };
+
+  return (
+    <main aria-label="Metering" className="metering">
+      <div className="meter-tools">
+        {file ? (
+          <div className="meter-source">
+            <AudioLines size={21} />
+            <div className="meter-file">
+              <strong title={file.sourceFileName}>{file.sourceFileName}</strong>
+              <span>{file.channels === 1 ? 'Mono' : 'Stereo'} · {file.sampleRate / 1000} kHz</span>
+            </div>
+            <button className="meter-icon" aria-label="Close audio" title="Close audio to switch to a live input"
+              onClick={closeFile} disabled={processing}><X size={16} /></button>
+          </div>
+        ) : processing ? <span>Reading file…</span> : <LiveSource engine={engine} setRate={setLiveRate} />}
+        <div className="meter-actions">
+          <button className="utility-button" aria-label="Reset meters" title="Clear meter readings and history"
+            onClick={() => { engine.reset(); setReset(true); }}>
+            <RotateCcw size={16} /><span>{reset ? 'Cleared' : 'Reset'}</span>
+          </button>
+          <button className="utility-button" aria-label="Configure meters" title="Configure meters"
+            aria-haspopup="dialog" onClick={() => setSettings(true)}>
+            <SlidersHorizontal size={17} /><span>Configure</span>
+          </button>
+        </div>
+      </div>
+      {!stored && <p className="meter-notice">Layout changes will last until this tab closes. Browser storage is unavailable.</p>}
+      <MeterGrid layout={layout} change={setLayout} engine={engine} waterfall={waterfall} rate={file?.sampleRate ?? liveRate}
+        mono={file?.channels === 1} openSettings={() => setSettings(true)} />
+      {settings && <Configure layout={layout} change={setLayout} close={() => setSettings(false)} />}
+    </main>
+  );
+}

@@ -1,22 +1,25 @@
+import { useEffect, useRef } from 'react';
 import { Pause, Play, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { formatTime } from '../lib/spectrogramView';
 import { useAppStore } from '../store';
 import { useAudioPlayback, toggleAudioPlayback } from '../lib/useAudioPlayback';
 
-export function Footer() {
+export function Footer({ metering }: { metering: boolean }) {
   const isPlaying = useAppStore(state => state.isPlaying);
   const isProcessing = useAppStore(state => state.isProcessing);
   const volume = useAppStore(state => state.volume);
   const { setVolume } = useAppStore.getState();
-  const { jumpToStart, jumpToEnd } = useAudioPlayback();
+  const { jumpToStart, jumpToEnd, jumpToProgress } = useAudioPlayback();
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
   const disabled = !loaded || isProcessing;
   const PlaybackIcon = isPlaying ? Pause : Play;
   const VolumeIcon = volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
   const skipStyle = 'grid size-11 place-items-center text-stone-600 enabled:hover:text-brand-blue disabled:opacity-40';
 
+  if (metering && !loaded) return null;
   return (
-    <footer aria-label="Playback" className="bg-surface-main border-t border-surface-border flex items-center justify-between gap-3 px-3 h-15 sm:grid sm:grid-cols-[1fr_auto_1fr] lg:px-8 lg:h-16 shrink-0">
-      <div className="hidden sm:block text-stone-400 uppercase text-[10px] tracking-[0.2em]">Xpectrum v1.0</div>
+    <footer aria-label="Playback" className={'transport' + (metering ? ' with-seek' : '')}>
+      <Seek disabled={disabled} onSeek={jumpToProgress} />
       <div className="flex items-center gap-1 sm:gap-4">
         <button aria-label="Jump to start" onClick={jumpToStart} disabled={disabled} className={skipStyle}>
           <SkipBack size={20} fill="currentColor" />
@@ -36,5 +39,34 @@ export function Footer() {
           className="h-11 w-24 min-w-0 accent-brand-blue" />
       </div>
     </footer>
+  );
+}
+
+function Seek({ onSeek, disabled }: { onSeek: (progress: number) => void; disabled: boolean }) {
+  const range = useRef<HTMLInputElement>(null);
+  const elapsed = useRef<HTMLSpanElement>(null);
+  const duration = useAppStore(s => s.audioHistory[s.currentHistoryIndex]?.duration ?? 0);
+  useEffect(() => {
+    const update = () => {
+      const value = useAppStore.getState().playheadProgress;
+      const text = formatTime(value * duration / 100);
+      if (elapsed.current.textContent !== text) {
+        elapsed.current.textContent = text;
+        range.current.setAttribute('aria-valuetext', text + ' of ' + formatTime(duration));
+      }
+      range.current.value = String(value);
+    };
+    update();
+    return useAppStore.subscribe((state, previous) => {
+      if (previous.playheadProgress !== state.playheadProgress) update();
+    });
+  }, [duration]);
+  return (
+    <div className="seek">
+      <span ref={elapsed} />
+      <input aria-label="Seek" ref={range} type="range" min="0" max="100" step="any" disabled={disabled}
+        onChange={e => onSeek(e.target.valueAsNumber)} />
+      <span>{formatTime(duration)}</span>
+    </div>
   );
 }

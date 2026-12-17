@@ -78,15 +78,23 @@ export function warmUpDsp() {
 // worker so it can continue computing while the page handles the last reply.
 let pending = Promise.resolve();
 
-export function runJobs(jobs: JobFactory[]) {
+export interface JobProgress {
+  signal: AbortSignal;
+  update: (fraction: number) => void;
+}
+
+export function runJobs(jobs: JobFactory[], progress?: JobProgress) {
   const results = new Array<BlockResult | null>(jobs.length);
   let next = 0;
+  let completed = 0;
   const work = pending.then(async () => {
     const active = jobs.length >= lanes.length * 2 ? lanes.concat(lanes) : lanes.slice(0, jobs.length);
     const tasks = active.map(async lane => {
       while (next < jobs.length) {
+        if (progress?.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
         const i = next++;
         results[i] = await lane.run(i, jobs[i]);
+        progress?.update(++completed / jobs.length);
       }
     });
     const done = await Promise.allSettled(tasks);

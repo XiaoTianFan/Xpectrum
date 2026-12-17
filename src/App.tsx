@@ -1,28 +1,58 @@
-import { useState } from 'react';
-import { Header } from './components/Header';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { Header, View } from './components/Header';
 import { LeftPanel } from './components/LeftPanel';
 import { MobileToolbar } from './components/MobileToolbar';
 import { SpectrogramCanvas } from './components/SpectrogramCanvas';
 import { Footer } from './components/Footer';
+import { toggleAudioPlayback } from './lib/useAudioPlayback';
 import { useAppStore } from './store';
 import { X } from 'lucide-react';
 
+const Metering = lazy(() => import('./components/metering/Metering'));
+
 export default function App() {
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [view, setView] = useState<View>('spectrogram');
+  const [visitedMeters, setVisitedMeters] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const metering = view === 'metering';
   const warning = useAppStore(state => state.processingWarning);
   const clearWarning = useAppStore(state => state.setProcessingWarning);
+  function switchView(next: View) {
+    if (next === 'metering') setVisitedMeters(true);
+    setView(next);
+    setToolsOpen(false);
+  }
+
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => {
+      if (e.code !== 'Space' || e.repeat || e.defaultPrevented || document.querySelector('dialog[open]')) return;
+      if (e.target instanceof Element && e.target.closest('button, input, textarea, select, [contenteditable]')) return;
+      e.preventDefault();
+      toggleAudioPlayback();
+    };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, []);
 
   return (
     <div className="workspace bg-surface-main text-stone-800 h-full flex flex-col font-manrope select-none">
-      <Header onUpload={() => setToolsOpen(false)} />
-      <MobileToolbar open={toolsOpen} setOpen={setToolsOpen} />
+      <Header view={view} switchView={switchView} fileInputRef={fileInput} onUpload={() => setToolsOpen(false)} />
+      {!metering && <MobileToolbar open={toolsOpen} setOpen={setToolsOpen} />}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        {toolsOpen && (
-          <button aria-label="Close tools" onClick={() => setToolsOpen(false)}
-            className="absolute inset-0 z-40 bg-black/25 lg:hidden" />
+        {!metering && <>
+          {toolsOpen && (
+            <button aria-label="Close tools" onClick={() => setToolsOpen(false)}
+              className="absolute inset-0 z-40 bg-black/25 lg:hidden" />
+          )}
+          <LeftPanel open={toolsOpen} onClose={() => setToolsOpen(false)} />
+          <SpectrogramCanvas chooseFile={() => fileInput.current?.click()} openMeters={() => switchView('metering')} />
+        </>}
+        {visitedMeters && (
+          <Suspense fallback={<div className="m-auto" role="status">Loading meters…</div>}>
+            <Metering active={metering} />
+          </Suspense>
         )}
-        <LeftPanel open={toolsOpen} onClose={() => setToolsOpen(false)} />
-        <SpectrogramCanvas />
         {warning && (
           <div role="alert" className="absolute inset-x-0 bottom-0 z-50 flex items-center justify-between gap-3 bg-amber-50 px-3 text-sm text-amber-900">
             {warning}
@@ -30,7 +60,7 @@ export default function App() {
           </div>
         )}
       </div>
-      <Footer />
+      <Footer metering={metering} />
     </div>
   );
 }

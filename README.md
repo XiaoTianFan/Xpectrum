@@ -1,6 +1,6 @@
 # Xpectrum
 
-Xpectrum is a browser-based audio spectrogram editor for inspecting, editing, exporting, and watermarking audio directly from a visual frequency-time workspace.
+Xpectrum is a browser-based spectrogram editor and audio meter. Switch between **Spectrogram** and **Metering** during playback, or use live input when no file is open. Audio processing stays on the device.
 
 The project is built as a client-side React application. Users can upload a mono or stereo audio file, generate a spectrogram, select regions of time and frequency, apply gain edits, play back the result, export a WAV file, and experiment with embedded audio fingerprinting for provenance workflows.
 
@@ -9,7 +9,9 @@ The project is built as a client-side React application. Users can upload a mono
 ## Features
 
 - Spectrogram-centered audio workspace
-- Audio upload through the browser using the Web Audio API
+- Paged PCM and floating-point WAV import plus browser decoding for other formats
+- Thirteen configurable meters with a live spectrogram, loudness history, stereo image, true peak and dynamics
+- Permission-based tab or system audio capture where supported, with a separate microphone option
 - Mono and stereo file support for v1 workflows
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools
 - Manual and instant gain editing modes
@@ -79,6 +81,7 @@ npm run lint
 npm run test:selection
 npm run test:watermark
 npm run test:dsp
+npm run test:audio
 npm run bench:dsp
 ```
 
@@ -89,6 +92,7 @@ npm run bench:dsp
 - `test:selection` runs spectrogram view tests.
 - `test:watermark` checks embedding, detection and compatibility with the reference transform.
 - `test:dsp` checks the FFT, gain, history, worklet and WAV output.
+- `test:audio` checks WAV import, meter calculations, the live input worklet, layout persistence and delayed analysis.
 - `bench:dsp` builds and serves a separate [browser benchmark](docs/PERFORMANCE.md).
 - `build:dsp` rebuilds the checked-in module after changes to [the Rust kernel](dsp/README.md). Normal builds require only Node.js and npm.
 
@@ -129,15 +133,24 @@ Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet
 - Tap **Fit** to see the entire file again, or **Clear** to discard the selection.
 - Open **Tools** for gain, brush size, undo and redo, fingerprinting, and WAV export. Tap **Tools** again to return to the canvas.
 
+## Metering
+
+Choose **Metering** to see the signal before the playback volume control. Drag the title of a meter to move it and the lower-right corner to resize it. Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
+
+With no file open, choose **Share audio** and turn on audio in the browser's sharing prompt. Available sources depend on the OS and browser. iOS Safari cannot capture playback from other apps. Choose **Microphone** for a live external input or open a recording in Files.
+
+See [audio formats and metering](docs/METERING.md) for the supported WAV variants, memory use, meter definitions and live capture behavior.
+
 ## Current Limitations
 
-- Xpectrum v1 is focused on mono and stereo audio files.
+- Xpectrum accepts mono and stereo audio files. There is no fixed file-size cap. Support for compressed formats depends on the browser.
 - Decoding and full-track operations still scale with the length of the recording. Large files and long histories can exhaust browser memory, especially on phones.
 - Watermark robustness is experimental and should be validated for your target audio workflow.
 - Browsers that disable WebAssembly SIMD or dedicated workers use slower fallback paths.
 
 ## Documentation
 
+- [Audio formats and metering](docs/METERING.md)
 - [Browser performance and benchmarks](docs/PERFORMANCE.md)
 - [Audio engine and reproducible kernel build](dsp/README.md)
 - [Design System](docs/DESIGN.md)
@@ -155,6 +168,7 @@ npm run build
 npm run test:selection
 npm run test:watermark
 npm run test:dsp
+npm run test:audio
 ```
 
 ## License

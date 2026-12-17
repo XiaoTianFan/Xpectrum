@@ -115,6 +115,7 @@ interface AppState {
   audioHistory: AudioHistoryState[];
   currentHistoryIndex: number;
   loadAudioDocument: (state: AudioHistoryState) => void;
+  closeAudioDocument: () => void;
   pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean }) => void;
   undo: () => void;
   redo: () => void;
@@ -178,6 +179,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   documentId: 0,
   audioHistory: [],
   currentHistoryIndex: -1,
+
+  closeAudioDocument: () => set(state => state.isProcessing ? state : ({
+    documentId: state.documentId + 1,
+    audioHistory: [],
+    currentHistoryIndex: -1,
+    selections: [],
+    spectrogramView: { startX: 0, endX: 1 },
+    playheadProgress: 0,
+    isPlaying: false,
+    processingWarning: null,
+    detectionResult: null,
+  })),
 
   loadAudioDocument: (audioState: AudioHistoryState) => set({
     documentId: get().documentId + 1,

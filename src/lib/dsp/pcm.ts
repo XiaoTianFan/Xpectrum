@@ -34,6 +34,10 @@ export class PcmAudio {
     return new PcmAudio(sampleRate, length, planes, channels);
   }
 
+  static fromPages(planes: Float32Array[][], sampleRate: number, length: number) {
+    return new PcmAudio(sampleRate, length, planes);
+  }
+
   // The final FFT window of a short file is zero padded.
   read(channel: number, start = 0, length = this.length - start, scratch?: Float32Array) {
     if (this.contiguous && !scratch && start + length <= this.length) {

@@ -6,7 +6,7 @@ import { PAGE_SIZE, PcmAudio, playbackUpdate } from './pcm';
 
 test('the shipped worklet plays changed pages, undo, stereo tails and replacement files', async () => {
   const script = await readFile(new URL('../../../public/xpectrum-audio-worklet.js', import.meta.url), 'utf8');
-  const events: { type: string; samples: number }[] = [];
+  const events: { type: string; samples: number; playedFrom?: number; session?: number }[] = [];
   const port = {
     onmessage: null as ((e: { data: unknown }) => void) | null,
     postMessage: data => events.push(data),
@@ -14,6 +14,7 @@ test('the shipped worklet plays changed pages, undo, stereo tails and replacemen
   let processor: { process(inputs: unknown[], outputs: Float32Array[][]): void };
   runInNewContext(script, {
     AudioWorkletProcessor: class { port = port; },
+    sampleRate: 44100,
     registerProcessor: (name, ctor) => {
       assert.equal(name, 'xpectrum-playback-processor');
       processor = new ctor();
@@ -53,6 +54,23 @@ test('the shipped worklet plays changed pages, undo, stereo tails and replacemen
   const tail = render(length - 31)[1];
   assert.ok(tail.every((sample, i) => sample === (i < 31 ? -0.5 : 0)));
   assert.equal(events.at(-1)?.type, 'ended');
+  assert.equal(events.at(-1)?.playedFrom, length - 31);
+
+  // Seeks must not add the skipped region to the loudness measurement.
+  send({ type: 'play', session: 7, offsetSamples: 10 });
+  const output = [new Float32Array(128), new Float32Array(128)];
+  for (let i = 0; i < 15; i++) processor.process([], [output]);
+  send({ type: 'pause' });
+  send({ type: 'seek', session: 8, offsetSamples: 0 });
+  send({ type: 'pause' });
+  send({ type: 'play', session: 9, offsetSamples: 3500 });
+  processor.process([], [output]);
+  send({ type: 'pause' });
+  assert.deepEqual(events.filter(event => event.session).map(event => [event.session, event.playedFrom, event.samples]), [
+    [7, 10, 10 + 14 * 128],
+    [7, 10 + 14 * 128, 10 + 15 * 128],
+    [9, 3500, 3628],
+  ]);
 
   const next = PcmAudio.fromChannels([new Float32Array(length), new Float32Array(length).fill(1)], 44100);
   update(original, next, 'load');

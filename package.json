@@ -12,6 +12,7 @@
     "lint": "tsc --noEmit",
     "test:selection": "tsx src/lib/spectrogramView.test.ts",
     "test:watermark": "tsx src/lib/watermarkEngine.test.ts",
+    "test:audio": "node --import tsx --test src/lib/importAudio.test.ts src/lib/metering/*.test.ts",
     "build:dsp": "node dsp/build.mjs",
     "test:dsp": "node --import tsx --test src/lib/dsp/*.test.ts",
     "bench:dsp": "node bench/serve.mjs"

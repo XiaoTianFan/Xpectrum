@@ -1,4 +1,5 @@
 import { PcmAudio, playbackUpdate } from './dsp/pcm';
+import { needsPlaybackWindow, PlaybackWindow } from './dsp/playbackWindow';
 import { useEffect } from 'react';
 import { SelectionArea, useAppStore } from '../store';
 
@@ -10,6 +11,15 @@ let loadingGraphPromise: Promise<void> | null = null;
 let pauseOffsetSeconds = 0;
 let latestWorkletPositionSeconds = 0;
 let endedPlayback = false;
+let session = 0;
+let playbackWindow: PlaybackWindow | null = null;
+
+type PlayedRange = (buffer: PcmAudio, start: number, end: number) => void;
+const rangeListeners = new Set<PlayedRange>();
+export function observePlayback(listener: PlayedRange) {
+  rangeListeners.add(listener);
+  return () => { rangeListeners.delete(listener); };
+}
 
 // Mobile browsers may only unlock audio during the original click or key event.
 export function toggleAudioPlayback() {
@@ -43,6 +53,8 @@ export function useAudioPlayback() {
 
   const currentBuffer = useAppStore(state => state.audioHistory[state.currentHistoryIndex]?.audioBuffer);
   useEffect(() => {
+    session++;
+    playbackWindow = null;
     pauseOffsetSeconds = 0;
     latestWorkletPositionSeconds = 0;
     endedPlayback = false;
@@ -53,6 +65,8 @@ export function useAudioPlayback() {
   useEffect(() => {
     if (!currentBuffer) {
       stopPlaybackGraph();
+      if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close().catch(() => {});
+      audioCtx = null;
       pauseOffsetSeconds = 0;
       latestWorkletPositionSeconds = 0;
       setIsPlaying(false);
@@ -65,7 +79,8 @@ export function useAudioPlayback() {
     setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, currentBuffer.duration));
 
     if (!useAppStore.getState().isPlaying) {
-      workletNode?.port.postMessage({ type: 'seek', offsetSamples: secondsToSamples(pauseOffsetSeconds, currentBuffer.sampleRate) });
+      workletNode?.port.postMessage({ type: 'seek', session: ++session,
+        offsetSamples: secondsToSamples(pauseOffsetSeconds, currentBuffer.sampleRate) });
     }
   }, [currentBuffer, setIsPlaying, setPlayheadProgress]);
 
@@ -91,6 +106,7 @@ export function useAudioPlayback() {
     }
 
     workletNode?.port.postMessage({ type: 'pause' });
+    playbackWindow = null;
     if (!endedPlayback) {
       pauseOffsetSeconds = latestWorkletPositionSeconds;
     }
@@ -190,30 +206,52 @@ export async function seekPlaybackToProgress(progressPercent: number) {
 }
 
 async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number) {
+  const requested = ++session;
   try {
     await ensurePlaybackGraph(buffer);
-    if (!audioCtx || !workletNode) return;
+    if (!audioCtx || !workletNode || requested !== session) return;
     if (audioCtx.state !== 'running') await audioCtx.resume();
   } catch (error) {
-    reportPlaybackError(error);
+    if (requested === session && getCurrentBuffer() === buffer) reportPlaybackError(error);
     return;
   }
   // The user can pause or load a new file while the worklet downloads.
-  if (!useAppStore.getState().isPlaying || getCurrentBuffer() !== buffer) return;
+  if (requested !== session || !useAppStore.getState().isPlaying || getCurrentBuffer() !== buffer) return;
 
   const clampedOffset = clampSeconds(offsetSeconds, buffer.duration);
   pauseOffsetSeconds = clampedOffset;
   latestWorkletPositionSeconds = clampedOffset;
   endedPlayback = false;
+  const offsetSamples = secondsToSamples(clampedOffset, buffer.sampleRate);
+  playbackWindow = needsPlaybackWindow(buffer) ? new PlaybackWindow(buffer, offsetSamples) : null;
   workletNode.port.postMessage({
     type: 'play',
-    offsetSamples: secondsToSamples(clampedOffset, buffer.sampleRate),
+    session: requested,
+    offsetSamples,
+    streamLength: playbackWindow ? buffer.length : undefined,
   });
+  if (playbackWindow) {
+    enqueue();
+    enqueue();
+  }
+}
+
+function enqueue(recycled?: Float32Array[]) {
+  const block = playbackWindow?.next(recycled);
+  if (block) {
+    workletNode.port.postMessage({ type: 'block', session, ...block },
+      block.channels.map(s => s.buffer) as ArrayBuffer[]);
+  }
 }
 
 async function ensurePlaybackGraph(buffer: PcmAudio) {
   if (loadingGraphPromise) {
-    await loadingGraphPromise;
+    try {
+      await loadingGraphPromise;
+    } catch {
+      // A previous context may have been closed while loading a different file.
+    }
+    if (getCurrentBuffer() !== buffer) return;
   }
 
   const context = getPlaybackContext(buffer);
@@ -228,9 +266,11 @@ async function ensurePlaybackGraph(buffer: PcmAudio) {
     loadedBuffer = null;
   }
 
-  if (loadedBuffer !== buffer && workletNode) {
-    const { message, transfer } = playbackUpdate(loadedBuffer, buffer);
-    workletNode.port.postMessage(message, transfer);
+  if (loadedBuffer !== buffer && workletNode && getCurrentBuffer() === buffer) {
+    if (!needsPlaybackWindow(buffer)) {
+      const { message, transfer } = playbackUpdate(loadedBuffer, buffer);
+      workletNode.port.postMessage(message, transfer);
+    }
     loadedBuffer = buffer;
   }
 }
@@ -245,7 +285,7 @@ function getPlaybackContext(buffer: PcmAudio) {
 }
 
 async function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
-  await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js`);
+  await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=2`);
   if (context !== audioCtx) return;
 
   gainNode = audioCtx.createGain();
@@ -265,18 +305,25 @@ async function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
     const message = event.data;
     const state = useAppStore.getState();
     const buffer = getCurrentBuffer();
-    const duration = buffer?.duration ?? 0;
-    const sampleRate = buffer?.sampleRate ?? audioCtx?.sampleRate ?? 1;
+    if (message.session !== session || !buffer || loadedBuffer !== buffer) return;
+    if (message.type === 'consumed') {
+      if (state.isPlaying) enqueue(message.channels);
+      return;
+    }
+    const { duration, sampleRate } = buffer;
+    if (message.playedFrom < message.samples) {
+      for (const listener of rangeListeners) listener(buffer, message.playedFrom, message.samples);
+    }
 
     if (message.type === 'position') {
+      if (state.isPlaying && playbackWindow) enqueue();
       latestWorkletPositionSeconds = clampSeconds(message.samples / sampleRate, duration);
-      if (state.isPlaying) {
-        pauseOffsetSeconds = latestWorkletPositionSeconds;
-        state.setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, duration));
-      }
+      pauseOffsetSeconds = latestWorkletPositionSeconds;
+      state.setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, duration));
     }
 
     if (message.type === 'ended') {
+      playbackWindow = null;
       latestWorkletPositionSeconds = duration;
       pauseOffsetSeconds = 0;
       endedPlayback = true;
@@ -289,6 +336,7 @@ async function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
 }
 
 function stopPlaybackGraph() {
+  playbackWindow = null;
   workletNode?.port.postMessage({ type: 'pause' });
   if (workletNode) {
     workletNode.port.onmessage = null;
@@ -303,12 +351,14 @@ function stopPlaybackGraph() {
 }
 
 function seekToSeconds(seconds: number, duration: number, sampleRate: number) {
+  playbackWindow = null;
   pauseOffsetSeconds = clampSeconds(seconds, duration);
   latestWorkletPositionSeconds = pauseOffsetSeconds;
   endedPlayback = false;
   useAppStore.getState().setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, duration));
   workletNode?.port.postMessage({
     type: 'seek',
+    session: ++session,
     offsetSamples: secondsToSamples(pauseOffsetSeconds, sampleRate),
   });
 }

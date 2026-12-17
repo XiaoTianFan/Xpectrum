@@ -1,4 +1,5 @@
 import { CSSProperties, PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
+import { AudioLines, FolderOpen, SlidersVertical } from 'lucide-react';
 import { SelectionArea, SpectrogramTimeView } from '../store';
 import { useAppStore } from '../store';
 import {
@@ -25,12 +26,12 @@ import {
 } from '../lib/spectrogramView';
 import { createSpectrogramRenderer, SpectrogramRenderer } from '../lib/spectrogramRenderer';
 import { applyGainEdit } from '../lib/gainEditCommand';
-import { seekPlaybackToProgress, toggleAudioPlayback } from '../lib/useAudioPlayback';
+import { seekPlaybackToProgress } from '../lib/useAudioPlayback';
 
 const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
 
-export function SpectrogramCanvas() {
+export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () => void; openMeters: () => void }) {
   const activeTool = useAppStore(state => state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
@@ -104,11 +105,6 @@ export function SpectrogramCanvas() {
         e.preventDefault();
         redo();
       }
-
-      if (e.code === 'Space' && !isEditableKeyboardTarget(e.target)) {
-        e.preventDefault();
-        toggleAudioPlayback();
-      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -174,6 +170,7 @@ export function SpectrogramCanvas() {
     // Keep a fast stroke from starting a browser fling that consumes the
     // next tap on a control. Pointer events handle all interaction here.
     const preventNativeGesture = (event: TouchEvent) => {
+      if (event.target instanceof Element && event.target.closest('button')) return;
       if (event.cancelable) event.preventDefault();
     };
     container.addEventListener('touchstart', preventNativeGesture, { passive: false });
@@ -353,7 +350,7 @@ export function SpectrogramCanvas() {
 
   return (
     <main
-      className="flex-1 relative bg-surface-main overflow-hidden cursor-crosshair touch-none isolate"
+      className={'flex-1 relative bg-surface-main overflow-hidden isolate' + (currentAudioState ? ' cursor-crosshair touch-none' : '')}
       ref={containerRef}
       aria-label="Spectrogram"
       onPointerDown={startGesture}
@@ -366,8 +363,14 @@ export function SpectrogramCanvas() {
         className="absolute inset-0 w-full h-full pointer-events-none" />
 
       {!currentAudioState && !isProcessing ? (
-        <div className="absolute inset-0 flex flex-col items-center justify-center px-10 text-center text-stone-600 font-mono text-sm pointer-events-none">
-          Upload an audio file to get started
+        <div className="open-audio">
+          <AudioLines size={44} strokeWidth={1.5} className="text-brand-blue" />
+          <h2>Analyze audio</h2>
+          <p>Choose a mono or stereo WAV, MP3, or another format your browser supports. Audio stays on this device.</p>
+          <div>
+            <button className="utility-button primary" onClick={chooseFile}><FolderOpen size={18} />Choose file</button>
+            <button className="utility-button" onClick={openMeters}><SlidersVertical size={17} />Live meters</button>
+          </div>
         </div>
       ) : null}
 
@@ -458,12 +461,6 @@ function getFrequencyTickStyle(progress: number, lastPane: boolean): CSSProperti
   }
 
   return { top: `${progress * 100}%`, transform: 'translateY(-50%)' };
-}
-
-function isEditableKeyboardTarget(target: EventTarget | null) {
-  if (!(target instanceof HTMLElement)) return false;
-  const tagName = target.tagName.toLowerCase();
-  return tagName === 'input' || tagName === 'textarea' || tagName === 'select' || tagName === 'button' || target.isContentEditable;
 }
 
 function isValidSelection(selection: Partial<SelectionArea>, span: number) {

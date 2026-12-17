@@ -2,7 +2,7 @@ import type { AudioHistoryState } from '../store';
 import { BINS, BLOCK, HOP_SIZE, WINDOW_SIZE } from './dsp/kernel';
 import { editSpans, FrameSpan } from './dsp/mask';
 import { PcmAudio } from './dsp/pcm';
-import { runJobs } from './dsp/pool';
+import { runJobs, JobProgress } from './dsp/pool';
 import { BlockResult, Gain, inputSpan, JobFactory } from './dsp/process';
 
 export { WINDOW_SIZE, HOP_SIZE };
@@ -21,15 +21,11 @@ export interface Spectrogram {
   channels: number;
 }
 
-export async function decodeAudioFile(file: File, audioCtx: AudioContext): Promise<AudioBuffer> {
-  return audioCtx.decodeAudioData(await file.arrayBuffer());
-}
-
 export function frameCount(length: number) {
   return Math.max(1, Math.floor((length - WINDOW_SIZE) / HOP_SIZE) + 1);
 }
 
-function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain) {
+function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progress?: JobProgress) {
   const frames = frameCount(buffer.length);
   const jobs: JobFactory[] = [];
   for (const span of spans) {
@@ -46,7 +42,7 @@ function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain) {
       start = end;
     }
   }
-  return runJobs(jobs);
+  return runJobs(jobs, progress);
 }
 
 function spectrumFromBlocks(buffer: PcmAudio, blocks: BlockResult[], previous?: Spectrogram): Spectrogram {
@@ -77,12 +73,12 @@ function spectrumFromBlocks(buffer: PcmAudio, blocks: BlockResult[], previous?: 
   return { tiles, peakPower, frames: frameCount(buffer.length), channels: buffer.numberOfChannels };
 }
 
-export async function processAudioToSpectrogram(source: AudioBuffer | PcmAudio) {
+export async function processAudioToSpectrogram(source: AudioBuffer | PcmAudio, progress?: JobProgress) {
   const audioBuffer = source instanceof PcmAudio ? source : PcmAudio.from(source);
   const { duration, sampleRate, numberOfChannels: channels } = audioBuffer;
   if (channels < 1 || channels > 2) throw new Error('Only mono and stereo audio are supported.');
   const frames = frameCount(audioBuffer.length);
-  const blocks = await processSpans(audioBuffer, [{ start: 0, end: frames }]);
+  const blocks = await processSpans(audioBuffer, [{ start: 0, end: frames }], undefined, progress);
   const spectrogram = spectrumFromBlocks(audioBuffer, blocks);
   return { audioBuffer, spectrogram, frames, bins: BINS, duration, sampleRate, channels };
 }

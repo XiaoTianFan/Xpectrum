@@ -1,12 +1,25 @@
-import { ChangeEvent, useRef } from 'react';
+import { ChangeEvent, type RefObject, useEffect, useRef, useState } from 'react';
+import { Activity, SlidersVertical, Upload } from 'lucide-react';
 import { useAppStore } from '../store';
-import { decodeAudioFile, processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
+import { processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
+import { AudioImportError, decodeAudioFile } from '../lib/importAudio';
 import { formatTime } from '../lib/spectrogramView';
 
-export function Header({ onUpload }: { onUpload: () => void }) {
-  const fileInputRef = useRef<HTMLInputElement>(null);
+export type View = 'spectrogram' | 'metering';
+
+interface HeaderProps {
+  fileInputRef: RefObject<HTMLInputElement>;
+  view: View;
+  switchView: (view: View) => void;
+  onUpload: () => void;
+}
+
+export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps) {
+  const importRef = useRef<AbortController>(null);
+  const [progress, setProgress] = useState<string | null>(null);
   const isProcessing = useAppStore(state => state.isProcessing);
   const { loadAudioDocument, setIsProcessing, setProcessingWarning } = useAppStore.getState();
+  useEffect(() => () => importRef.current?.abort(), []);
 
   // Subscribe to the displayed second, so playhead ticks only move the cursor.
   const timeLabel = useAppStore(state => {
@@ -15,83 +28,78 @@ export function Header({ onUpload }: { onUpload: () => void }) {
     return `${formatTime(state.playheadProgress * current.duration / 100)} / ${formatTime(current.duration)}`;
   });
 
-  const handleUploadClick = () => {
-    fileInputRef.current?.click();
-    warmUpDsp();
-  };
-
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
+  const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file || isProcessing) return;
     onUpload();
     warmUpDsp();
-    let audioCtx: AudioContext | null = null;
-
+    const controller = new AbortController();
+    importRef.current = controller;
+    const { signal } = controller;
+    const phase = (label: string) => {
+      setProgress(label);
+      return { signal, update: (part: number) => setProgress(`${label} · ${Math.round(part * 100)}%`) };
+    };
     try {
       setIsProcessing(true);
       setProcessingWarning(null);
-      
-      // We create a temporary AudioContext just to decode (or we could use the shared one, but this is clean)
-      audioCtx = new AudioContext();
-      const audioBuffer = await decodeAudioFile(file, audioCtx);
-
-      if (audioBuffer.numberOfChannels > 2) {
-        setProcessingWarning('Xpectrum v1 supports mono and stereo files only. Please choose a file with one or two channels.');
-        return;
+      const pcm = await decodeAudioFile(file, phase('Reading audio'));
+      const analysis = await processAudioToSpectrogram(pcm, phase('Analyzing audio'));
+      if (!signal.aborted) {
+        loadAudioDocument({
+          sourceFileName: file.name, ...analysis,
+          operation: { id: crypto.randomUUID(), type: 'load', createdAt: Date.now() },
+        });
       }
-      
-      const spectrogramData = await processAudioToSpectrogram(audioBuffer);
-      
-      loadAudioDocument({
-        sourceFileName: file.name,
-        ...spectrogramData,
-        operation: {
-          id: crypto.randomUUID(),
-          type: 'load',
-          createdAt: Date.now(),
-        }
-      });
-
-    } catch (err) {
-      console.error("Failed to load audio:", err);
-      setProcessingWarning('Failed to load audio file. Please try another mono or stereo audio file.');
+    } catch (error) {
+      if (!signal.aborted) {
+        if (!(error instanceof AudioImportError)) console.error('Audio import failed', error);
+        setProcessingWarning(error instanceof AudioImportError ? error.message :
+          'This recording could not be analyzed. Try a shorter excerpt or a lower sample rate to reduce memory use.');
+      }
     } finally {
-      if (audioCtx && audioCtx.state !== 'closed') {
-        await audioCtx.close();
-      }
+      importRef.current = null;
+      setProgress(null);
       setIsProcessing(false);
-      // Reset input so the same file can be selected again
       if (fileInputRef.current) fileInputRef.current.value = '';
     }
   };
 
   return (
-    <header className="bg-surface-main font-epilogue tracking-tight flex justify-between items-center gap-2 px-3 h-13 lg:px-8 lg:h-16 shrink-0 border-b border-surface-border">
-      <div className="text-lg lg:text-2xl font-bold tracking-tighter text-brand-blue">Xpectrum</div>
-      <div className="truncate text-xs sm:text-base lg:text-xl font-medium tabular-nums" aria-label="Playback time">
-        <span aria-hidden className="hidden lg:inline text-stone-400">— </span>
-        {timeLabel}
-        <span aria-hidden className="hidden lg:inline text-stone-400"> —</span>
+    <header className="app-header">
+      <div className="wordmark">Xpectrum</div>
+      <nav aria-label="Workspace view" className="view-switch">
+        <button aria-pressed={view === 'spectrogram'} onClick={() => switchView('spectrogram')}>
+          <Activity size={19} />Spectrogram
+        </button>
+        <button aria-pressed={view === 'metering'} onClick={() => switchView('metering')}>
+          <SlidersVertical size={17} />Metering
+        </button>
+      </nav>
+      <div className="app-actions">
+        <span className="playback-time" aria-label="Playback time">{timeLabel}</span>
+        {/* iOS Files can disable WAVs when an accept filter is present.
+            Validate the selected bytes instead of relying on the provider's MIME tag. */}
+        <input type="file" id="header-audio-upload" aria-label="Upload audio file"
+          ref={fileInputRef} onChange={handleFileChange} hidden />
+        <button className="utility-button upload-button" disabled={isProcessing} onClick={() => {
+          fileInputRef.current?.click();
+          warmUpDsp();
+        }}>
+          <Upload size={17} />Upload
+        </button>
       </div>
-      <label htmlFor="header-audio-upload" className="sr-only">
-        Upload audio file
-      </label>
-      <input
-        id="header-audio-upload"
-        type="file"
-        accept="audio/*"
-        ref={fileInputRef}
-        onChange={handleFileChange}
-        className="hidden"
-      />
-      <button
-        onClick={handleUploadClick}
-        disabled={isProcessing}
-        className="font-epilogue tracking-tight text-sm font-normal leading-[19px] px-3 min-h-11 lg:min-h-0 lg:px-4 py-1.5 border border-stone-300 rounded-sm enabled:hover:text-brand-blue enabled:hover:border-brand-blue disabled:opacity-50 disabled:cursor-not-allowed transition-colors duration-200 cursor-pointer"
-      >
-        Upload
-      </button>
+      {progress && (
+        <div className="processing-overlay import-progress" role="status">
+          <span className="import-spinner" />
+          <strong>{progress}</strong>
+          <span>{fileInputRef.current?.files?.[0]?.name}</span>
+          <button className="utility-button" onClick={() => {
+            importRef.current?.abort();
+            setProgress('Cancelling…');
+          }}>Cancel</button>
+        </div>
+      )}
     </header>
   );
 }

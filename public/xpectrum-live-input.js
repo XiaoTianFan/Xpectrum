@@ -1,0 +1,41 @@
+// A silent analysis tap. Only audio is copied. There is no feedback path
+// from a microphone or shared tab to the listener's speakers.
+class XpectrumLiveInput extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.size = 128 * Math.max(1, Math.round(sampleRate / 25 / 128));
+    this.pool = Array.from({ length: 4 }, () => this.allocate());
+    this.position = 0;
+    this.port.onmessage = ({ data }) => {
+      if (this.pool.length < 4) this.pool.push(data.length ? data : this.allocate());
+    };
+  }
+
+  allocate() {
+    return [new Float32Array(this.size), new Float32Array(this.size)];
+  }
+
+  process(inputs) {
+    const input = inputs[0];
+    if (!input?.length) return true;
+    let offset = 0;
+    while (offset < input[0].length && this.pool.length) {
+      const block = this.pool[0];
+      const count = Math.min(input[0].length - offset, this.size - this.position);
+      for (let c = 0; c < 2; c++) {
+        const channel = input[c] || input[0];
+        for (let j = 0; j < count; j++) block[c][this.position + j] = channel[offset + j];
+      }
+      this.position += count;
+      offset += count;
+      if (this.position === this.size) {
+        this.position = 0;
+        this.pool.shift();
+        this.port.postMessage({ block, mono: input.length === 1 }, block.map(x => x.buffer));
+      }
+    }
+    return true;
+  }
+}
+
+registerProcessor('xpectrum-live-input', XpectrumLiveInput);

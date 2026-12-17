@@ -3,25 +3,30 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
     super();
 
     this.channels = [];
+    this.queue = null;
     this.length = 0;
     this.position = 0;
     this.isPlaying = false;
-    this.reportCountdown = 0;
+    this.reportSize = Math.round((typeof sampleRate === 'number' ? sampleRate : 48000) / 25);
+    this.reportStart = 0;
+    this.session = 0;
 
     this.port.onmessage = (event) => {
       const message = event.data;
 
       if (message.type === 'unload') {
         this.channels = [];
-        this.length = this.position = 0;
+        this.queue = null;
+        this.length = this.position = this.reportStart = 0;
         this.isPlaying = false;
         return;
       }
 
       if (message.type === 'load') {
+        this.queue = null;
         this.channels = message.channels || [];
         this.length = message.length || 0;
-        this.position = Math.min(this.position, this.length);
+        this.reportStart = this.position = Math.min(this.position, this.length);
         this.isPlaying = false;
         this.port.postMessage({ type: 'loaded', samples: this.position });
         return;
@@ -34,57 +39,83 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         return;
       }
 
-      if (message.type === 'play') {
+      if (message.type === 'play' || message.type === 'seek') {
+        if (message.streamLength) {
+          this.length = message.streamLength;
+          this.channels = [];
+          this.queue = [];
+        } else if (this.queue) {
+          this.queue.length = 0;
+          this.isPlaying = false;
+        }
+        this.session = message.session;
         this.position = clampSample(message.offsetSamples || 0, this.length);
-        this.isPlaying = true;
-        this.port.postMessage({ type: 'position', samples: this.position });
+        this.reportStart = this.position;
+        if (message.type === 'play') this.isPlaying = true;
+        return;
+      }
+
+      if (message.type === 'block') {
+        if (this.queue && message.session === this.session && this.isPlaying) this.queue.push(message);
         return;
       }
 
       if (message.type === 'pause') {
         this.isPlaying = false;
-        this.port.postMessage({ type: 'position', samples: this.position });
-        return;
-      }
-
-      if (message.type === 'seek') {
-        this.position = clampSample(message.offsetSamples || 0, this.length);
-        this.port.postMessage({ type: 'position', samples: this.position });
+        if (this.queue) this.queue.length = 0;
+        if (this.position !== this.reportStart) this.report('position');
       }
     };
+  }
+
+  // Report exact ranges instead of copying PCM or computing spectra on the
+  // real-time thread. The page owns the same samples in immutable pages.
+  report(type) {
+    this.port.postMessage({ type, session: this.session, samples: this.position, playedFrom: this.reportStart });
+    this.reportStart = this.position;
   }
 
   process(_, outputs) {
     const output = outputs[0];
     if (!output) return true;
 
-    if (!this.isPlaying || this.channels.length === 0 || this.length === 0) {
+    if (!this.isPlaying || this.length === 0) {
       clearOutput(output);
       return true;
     }
 
     const frames = output[0]?.length || 0;
 
-    const count = Math.min(frames, this.length - this.position);
-    // One bounds check per channel, with no views allocated on the audio thread.
-    for (let channel = 0; channel < output.length; channel++) {
-      const source = this.channels[Math.min(channel, this.channels.length - 1)];
-      const dest = output[channel];
-      for (let i = 0; i < count; i++) dest[i] = source[this.position + i];
-      if (count < frames) dest.fill(0, count);
+    let written = 0;
+    // Only advance for available PCM. A late block yields silence until it
+    // arrives, without skipping samples or reporting them to the meters.
+    while (written < frames && this.position < this.length) {
+      const block = this.queue?.[0];
+      const channels = block ? block.channels : this.channels;
+      if (!channels.length) break;
+      const offset = this.position - (block ? block.start : 0);
+      const count = Math.min(frames - written, channels[0].length - offset);
+      if (offset < 0 || count <= 0) break;
+      for (let channel = 0; channel < output.length; channel++) {
+        const source = channels[Math.min(channel, channels.length - 1)];
+        const dest = output[channel];
+        for (let i = 0; i < count; i++) dest[written + i] = source[offset + i];
+      }
+      this.position += count;
+      written += count;
+      if (block && offset + count === channels[0].length) {
+        this.queue.shift();
+        this.port.postMessage({ type: 'consumed', session: this.session, channels }, channels.map(s => s.buffer));
+      }
     }
-    this.position += count;
+    if (written < frames) for (const channel of output) channel.fill(0, written);
     if (this.position === this.length) {
       this.isPlaying = false;
-      this.port.postMessage({ type: 'ended', samples: this.length });
+      this.report('ended');
       return true;
     }
 
-    this.reportCountdown--;
-    if (this.reportCountdown <= 0) {
-      this.reportCountdown = 16;
-      this.port.postMessage({ type: 'position', samples: this.position });
-    }
+    if (this.position - this.reportStart >= this.reportSize) this.report('position');
 
     return true;
   }
