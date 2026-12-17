@@ -53,7 +53,7 @@ Measurements begin when Metering first receives audio. To measure a whole record
 | Loudness | Choose an integrated, momentary (400 ms) or short-term (3 s) main reading, a response time and a standard or target. See below for gate and reference details. |
 | Correlation | Full-band or 3, 6, 10, 15 or 30 logarithmic bands, each from −1 to +1. Blue indicates positive correlation and orange indicates negative correlation. Bands without enough signal in either channel stay blank. Response sets the averaging time for power and cross-power. |
 | Frequency spectrum | Logarithmic, linear or Mel frequency axis, low and high limits, level floor, time averaging, smoothing and peak trace. Smoothing averages power across 1/24 to 1 octave. With smoothing off, each display bin uses the strongest FFT bin in its range. |
-| Pitch | Follow note names, octaves, frequencies and chord symbols on a scrolling staff. Choose single-note or chord detection, voice limit, A4 reference, accidentals, clef, history and response. |
+| Pitch | Follow note names, octaves, frequencies and chord symbols on a scrolling staff. Choose single-note or chord detection, noise gate, voice limit, A4 reference, accidentals, clef, history and response. |
 | Stereo image | A mid/side vectorscope, L/R Lissajous plot or polar envelope with automatic or fixed display gain. Select points, line or both for the first two modes. Mono is vertical in the vectorscope, a rising diagonal in L/R and centered in polar mode. |
 | Stereo spread | Bars or a line, adjustable band count and averaging time. Side power divided by total mid and side power approaches 0 for mono, 0.5 for uncorrelated signals of equal power, and 1 for opposite polarity. |
 | Waveform | Stacked channels, a two-color overlay or a mirrored peak envelope. Choose left/right or mid/side, 1–10 seconds and display gain. |
@@ -69,9 +69,19 @@ Open **Metering** and look for **Pitch** after the frequency spectrum. Start fil
 - **Single note** follows the most prominent estimated fundamental. The tuner shows the nearest note and octave, frequency in Hz and distance from that note in cents. Zero is in tune. A negative value is flat and a positive value is sharp. A semitone spans 100 cents.
 - **Chords** estimates simultaneous notes. Set the voice limit from two to six. Recognized groups get a chord symbol. **C/E** means C major with E in the bass. If a group has no matching chord, the meter still shows the individual notes.
 - **A4 reference** defaults to 440 Hz with twelve-tone equal temperament. **Accidentals** can follow the detected chord or use sharps or flats throughout. For example, the same frequency can appear as C♯4 or D♭4. **Clef** can follow the visible range or stay on treble, bass or the grand staff. These settings also update paused readings.
+- **Noise gate** sets the minimum tone level for detecting a note. It starts at −54 dBFS and works with every response speed, in both Single note and Chords modes.
 - **Response** trades speed for stability. Choose Fast to catch quick changes or Steady to reduce flicker from short transients. **Reset** clears pitch tracking and staff history without changing playback or other meters.
 
 Pitch estimates use harmonic groups and stereo balance to distinguish voices. The search covers roughly 25 Hz to 4.5 kHz, limited by the source sample rate. A single instrument or a clear chord works best. Overlapping harmonics, unisons, doubled octaves, noise and dense arrangements can hide a note or suggest an extra one. The meter does not separate instruments into audio tracks or transcribe a full score.
+
+#### Keeping background hum off the staff
+
+1. Open the sliders on **Pitch**. Play a section with only the background noise, or leave the live input on while you stop playing.
+2. Watch **Strongest tone** for a few seconds. This shows the strongest tonal peak before the gate, measured against digital full scale (dBFS). **No tonal signal** means the detector found no clear peak.
+3. Move **Noise gate** a few dB above the background. For a hum near −42 dBFS, try −36 dBFS. The preview should read **Below gate** between notes and **Gate open** when you play. Choose **Apply**.
+4. If soft notes disappear, move the slider left toward −78 dBFS. If the hum still registers, move it right toward −6 dBFS. Switch the gate off to bypass it. Your threshold stays saved for next time.
+
+Pitch checks each candidate note separately using the louder channel. A loud note can clear the gate while a quiet hum stays off the staff. A weak fundamental can still be recognized from its louder harmonics. Changing the gate clears Pitch and its history, so resume playback for a fresh reading if paused. The gate leaves playback, exports and the other meters unchanged.
 
 ### Loudness references
 

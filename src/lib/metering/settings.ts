@@ -26,6 +26,9 @@ const gain = (auto: boolean) => field<string | number>('Display gain', auto ? 'a
   ...auto ? [['auto', 'Auto fit'] as const] : [], [0, '0 dB'], [6, '+6 dB'], [12, '+12 dB'], [18, '+18 dB'],
 ]);
 
+export const minGateDb = -78;
+export const maxGateDb = -6;
+
 // A single set of allowed values drives both the controls and storage validation.
 // Presentation choices never alter the playback graph or the source document.
 export const controls = {
@@ -73,6 +76,9 @@ export const controls = {
   },
   pitch: {
     mode: field('Detection', 'poly', [['poly', 'Chords'], ['solo', 'Single note']], true),
+    gate: field('Noise gate', 'on', [['on', 'On'], ['off', 'Off']]),
+    gateDb: units('Threshold', -54,
+      Array.from({ length: maxGateDb - minGateDb + 1 }, (_, i) => minGateDb + i), 'dBFS'),
     voices: field('Voice limit', 6, [2, 3, 4, 5, 6].map(n => [n, n + ' notes'])),
     tuning: units('A4 reference', 440, [415, ...Array.from({ length: 21 }, (_, i) => 430 + i), 466], 'Hz'),
     spelling: field('Accidentals', 'auto', [['auto', 'Auto'], ['sharp', '♯ Sharps'], ['flat', '♭ Flats']], true),
@@ -161,6 +167,7 @@ export function needsFreshSamples(id: MeterId, before: Settings, after: Settings
       before.waveform.seconds !== after.waveform.seconds;
     case 'correlation': return before.correlation.mode !== after.correlation.mode ||
       before.correlation.bands !== after.correlation.bands;
+    case 'pitch': return before.pitch.gate !== after.pitch.gate || before.pitch.gateDb !== after.pitch.gateDb;
     case 'spread': return before.spread.bands !== after.spread.bands;
     case 'spectrum': {
       const a = before.spectrum, b = after.spectrum;

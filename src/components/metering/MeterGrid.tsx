@@ -255,7 +255,7 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
           );
         })}
       </div>
-      {selected && <MeterOptions id={selected} settings={settings} mono={mono} rate={rate}
+      {selected && <MeterOptions id={selected} engine={engine} settings={settings} mono={mono} rate={rate}
         apply={apply} close={() => setSelected(null)} />}
     </div>
   );

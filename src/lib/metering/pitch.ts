@@ -5,9 +5,11 @@ export type PitchReading = {
   // respelled, retuned or switched to single-note mode without more samples.
   frequencies: number[];
   previous: number[][];
+  // Strongest tonal peak before the gate, for setting a threshold by ear and level.
+  peakDb: number;
 };
 
-type Peak = { hz: number; amplitude: number; pan: number };
+type Peak = { hz: number; amplitude: number; pan: number; level: number };
 type Track = { hz: number; rank: number; age: number; missed: number; active: boolean };
 const harmonicWeights = Float32Array.from({ length: 13 }, (_, i) => i ? 1 / Math.cbrt(i) : 0);
 // A faint but present fundamental can sit far below its second harmonic.
@@ -25,7 +27,7 @@ function peaks(power: Float32Array, step: number, left?: Float32Array) {
     total += power[i];
   }
   // Reject silence, impulses and diffuse noise before trying any templates.
-  if (strongest < 1e-8 || strongest * 36 < total) return [];
+  if (strongest < 1e-9 || strongest * 36 < total) return [];
   const found: Peak[] = [];
   const floor = Math.max(strongest * 0.0004, 1e-9);
   for (let i = first; i <= last; i++) {
@@ -35,7 +37,12 @@ function peaks(power: Float32Array, step: number, left?: Float32Array) {
     const delta = 2 * (c - a) / (2 * b + a + c);
     const hz = (i + delta) * step;
     if (hz < 25) continue;
-    found.push({ hz, amplitude: b * (1 + 0.69 * delta * delta), pan: left ? left[i] / value : 0.5 });
+    const amplitude = b * (1 + 0.69 * delta * delta);
+    const pan = left ? left[i] / value : 0.5;
+    // The packed FFT measures mean stereo power. Use the louder channel
+    // to avoid a 3 dB penalty on hard-panned tones.
+    const level = amplitude * Math.sqrt(2 * Math.max(pan, 1 - pan));
+    found.push({ hz, amplitude, pan, level });
   }
   found.sort((a, b) => b.amplitude - a.amplitude);
   return found.slice(0, 48);
@@ -63,10 +70,18 @@ function upperFifth(peaks: Peak[], bass: number, peak: Peak, loudest: number, st
   return between;
 }
 
+function gcd(a: number, b: number): number {
+  while (b) {
+    const remainder = a % b;
+    a = b;
+    b = remainder;
+  }
+  return a;
+}
+
 // Fit one harmonic family at a time, then look for independently supported
 // voices in the residual. A strong overtone alone is not another voice.
-export function fundamentals(power: Float32Array, step: number, left?: Float32Array) {
-  const all = peaks(power, step, left);
+function fundamentals(all: Peak[], step: number, gate: number) {
   if (!all.length) return [];
   const loudest = all[0].amplitude;
   let remaining = all;
@@ -81,7 +96,8 @@ export function fundamentals(power: Float32Array, step: number, left?: Float32Ar
       for (let divisor = 1; divisor <= (voices.length ? 1 : 2); divisor++) {
         const hz = peak.hz / divisor;
         if (hz < 25 || hz > 4500) continue;
-        let score = 0, count = 0, third = false, other = 0;
+        let factor = 0, score = 0, count = 0, other = 0;
+        let third = false;
         for (const p of remaining) {
           // Distinct stereo positions can disambiguate even exact octaves.
           const n = Math.abs(p.pan - peak.pan) < 0.85 ? harmonic(p.hz, hz, step) : 0;
@@ -89,10 +105,15 @@ export function fundamentals(power: Float32Array, step: number, left?: Float32Ar
             other = Math.max(other, p.amplitude);
           }
           if (!n || n > 12) continue;
+          if (factor !== 1 && p.level >= gate) factor = gcd(factor, n);
           count++;
           if (n === 3) third = true;
           score += p.amplitude * harmonicWeights[n];
         }
+        // Only partials that clear the gate can establish the root. Indices
+        // 2 and 3 support a weak fundamental. With just 2, 4 and 6 the
+        // common factor of 2 points to the octave, even with hum below it.
+        if (factor !== 1) continue;
         if (divisor === 2) {
           if (count < 3 || !third || other > 0.11 * loudest) continue;
           score *= 1.2;
@@ -145,7 +166,16 @@ export class PitchTracker {
     const { response, tuning } = options;
     const ms = seconds * 1000;
     const blend = response ? 1 - Math.exp(-ms / response) : 1;
-    const raw = fundamentals(power, this.step, left);
+    // Keep the input level available for adjusting the gate even while
+    // closed. Skip harmonic matching entirely on quiet windows.
+    const candidates = peaks(power, this.step, left);
+    const threshold = options.gate === 'off' ? 0 : 10 ** (options.gateDb / 20);
+    let max = 0;
+    for (const peak of candidates) max = Math.max(max, peak.level);
+    const peakDb = max ? 20 * Math.log10(max) : -Infinity;
+    // Apply the detector's −80 dBFS silence floor after correcting for
+    // pan and FFT-bin offset, including at the lowest slider setting.
+    const raw = max < Math.max(1e-4, threshold) ? [] : fundamentals(candidates, this.step, threshold);
     for (const track of this.tracks) track.missed += ms;
     for (const [rank, hz] of raw.entries()) {
       // Match within just over half a semitone so a new key gets a new
@@ -180,7 +210,7 @@ export class PitchTracker {
       if (response && this.current.length && signature && this.transition !== signature && this.changing < 80) {
         this.changing += ms;
         this.transition = signature;
-        return { frequencies: this.current, previous: this.previous };
+        return { frequencies: this.current, previous: this.previous, peakDb };
       }
       if (this.held >= 100 && this.current.length) this.previous = [...this.previous.slice(-5), this.current];
       this.held = 0;
@@ -189,6 +219,6 @@ export class PitchTracker {
     this.transition = '';
     this.held += ms;
     this.current = [...byNote.values()];
-    return { frequencies: this.current, previous: this.previous };
+    return { frequencies: this.current, previous: this.previous, peakDb };
   }
 }

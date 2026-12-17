@@ -1,10 +1,14 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, RotateCcw, X } from 'lucide-react';
 import { maxHz, meters, type MeterId } from '../../lib/metering/catalog';
-import { controls, defaults, loudnessReference, type Field, type Settings } from '../../lib/metering/settings';
+import type { MeterEngine } from '../../lib/metering/engine';
+import {
+  controls, defaults, loudnessReference, maxGateDb, minGateDb, type Field, type Settings,
+} from '../../lib/metering/settings';
 
 interface Props {
   id: MeterId;
+  engine: MeterEngine;
   settings: Settings;
   rate: number;
   mono: boolean;
@@ -23,6 +27,7 @@ function showField(id: MeterId, name: string, s: Settings) {
   }
   if (id === 'correlation' && name === 'bands') return s.correlation.mode === 'bands';
   if (id === 'pitch' && name === 'voices') return s.pitch.mode === 'poly';
+  if (id === 'pitch' && name === 'gateDb') return false; // Shown alongside the gate switch.
   if (id === 'image' && name === 'trace') return s.image.mode !== 'polar';
   return true;
 }
@@ -62,6 +67,51 @@ function explanation(id: MeterId, s: Settings, rate: number, mono: boolean) {
   }
 }
 
+function NoiseGate({ engine, options, change }: {
+  engine: MeterEngine;
+  options: Settings['pitch'];
+  change: (next: Partial<Settings['pitch']>) => void;
+}) {
+  const enabled = options.gate === 'on';
+  const value = options.gateDb;
+  const [peak, setPeak] = useState<number>();
+  // Only this control subscribes to level changes, and only while open.
+  useEffect(() => {
+    let latest: number | undefined;
+    let timer = 0;
+    const remove = engine.observe(frame => {
+      latest = frame?.pitch?.peakDb;
+      if (!timer) timer = window.setTimeout(() => {
+        setPeak(latest);
+        timer = 0;
+      }, 150);
+    }, 'pitch');
+    return () => { window.clearTimeout(timer); remove(); };
+  }, [engine]);
+
+  return (
+    <>
+      <div>
+        <label htmlFor="meter-gate">{controls.pitch.gate.label}</label>
+        <strong>{enabled ? value + ' dBFS' : 'Off'}</strong>
+        <button type="button" role="switch" aria-label="Enable noise gate" aria-checked={enabled} aria-controls="meter-gate"
+          onClick={() => change({ gate: enabled ? 'off' : 'on' })}>
+          <span />
+        </button>
+      </div>
+      <input type="range" name="gateDb" id="meter-gate" min={minGateDb} max={maxGateDb} step={1}
+        value={value} disabled={!enabled} aria-valuetext={value + ' dBFS'}
+        aria-describedby="gate-level gate-help" onChange={e => change({ gateDb: e.currentTarget.valueAsNumber })} />
+      <div id="gate-level" className="gate-level">
+        <span>{peak === undefined ? 'Waiting for audio' : !Number.isFinite(peak) ? 'No tonal signal'
+          : 'Strongest tone ' + peak.toFixed(1) + ' dBFS'}</span>
+        {enabled && Number.isFinite(peak) && <span>{peak < value ? 'Below gate' : 'Gate open'}</span>}
+      </div>
+      <div id="gate-help">With only background noise, set the gate a few dB above the strongest tone.</div>
+    </>
+  );
+}
+
 function renderControl(name: string, field: Field, value: string | number, update: (value: string | number) => void) {
   if (field.segmented) return (
     <fieldset key={name} className="option-mode">
@@ -90,7 +140,7 @@ function renderControl(name: string, field: Field, value: string | number, updat
   );
 }
 
-export function MeterOptions({ id, settings, rate, mono, apply, close }: Props) {
+export function MeterOptions({ id, engine, settings, rate, mono, apply, close }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [draft, setDraft] = useState(settings);
   // Close before the node is removed so the browser can restore focus
@@ -112,9 +162,16 @@ export function MeterOptions({ id, settings, rate, mono, apply, close }: Props) 
           <button type="button" className="meter-icon" aria-label="Close settings" onClick={close}><X size={20} /></button>
         </div>
         <div className="settings-content">
-          {fields.filter(([key]) => showField(id, key, draft)).map(([key, field]) =>
-            renderControl(key, field, draft[id][key],
-              value => setDraft({ ...draft, [id]: { ...draft[id], [key]: value } })))}
+          {fields.filter(([key]) => showField(id, key, draft)).map(([key, field]) => {
+            const update = (changes: Partial<Settings[typeof id]>) =>
+              setDraft({ ...draft, [id]: { ...draft[id], ...changes } });
+            if (id === 'pitch' && key === 'gate') {
+              return <div className="noise-gate" key={key}>
+                <NoiseGate engine={engine} options={draft.pitch} change={update} />
+              </div>;
+            }
+            return renderControl(key, field, draft[id][key], value => update({ [key]: value }));
+          })}
           <p>{explanation(id, draft, rate, mono)}</p>
         </div>
         <div className="settings-actions">

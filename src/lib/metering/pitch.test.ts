@@ -1,8 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Analyzer, type Readings } from './analyzer';
-import { defaults } from './settings';
-import { describePitch, samePitchDisplay, voicing } from './notation';
+import { defaults, type Settings } from './settings';
+import { belowGate, describePitch, samePitchDisplay, voicing } from './notation';
 import type { MeterId } from './catalog';
 
 const hz = (midi: number) => 440 * 2 ** ((midi - 69) / 12);
@@ -10,6 +10,7 @@ const close = (actual: number, expected: number, tolerance = 0.15) =>
   assert.ok(Math.abs(actual - expected) < tolerance, actual + ' differs from ' + expected);
 type Signal = (seconds: number) => number;
 const sine = (frequency: number, scale = 0.15): Signal => t => scale * Math.sin(2 * Math.PI * frequency * t);
+const tone = (frequency: number, db: number) => sine(frequency, 10 ** (db / 20));
 const mix = (...tones: Signal[]): Signal => t => tones.reduce((total, voice) => total + voice(t), 0);
 const chord = (...notes: number[]) => mix(...notes.map(n => sine(hz(n))));
 const pitches = (frame: Readings) => voicing(frame.pitch.frequencies, defaults.pitch).notes.map(n => n.midi);
@@ -83,6 +84,96 @@ test('silence, white noise, isolated impulses and very low levels do not produce
   }
 });
 
+const gated = (threshold: number | 'off', response: Settings['pitch']['response'] = 140): Settings => ({
+  ...defaults,
+  pitch: { ...defaults.pitch, response, ...threshold === 'off' ? { gate: 'off' } : { gateDb: threshold } },
+});
+
+test('the default gate rejects a steady background tone on its own, under a note and under a chord', () => {
+  const hum = tone(60, -57);
+  const solo = tone(440, -44);
+  const triad = mix(...[60, 64, 67].map(key => tone(hz(key), -43)));
+  assert.equal(defaults.pitch.gate, 'on');
+  assert.equal(defaults.pitch.gateDb, -54);
+  for (const response of [0, 60, 140] as const) {
+    const analyzer = new Analyzer(48000, gated(defaults.pitch.gateDb, response));
+    const quiet = play(analyzer, hum).pitch;
+    close(quiet.peakDb, -57);
+    assert.ok(belowGate(quiet, defaults.pitch));
+    assert.deepEqual(quiet.previous, []);
+    assert.deepEqual(pitches(play(analyzer, mix(solo, hum))), [69]);
+    assert.deepEqual(pitches(play(analyzer, mix(triad, hum))), [60, 64, 67]);
+    assert.ok(belowGate(play(analyzer, hum).pitch, defaults.pitch));
+  }
+  const off = play(new Analyzer(48000, gated('off')), mix(solo, hum)).pitch;
+  assert.equal(off.frequencies.length, 2);
+  close(off.frequencies[0], 440);
+  close(off.frequencies[1], 60);
+});
+
+test('a gated hum cannot claim a louder harmonic as its own, but clear partials can support a faint root', () => {
+  const hum = mix(tone(60, -57), tone(120, -58), tone(180, -59));
+  for (const frequency of [120, 180, 240]) {
+    const instrument = mix(tone(frequency, -44), tone(frequency * 2, -46), tone(frequency * 3, -49));
+    const data = play(new Analyzer(48000), mix(hum, instrument)).pitch;
+    assert.equal(data.frequencies.length, 1);
+    close(data.frequencies[0], frequency);
+  }
+  const bass = mix(tone(110, -57), tone(220, -40), tone(330, -46));
+  assert.deepEqual(pitches(play(new Analyzer(48000), bass)), [45]);
+});
+
+test('the gate uses the louder channel in dBFS even for off-bin, one-sided and opposite-polarity audio', () => {
+  const silence = () => 0;
+  for (const rate of [8000, 44100, 48000, 96000]) {
+    for (const [gate, db] of [[-36, -36.5], [-36, -35.5], [-78, -77.5], [-6, -6.5]]) {
+      const a = tone(442.7, db);
+      for (const [l, r] of [[a, silence], [silence, a], [a, (t: number) => -a(t)]]) {
+        const frame = play(new Analyzer(rate, gated(gate)), l, r, ['pitch'], 0.8);
+        close(frame.pitch.peakDb, db, 0.08);
+        assert.deepEqual(pitches(frame), db < gate ? [] : [69]);
+      }
+    }
+  }
+});
+
+test('adjusting or bypassing the gate clears only Pitch and applies to each voice', () => {
+  const ids: MeterId[] = ['pitch', 'spectrum', 'levels', 'history'];
+  const analyzer = new Analyzer(48000);
+  const reference = new Analyzer(48000);
+  const hum = tone(60, -42);
+  const music = mix(hum, tone(440, -31));
+  for (const signal of [hum, music]) {
+    play(reference, signal, undefined, ids);
+    play(analyzer, signal, undefined, ids);
+  }
+  analyzer.configure(gated(-36));
+  const samples = [new Float32Array(1920)];
+  const next = analyzer.process(samples, ids);
+  const baseline = reference.process(samples, ids);
+  assert.equal(next.pitch, undefined);
+  assert.equal(baseline.pitch.frequencies.length, 2);
+  assert.ok(baseline.pitch.previous.length > 0);
+  for (const key of ['spectrum', 'left', 'history'] as const) assert.deepEqual(next[key], baseline[key]);
+  const filtered = play(analyzer, music, undefined, ids);
+  assert.deepEqual(pitches(filtered), [69]);
+  assert.deepEqual(filtered.pitch.previous, []);
+  analyzer.configure(gated(-25));
+  assert.ok(belowGate(play(analyzer, music).pitch, gated(-25).pitch));
+  analyzer.configure(gated('off'));
+  assert.equal(play(analyzer, music).pitch.frequencies.length, 2);
+});
+
+test('the staff redraws when the gate status changes and ignores level fluctuations under the gate', () => {
+  const noTone = { frequencies: [], previous: [], peakDb: -Infinity };
+  const quiet = { ...noTone, peakDb: -57 };
+  assert.ok(!belowGate(noTone, defaults.pitch));
+  assert.ok(!belowGate(quiet, gated('off').pitch));
+  assert.ok(!samePitchDisplay(noTone, quiet, defaults.pitch));
+  assert.ok(samePitchDisplay(quiet, { ...quiet, peakDb: -60 }, defaults.pitch));
+  assert.ok(!samePitchDisplay(quiet, { ...quiet, peakDb: -48 }, defaults.pitch));
+});
+
 test('pitch history is bounded, holds stable notes once and clears independently of the shared FFT', () => {
   const analyzer = new Analyzer(48000);
   const reference = new Analyzer(48000);
@@ -107,7 +198,7 @@ test('pitch history is bounded, holds stable notes once and clears independently
   const off = play(analyzer, chord(60), undefined, ['spectrum']);
   assert.equal(off.pitch, undefined);
   const muted = play(analyzer, () => 0);
-  assert.deepEqual(muted.pitch, { frequencies: [], previous: [] });
+  assert.deepEqual(muted.pitch, { frequencies: [], previous: [], peakDb: -Infinity });
 });
 
 test('retuning a held note and changing the spectrum display do not add a spurious staff entry', () => {
@@ -152,7 +243,7 @@ test('note names, cents, spelling and ledger positions follow the selected refer
 
 test('static pitch readings skip redraws without losing cent, note, frequency or history changes', () => {
   const s = defaults.pitch;
-  const data = { frequencies: [440], previous: [[110]] };
+  const data = { frequencies: [440], previous: [[110]], peakDb: -12 };
   assert.ok(samePitchDisplay(data, structuredClone(data), s));
   assert.ok(samePitchDisplay(data, { ...data, frequencies: [440.001] }, s));
   assert.ok(!samePitchDisplay(data, { ...data, frequencies: [440.1] }, s)); // same cents

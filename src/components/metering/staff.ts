@@ -1,6 +1,6 @@
 import type { Readings } from '../../lib/metering/analyzer';
 import type { Settings } from '../../lib/metering/settings';
-import { centsText, voicing, type Note, type Voicing } from '../../lib/metering/notation';
+import { belowGate, centsText, voicing, type Note, type Voicing } from '../../lib/metering/notation';
 import { blue, grid, ink, label, line, soft, type Area, type Brush } from './instruments';
 
 type Options = Settings['pitch'];
@@ -186,9 +186,10 @@ export function pitchPlot({ ctx: c, w, h, settings }: Area, bg: Brush) {
     c.save();
     c.translate(stacked ? 0 : 4, (head - height) / 2);
     if (!current.notes.length) {
+      const gated = data && belowGate(data, options);
       label(c, '—', x, height * 0.38, Math.min(44, readout * 0.4, height * 0.36), blue, 'center', 700);
-      label(c, data ? 'No pitch' : 'Waiting', x, height * 0.6, Math.min(15, readout / 8), ink, 'center', 600);
-      label(c, 'A4 = ' + options.tuning + ' Hz', x, height * 0.8, Math.min(13, readout / 7.5), soft);
+      label(c, gated ? 'Below gate' : data ? 'No pitch' : 'Waiting', x, height * 0.6, Math.min(15, readout / 8), ink, 'center', 600);
+      label(c, gated ? options.gateDb + ' dBFS' : 'A4 = ' + options.tuning + ' Hz', x, height * 0.8, Math.min(13, readout / 7.5), soft);
     } else if (current.notes.length === 1) tuner(c, current.notes[0], x, Math.min(readout, 300), height);
     else chordReadout(c, current, readout, height, stacked);
     c.restore();

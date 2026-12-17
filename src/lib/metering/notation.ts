@@ -79,12 +79,18 @@ function spelling(preference: Options['spelling'], classes: number[], chord: Ret
   return cost(flat) < cost(sharp) ? flat : sharp;
 }
 
+export function belowGate(data: PitchReading, options: Options) {
+  return !data.frequencies.length && options.gate !== 'off' &&
+    Number.isFinite(data.peakDb) && data.peakDb < options.gateDb;
+}
+
 // Worker snapshots are structured clones, even for a static staff. Compare
 // the actual display precision before scheduling a full canvas redraw.
 export function samePitchDisplay(a: PitchReading, b: PitchReading, options: Options) {
   const limit = options.mode === 'solo' ? 1 : options.voices;
   const count = Math.min(limit, a.frequencies.length);
   if (count !== Math.min(limit, b.frequencies.length)) return false;
+  if (!count && belowGate(a, options) !== belowGate(b, options)) return false;
   for (let i = 0; i < count; i++) {
     const x = a.frequencies[i], y = b.frequencies[i];
     if (x === y) continue;

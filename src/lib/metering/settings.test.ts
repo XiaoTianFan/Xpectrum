@@ -32,6 +32,16 @@ test('all controls have valid defaults and storage only restores known, valid op
   const expected = structuredClone(defaults);
   expected.levels.channels = 'ms';
   assert.deepEqual(readSettings(), expected);
+  data = JSON.stringify({ pitch: { response: 140 } }); // Existing preferences predate the gate.
+  assert.deepEqual(readSettings().pitch, { ...defaults.pitch, response: 140 });
+  for (const gateDb of [-78, -51, -6]) {
+    data = JSON.stringify({ pitch: { gate: 'off', gateDb } });
+    assert.deepEqual(readSettings().pitch, { ...defaults.pitch, gate: 'off', gateDb });
+  }
+  for (const gateDb of ['-51', -79, -5, -30.5, null]) {
+    data = JSON.stringify({ pitch: { gate: true, gateDb } });
+    assert.deepEqual(readSettings().pitch, defaults.pitch);
+  }
   data = '{';
   assert.deepEqual(readSettings(), defaults);
 });
