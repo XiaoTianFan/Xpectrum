@@ -129,7 +129,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
             <div className="flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
               <button aria-label="Clear selection" onClick={clearSelections} disabled={!selections.length || isProcessing}
-                className="text-xs text-brand-blue font-semibold disabled:text-stone-400">Clear</button>
+                className="h-11 min-w-11 -my-2 text-right text-xs text-brand-blue font-semibold disabled:text-stone-400">Clear</button>
             </div>
             <div className="grid grid-cols-2 gap-2">
               {tools.map(({ tool, Icon, label }) => (
