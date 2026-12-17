@@ -131,7 +131,7 @@ The fingerprint workflow is designed around embedded audio watermarking rather t
 
 Choose **Upload** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Save any edits as a WAV before switching. The original video stays on your device and is unchanged.
 
-Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
+Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
 
 ## Looping a selection
 

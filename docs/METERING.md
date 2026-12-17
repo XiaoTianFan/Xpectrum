@@ -10,6 +10,7 @@ Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** to bro
 | Sample rates from 8 to 96 kHz for those WAVs | Preserve the original rate for editing, export, playback and metering |
 | MOV, MP4, M4V, 3GP and QuickTime | Extract audio such as AAC or PCM from phone, tablet and desktop recordings. Video encoding such as HEVC or H.264 usually has no effect. |
 | WebM, MKV, Ogg video | Extract audio such as Opus, Vorbis, FLAC or AAC, subject to browser support. |
+| AVI and OpenDML AVI | Extract mono or stereo PCM or MP3 audio from desktop and camera recordings. |
 | MPEG transport streams including TS, MTS and M2TS | Read local camera files with compatible audio such as AAC. Streaming playlists are unsupported. |
 | Other rates, encodings and compressed audio | Use the browser decoder at 48 kHz. MP3, M4A, FLAC and Ogg support can differ across devices. |
 | More than two channels | Supported surround video tracks are mixed to stereo. For a multichannel WAV, export a mono or stereo mix first. |

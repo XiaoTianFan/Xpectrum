@@ -65,6 +65,11 @@ async function waveHeader(file: Blob, head: DataView, progress?: JobProgress): P
   }
   if (!format || !offset) throw new AudioImportError('This WAV is missing its format or audio data. Try exporting it again.');
   if (!bytes) throw new AudioImportError('This WAV has no audio samples.');
+  return waveFormat(format, offset, bytes);
+}
+
+// AVI audio stream headers also carry a WAVEFORMATEX descriptor.
+function waveFormat(format: DataView, offset: number, bytes: number): Wave | null {
   const channels = format.getUint16(2, true);
   if (channels !== 1 && channels !== 2) throw new AudioImportError(channelError);
   let code = format.getUint16(0, true);
@@ -152,14 +157,29 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
   const wave = await waveHeader(file, head, progress);
   if (wave) return { pcm: await decodeWave(file, wave, progress) };
 
-  if (mayContainVideo(file, head)) {
+  let source: Blob = file;
+  let tracks: AudioTracks | undefined;
+  if (head.byteLength >= 12 && head.getUint32(0) === 0x52494646 && head.getUint32(8) === 0x41564920) { // RIFF AVI
+    const { extractAviTrack } = await import('./aviAudio');
+    checkCancelled(progress);
+    const avi = await extractAviTrack(file, head, progress, track);
+    if (avi) {
+      source = avi.audio;
+      tracks = avi.tracks;
+      if (avi.format) {
+        const pcm = waveFormat(avi.format, 0, source.size);
+        if (!pcm) throw new AudioImportError('This AVI needs audio conversion. Try a stereo PCM WAV export.');
+        return { pcm: await decodeWave(source, pcm, progress), tracks };
+      }
+    }
+  } else if (mayContainVideo(file, head)) {
     const { extractAudio } = await import('./videoAudio');
     checkCancelled(progress);
     const extracted = await extractAudio(file, head, progress, track);
     if (extracted) return extracted;
   }
 
-  const data = await read(file, 0, file.size, progress);
+  const data = await read(source, 0, source.size, progress);
   let decoded: AudioBuffer;
   try {
     // Decoding doesn't need a running playback device or autoplay permission.
@@ -170,7 +190,7 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
   }
   checkCancelled(progress);
   if (decoded.numberOfChannels > 2) throw new AudioImportError(channelError);
-  return { pcm: PcmAudio.from(decoded) };
+  return { pcm: PcmAudio.from(decoded), tracks };
 }
 
 export async function decodeAudioFile(file: File, progress?: JobProgress): Promise<PcmAudio> {

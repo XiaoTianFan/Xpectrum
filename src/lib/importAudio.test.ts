@@ -194,3 +194,52 @@ test('5.1 video import folds the center and surrounds into stereo without the LF
   assert.ok(pcm.read(0).every(v => Math.abs(v - (.1 + .7 * Math.SQRT1_2)) < 1e-6));
   assert.ok(pcm.read(1).every(v => Math.abs(v - (-.2 - .2 * Math.SQRT1_2)) < 1e-6));
 });
+
+// Synthetic OpenDML AVI with a video stream before two soundtracks. The
+// second segment and nested record both carry real, distinct PCM samples.
+function makeAvi() {
+  const chunk = (tag: string, ...parts: (string | Buffer)[]) => {
+    const data = Buffer.concat(parts.map(part => typeof part === 'string' ? Buffer.from(part) : part));
+    const header = Buffer.alloc(8);
+    header.write(tag);
+    header.writeUInt32LE(data.length, 4);
+    return Buffer.concat([header, data, Buffer.alloc(data.length & 1)]);
+  };
+  const format = Buffer.from(makeWave(16, false, false, 1, 1), 32, 16);
+  const stream = (type: string, disabled = false) =>
+    chunk('LIST', 'strl', chunk('strh', type, Buffer.alloc(4), Buffer.from([Number(disabled), 0, 0, 0])),
+      chunk('strf', format));
+  const headers = chunk('LIST', 'hdrl', stream('vids'), stream('auds', true), stream('auds'));
+  const one = chunk('LIST', 'movi', chunk('00dc', Buffer.alloc(1024 * 1024 + 1)), chunk('01wb', Buffer.from([0, 32])),
+    chunk('LIST', 'rec ', chunk('JUNK', 'odd'), chunk('02wb', Buffer.from([0, 64, 0, 128]))));
+  const two = chunk('LIST', 'movi', chunk('02wb', Buffer.from([0, 96])));
+  return new File([chunk('RIFF', 'AVI ', headers, one), chunk('RIFF', 'AVIX', two)], 'untitled');
+}
+
+test('AVI reads the enabled audio stream across segments and skips large video chunks', async () => {
+  const file = makeAvi();
+  const reads: number[] = [];
+  const slice = file.slice.bind(file);
+  file.slice = (start, end) => { reads.push(end - start); return slice(start, end); };
+  const { pcm, tracks } = await decodeMediaFile(file);
+  assert.equal(tracks.selected, 1);
+  assert.deepEqual(tracks.labels, ['1 · PCM · Mono', '2 · PCM · Mono']);
+  assert.equal(pcm.sampleRate, 44100);
+  assert.deepEqual([...pcm.read(0)], [.5, -1, .75]);
+  assert.ok(Math.max(...reads) <= 256 * 1024);
+  assert.ok(reads.reduce((sum, n) => sum + n, 0) < file.size / 2);
+  assert.deepEqual([...(await decodeMediaFile(file, undefined, 0)).pcm.read(0)], [.25]);
+  await assert.rejects(decodeMediaFile(file, undefined, 2), /track/);
+});
+
+test('truncated and cancelled AVI reads do not expose a partial track', async () => {
+  const file = makeAvi();
+  await assert.rejects(decodeMediaFile(new File([file.slice(0, -1)], 'cut.avi')), /incomplete/);
+  const controller = new AbortController();
+  const slice = file.slice.bind(file);
+  file.slice = (start, end) => {
+    if (start > 0) controller.abort();
+    return slice(start, end);
+  };
+  await assert.rejects(decodeMediaFile(file, { signal: controller.signal, update() {} }), { name: 'AbortError' });
+});
