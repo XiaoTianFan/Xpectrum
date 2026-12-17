@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { test, type TestContext } from 'node:test';
+import { PlaybackLoop } from '../dsp/playbackLoop';
 import { PcmAudio } from '../dsp/pcm';
 import { MeterEngine } from './engine';
 import type { Request, Response } from './analyzer.worker';
@@ -122,5 +123,27 @@ test('paused remounts and late replies respect only the selected meter reset', t
   assert.equal(history, 2);
   assert.equal(loudness, 2);
   assert.equal(recycled, 2);
+  engine.dispose();
+});
+
+test('looping and resuming measure the exact sequence played without resetting on a wrap', t => {
+  const { pending, respond } = delayed(t);
+  const engine = new MeterEngine();
+  const pcm = PcmAudio.fromChannels([Float32Array.from([1, 2, 3, 4, 5])], 48000);
+  const loop = new PlaybackLoop(pcm, [
+    { id: 'a', type: 'time', startX: 0, endX: .4, startY: 0, endY: 1 },
+    { id: 'b', type: 'time', startX: .8, endX: 1, startY: 0, endY: 1 },
+  ]);
+  engine.configure(['levels']);
+  engine.play(loop, 0, 7);
+  const before = pending.shift()!;
+  assert.deepEqual([...before.samples[0]], [1, 2, 5, 1, 2, 5, 1]);
+  respond(before, 7 / 48000);
+  engine.play(loop, 1, 5);
+  const resumed = pending.shift()!;
+  assert.equal(resumed.generation, before.generation);
+  assert.deepEqual([...resumed.samples[0]], [2, 5, 1, 2]);
+  engine.play(loop, 0, 4);
+  assert.notEqual(pending.shift()!.generation, before.generation);
   engine.dispose();
 });

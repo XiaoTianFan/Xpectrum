@@ -2,7 +2,7 @@ import { Analyzer, type Readings } from './analyzer';
 import type { Request, Response } from './analyzer.worker';
 import type { MeterId } from './catalog';
 import { defaults, needsFreshSamples, type Settings } from './settings';
-import type { PlaybackSource } from '../dsp/playbackLoop';
+import { PlaybackLoop, type PlaybackSource } from '../dsp/playbackLoop';
 
 type Release = (samples: Float32Array[]) => void;
 type Listener = (readings: Readings | null) => void;
@@ -135,6 +135,13 @@ export class MeterEngine {
 
   play(pcm: PlaybackSource, start: number, end: number) {
     if (!this.enabled.length || start >= end) return;
+    // A resumed worklet starts in the current cycle. Preserve cumulative
+    // readings if it restarts on precisely the sample that follows Pause.
+    if (pcm === this.source && pcm instanceof PlaybackLoop && this.nextSample > start &&
+        (this.nextSample - start) % pcm.period === 0) {
+      end += this.nextSample - start;
+      start = this.nextSample;
+    }
     if (this.nextSample !== undefined && (start !== this.nextSample || pcm !== this.source)) this.reset();
     this.source = pcm;
     this.nextSample = end;
