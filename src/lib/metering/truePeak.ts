@@ -22,7 +22,7 @@ export class TruePeak {
   private maximum = -Infinity;
   private display = -Infinity;
 
-  push(samples: Float32Array, seconds: number, end: boolean) {
+  push(samples: Float32Array, seconds: number, end: boolean, decay = 30) {
     const ring = this.ring;
     let head = this.head, peak = 0;
     const total = samples.length + (end ? half : 0);
@@ -41,7 +41,7 @@ export class TruePeak {
     }
     this.head = head;
     const db = 20 * Math.log10(peak);
-    this.display = Math.max(db, this.display - 30 * seconds);
+    this.display = Math.max(db, this.display - decay * seconds);
     this.maximum = Math.max(this.maximum, db);
     return { peak: this.display, hold: this.maximum };
   }

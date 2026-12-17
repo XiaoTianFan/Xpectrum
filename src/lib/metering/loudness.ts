@@ -83,6 +83,9 @@ export class Loudness {
   private samples = 0;
   private energy = 0;
   private window = new Float64Array(30);
+  private totalEnergy = 0;
+  private smoothM?: number;
+  private smoothS?: number;
   private blocks = 0;
   private gate = new Gate();
   dynamics?: Dynamics;
@@ -96,7 +99,7 @@ export class Loudness {
     this.hop = Math.round(rate / 10);
   }
 
-  push(left: Float32Array, right?: Float32Array, dynamics = false) {
+  push(left: Float32Array, right: Float32Array | undefined, dynamics: boolean, crestMs: number, response: number) {
     if (dynamics) this.dynamics ??= new Dynamics();
     else this.dynamics = undefined;
     for (let i = 0; i < left.length; i++) {
@@ -105,34 +108,42 @@ export class Loudness {
       const r = right ? this.right.sample(right[i]) : 0;
       this.energy += l * l + r * r;
       if (++this.samples === this.hop) {
-        this.finishBlock();
+        this.finishBlock(crestMs, response);
         this.energy = this.samples = 0;
       }
     }
   }
 
-  private finishBlock() {
+  private finishBlock(crestMs: number, response: number) {
+    // Smooth the displayed energy only. Never smooth the gate, history or LRA.
+    const retain = response > 0 ? Math.exp(-100 / response) : 0;
+    this.totalEnergy += this.energy;
     this.window[this.blocks++ % 30] = this.energy / this.hop;
     if (this.blocks >= 4) {
       let sum = 0;
       for (let i = 1; i <= 4; i++) sum += this.window[(this.blocks - i) % 30];
       this.momentary = toLUFS(sum / 4);
+      this.smoothM = (this.smoothM ?? sum / 4) * retain + (1 - retain) * sum / 4;
       this.gate.add(sum / 4);
     }
     if (this.blocks >= 30) {
       let sum = 0;
       for (const e of this.window) sum += e;
       this.shortTerm = toLUFS(sum / 30);
+      this.smoothS = (this.smoothS ?? sum / 30) * retain + (1 - retain) * sum / 30;
     }
     const pos = (this.blocks - 1) % HISTORY;
-    this.dynamics?.tick(this.hop, this.shortTerm);
+    this.dynamics?.tick(this.hop, this.shortTerm, crestMs);
     this.history[pos] = this.momentary;
     this.history[HISTORY + pos] = this.shortTerm;
   }
 
-  snapshot(withHistory: boolean) {
+  snapshot(withHistory: boolean, smooth = false) {
     return {
-      momentary: this.momentary, shortTerm: this.shortTerm, integrated: this.gate.integrated,
+      momentary: smooth ? toLUFS(this.smoothM) : this.momentary,
+      shortTerm: smooth ? toLUFS(this.smoothS) : this.shortTerm,
+      integrated: this.gate.integrated,
+      ungated: toLUFS((this.totalEnergy + this.energy) / (this.blocks * this.hop + this.samples)),
       history: withHistory ? this.history : undefined, blocks: this.blocks,
     };
   }

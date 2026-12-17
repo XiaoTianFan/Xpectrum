@@ -68,7 +68,28 @@
   border-radius:6px;
 }
 .meter-tile canvas { width:100%; flex:1; min-height:0; display:block; }
+.meter-tile canvas[tabindex] { cursor:crosshair; }
+.meter-tile canvas:focus-visible { outline:2px solid var(--color-brand-blue); outline-offset:-2px; }
+.tile-heading, .tile-actions { display:flex; align-items:center; }
+.tile-heading { flex-shrink:0; container-type:inline-size; }
+.tile-actions { padding-right:4px; }
+.tile-actions button {
+  display:grid;
+  place-items:center;
+  width:32px;
+  height:32px;
+  border-radius:4px;
+  color:#68625c;
+  touch-action:manipulation;
+}
+.tile-actions .customized { color:var(--color-brand-blue); }
+.tile-actions button:hover, .tile-actions button:focus-visible {
+  background:#e5eaf9;
+  color:var(--color-brand-blue);
+}
 .meter-grip {
+  flex:1;
+  min-width:0;
   display:flex;
   align-items:center;
   gap:9px;
@@ -83,7 +104,8 @@
   touch-action:none;
   -webkit-touch-callout:none;
 }
-.meter-grip svg { color:#66615b; }
+.meter-grip svg { color:#66615b; flex-shrink:0; }
+.meter-grip span { text-align:left; }
 .meter-resize {
   position:absolute;
   right:0;bottom:0;
@@ -195,4 +217,82 @@
 @media (max-height: 425px) and (min-width: 550px) {
   .meter-tools { min-height:46px; margin-top:3px; padding-block:2px; }
   .meter-grip { height:34px; }
+}
+@media (pointer:coarse), (max-width:760px) {
+  .tile-actions button { width:42px; height:42px; }
+  .tile-actions { padding-right:1px; }
+}
+@container (max-width:310px) {
+  .meter-grip { padding:0 5px; gap:4px; font-size:14px; }
+}
+@container (max-width:268px) {
+  .meter-grip { font-size:13px; }
+}
+.meter-settings.meter-options { width:min(432px,calc(100% - 24px)); }
+.meter-options .settings-content { display:flex; flex-direction:column; gap:13px; }
+.meter-options .settings-content > * { flex-shrink:0; }
+.meter-options .settings-content p {
+  border-top:1px solid var(--color-surface-border);
+  padding-top:12px;
+  font-size:13px;
+}
+.option-row, .option-mode legend { font-size:14px; font-weight:700; }
+.option-row { display:grid; grid-template-columns:minmax(0, 1fr) minmax(0, 1.7fr); gap:9px; align-items:center; }
+.option-row div { position:relative; }
+.option-row select {
+  width:100%;
+  appearance:none;
+  padding:0 28px 0 11px;
+  height:38px;
+  font-size:14px;
+  font-weight:600;
+  background:#fffefa;
+  border:1px solid #b5b0a9;
+  border-radius:5px;
+  text-overflow:ellipsis;
+  cursor:pointer;
+}
+.option-row svg { position:absolute; top:50%; transform:translateY(-50%); right:9px; pointer-events:none; color:#514c46; }
+.option-mode { min-width:0; }
+.option-mode legend { margin-bottom:5px; }
+.option-mode > div { display:flex; }
+.option-mode label { flex:1; position:relative; min-width:0; cursor:pointer; }
+.option-mode input { position:absolute; opacity:0; inset:0; width:100%; height:100%; cursor:pointer; }
+.option-mode span {
+  display:grid;
+  place-items:center;
+  font-size:13px;
+  font-weight:700;
+  min-height:37px;
+  padding:3px;
+  background:#fffefa;
+  border:1px solid #b5b0a9;
+  margin-left:-1px;
+  text-align:center;
+}
+.option-mode label:first-child span { border-radius:5px 0 0 5px; margin-left:0; }
+.option-mode label:last-child span { border-radius:0 5px 5px 0; }
+.option-mode input:checked + span {
+  color:white;
+  background:var(--color-brand-blue);
+  border-color:var(--color-brand-blue);
+}
+.option-mode input:focus-visible + span { outline:2px solid var(--color-brand-blue); outline-offset:2px; }
+.meter-options .settings-actions { gap:9px; }
+.option-defaults {
+  display:flex; align-items:center; gap:6px; margin-right:auto; min-height:38px;
+  color:var(--color-brand-blue); font-size:14px; font-weight:700;
+}
+.option-defaults:disabled { color:#746f68; }
+@media (pointer:coarse), (max-width:590px) {
+  .option-row select { height:42px; font-size:16px; }
+  .option-mode span { min-height:42px; }
+}
+@media (max-width:460px) {
+  .option-row { grid-template-columns:minmax(0, 1fr) minmax(0, 1.4fr); }
+  .option-row[data-wide] { grid-template-columns:minmax(0, 1fr); gap:4px; }
+  .meter-options .settings-actions .utility-button { padding:0 11px; min-width:66px; }
+}
+@media (max-height:430px) {
+  .meter-options .settings-heading, .meter-options .settings-actions { padding-block:4px; }
 }

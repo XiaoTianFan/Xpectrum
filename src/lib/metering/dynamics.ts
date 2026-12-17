@@ -4,8 +4,8 @@ export class Dynamics {
   private counts = new Uint32Array(1001);
   private count = 0;
   private energy = 0;
-  private powers = new Float64Array(4);
-  private peaks = new Float64Array(4);
+  private powers = new Float64Array(30);
+  private peaks = new Float64Array(30);
   private power = 0;
   private peak = 0;
   private blocks = 0;
@@ -17,19 +17,21 @@ export class Dynamics {
     this.power += (l * l + r * r) / 2;
   }
 
-  // Unweighted crest factor over the same 400 ms window as momentary LUFS.
-  tick(hop: number, shortTerm: number) {
-    this.powers[this.blocks % 4] = this.power / hop;
-    this.peaks[this.blocks++ % 4] = this.peak;
+  // Retain the last 3 seconds so a new crest window need not restart LRA.
+  tick(hop: number, shortTerm: number, crestMs: number) {
+    this.powers[this.blocks % 30] = this.power / hop;
+    this.peaks[this.blocks++ % 30] = this.peak;
     this.peak = this.power = 0;
-    if (this.blocks >= 4) {
+    const count = crestMs / 100;
+    if (this.blocks >= count) {
       let max = 0, energy = 0;
-      for (let i = 0; i < 4; i++) {
+      for (let j = 1; j <= count; j++) {
+        const i = (this.blocks - j) % 30;
         max = Math.max(max, this.peaks[i]);
         energy += this.powers[i];
       }
-      this.crest = max > 0 ? 10 * Math.log10(4 * max * max / energy) : undefined;
-    }
+      this.crest = max > 0 ? 10 * Math.log10(count * max * max / energy) : undefined;
+    } else this.crest = undefined;
 
     if (this.blocks < 30 || this.blocks % 10 || shortTerm <= -70) return;
     this.counts[Math.min(this.counts.length - 1, Math.round((shortTerm + 70) * 10))]++;

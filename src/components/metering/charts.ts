@@ -1,63 +1,104 @@
 import type { Readings } from '../../lib/metering/analyzer';
-import { HISTORY, maxHz, MeterId, MIN_HZ, SPECTRUM_BINS, WAVE_COLUMNS } from '../../lib/metering/catalog';
-import { Area, blue, grid, ink, instruments, label, line, soft } from './instruments';
+import { HISTORY, MeterId, SPECTRUM_BINS, WAVE_COLUMNS } from '../../lib/metering/catalog';
+import { frequencyScale } from '../../lib/metering/frequency';
+import { defaults, type Settings } from '../../lib/metering/settings';
+import { drawProbe, plotWidth } from './frequencyProbe';
+import { Area, blue, channels, grid, hot, ink, instruments, label, line, soft } from './instruments';
 
-const thermal = new Uint8ClampedArray(256 * 4);
-const palette = [[12, 22, 66], [4, 41, 162], [48, 88, 233], [147, 174, 255], [250, 252, 255]];
-for (let i = 0; i < 256; i++) {
-  const t = i / 255 * (palette.length - 1);
-  const j = Math.min(palette.length - 2, Math.floor(t));
-  for (let k = 0; k < 3; k++) thermal[i * 4 + k] = palette[j][k] + (palette[j + 1][k] - palette[j][k]) * (t - j);
-  thermal[i * 4 + 3] = 255;
-}
+const palettes = {
+  blue: [[12, 22, 66], [4, 41, 162], [48, 88, 233], [147, 174, 255], [250, 252, 255]],
+  heat: [[20, 12, 54], [111, 22, 119], [207, 57, 63], [253, 158, 39], [255, 252, 191]],
+  gray: [[8, 10, 12], [255, 255, 255]],
+};
 
-// Write only new columns. Draw the two parts of a circular image, without
-// shifting a high-DPI canvas or reading the whole bitmap back each frame.
+// Keep up to 30 seconds of half-dB intensities. Changing the palette, floor
+// or time window can redraw past columns without rerunning any FFTs.
 export class Waterfall {
   private canvas = document.createElement('canvas');
   private context: CanvasRenderingContext2D;
   private stripe: ImageData;
   private column = -1;
+  private values: Uint8Array;
+  private colors = new Uint8ClampedArray(256 * 4);
+  private options: Settings['waterfall'];
 
   constructor() {
-    this.canvas.width = 250;
+    this.canvas.width = 30 * 25;
     this.canvas.height = SPECTRUM_BINS / 2;
+    this.values = new Uint8Array(this.canvas.width * this.canvas.height);
     this.context = this.canvas.getContext('2d')!;
     this.stripe = this.context.createImageData(1, this.canvas.height);
+    this.configure(defaults.waterfall);
+  }
+
+  configure(options: Settings['waterfall']) {
+    const recolor = this.options?.palette !== options.palette || this.options?.floor !== options.floor;
+    this.options = options;
+    if (!recolor) return;
+    const palette = palettes[options.palette];
+    // Index zero is transparent and reserved for missing history.
+    for (let i = 1; i < 256; i++) {
+      const db = (i - 1) / 2 - 120;
+      const t = Math.max(0, Math.min(1, 1 - db / options.floor)) * (palette.length - 1);
+      const j = Math.min(palette.length - 2, Math.floor(t));
+      for (let k = 0; k < 3; k++) {
+        this.colors[i * 4 + k] = palette[j][k] + (palette[j + 1][k] - palette[j][k]) * (t - j);
+      }
+      this.colors[i * 4 + 3] = 255;
+    }
+    if (this.column >= 0) {
+      const { width, height } = this.canvas;
+      const pixels = this.context.createImageData(width, height);
+      for (let x = 0; x < width; x++) {
+        for (let y = 0; y < height; y++) this.paint(pixels.data, width * y + x, this.values[x * height + y]);
+      }
+      this.context.putImageData(pixels, 0, 0);
+    }
+  }
+
+  private paint(rgba: Uint8ClampedArray, pixel: number, intensity: number) {
+    const start = pixel * 4, offset = intensity * 4;
+    rgba[start] = this.colors[offset];
+    rgba[start + 1] = this.colors[offset + 1];
+    rgba[start + 2] = this.colors[offset + 2];
+    rgba[start + 3] = this.colors[offset + 3];
   }
 
   add(frame: Readings | null) {
     const { width, height } = this.canvas;
-    if (!frame || !frame.spectrum) {
-      if (this.column !== -1) this.context.clearRect(0, 0, width, height);
+    if (!frame?.waterfall) {
+      if (this.column !== -1) {
+        this.context.clearRect(0, 0, width, height);
+        this.values.fill(0);
+      }
       this.column = -1;
       return;
     }
-    const column = Math.floor(frame.seconds * 25);
+    const column = Math.floor(frame.seconds * 25 + 1e-6);
     if (column === this.column) return;
-    const rgba = this.stripe.data;
-    for (let y = 0; y < height; y++) {
-      const i = 2 * (height - 1 - y);
-      const power = Math.max(frame.spectrum[i], frame.spectrum[i + 1]);
-      const offset = 4 * Math.max(0, Math.min(255, Math.round((power + 96) * 255 / 96)));
-      const start = y * 4;
-      rgba[start] = thermal[offset];
-      rgba[start + 1] = thermal[offset + 1];
-      rgba[start + 2] = thermal[offset + 2];
-      rgba[start + 3] = 255;
-    }
     const first = this.column === -1 ? column : Math.max(this.column + 1, column - width + 1);
-    for (let x = first; x <= column; x++) this.context.putImageData(this.stripe, x % width, 0);
+    for (let x = first; x <= column; x++) {
+      for (let y = 0; y < height; y++) {
+        const i = 2 * (height - 1 - y);
+        const power = Math.max(frame.waterfall[i], frame.waterfall[i + 1]);
+        const level = 1 + Math.max(0, Math.min(240, Math.round((power + 120) * 2)));
+        this.values[(x % width) * height + y] = level;
+        this.paint(this.stripe.data, y, level);
+      }
+      this.context.putImageData(this.stripe, x % width, 0);
+    }
     this.column = column;
   }
 
   draw(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
     if (this.column < 0) return;
     const { width, height } = this.canvas;
-    const head = (this.column + 1) % width;
-    const span = (width - head) / width * w;
-    ctx.drawImage(this.canvas, head, 0, width - head, height, x, y, span, h);
-    if (head > 0) ctx.drawImage(this.canvas, 0, 0, head, height, x + span, y, w - span, h);
+    const count = this.options.seconds * 25;
+    const start = (this.column + 1 - count + width) % width;
+    const first = Math.min(width - start, count);
+    const span = first / count * w;
+    ctx.drawImage(this.canvas, start, 0, first, height, x, y, span, h);
+    if (first < count) ctx.drawImage(this.canvas, 0, 0, count - first, height, x + span, y, w - span, h);
   }
 }
 
@@ -67,25 +108,32 @@ function waveRadius(height: number, count: number) {
 
 type HistoryScale = { seconds: number; low: number; high: number };
 
-export function historyScale(frame?: Readings): HistoryScale {
-  const blocks = frame?.loudness?.blocks;
-  const seconds = [5, 10, 20, 30].find(n => n * 10 >= blocks) ?? 60;
-  let low = -30, high = 0;
-  for (const value of frame?.loudness?.history ?? []) {
-    if (!Number.isFinite(value)) continue;
-    if (value < low) low = value < -48 ? -72 : -48;
-    if (value > 0) high = 6;
+export function historyScale(frame?: Readings, options = defaults.history): HistoryScale {
+  const data = frame?.history;
+  const blocks = data?.blocks ?? 0;
+  const seconds = options.seconds || [5, 10, 20, 30].find(n => n * 10 >= blocks) || 60;
+  let low = options.floor || -30, high = 0;
+  if (data?.history) {
+    for (let row = 0; row < 2; row++) {
+      if (options.series === (row ? 'momentary' : 'shortTerm')) continue;
+      for (let i = Math.max(0, blocks - seconds * 10); i < blocks; i++) {
+        const value = data.history[row * HISTORY + i % HISTORY];
+        if (!Number.isFinite(value)) continue;
+        if (!options.floor && value < low) low = value < -48 ? -72 : -48;
+        if (value > 0) high = 6;
+      }
+    }
   }
   return { seconds, low, high };
 }
 
 function axis(area: Area, id: MeterId, range: HistoryScale) {
-  const { ctx: c, w, h, rate, mono } = area;
-  const x = id === 'spread' ? 36 : id === 'waveform' ? 46 : 48;
-  const y = 11, width = w - x - 20, height = h - y - 31;
-  const time = id === 'history' ? range.seconds : id === 'waterfall' ? 10 : id === 'waveform' ? 3 : 0;
+  const { ctx: c, w, h, rate, mono, settings } = area;
+  const { x, width } = plotWidth(id, w);
+  const y = 11, height = h - y - 31;
+  const time = id === 'history' ? range.seconds : id === 'waterfall' ? settings.waterfall.seconds :
+    id === 'waveform' ? settings.waveform.seconds : 0;
   const fontSize = w >= 320 && h >= 135 ? 11 : 10;
-  const freq = (hz: number) => Math.log(hz / MIN_HZ) / Math.log(maxHz(rate) / MIN_HZ);
   const xTick = (ratio: number, text?: string) => {
     const xx = x + width * ratio;
     line(c, xx, y, xx, y + height, text ? grid : '#e8e5df', 0.8);
@@ -96,46 +144,73 @@ function axis(area: Area, id: MeterId, range: HistoryScale) {
     line(c, x, yy, x + width, yy, grid, 0.8);
     if (text) label(c, text, x - 7, yy, fontSize, soft, 'right');
   };
-  const ticks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
-  const labelHz = (hz: number) => hz >= 1000 ? (hz / 1000) + 'k' : String(hz);
-  const spaced = (length: number, spacing: number, draw: typeof xTick) => {
-    let previous = -Infinity;
+  const freqTicks = (length: number, spacing: number, draw: typeof xTick) => {
+    const { low, high, position } = frequencyScale(rate, id === 'spectrum' ? settings.spectrum : undefined);
+    const labelHz = (hz: number) => hz >= 1000 ? Number((hz / 1000).toFixed(1)) + 'k' : String(hz);
+    const ticks = [20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000];
+    if (id === 'spectrum' && settings.spectrum.axis === 'linear') {
+      const target = (high - low) / Math.max(2, Math.floor(length / 60));
+      const step = [100, 200, 250, 500, 1000, 2000, 2500, 5000, 10000].find(n => n >= target) ?? 10000;
+      ticks.length = 0;
+      for (let hz = step; hz < high; hz += step) ticks.push(hz);
+    }
+    draw(0, labelHz(low));
+    let previous = 0;
     for (const hz of ticks) {
-      if (hz > maxHz(rate)) break;
-      const ratio = freq(hz);
-      if (ratio * length - previous > spacing && ((1 - ratio) * length > spacing || ratio === 1)) {
+      if (hz <= low || hz >= high) continue;
+      const ratio = position(hz);
+      if (ratio * length - previous > spacing && (1 - ratio) * length > spacing) {
         draw(ratio, labelHz(hz));
         previous = ratio * length;
       } else draw(ratio);
     }
-    if (maxHz(rate) !== 20000) draw(1, (maxHz(rate) / 1000).toFixed(1) + 'k');
+    draw(1, labelHz(high));
   };
   if (time) {
-    const divisions = time === 3 ? 3 : time >= 30 ? (width < 255 ? 3 : 6) : time === 20 ? 4 : 5;
-    for (let i = 0; i <= divisions; i++) xTick(i / divisions, i === divisions ? 'Now' : '−' + Math.round(time * (1 - i / divisions)) + 's');
+    const divisions = time === 1 ? (width < 280 ? 2 : 4) : time === 3 ? 3 :
+      time >= 30 ? (width < 255 ? 3 : 6) : time === 20 ? 4 : 5;
+    for (let i = 0; i <= divisions; i++) {
+      const seconds = time * (divisions - i) / divisions;
+      xTick(i / divisions, i === divisions ? 'Now' : '−' + seconds + 's');
+    }
   } else {
-    spaced(width, 27, xTick);
+    freqTicks(width, 30, xTick);
     label(c, 'Hz', x + width / 2, h - 5, 9);
   }
   if (id === 'waveform') {
-    const count = mono ? 1 : 2;
+    const options = settings.waveform;
+    const overlay = !mono && options.mode === 'overlay';
+    const count = mono || overlay ? 1 : 2;
+    const names = channels(options.channels);
+    const full = Number(10 ** (-Number(options.gain) / 20)).toFixed(options.gain ? 2 : 0);
     for (let i = 0; i < count; i++) {
       const cy = y + (i + 0.5) * height / count;
       const radius = waveRadius(height, count);
-      label(c, mono ? 'M' : i === 0 ? 'L' : 'R', 13, cy, 12, ink, 'center', 700);
+      if (overlay) {
+        label(c, names[0], 11, cy - 9, 12, blue, 'center', 700);
+        label(c, names[1], 11, cy + 9, 12, hot, 'center', 700);
+      } else label(c, mono ? 'M' : names[i], 11, cy, 12, ink, 'center', 700);
       for (const step of [-1, 0, 1]) {
-        label(c, String(step), x - 7, cy - radius * step, 10, soft, 'right');
+        if (!step || radius > 12) {
+          label(c, step === 0 ? '0' : (step < 0 ? '-' : '') + full, x - 5, cy - radius * step, 10, soft, 'right');
+        }
         line(c, x, cy - radius * step, x + width, cy - radius * step, step ? grid : '#b8b4ad');
       }
     }
   } else if (id === 'waterfall') {
-    spaced(height, 12, yTick);
+    freqTicks(height, 12, yTick);
     label(c, 'Hz', 18, h - 16, 10);
+  } else if (id === 'correlation') {
+    yTick(0, '-1');
+    yTick(0.5, '0');
+    yTick(1, '+1');
+    line(c, x, y + height / 2, x + width, y + height / 2, '#96928b');
   } else {
     const count = id === 'spread' ? 5 : id === 'history' ? 6 : 8;
     for (let i = 0; i <= count; i++) {
       const text = id === 'spread' ? (i / count).toFixed(1) :
-        id === 'history' ? String(range.low + i * (range.high - range.low) / count) : String((i - count) * 12);
+        id === 'history' ? String(range.low + i * (range.high - range.low) / count) :
+        String(settings.spectrum.floor * (1 - i / count));
       yTick(i / count, height < 124 && i % 2 && i < count ? undefined : text);
     }
     if (id !== 'spread') {
@@ -152,8 +227,10 @@ function axis(area: Area, id: MeterId, range: HistoryScale) {
 // Cache grids, axes and labels for the current scale. Canvas drawing is driven
 // by fresh analysis data and resize/visibility events, never by React ticks.
 export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: HistoryScale, waterfall?: Waterfall) {
-  const { ctx: c, w, h } = a;
-  const instrument = instruments[id];
+  const { ctx: c, w, h, settings } = a;
+  const multiband = id === 'correlation' && settings.correlation.mode === 'bands';
+  const instrument = multiband ? undefined : instruments[id];
+  if (id === 'waterfall') waterfall.configure(settings.waterfall);
   base.width = c.canvas.width;
   base.height = c.canvas.height;
   const bg = base.getContext('2d')!;
@@ -171,7 +248,7 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
   gradient.addColorStop(0, '#214de78c');
   gradient.addColorStop(1, '#768df51a');
 
-  return (frame: Readings | null) => {
+  return (frame: Readings | null, probe?: number) => {
     restore();
     if (!frame) return;
     c.save();
@@ -182,7 +259,7 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
       const trace = (data: Float32Array, hold: boolean) => {
         c.beginPath();
         for (let i = 0; i < data.length; i++) {
-          c.lineTo(x + i * width / (data.length - 1), y - Math.min(0, Math.max(-96, data[i])) * height / 96);
+          c.lineTo(x + i * width / (data.length - 1), y + Math.min(1, Math.max(0, data[i] / settings.spectrum.floor)) * height);
         }
         c.strokeStyle = hold ? '#7189dc' : blue;
         c.lineWidth = hold ? 1 : 1.6;
@@ -196,18 +273,42 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
           c.fill();
         }
       };
-      if (frame.hold) trace(frame.hold, true);
+      if (frame.hold && settings.spectrum.hold !== 'off') trace(frame.hold, true);
       trace(frame.spectrum, false);
+    } else if (multiband && frame.bandCorrelation) {
+      const values = frame.bandCorrelation;
+      const dx = width / values.length;
+      const zero = y + height / 2;
+      for (let i = 0; i < values.length; i++) {
+        const v = values[i];
+        if (!Number.isFinite(v)) continue;
+        const cx = x + dx * (i + 0.5), extent = v * height / 2;
+        const color = v < 0 ? hot : blue;
+        c.fillStyle = color;
+        c.fillRect(cx - dx * 0.34, zero, dx * 0.68, Math.abs(extent) > 1 ? -extent : v < 0 ? 1 : -1);
+        if (dx >= 48 && height > 72) {
+          label(c, (v > 0 ? '+' : '') + v.toFixed(2), cx, zero + (v < 0 ? -12 : 12), 11, color);
+        }
+      }
     } else if (id === 'spread' && frame.spread) {
       const dx = width / frame.spread.length;
       c.fillStyle = blue;
+      c.beginPath();
       for (let i = 0; i < frame.spread.length; i++) {
-        c.fillRect(x + (i + 0.15) * dx, y + height, dx * 0.7, -height * frame.spread[i]);
+        const level = height * frame.spread[i];
+        if (settings.spread.style === 'bars') c.fillRect(x + (i + 0.15) * dx, y + height, dx * 0.7, -level);
+        else c.lineTo(x + (i + 0.5) * dx, y + height - level);
       }
-    } else if (id === 'history' && frame.loudness?.history) {
-      const { history, blocks } = frame.loudness;
+      if (settings.spread.style === 'line') {
+        c.strokeStyle = blue;
+        c.lineWidth = 2;
+        c.stroke();
+      }
+    } else if (id === 'history' && frame.history) {
+      const { history, blocks } = frame.history;
       const count = range.seconds * 10;
       for (let line = 0; line <= 1; line++) {
+        if (settings.history.series === (line ? 'momentary' : 'shortTerm')) continue;
         c.beginPath();
         let gap = true;
         for (let i = Math.max(0, count - blocks); i < count; i++) {
@@ -225,20 +326,41 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
       }
     } else if (id === 'waveform' && frame.wave) {
       const { values, head } = frame.wave;
-      const count = frame.mono ? 1 : 2;
-      c.fillStyle = blue;
+      const { gain, mode } = settings.waveform;
+      const overlay = !frame.mono && mode === 'overlay';
+      const count = frame.mono || overlay ? 1 : 2;
       const dx = width / WAVE_COLUMNS;
-      for (let channel = 0; channel < count; channel++) {
-        const cy = y + (channel + 0.5) * height / count;
-        const radius = waveRadius(height, count);
+      const multiplier = 10 ** (Number(gain) / 20);
+      const radius = waveRadius(height, count);
+      for (let channel = 0; channel < (frame.mono ? 1 : 2); channel++) {
+        const cy = y + ((overlay ? 0 : channel) + 0.5) * height / count;
+        c.fillStyle = mode === 'envelope' ? '#002fa74d' : overlay ? (channel ? '#c6411f9a' : '#002fa7ad') : blue;
+        c.beginPath();
         for (let i = 0; i < WAVE_COLUMNS; i++) {
           const j = 4 * ((head + i) % WAVE_COLUMNS) + 2 * channel;
-          const min = Math.max(-1, Math.min(1, values[j]));
-          const max = Math.max(-1, Math.min(1, values[j + 1]));
-          c.fillRect(x + dx * i, cy - radius * max, Math.max(dx, 1), Math.max(0.8, radius * (max - min)));
+          const min = Math.max(-1, Math.min(1, values[j] * multiplier));
+          const max = Math.max(-1, Math.min(1, values[j + 1] * multiplier));
+          if (mode === 'envelope') {
+            const peak = Math.max(Math.abs(min), Math.abs(max));
+            c.lineTo(x + dx * i, cy - radius * peak);
+            c.fillRect(x + dx * i, cy - radius * peak, Math.max(dx, 1), Math.max(0.8, 2 * radius * peak));
+          } else c.fillRect(x + dx * i, cy - radius * max, Math.max(dx, 1), Math.max(0.8, radius * (max - min)));
+        }
+        if (mode === 'envelope') {
+          c.strokeStyle = blue;
+          c.lineWidth = 1.4;
+          c.stroke();
+          c.beginPath();
+          for (let i = 0; i < WAVE_COLUMNS; i++) {
+            const j = 4 * ((head + i) % WAVE_COLUMNS) + 2 * channel;
+            const peak = Math.min(1, multiplier * Math.max(Math.abs(values[j]), Math.abs(values[j + 1])));
+            c.lineTo(x + dx * i, cy + radius * peak);
+          }
+          c.stroke();
         }
       }
     } else if (id === 'waterfall') waterfall.draw(c, x, y, width, height);
     c.restore();
+    if (probe !== undefined) return drawProbe(c, id, probe, frame, settings, x, y, width, height);
   };
 }

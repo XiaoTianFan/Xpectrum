@@ -1,5 +1,6 @@
 import { Analyzer, type Readings } from './analyzer';
 import type { MeterId } from './catalog';
+import type { Settings } from './settings';
 
 export interface Request {
   id: number;
@@ -8,6 +9,8 @@ export interface Request {
   enabled: MeterId[];
   end: boolean;
   samples: Float32Array[];
+  settings?: Settings;
+  resets?: MeterId[];
 }
 
 export interface Response {
@@ -25,6 +28,7 @@ self.onmessage = ({ data }: MessageEvent<Request>) => {
     analyzer = new Analyzer(rate);
     session = generation;
   }
+  analyzer.configure(data.settings, data.resets);
   const readings = analyzer.process(samples, enabled, data.end);
   // Return the input storage to the producer. Readouts are compact snapshots,
   // never the worker's filter delay lines or its FFT scratch memory.

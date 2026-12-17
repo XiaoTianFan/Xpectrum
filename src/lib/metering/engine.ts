@@ -1,6 +1,7 @@
 import { Analyzer, type Readings } from './analyzer';
 import type { Request, Response } from './analyzer.worker';
 import type { MeterId } from './catalog';
+import { defaults, needsFreshSamples, type Settings } from './settings';
 import type { PcmAudio } from '../dsp/pcm';
 
 type Release = (samples: Float32Array[]) => void;
@@ -15,27 +16,51 @@ export class MeterEngine {
   private sequence = 0;
   private pending = new Map<number, Release>();
   private recycled: Float32Array[][] = [];
-  private listeners = new Set<Listener>();
+  private listeners = new Map<Listener, MeterId | undefined>();
   private last: Readings | null = null;
+  private lastSequence = 0;
+  private invalidThrough = new Map<MeterId, number>();
+  private deferred = new Map<MeterId, number>();
+  private resets = new Set<MeterId>();
+  private settingsChanged = true;
   private nextSample?: number;
   private backlog?: { pcm: PcmAudio; start: number; end: number };
   private enabled: MeterId[] = [];
 
-  observe(callback: Listener) {
-    this.listeners.add(callback);
-    callback(this.last);
+  constructor(private settings: Settings = defaults) {}
+
+  observe(callback: Listener, id?: MeterId) {
+    this.listeners.set(callback, id);
+    callback(this.invalidThrough.has(id) ? null : this.last);
     return () => { this.listeners.delete(callback); };
+  }
+
+  setSettings(id: MeterId, settings: Settings) {
+    const fresh = needsFreshSamples(id, this.settings, settings);
+    this.settings = settings;
+    this.settingsChanged = true;
+    if (fresh) this.resetMeter(id);
   }
 
   configure(enabled: MeterId[]) {
     this.enabled = enabled;
-    if (!enabled.length) this.backlog = undefined;
+    if (!enabled.length) {
+      this.backlog = undefined;
+      this.finishDeferred(Infinity);
+    }
     if (enabled.length && !this.worker && !this.onPage) this.start();
   }
 
-  private publish(readings: Readings | null) {
+  private publish(readings: Readings | null, sequence = this.sequence) {
+    if (sequence < this.lastSequence) return;
+    this.lastSequence = sequence;
     this.last = readings;
-    for (const listener of this.listeners) listener(readings);
+    for (const [id, cutoff] of this.invalidThrough) {
+      if (sequence > cutoff) this.invalidThrough.delete(id);
+    }
+    for (const [listener, id] of this.listeners) {
+      if (!this.invalidThrough.has(id)) listener(readings);
+    }
   }
 
   private start() {
@@ -44,7 +69,7 @@ export class MeterEngine {
       this.worker.onmessage = ({ data }: MessageEvent<Response>) => {
         this.pending.get(data.id)?.(data.samples);
         this.pending.delete(data.id);
-        if (data.generation === this.generation) this.publish(data.readings);
+        if (data.generation === this.generation) this.publish(data.readings, data.id);
         this.drain();
       };
       this.worker.onerror = this.worker.onmessageerror = () => {
@@ -68,10 +93,33 @@ export class MeterEngine {
 
   reset() {
     this.generation++;
+    this.settingsChanged = true;
+    this.resets.clear();
+    this.invalidThrough.clear();
+    this.deferred.clear();
     this.nextSample = undefined;
     this.backlog = undefined;
     this.fallback = undefined;
     this.publish(null);
+  }
+
+  // Clear the selected display now, including while paused. Other listeners
+  // still receive every in-flight reply. Apply the DSP reset at the next
+  // audio boundary, after any queued, already-played file samples.
+  resetMeter(id: MeterId) {
+    this.invalidThrough.set(id, this.backlog ? Infinity : this.sequence);
+    if (this.backlog) this.deferred.set(id, this.backlog.end);
+    else this.resets.add(id);
+    for (const [listener, meter] of this.listeners) if (meter === id) listener(null);
+  }
+
+  private finishDeferred(to: number) {
+    for (const [id, boundary] of this.deferred) {
+      if (to < boundary) continue;
+      this.deferred.delete(id);
+      this.invalidThrough.set(id, this.sequence);
+      this.resets.add(id);
+    }
   }
 
   dispose() {
@@ -99,7 +147,8 @@ export class MeterEngine {
     while (this.backlog && this.pending.size < MAX_PENDING) {
       const { pcm, start, end } = this.backlog;
       const block = 128 * Math.ceil(Math.round(pcm.sampleRate / 25) / 128);
-      const to = Math.min(start + block, end);
+      let to = Math.min(start + block, end);
+      for (const boundary of this.deferred.values()) to = Math.min(to, boundary);
       if (to === end) this.backlog = undefined;
       else this.backlog.start = to;
       const free = this.recycled.pop();
@@ -107,6 +156,7 @@ export class MeterEngine {
       this.accept(samples, pcm.sampleRate, result => {
         if (result.length && this.recycled.length < 4) this.recycled.push(result);
       }, to === pcm.length);
+      this.finishDeferred(to);
     }
   }
 
@@ -115,11 +165,15 @@ export class MeterEngine {
       release(samples);
       return;
     }
+    const id = ++this.sequence;
+    const settings = this.settingsChanged ? this.settings : undefined;
+    const resets = this.resets.size ? [...this.resets] : undefined;
+    this.settingsChanged = false;
+    this.resets.clear();
     if (this.worker) {
-      const id = ++this.sequence;
       this.pending.set(id, release);
       try {
-        this.worker.postMessage({ id, generation: this.generation, enabled: this.enabled, samples, rate, end } satisfies Request,
+        this.worker.postMessage({ id, generation: this.generation, enabled: this.enabled, samples, rate, end, settings, resets } satisfies Request,
           samples.map(s => s.buffer) as ArrayBuffer[]);
         return;
       } catch {
@@ -127,7 +181,8 @@ export class MeterEngine {
         this.useFallback();
       }
     }
-    if (this.fallback?.rate !== rate) this.fallback = new Analyzer(rate);
+    if (this.fallback?.rate !== rate) this.fallback = new Analyzer(rate, this.settings);
+    this.fallback.configure(settings, resets);
     this.publish(this.fallback.process(samples, this.enabled, end));
     release(samples);
   }

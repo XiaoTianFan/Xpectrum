@@ -10,7 +10,8 @@ The project is built as a client-side React application. Users can upload a mono
 
 - Spectrogram-centered audio workspace
 - Paged PCM and floating-point WAV import plus browser decoding for other formats
-- Thirteen configurable meters with a live spectrogram, loudness history, stereo image, true peak and dynamics
+- Thirteen [individually configurable meters](docs/METERING.md#customizing-one-meter) with independent resets and saved settings
+- Mid/side levels, multi-band correlation, loudness standards and targets, adjustable spectrum, stereo imaging, waveform and live spectrogram
 - Permission-based tab or system audio capture where supported, with a separate microphone option
 - Mono and stereo file support for v1 workflows
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools

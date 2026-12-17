@@ -111,8 +111,9 @@ test('history rings wrap, partial frames work and unselected meters do not publi
   const signal = tone(rate, 65 * rate, 0.25);
   const analyzer = new Analyzer(rate);
   const f = feed(analyzer, [signal], 313, ['history', 'waveform']);
-  assert.equal(f.loudness.blocks, 650);
-  assert.equal(f.loudness.history.length, 1200);
+  assert.equal(f.loudness, undefined);
+  assert.equal(f.history.blocks, 650);
+  assert.equal(f.history.history.length, 1200);
   assert.equal(f.wave.values.length, WAVE_COLUMNS * 4);
   assert.equal(f.wave.head, 400);
   assert.ok(f.wave.values.every((value, i) => value === (i % 2 ? 0.25 : -0.25)));

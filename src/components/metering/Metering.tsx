@@ -5,6 +5,8 @@ import { observePlayback } from '../../lib/useAudioPlayback';
 import { MeterEngine } from '../../lib/metering/engine';
 import { canShareAudio, canUseMicrophone, CaptureStatus, LiveKind, startCapture } from '../../lib/metering/live';
 import { layoutKey, readLayout } from '../../lib/metering/layout';
+import { readSettings, settingsKey, type Settings } from '../../lib/metering/settings';
+import type { MeterId } from '../../lib/metering/catalog';
 import { MeterGrid } from './MeterGrid';
 import { Configure } from './Configure';
 import { Waterfall } from './charts';
@@ -60,9 +62,10 @@ function LiveSource({ engine, setRate }: { engine: MeterEngine; setRate: (rate: 
 export default function Metering({ active }: { active: boolean }) {
   const file = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
   const processing = useAppStore(state => state.isProcessing);
-  const [engine] = useState(() => new MeterEngine());
+  const [preferences, setPreferences] = useState(readSettings);
+  const [engine] = useState(() => new MeterEngine(preferences));
   const [liveRate, setLiveRate] = useState(48000);
-  const [settings, setSettings] = useState(false);
+  const [configuring, setConfiguring] = useState(false);
   const [layout, setLayout] = useState(readLayout);
   const [stored, setStored] = useState(true);
   const [reset, setReset] = useState(false);
@@ -85,7 +88,7 @@ export default function Metering({ active }: { active: boolean }) {
     // All canvas work and frequency analysis stop when leaving this view.
     engine.configure(active ? ids : file ? ids.filter(id => ['loudness', 'history', 'truePeak', 'dynamics'].includes(id)) : []);
     if (!file && !active) engine.reset();
-    if (!active) setSettings(false);
+    if (!active) setConfiguring(false);
   }, [layout, engine, active, file]);
   useEffect(() => {
     engine.reset();
@@ -101,6 +104,16 @@ export default function Metering({ active }: { active: boolean }) {
   }, [reset]);
 
   if (!active) return null;
+  const apply = (id: MeterId, next: Settings) => {
+    if (preferences[id] === next[id]) return;
+    engine.setSettings(id, next);
+    setPreferences(next);
+    try {
+      localStorage.setItem(settingsKey, JSON.stringify(next));
+    } catch {
+      setStored(false);
+    }
+  };
   const closeFile = () => {
     const state = useAppStore.getState();
     if (state.audioHistory.length > 1 && !window.confirm('Close this recording and discard its edit history? Save any changes from the Spectrogram view first.')) return;
@@ -127,15 +140,15 @@ export default function Metering({ active }: { active: boolean }) {
             <RotateCcw size={16} /><span>{reset ? 'Cleared' : 'Reset'}</span>
           </button>
           <button className="utility-button" aria-label="Configure meters" title="Configure meters"
-            aria-haspopup="dialog" onClick={() => setSettings(true)}>
+            aria-haspopup="dialog" onClick={() => setConfiguring(true)}>
             <SlidersHorizontal size={17} /><span>Configure</span>
           </button>
         </div>
       </div>
-      {!stored && <p className="meter-notice">Layout changes will last until this tab closes. Browser storage is unavailable.</p>}
+      {!stored && <p className="meter-notice">Meter preferences will last until this tab closes. Browser storage is unavailable.</p>}
       <MeterGrid layout={layout} change={setLayout} engine={engine} waterfall={waterfall} rate={file?.sampleRate ?? liveRate}
-        mono={file?.channels === 1} openSettings={() => setSettings(true)} />
-      {settings && <Configure layout={layout} change={setLayout} close={() => setSettings(false)} />}
+        mono={file?.channels === 1} settings={preferences} apply={apply} openSettings={() => setConfiguring(true)} />
+      {configuring && <Configure layout={layout} change={setLayout} close={() => setConfiguring(false)} />}
     </main>
   );
 }

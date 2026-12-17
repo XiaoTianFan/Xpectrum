@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
-import { GripVertical } from 'lucide-react';
+import { Check, GripVertical, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { MeterId, meters } from '../../lib/metering/catalog';
 import type { MeterEngine } from '../../lib/metering/engine';
 import { arrange, geometry, Layout, reorder, resize, Size } from '../../lib/metering/layout';
 import { MeterCanvas } from './MeterCanvas';
 import type { Waterfall } from './charts';
+import { defaults, type Settings } from '../../lib/metering/settings';
+import { MeterOptions } from './MeterOptions';
 
 interface Props {
   layout: Layout;
@@ -13,6 +15,8 @@ interface Props {
   waterfall?: Waterfall;
   rate: number;
   mono: boolean;
+  settings: Settings;
+  apply: (id: MeterId, next: Settings) => void;
   openSettings: () => void;
 }
 
@@ -23,12 +27,43 @@ type Gesture = {
   finish: (commit: boolean) => void;
 };
 
-export function MeterGrid({ layout, change, engine, waterfall, rate, mono, openSettings }: Props) {
+function MeterButtons({ id, reset, configure, custom }: {
+  id: MeterId;
+  reset: () => void;
+  configure: () => void;
+  custom: boolean;
+}) {
+  const [cleared, setCleared] = useState(false);
+  useEffect(() => {
+    if (!cleared) return;
+    const timer = window.setTimeout(() => setCleared(false), 850);
+    return () => window.clearTimeout(timer);
+  }, [cleared]);
+  const name = meters[id].name;
+  return (
+    <div className="tile-actions">
+      <button aria-label={'Reset ' + name} title={'Clear ' + name + ' readings'}
+        onClick={() => { reset(); setCleared(true); }}>
+        {cleared ? <Check size={16} className="customized" /> : <RotateCcw size={15} />}
+      </button>
+      <button aria-label={'Configure ' + name} title={name + ' settings'} aria-haspopup="dialog"
+        className={custom ? 'customized' : undefined} onClick={event => {
+          event.currentTarget.focus({ preventScroll: true });
+          configure();
+        }}>
+        <SlidersHorizontal size={16} />
+      </button>
+    </div>
+  );
+}
+
+export function MeterGrid({ layout, change, engine, waterfall, rate, mono, settings, apply, openSettings }: Props) {
   const scroll = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const gesture = useRef<Gesture>(null);
   const [grid, setGrid] = useState(() => geometry(window.innerWidth, window.innerHeight));
   const [announcement, announce] = useState('');
+  const [selected, setSelected] = useState<MeterId | null>(null);
   const sizes = arrange(layout, grid);
   const enabled = [...sizes.keys()];
 
@@ -197,12 +232,17 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, openS
             <section key={id} data-meter={id} aria-label={meter.name}
               style={{ gridColumnEnd: 'span ' + w, height: h * grid.step }}>
               <div className="meter-tile">
-                <button className="meter-grip" aria-label={'Move ' + meter.name}
-                  title={meter.description + '. Drag or use arrow keys to move.'} {...events(id, 'move')}>
-                  <GripVertical size={17} />
-                  {meter.name}
-                </button>
-                <MeterCanvas id={id} engine={engine} rate={rate} mono={mono}
+                <div className="tile-heading">
+                  <button className="meter-grip" aria-label={'Move ' + meter.name}
+                    title={meter.description + '. Drag or use arrow keys to move.'} {...events(id, 'move')}>
+                    <GripVertical size={17} /><span>{meter.name}</span>
+                  </button>
+                  <MeterButtons id={id}
+                    custom={Object.keys(settings[id]).some(key => settings[id][key] !== defaults[id][key])}
+                    reset={() => { engine.resetMeter(id); announce(meter.name + ' readings cleared'); }}
+                    configure={() => setSelected(id)} />
+                </div>
+                <MeterCanvas id={id} engine={engine} rate={rate} mono={mono} settings={settings}
                   waterfall={id === 'waterfall' ? waterfall : undefined} />
                 <button className="meter-resize" aria-label={'Resize ' + meter.name}
                   title="Drag or use arrow keys to resize" {...events(id, 'resize')}>
@@ -215,6 +255,8 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, openS
           );
         })}
       </div>
+      {selected && <MeterOptions id={selected} settings={settings} mono={mono} rate={rate}
+        apply={apply} close={() => setSelected(null)} />}
     </div>
   );
 }

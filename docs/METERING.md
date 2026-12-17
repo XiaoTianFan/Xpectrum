@@ -29,36 +29,59 @@ Drag a meter's title over another meter to reorder. Drag the bottom-right corner
 
 Open **Configure** to toggle individual meters or show or hide all. **Restore defaults** resets visibility, order and sizes. The browser saves layout preferences locally, including separate sizes for phone, tablet and desktop widths. When browser storage is blocked, the layout still works for the current session. Audio and readings are never saved with it.
 
+## Customizing one meter
+
+Every meter has two controls in its upper-right corner.
+
+- **Sliders** open the settings for that meter. Choose **Apply** to save them in this browser. **Cancel**, Escape and the close button leave the old settings in place. Blue sliders indicate custom settings.
+- **Reset** (the circular arrow) clears that meter's readings, including held peaks or history. It keeps your choices, playback position and live connection. While playing, a new measurement starts with incoming samples. While paused, the cleared meter waits for audio.
+
+Choose **Defaults** and **Apply** inside a meter's settings to restore only its factory choices. The toolbar's **Reset** clears readings for all meters. **Configure → Restore defaults** restores the layout, leaving per-meter settings alone.
+
+Changing the channel matrix, waveform duration, frequency bands or spectrum analysis range, scale or smoothing starts fresh data for that plot. Changes to presentation, such as the loudness target, stereo image mode or spectrogram palette, can redraw a paused reading.
+
+Tap or hover over the frequency spectrum, stereo spread or multi-band correlation to inspect a reading. With a keyboard, focus a plot and use Left or Right. Hold Shift to move ten points. Home and End move to the extremes. Escape hides the readout.
+
 ## Reading the instruments
 
-Measurements start when Metering first receives audio. Use **Reset** and play from the beginning for a whole-file measurement. A different file, edit, live source or noncontiguous playback range starts a fresh measurement. Once opened, cumulative loudness and enabled peak measurements continue during playback in the editor. Scrolling graphs fill as new audio arrives.
+Measurements begin when Metering first receives audio. To measure a whole recording, enable the desired meters, start at the beginning and choose the toolbar's **Reset**. A new file, edit, live source or noncontiguous playback range starts a fresh measurement. Once opened, cumulative loudness and enabled peak measurements continue during playback in the editor. Scrolling graphs fill as new audio arrives.
 
-| Meter | Reading |
+| Meter | Settings and interpretation |
 | --- | --- |
-| Levels | Dark bars show smoothed RMS. Lighter bars and numbers show sample peak in dBFS. Thin markers hold peaks before decaying. |
-| VU | Rectified average with a 300 ms response, calibrated to 0 VU for a sine with a −18 dBFS peak. |
-| Loudness | K-weighted momentary (400 ms), short-term (3 s) and gated integrated loudness in LUFS. The integrated calculation uses 100 ms hops, a −70 LUFS absolute gate and a relative gate 10 LU below the ungated average of accepted blocks. |
-| Correlation | Normalized left/right cross-power. +1 is in phase, 0 is uncorrelated, and −1 is opposite polarity. |
-| Frequency spectrum | Windowed log-frequency spectrum with a decaying peak trace. The upper bound is 20 kHz or half the sample rate, whichever is lower. |
-| Stereo image | A mid/side vectorscope. Identical channels draw vertically and opposite polarity draws horizontally. |
-| Stereo spread | Side power divided by total mid and side power in 30 logarithmic bands. Mono approaches 0, equal-power uncorrelated channels approach 0.5, and opposite polarity approaches 1. |
-| Waveform | Per-channel minimum and maximum amplitudes over the most recent 3 seconds. |
-| Loudness history | Momentary (light) and short-term (dark) LUFS. The axis expands from 5 to 60 seconds. |
-| Live spectrogram | A 10-second scrolling history of spectral energy. Brighter colors indicate higher levels. |
+| Levels | Left/right or mid/side. Show peak, RMS or both. Choose the RMS response and reference, peak hold and decay, and dBFS floor. Dark bars show RMS. A full-scale sine reads −3.01 dBFS RMS with the digital peak reference, or 0 dBFS with the sine reference. |
+| VU | Left/right or mid/side. The reference sets the sine peak that reads 0 VU (default −18 dBFS). The rectified average reaches 99% of its target in the selected time (default 300 ms). The numeric reading continues above the +3 VU end of the dial. |
+| Loudness | Choose an integrated, momentary (400 ms) or short-term (3 s) main reading, a response time and a standard or target. See below for gate and reference details. |
+| Correlation | Full-band or 3, 6, 10, 15 or 30 logarithmic bands, each from −1 to +1. Blue indicates positive correlation and orange indicates negative correlation. Bands without enough signal in either channel stay blank. Response sets the averaging time for power and cross-power. |
+| Frequency spectrum | Logarithmic, linear or Mel frequency axis, low and high limits, level floor, time averaging, smoothing and peak trace. Smoothing averages power across 1/24 to 1 octave. With smoothing off, each display bin uses the strongest FFT bin in its range. |
+| Stereo image | A mid/side vectorscope, L/R Lissajous plot or polar envelope with automatic or fixed display gain. Select points, line or both for the first two modes. Mono is vertical in the vectorscope, a rising diagonal in L/R and centered in polar mode. |
+| Stereo spread | Bars or a line, adjustable band count and averaging time. Side power divided by total mid and side power approaches 0 for mono, 0.5 for uncorrelated signals of equal power, and 1 for opposite polarity. |
+| Waveform | Stacked channels, a two-color overlay or a mirrored peak envelope. Choose left/right or mid/side, 1–10 seconds and display gain. |
+| Loudness history | Show momentary (light), short-term (dark) or both. Choose a fixed time window up to 60 seconds and a level floor, or let the axes expand automatically. Resetting this graph leaves the loudness meter's integrated measurement intact. |
+| Live spectrogram | Display the last 5, 10, 20 or 30 seconds. Choose a level floor and blue, heat or grayscale colors. It always uses a full-range logarithmic scale independent of the spectrum meter. |
 
-Three more meters are available in **Configure**.
+For stereo files, mid = (L + R) / 2 and side = (L − R) / 2. A centered mono signal therefore keeps its amplitude on the mid channel. Mono files show a single channel. The frequency displays stop at 20 kHz or half the sample rate, whichever is lower. All gain and calibration settings here affect the meters only.
 
-| Optional meter | Reading |
+### Loudness references
+
+The default BS.1770 reading uses K-weighted energy in 400 ms blocks with 100 ms hops. It applies a −70 LUFS absolute gate and a relative gate 10 LU below the mean of blocks above the absolute gate. The legacy BS.1770-1 option averages K-weighted energy over the session, including quiet passages and silence. The response control smooths the energy of the two rolling readouts only. It leaves integration, loudness history and dynamics unchanged.
+
+EBU R128 (−23 LUFS), ATSC A/85 (−24 LKFS), streaming (−14 LUFS) and custom targets use the gated program measurement. Select absolute values or LU relative to the target. For example, −18 LUFS reads +5 LU against a −23 LUFS target. These presets set reference levels. Streaming services vary and the ATSC preset does not isolate dialogue.
+
+### Optional meters
+
+Enable these with the toolbar's **Configure** button.
+
+| Meter | Settings and interpretation |
 | --- | --- |
-| True peak | Estimated intersample peaks using 4× interpolation with a 24-tap windowed sinc filter. The numbers hold each channel's maximum dBTP. |
-| Stereo balance | The difference between right and left power divided by their sum, smoothed over 250 ms. |
-| Dynamics | Loudness range (LU) from the gated 10th and 95th percentiles of short-term loudness, 400 ms crest factor (dB), and peak-to-loudness ratio (maximum true peak minus integrated loudness). LRA needs at least two qualifying 3-second readings. Enable this meter before resetting for a consistent session. |
+| True peak | Current or maximum estimated intersample level in dBTP, warning threshold and decay. A 24-tap windowed sinc filter estimates peaks with 4× interpolation. |
+| Stereo balance | Channel power difference as a percentage of total power or as a dB difference, with adjustable response. The display names the louder channel. |
+| Dynamics | Emphasize loudness range, crest factor or peak-to-loudness ratio. Adjust the crest window from 100 ms to 3 s. Loudness range is the gated 10th to 95th percentile span of 3 s readings. PLR is maximum true peak minus integrated loudness, both measured since the Dynamics meter started. |
 
 These are monitoring estimates. For delivery against a broadcast specification, verify the final export with a certified meter.
 
 ## Browser performance
 
-One analysis worker handles the enabled meters. One packed stereo FFT supplies the spectrum, spread and spectrogram. RMS, correlation and balance share power calculations. Histories use bounded rings and loudness gates use fixed histograms. Hiding all meters stops sending analysis blocks. If the browser blocks workers, the same calculations run locally on the page.
+One analysis worker handles the enabled meters. One packed stereo FFT supplies the spectrum, band correlation, spread and spectrogram. RMS, correlation and balance share power calculations. Loudness, history, true peak and dynamics share filters when their sessions start together. Resetting one separates its session without disturbing the others. Settings travel to the worker only when changed or starting a session. Histories use bounded rings and loudness gates use fixed histograms. Hiding all meters stops sending analysis blocks. If the browser blocks workers, the same calculations run locally on the page.
 
 The playback worklet reports exact played sample ranges around 25 times per second. Files above 16 MiB of decoded PCM use a rolling playback window of at most 4 MiB for stereo. If a browser suspends the page longer than the available lookahead, playback may briefly stall until more samples arrive. Rapid file updates are represented by a pair of sample indices until the worker can catch up. Live input uses four reusable blocks. Excess live input can be dropped if the page is stalled.
 

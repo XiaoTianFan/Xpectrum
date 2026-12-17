@@ -1,8 +1,117 @@
 import { fft } from '../fft';
-import { maxHz, MIN_HZ, SPECTRUM_BINS, SPREAD_BANDS } from './catalog';
+import { maxHz, MIN_HZ, SPECTRUM_BINS } from './catalog';
+import { defaults, type Settings } from './settings';
 
-// Left and right are the real and imaginary inputs of a single transform.
-// Unpack their positive bins once for spectrum, width and waterfall.
+type Spectrum = Settings['spectrum'];
+type Plot = 'spectrum' | 'waterfall' | 'spread' | 'correlation';
+
+// Use the same transform for analysis, axis tick placement and screen readers.
+export function frequencyScale(rate: number, options: Spectrum = defaults.spectrum) {
+  const low = options.low, high = Math.min(options.high, maxHz(rate));
+  const shift = options.axis === 'mel' ? 700 : 0;
+  if (options.axis === 'linear') {
+    return {
+      low, high, position: (hz: number) => (hz - low) / (high - low),
+      frequency: (ratio: number) => low + (high - low) * ratio,
+    };
+  }
+  const base = low + shift, span = Math.log((high + shift) / base);
+  return {
+    low, high, position: (hz: number) => Math.log((hz + shift) / base) / span,
+    frequency: (ratio: number) => base * Math.exp(ratio * span) - shift,
+  };
+}
+
+const bin = (hz: number, n: number, rate: number) => Math.max(1, Math.min(n / 2 - 1, Math.round(hz * n / rate)));
+
+class Trace {
+  private start = new Uint16Array(SPECTRUM_BINS);
+  private end = new Uint16Array(SPECTRUM_BINS);
+  private mean = new Float64Array(SPECTRUM_BINS);
+  private levels = new Float32Array(SPECTRUM_BINS);
+  private holds = new Float32Array(SPECTRUM_BINS).fill(-120);
+  private initialized = false;
+
+  constructor(rate: number, n: number, options: Spectrum) {
+    const { frequency } = frequencyScale(rate, options);
+    const half = options.smoothing ? 2 ** (0.5 / options.smoothing) : 1;
+    for (let i = 0; i < SPECTRUM_BINS; i++) {
+      const center = frequency((i + 0.5) / SPECTRUM_BINS);
+      const start = options.smoothing ? center / half : frequency(i / SPECTRUM_BINS);
+      const end = options.smoothing ? center * half : frequency((i + 1) / SPECTRUM_BINS);
+      this.start[i] = bin(start, n, rate);
+      this.end[i] = Math.max(this.start[i] + 1, bin(end, n, rate));
+    }
+  }
+
+  push(power: Float32Array, sums: Float64Array | undefined, seconds: number, options: Spectrum, peak: boolean) {
+    const retain = this.initialized && options.response > 0 ? Math.exp(-seconds * 1000 / options.response) : 0;
+    const fall = options.hold === 'max' ? 0 : 8 * seconds;
+    for (let i = 0; i < SPECTRUM_BINS; i++) {
+      const a = this.start[i], b = this.end[i];
+      let energy = power[a];
+      if (sums) energy = (sums[b] - sums[a]) / (b - a);
+      else for (let k = a + 1; k < b; k++) energy = Math.max(energy, power[k]);
+      this.mean[i] = retain * this.mean[i] + (1 - retain) * energy;
+      const level = 10 * Math.log10(Math.max(1e-12, this.mean[i]));
+      this.levels[i] = level;
+      if (peak) this.holds[i] = options.hold === 'off' ? level : Math.max(level, this.holds[i] - fall);
+    }
+    this.initialized = true;
+    return this.levels;
+  }
+
+  get hold() { return this.holds; }
+}
+
+class Bands {
+  private edges: Uint16Array;
+  private l: Float64Array;
+  private r: Float64Array;
+  private lr: Float64Array;
+  private result: Float32Array;
+
+  constructor(rate: number, n: number, count: number) {
+    const scale = frequencyScale(rate);
+    this.edges = Uint16Array.from({ length: count + 1 }, (_, i) => bin(scale.frequency(i / count), n, rate));
+    this.l = new Float64Array(count);
+    this.r = new Float64Array(count);
+    this.lr = new Float64Array(count);
+    this.result = new Float32Array(count);
+  }
+
+  push(left: Float32Array, right: Float32Array, cross: Float32Array, retain: number, correlation: boolean) {
+    let top = 0;
+    for (let i = 0; i < this.result.length; i++) {
+      const start = this.edges[i], end = Math.max(start + 1, this.edges[i + 1]);
+      let l = 0, r = 0, lr = 0;
+      for (let k = start; k < end; k++) {
+        l += left[k];
+        r += right[k];
+        lr += cross[k];
+      }
+      this.l[i] = retain * this.l[i] + (1 - retain) * l;
+      this.r[i] = retain * this.r[i] + (1 - retain) * r;
+      this.lr[i] = retain * this.lr[i] + (1 - retain) * lr;
+      top = Math.max(top, this.l[i], this.r[i]);
+    }
+    // Leave quiet and one-sided correlation bands blank. Numerical leakage
+    // from a loud neighbor should not appear as perfectly correlated audio.
+    const floor = Math.max(1e-10, top * 1e-8);
+    for (let i = 0; i < this.result.length; i++) {
+      const l = this.l[i], r = this.r[i], lr = this.lr[i];
+      if (correlation) {
+        this.result[i] = l <= floor || r <= floor ? NaN : Math.max(-1, Math.min(1, lr / Math.sqrt(l * r)));
+      } else {
+        this.result[i] = l + r > floor ? Math.max(0, Math.min(1, 0.5 - lr / (l + r))) : 0;
+      }
+    }
+    return this.result;
+  }
+}
+
+// Pack L and R into a single complex transform, then reuse the same powers
+// and real cross-spectrum for every visible frequency-domain instrument.
 export class Frequency {
   private size: number;
   private left: Float32Array;
@@ -11,17 +120,18 @@ export class Frequency {
   private real: Float32Array;
   private imag: Float32Array;
   private power: Float32Array;
-  private side: Float32Array;
-  private bins: Uint16Array;
-  private bands: Uint16Array;
+  private leftPower: Float32Array;
+  private rightPower: Float32Array;
+  private cross: Float32Array;
+  private sums?: Float64Array;
   private head = 0;
-  private levels = new Float32Array(SPECTRUM_BINS).fill(-120);
-  private holds = this.levels.slice();
-  private spread = new Float32Array(SPREAD_BANDS);
-  private spreadPower = new Float32Array(SPREAD_BANDS);
-  private spreadSide = new Float32Array(SPREAD_BANDS);
+  private spectrum?: Trace;
+  private waterfall?: Trace;
+  private spread?: Bands;
+  private correlation?: Bands;
+  private remaining: Partial<Record<Plot, number>> = {};
 
-  constructor(rate: number) {
+  constructor(private rate: number) {
     const n = this.size = rate > 48000 ? 16384 : rate > 24000 ? 8192 : 4096;
     this.left = new Float32Array(n);
     this.right = new Float32Array(n);
@@ -29,14 +139,26 @@ export class Frequency {
     this.imag = new Float32Array(n);
     this.window = Float32Array.from({ length: n }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / n));
     this.power = new Float32Array(n / 2);
-    this.side = new Float32Array(n / 2);
-    const limits = (count: number) => Uint16Array.from({ length: count + 1 }, (_, i) =>
-      Math.min(n / 2 - 1, Math.max(1, Math.round(MIN_HZ * (maxHz(rate) / MIN_HZ) ** (i / count) * n / rate))));
-    this.bins = limits(SPECTRUM_BINS);
-    this.bands = limits(SPREAD_BANDS);
+    this.leftPower = new Float32Array(n / 2);
+    this.rightPower = new Float32Array(n / 2);
+    this.cross = new Float32Array(n / 2);
   }
 
-  push(left: Float32Array, right: Float32Array, seconds: number, spectrum: boolean, width: boolean, hold: boolean) {
+  reset(id: Plot) {
+    this[id] = undefined;
+    // Do not clear the shared FFT ring. Wait for a fresh window for this
+    // instrument only, so its new peak trace has no pre-reset samples.
+    this.remaining[id] = this.size;
+  }
+
+  private ready(id: Plot, samples: number) {
+    if (!this.remaining[id]) return true;
+    this.remaining[id] = Math.max(0, this.remaining[id] - samples);
+    return !this.remaining[id];
+  }
+
+  push(left: Float32Array, right: Float32Array, seconds: number, settings: Settings,
+    spectrum: boolean, waterfall: boolean, spread: boolean, correlation: boolean) {
     const n = this.size;
     for (let i = 0; i < left.length; i++) {
       this.left[this.head] = left[i];
@@ -50,42 +172,50 @@ export class Frequency {
       imag[i] = this.right[j] * this.window[i];
     }
     fft(real, imag);
-    // Each unpacked component has a factor 1/2. The Hann coherent gain is 1/2.
     const scale = 2 / (n * n);
-    for (let i = this.bins[0]; i <= this.bins[SPECTRUM_BINS]; i++) {
+    const options = settings.spectrum;
+    const sums = spectrum && options.smoothing ? this.sums ??= new Float64Array(n / 2 + 1) : undefined;
+    const last = sums ? n / 2 - 1 : bin(maxHz(this.rate), n, this.rate);
+    for (let i = sums ? 1 : bin(MIN_HZ, n, this.rate); i <= last; i++) {
       const lr = real[i] + real[n - i], li = imag[i] - imag[n - i];
       const rr = imag[i] + imag[n - i], ri = real[n - i] - real[i];
-      this.power[i] = (lr * lr + li * li + rr * rr + ri * ri) * scale;
-      if (width) this.side[i] = ((lr - rr) ** 2 + (li - ri) ** 2) * 0.5 * scale;
-    }
-    if (spectrum) {
-      for (let i = 0; i < SPECTRUM_BINS; i++) {
-        const start = this.bins[i], end = Math.max(start + 1, this.bins[i + 1]);
-        let power = this.power[start];
-        for (let k = start + 1; k < end; k++) power = Math.max(power, this.power[k]);
-        const level = 10 * Math.log10(Math.max(1e-12, power));
-        this.levels[i] = level;
-        if (hold) this.holds[i] = Math.max(level, this.holds[i] - 8 * seconds);
+      const l = (lr * lr + li * li) * scale, r = (rr * rr + ri * ri) * scale;
+      this.power[i] = l + r;
+      if (sums) sums[i + 1] = sums[i] + l + r;
+      if (spread || correlation) {
+        this.leftPower[i] = l;
+        this.rightPower[i] = r;
+        this.cross[i] = (lr * rr + li * ri) * scale;
       }
     }
-    if (width) {
-      const decay = Math.exp(-seconds / 0.16);
-      for (let i = 0; i < SPREAD_BANDS; i++) {
-        const start = this.bands[i], end = Math.max(start + 1, this.bands[i + 1]);
-        let total = 0, side = 0;
-        for (let k = start; k < end; k++) {
-          total += this.power[k];
-          side += this.side[k];
-        }
-        total = this.spreadPower[i] = decay * this.spreadPower[i] + (1 - decay) * total;
-        side = this.spreadSide[i] = decay * this.spreadSide[i] + (1 - decay) * side;
-        this.spread[i] = total > 1e-10 ? Math.min(1, side / total) : 0;
+
+    let levels: Float32Array, hold: Float32Array, columns: Float32Array;
+    if (spectrum && this.ready('spectrum', left.length)) {
+      this.spectrum ??= new Trace(this.rate, n, options);
+      levels = this.spectrum.push(this.power, sums, seconds, options, true);
+      if (options.hold !== 'off') hold = this.spectrum.hold;
+    }
+    if (waterfall && this.ready('waterfall', left.length)) {
+      // Reuse the default unaveraged spectrum. Custom spectrum settings
+      // never change the waterfall's logarithmic full-range frequency scale.
+      if (levels && !options.response && !options.smoothing && options.axis === 'log' &&
+          options.low === MIN_HZ && options.high >= maxHz(this.rate)) columns = levels;
+      else {
+        this.waterfall ??= new Trace(this.rate, n, defaults.spectrum);
+        columns = this.waterfall.push(this.power, undefined, seconds, defaults.spectrum, false);
       }
     }
-    return {
-      spectrum: spectrum ? this.levels : undefined,
-      hold: hold ? this.holds : undefined,
-      spread: width ? this.spread : undefined,
-    };
+    let width: Float32Array, bandCorrelation: Float32Array;
+    if (spread && this.ready('spread', left.length)) {
+      this.spread ??= new Bands(this.rate, n, settings.spread.bands);
+      width = this.spread.push(this.leftPower, this.rightPower, this.cross,
+        Math.exp(-1000 * seconds / settings.spread.response), false);
+    }
+    if (correlation && this.ready('correlation', left.length)) {
+      this.correlation ??= new Bands(this.rate, n, settings.correlation.bands);
+      bandCorrelation = this.correlation.push(this.leftPower, this.rightPower, this.cross,
+        Math.exp(-1000 * seconds / settings.correlation.response), true);
+    }
+    return { spectrum: levels, hold, waterfall: columns, spread: width, bandCorrelation };
   }
 }

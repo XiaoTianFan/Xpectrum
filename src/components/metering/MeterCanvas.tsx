@@ -1,9 +1,12 @@
-import { useEffect, useRef } from 'react';
-import { MeterId, meters, SPECTRUM_BINS, MIN_HZ, maxHz } from '../../lib/metering/catalog';
+import { memo, useEffect, useRef } from 'react';
+import { MeterId, meters } from '../../lib/metering/catalog';
 import type { Readings } from '../../lib/metering/analyzer';
 import type { MeterEngine } from '../../lib/metering/engine';
 import { historyScale, makePlot, type Waterfall } from './charts';
-import { balanceText } from './instruments';
+import { balanceText, loudnessText, rmsValue, vuValue } from './instruments';
+import { frequencyScale } from '../../lib/metering/frequency';
+import { observeProbe, probeCount } from './frequencyProbe';
+import type { Settings } from '../../lib/metering/settings';
 
 interface CanvasProps {
   id: MeterId;
@@ -11,60 +14,94 @@ interface CanvasProps {
   waterfall?: Waterfall;
   rate: number;
   mono: boolean;
+  settings: Settings;
 }
 
 const format = (n: number, unit = '') => Number.isFinite(n) ?
   (Math.abs(n) < 0.05 ? 0 : n).toFixed(1) + unit : n === undefined ? 'pending' : 'silence';
 
-function describe(id: MeterId, f: Readings | null) {
+function describe(id: MeterId, f: Readings | null, settings: Settings) {
   if (!f) return 'Waiting for audio';
   if (id === 'levels' || id === 'vu') {
-    const show = (data: Readings['left']) => id === 'vu' ? format(data.vu, ' VU') :
-      format(data.peak, ' dBFS peak') + ', ' + format(data.rms, ' dBFS RMS');
-    if (f.left) return f.right ? 'Left ' + show(f.left) + ', right ' + show(f.right) : 'Mono ' + show(f.left);
+    const { levels, vu } = settings;
+    const show = (data: Readings['left']) => {
+      if (id === 'vu') return format(vuValue(data.vu, vu), ' VU');
+      const peak = format(data.peak, ' dBFS peak');
+      const rms = format(rmsValue(data.rms, levels), ' dBFS RMS');
+      return levels.display === 'both' ? peak + ', ' + rms : levels.display === 'peak' ? peak : rms;
+    };
+    if (!f.left) return 'Waiting for audio';
+    if (!f.right) return 'Mono ' + show(f.left);
+    const ms = settings[id].channels === 'ms';
+    return (ms ? 'Mid ' : 'Left ') + show(f.left) + (ms ? ', side ' : ', right ') + show(f.right);
   }
-  if (f.loudness && (id === 'history' || id === 'loudness')) {
-    return 'Integrated ' + format(f.loudness.integrated, ' LUFS') + ', momentary ' +
-      format(f.loudness.momentary, ' LUFS') + ', short-term ' + format(f.loudness.shortTerm, ' LUFS');
+  if (f.loudness && id === 'loudness') {
+    const titles = { integrated: 'Integrated', momentary: 'Momentary', shortTerm: 'Short-term' };
+    const s = settings.loudness;
+    const keys = [s.primary, ...Object.keys(titles).filter(k => k !== s.primary)];
+    return keys.map(key => titles[key] + ' ' + loudnessText(f, key, s)).join(', ');
   }
-  if (id === 'correlation') return f.correlation?.toFixed(2) ?? 'No signal';
-  if (id === 'balance') return f.balance === undefined ? 'No signal' : balanceText(f.balance);
+  if (id === 'history' && f.history) {
+    const m = 'Momentary ' + format(f.history.momentary, ' LUFS');
+    const short = 'Short-term ' + format(f.history.shortTerm, ' LUFS');
+    return settings.history.series === 'both' ? m + ', ' + short : settings.history.series === 'momentary' ? m : short;
+  }
+  if (id === 'correlation') {
+    if (settings.correlation.mode === 'wide') return f.correlation?.toFixed(2) ?? 'No signal';
+    const bands = f.bandCorrelation;
+    if (!bands) return 'Waiting for audio';
+    const { frequency } = frequencyScale(f.rate);
+    const values = Array.from(bands, (v, i) => Math.round(frequency((i + 0.5) / bands.length)) +
+      ' Hz ' + (Number.isFinite(v) ? v.toFixed(2) : 'silent'));
+    return 'Multi-band · ' + values.join(', ');
+  }
+  if (id === 'balance') return f.balance === undefined ? 'No signal' : balanceText(f.balance, settings.balance.readout);
   if (id === 'truePeak' && f.truePeak) {
     const { left, right } = f.truePeak;
-    return 'Maximum ' + (right ? 'left ' + format(left.hold, ' dBTP') + ', right ' +
-      format(right.hold, ' dBTP') : format(left.hold, ' dBTP'));
+    const maximum = settings.truePeak.readout === 'max';
+    const db = (value: typeof left) => format(maximum ? value.hold : value.peak, ' dBTP');
+    return (maximum ? 'Maximum ' : 'Current ') + (right ? 'left ' + db(left) + ', right ' + db(right) : db(left));
   }
   if (id === 'dynamics' && f.dynamics) {
     return 'Loudness range ' + format(f.dynamics.range, ' LU') + ', crest factor ' +
       format(f.dynamics.crest, ' dB') + ', peak to loudness ' + format(f.dynamics.plr, ' dB');
   }
   if (id === 'spread' && f.spread) return 'Maximum side energy ' + format(Math.max(...f.spread) * 100, '%');
-  if ((id === 'waterfall' || id === 'spectrum') && f.spectrum) {
-    const peak = Math.max(...f.spectrum);
-    const hz = MIN_HZ * (maxHz(f.rate) / MIN_HZ) ** ((f.spectrum.indexOf(peak) + 0.5) / SPECTRUM_BINS);
-    return peak < -96 ? 'Silence' : 'Peak near ' + Math.round(hz) + ' Hz, ' + format(peak, ' dBFS');
+  if (id === 'waterfall' || id === 'spectrum') {
+    const data = id === 'spectrum' ? f.spectrum : f.waterfall;
+    if (!data) return 'Waiting for audio';
+    const peak = Math.max(...data);
+    const axis = frequencyScale(f.rate, id === 'spectrum' ? settings.spectrum : undefined);
+    const hz = axis.frequency((data.indexOf(peak) + 0.5) / data.length);
+    return peak < settings[id].floor ? 'Silence' : 'Peak near ' + Math.round(hz) + ' Hz, ' + format(peak, ' dBFS');
   }
-  return (f.mono ? 'Mono' : 'Stereo') + ' · ' + meters[id].description;
+  if (id === 'image' && f.scope) return ({ vector: 'Mid/side vectorscope', xy: 'Left/right Lissajous', polar: 'Polar envelope' })[settings.image.mode];
+  if (id === 'waveform' && f.wave) return (f.mono ? 'Mono' : settings.waveform.channels === 'ms' ? 'Mid/side' : 'Stereo') +
+    ' · ' + settings.waveform.seconds + ' s · ' + settings.waveform.mode;
+  return 'Waiting for audio';
 }
 
-export function MeterCanvas({ id, engine, rate, mono, waterfall }: CanvasProps) {
+export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, waterfall, settings }: CanvasProps) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const points = probeCount(id, settings);
   useEffect(() => {
     const el = ref.current;
     const ctx = el.getContext('2d');
     if (!ctx) return;
     let frame: Readings | null = null;
     let plot: ReturnType<typeof makePlot>;
+    let probe: number | undefined;
+    let readout: string | void;
     let w = 0, h = 0, pending = 0, nextLabel = 0, labelTimer = 0, visible = true;
     let isMono = mono;
-    let range = historyScale();
+    let range = historyScale(null, settings.history);
     const background = document.createElement('canvas');
 
     function updateLabel() {
       clearTimeout(labelTimer);
       labelTimer = 0;
       if (!visible || document.hidden) return;
-      const text = meters[id].name + ' · ' + describe(id, frame);
+      const text = meters[id].name + ' · ' + (readout || describe(id, frame, settings));
       if (el.getAttribute('aria-label') !== text) el.setAttribute('aria-label', text);
       nextLabel = frame ? performance.now() + 240 : 0;
     }
@@ -77,9 +114,9 @@ export function MeterCanvas({ id, engine, rate, mono, waterfall }: CanvasProps) 
         el.width = Math.round(w * scale);
         el.height = Math.round(h * scale);
         ctx.setTransform(el.width / w, 0, 0, el.height / h, 0, 0);
-        plot = makePlot({ ctx, w, h, mono: isMono, rate }, id, background, range, waterfall);
+        plot = makePlot({ ctx, w, h, mono: isMono, rate, settings }, id, background, range, waterfall);
       }
-      plot(frame);
+      readout = plot(frame, probe);
       // Limit accessibility updates while ensuring the final paused value
       // is still published even when no further frames arrive.
       if (!frame || time >= nextLabel) updateLabel();
@@ -101,15 +138,20 @@ export function MeterCanvas({ id, engine, rate, mono, waterfall }: CanvasProps) 
     });
     observer.observe(el);
     const refreshLabels = () => { plot = undefined; schedule(); };
+    const unprobe = observeProbe(el, id, points, index => {
+      probe = index;
+      nextLabel = 0;
+      schedule();
+    });
     document.fonts?.addEventListener('loadingdone', refreshLabels);
     document.addEventListener('visibilitychange', schedule);
     const remove = engine.observe(data => {
       // LUFS values and their ring buffer only change every 100 ms.
-      if ((id === 'loudness' || id === 'history' || id === 'dynamics') && data?.loudness &&
-          frame?.loudness?.blocks === data.loudness.blocks) return;
+      if ((id === 'loudness' || id === 'history' || id === 'dynamics') && data?.[id] &&
+          frame?.[id]?.blocks === data[id].blocks) return;
       frame = data;
       if (id === 'history') {
-        const next = historyScale(frame);
+        const next = historyScale(frame, settings.history);
         if (next.seconds !== range.seconds || next.low !== range.low || next.high !== range.high) {
           range = next;
           plot = undefined;
@@ -121,8 +163,9 @@ export function MeterCanvas({ id, engine, rate, mono, waterfall }: CanvasProps) 
       }
       waterfall?.add(data);
       schedule();
-    });
+    }, id);
     return () => {
+      unprobe?.();
       remove();
       document.fonts?.removeEventListener('loadingdone', refreshLabels);
       document.removeEventListener('visibilitychange', schedule);
@@ -134,6 +177,9 @@ export function MeterCanvas({ id, engine, rate, mono, waterfall }: CanvasProps) 
       el.width = el.height = 1;
       background.width = background.height = 1;
     };
-  }, [engine, id, rate, mono, waterfall]);
-  return <canvas role="img" ref={ref} aria-label={meters[id].name} />;
-}
+  }, [engine, id, rate, mono, waterfall, settings, points]);
+  return <canvas role="img" ref={ref} aria-label={meters[id].name}
+    tabIndex={points ? 0 : undefined}
+    aria-description={points ? 'Tap, hover or use the left and right arrows to inspect frequencies.' : undefined} />;
+}, (a, b) => a.engine === b.engine && a.id === b.id && a.rate === b.rate && a.mono === b.mono &&
+  a.waterfall === b.waterfall && a.settings[a.id] === b.settings[b.id]);

@@ -45,7 +45,7 @@ export function Configure({ layout, change, close }: Props) {
               );
             })}
           </div>
-          <p>File readings use playback before the volume control. Reset clears the measurements. Your layout is saved in this browser.</p>
+          <p>Use the sliders on each meter to adjust its settings. Restore defaults resets the layout, keeping your meter settings.</p>
         </div>
         <div className="settings-actions">
           <button className="utility-button" onClick={() => change(defaultLayout())}><RotateCcw size={15} />Restore defaults</button>
