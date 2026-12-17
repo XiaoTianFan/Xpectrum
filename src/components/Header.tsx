@@ -2,6 +2,7 @@ import { ChangeEvent, type RefObject, useEffect, useRef, useState } from 'react'
 import { Activity, SlidersVertical, Upload } from 'lucide-react';
 import { useAppStore } from '../store';
 import { processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
+import { stopLiveInput } from '../lib/audioSession';
 import { AudioImportError, decodeAudioFile } from '../lib/importAudio';
 import { formatTime } from '../lib/spectrogramView';
 
@@ -31,6 +32,9 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     if (!file || isProcessing) return;
+    // Release the device as soon as a file is chosen, before decoding or
+    // waiting for the live controls to unmount. Cancelling the picker keeps it.
+    stopLiveInput();
     onUpload();
     warmUpDsp();
     const controller = new AbortController();

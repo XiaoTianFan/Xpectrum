@@ -23,6 +23,12 @@ There is **no fixed app-level file-size or duration limit**. The device has to h
 
 Use HTTPS or localhost. Click the **×** next to a file in Metering to return to live inputs. Save any edits first. The screen-sharing API requires a video track. Xpectrum disables that track and passes only audio into Web Audio. Live input is never routed back to the speakers, recorded in the editor, or uploaded. **Stop**, ending a share, leaving Metering, selecting a file or leaving the page releases the capture.
 
+### Playback on phones and tablets
+
+The first tap on **Play** in either view requests the browser’s [media playback category](https://developer.mozilla.org/en-US/docs/Web/API/AudioSession/type) before opening the output. File playback uses one output and needs no microphone permission. Switching views keeps that output and the same listening volume. Pause and the end of the recording suspend it and release the category. Pressing **Play** requests it again.
+
+During live input the system may use a separate communications volume. Selecting a file stops capture, even if the permission prompt is still open. The browser and OS decide which speaker or headphones to use. Browsers without the Audio Session API use their default routing. If you turned the volume up to compensate for quiet output, lower the device volume before pressing **Play** again.
+
 ## Arranging meters
 
 Drag a meter's title over another meter to reorder. Drag the bottom-right corner to resize. On a narrow phone, meters fill the width and resize vertically. Drag near the top or bottom to scroll. To use the keyboard, focus a title or resize handle and press an arrow key. Escape cancels an active drag.
@@ -109,4 +115,4 @@ The playback worklet reports exact played sample ranges around 25 times per seco
 
 Plots cache axes and scales, cap canvas backing resolution, skip offscreen draws and repaint loudness displays at their 100 ms update interval. Pitch repaints only when the displayed reading or staff changes. The scrolling spectrogram writes new columns into a circular image. React does not re-render the dashboard on audio ticks.
 
-Run `npm run test:audio` for import, analyzer, live-worklet, queue and layout checks. Run `npm run test:dsp` for the playback worklet, including long-file chunk boundaries, edits, starvation and final samples.
+Run `npm run test:audio` for import, audio session, analyzer, live-worklet, queue and layout checks. Run `npm run test:dsp` for the playback worklet, including long-file chunk boundaries, edits, starvation and final samples.

@@ -1,3 +1,4 @@
+import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './audioSession';
 import { PcmAudio, playbackUpdate } from './dsp/pcm';
 import { needsPlaybackWindow, PlaybackWindow } from './dsp/playbackWindow';
 import { useEffect } from 'react';
@@ -7,7 +8,8 @@ let audioCtx: AudioContext | null = null;
 let workletNode: AudioWorkletNode | null = null;
 let gainNode: GainNode | null = null;
 let loadedBuffer: PcmAudio | null = null;
-let loadingGraphPromise: Promise<void> | null = null;
+let playbackModule: Promise<void> | null = null;
+let resuming: Promise<void> | null = null;
 let pauseOffsetSeconds = 0;
 let latestWorkletPositionSeconds = 0;
 let endedPlayback = false;
@@ -28,7 +30,13 @@ export function toggleAudioPlayback() {
   if (!state.isPlaying && !state.isProcessing && buffer) {
     try {
       const context = getPlaybackContext(buffer);
-      if (context.state !== 'running') void context.resume().catch(reportPlaybackError);
+      // Queue resume even if a fast pause has not finished suspending yet.
+      const ready = resuming = context.resume();
+      void ready.catch(error => {
+        if (ready === resuming && useAppStore.getState().isPlaying) reportPlaybackError(error);
+      }).finally(() => {
+        if (ready === resuming) resuming = null;
+      });
     } catch (error) {
       reportPlaybackError(error);
       return;
@@ -39,9 +47,8 @@ export function toggleAudioPlayback() {
 
 function reportPlaybackError(error: unknown) {
   console.error('Failed to start audio playback', error);
-  const state = useAppStore.getState();
-  state.setIsPlaying(false);
-  state.setProcessingWarning('Playback failed. Check that this page uses HTTPS and allows audio, then try again.');
+  closePlayback();
+  useAppStore.getState().setProcessingWarning('Playback failed. Check that this page uses HTTPS and allows audio, then try again.');
 }
 
 export function useAudioPlayback() {
@@ -52,6 +59,16 @@ export function useAudioPlayback() {
   const { setIsPlaying, setPlayheadProgress } = useAppStore.getState();
 
   const currentBuffer = useAppStore(state => state.audioHistory[state.currentHistoryIndex]?.audioBuffer);
+  useEffect(() => {
+    // Navigation may preserve this page in the back/forward cache. Relinquish
+    // the device and resume from the last position on the next explicit Play.
+    window.addEventListener('pagehide', closePlayback);
+    return () => {
+      window.removeEventListener('pagehide', closePlayback);
+      closePlayback();
+    };
+  }, []);
+
   useEffect(() => {
     session++;
     playbackWindow = null;
@@ -64,12 +81,9 @@ export function useAudioPlayback() {
 
   useEffect(() => {
     if (!currentBuffer) {
-      stopPlaybackGraph();
-      if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close().catch(() => {});
-      audioCtx = null;
+      closePlayback();
       pauseOffsetSeconds = 0;
       latestWorkletPositionSeconds = 0;
-      setIsPlaying(false);
       setPlayheadProgress(0);
       return;
     }
@@ -82,7 +96,7 @@ export function useAudioPlayback() {
       workletNode?.port.postMessage({ type: 'seek', session: ++session,
         offsetSamples: secondsToSamples(pauseOffsetSeconds, currentBuffer.sampleRate) });
     }
-  }, [currentBuffer, setIsPlaying, setPlayheadProgress]);
+  }, [currentBuffer, setPlayheadProgress]);
 
   useEffect(() => {
     if (gainNode) {
@@ -107,6 +121,9 @@ export function useAudioPlayback() {
 
     workletNode?.port.postMessage({ type: 'pause' });
     playbackWindow = null;
+    if (audioCtx && (resuming || audioCtx.state !== 'suspended')) suspendOutput(audioCtx);
+    resuming = null;
+    releaseAudioSession(closePlayback);
     if (!endedPlayback) {
       pauseOffsetSeconds = latestWorkletPositionSeconds;
     }
@@ -154,17 +171,7 @@ export function useAudioPlayback() {
     }
   };
 
-  const getAudioCtx = async () => {
-    if (currentBuffer) {
-      await ensurePlaybackGraph(currentBuffer);
-    } else if (!audioCtx) {
-      audioCtx = new AudioContext();
-    }
-
-    return audioCtx!;
-  };
-
-  return { jumpToStart, jumpToEnd, jumpToProgress, getAudioCtx };
+  return { jumpToStart, jumpToEnd, jumpToProgress };
 }
 
 export function getSelectionPlaybackRange(selections: SelectionArea[], duration: number) {
@@ -209,10 +216,13 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number) {
   const requested = ++session;
   try {
     await ensurePlaybackGraph(buffer);
-    if (!audioCtx || !workletNode || requested !== session) return;
-    if (audioCtx.state !== 'running') await audioCtx.resume();
+    if (!audioCtx || !workletNode || requested !== session || !useAppStore.getState().isPlaying) return;
+    if (resuming) await resuming;
+    else if (audioCtx.state !== 'running') await audioCtx.resume();
   } catch (error) {
-    if (requested === session && getCurrentBuffer() === buffer) reportPlaybackError(error);
+    if (requested === session && useAppStore.getState().isPlaying && getCurrentBuffer() === buffer) {
+      reportPlaybackError(error);
+    }
     return;
   }
   // The user can pause or load a new file while the worklet downloads.
@@ -245,25 +255,20 @@ function enqueue(recycled?: Float32Array[]) {
 }
 
 async function ensurePlaybackGraph(buffer: PcmAudio) {
-  if (loadingGraphPromise) {
-    try {
-      await loadingGraphPromise;
-    } catch {
-      // A previous context may have been closed while loading a different file.
-    }
-    if (getCurrentBuffer() !== buffer) return;
-  }
-
   const context = getPlaybackContext(buffer);
   if (workletNode && workletNode.channelCount !== buffer.numberOfChannels) stopPlaybackGraph();
-  if (!workletNode || !gainNode) {
-    loadingGraphPromise = createPlaybackGraph(context, buffer);
+  if (!workletNode) {
+    // Cache the module per context. Pausing during download must not connect
+    // the output until the next Play, or register the processor twice.
+    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=2`);
     try {
-      await loadingGraphPromise;
-    } finally {
-      loadingGraphPromise = null;
+      await playbackModule;
+    } catch (error) {
+      if (context === audioCtx) playbackModule = null;
+      throw error;
     }
-    loadedBuffer = null;
+    if (context !== audioCtx || getCurrentBuffer() !== buffer || !useAppStore.getState().isPlaying) return;
+    if (!workletNode) createPlaybackGraph(context, buffer);
   }
 
   if (loadedBuffer !== buffer && workletNode && getCurrentBuffer() === buffer) {
@@ -275,24 +280,57 @@ async function ensurePlaybackGraph(buffer: PcmAudio) {
   }
 }
 
+function suspendOutput(context: AudioContext) {
+  if (context.state === 'closed') return;
+  void context.suspend().catch(() => {
+    if (context === audioCtx && !useAppStore.getState().isPlaying) closePlayback();
+  });
+}
+
+function disposePlaybackContext() {
+  stopPlaybackGraph();
+  // A closing context can still have a pending resume or worklet download.
+  // A new output must not wait on either of them.
+  playbackModule = null;
+  resuming = null;
+  if (audioCtx) {
+    audioCtx.onstatechange = null;
+    if (audioCtx.state !== 'closed') void audioCtx.close().catch(() => {});
+    audioCtx = null;
+  }
+}
+
+function closePlayback() {
+  session++;
+  disposePlaybackContext();
+  releaseAudioSession(closePlayback);
+  const state = useAppStore.getState();
+  if (state.isPlaying) state.setIsPlaying(false);
+}
+
 function getPlaybackContext(buffer: PcmAudio) {
+  // Request media volume/routing in the Play gesture, before the browser
+  // opens or resumes a device. The OS still chooses the user's output.
+  claimAudioSession('playback', closePlayback);
   if (!audioCtx || audioCtx.state === 'closed' || audioCtx.sampleRate !== buffer.sampleRate) {
-    stopPlaybackGraph();
-    if (audioCtx && audioCtx.state !== 'closed') void audioCtx.close();
-    audioCtx = new AudioContext({ sampleRate: buffer.sampleRate });
+    disposePlaybackContext();
+    const context = audioCtx = new AudioContext({ sampleRate: buffer.sampleRate });
+    context.onstatechange = () => {
+      if (context !== audioCtx || context.state !== 'running') return;
+      // A native interruption may finish after the user has already paused.
+      if (useAppStore.getState().isPlaying) restoreAudioSession();
+      else suspendOutput(context);
+    };
   }
   return audioCtx;
 }
 
-async function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
-  await context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=2`);
-  if (context !== audioCtx) return;
-
-  gainNode = audioCtx.createGain();
+function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
+  gainNode = context.createGain();
   gainNode.gain.value = useAppStore.getState().volume / 100;
-  gainNode.connect(audioCtx.destination);
+  gainNode.connect(context.destination);
 
-  workletNode = new AudioWorkletNode(audioCtx, 'xpectrum-playback-processor', {
+  workletNode = new AudioWorkletNode(context, 'xpectrum-playback-processor', {
     numberOfInputs: 0,
     numberOfOutputs: 1,
     outputChannelCount: [buffer.numberOfChannels],

@@ -94,7 +94,7 @@ npm run bench:dsp
 - `test:selection` runs spectrogram view tests.
 - `test:watermark` checks embedding, detection and compatibility with the reference transform.
 - `test:dsp` checks the FFT, gain, history, worklet and WAV output.
-- `test:audio` checks WAV import, meter calculations, the live input worklet, layout persistence and delayed analysis.
+- `test:audio` checks WAV import, playback and capture routing, meter calculations, the live input worklet, layout persistence and delayed analysis.
 - `bench:dsp` builds and serves a separate [browser benchmark](docs/PERFORMANCE.md).
 - `build:dsp` rebuilds the checked-in module after changes to [the Rust kernel](dsp/README.md). Normal builds require only Node.js and npm.
 
@@ -145,7 +145,7 @@ If room hum appears as an extra note, open the **Pitch** sliders. With just the 
 
 With no file open, choose **Share audio** and turn on audio in the browser's sharing prompt. Available sources depend on the OS and browser. iOS Safari cannot capture playback from other apps. Choose **Microphone** for a live external input or open a recording in Files.
 
-See [audio formats and metering](docs/METERING.md) for the supported WAV variants, memory use, meter definitions and live capture behavior.
+On phones and tablets, **Play** requests media playback where supported. Opening a file and playing it in either view requires no microphone access. See [mobile playback](docs/METERING.md#playback-on-phones-and-tablets) for audio routing and [audio formats and metering](docs/METERING.md) for supported WAV variants, memory use and meter definitions.
 
 ## Current Limitations
 
