@@ -119,9 +119,12 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       written += count;
       // Continue filling this very render quantum across a selection edge.
       // Never wait for the UI or emit a position message per wrap.
-      if (range && offset + count === limit && ++this.rangeIndex === this.ranges.length) {
-        this.rangeIndex = 0;
-        this.cycleStart = this.position;
+      if (range && offset + count === limit) {
+        this.rangeIndex++;
+        if (this.rangeIndex === this.ranges.length) {
+          this.rangeIndex = 0;
+          this.cycleStart = this.position;
+        }
       }
       if (block && offset + count === channels[0].length) {
         this.queue.shift();

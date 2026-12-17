@@ -6,6 +6,7 @@ export type PlaybackSource = PcmAudio | PlaybackLoop;
 // Half-open sample intervals. Only the horizontal extent matters, even when
 // the edit is confined to one channel or a narrow range of frequencies.
 export function selectionSpans(selections: SelectionArea[], length: number) {
+  if (length <= 0) return [];
   const spans = selections.map(selection => {
     let left = Math.min(selection.startX, selection.endX);
     let right = Math.max(selection.startX, selection.endX);
@@ -15,10 +16,13 @@ export function selectionSpans(selections: SelectionArea[], length: number) {
       right = Math.max(right, point.x);
     }
     const radius = selection.type === 'brush' ? (selection.brushSizeXNorm ?? 0) / 2 : 0;
-    return {
-      start: Math.round(Math.max(0, left - radius) * length),
-      end: Math.round(Math.min(1, right + radius) * length),
-    };
+    const from = Math.max(0, left - radius);
+    const to = Math.min(1, right + radius);
+    if (!(from < to)) return { start: 0, end: 0 };
+    // Even a sub-sample sliver at maximum zoom should play one sample,
+    // instead of vanishing and accidentally enabling a whole-file loop.
+    const start = Math.min(length - 1, Math.round(from * length));
+    return { start, end: Math.max(start + 1, Math.round(to * length)) };
   }).filter(span => span.end > span.start).sort((a, b) => a.start - b.start);
 
   const merged: { start: number; end: number }[] = [];
@@ -27,7 +31,7 @@ export function selectionSpans(selections: SelectionArea[], length: number) {
     if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
     else merged.push(span);
   }
-  if (!merged.length && length > 0) merged.push({ start: 0, end: length });
+  if (!merged.length) merged.push({ start: 0, end: length });
   return merged;
 }
 

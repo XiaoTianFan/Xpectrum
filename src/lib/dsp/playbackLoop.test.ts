@@ -12,6 +12,10 @@ function region(startX: number, endX: number, options: Partial<SelectionArea> = 
 }
 
 test('loop spans merge overlaps and touching edges, skip gaps and use the entire time projection', () => {
+  assert.deepEqual(selectionSpans([region(.12, .1201), region(.9999, 1)], 1000), [
+    { start: 120, end: 121 }, { start: 999, end: 1000 },
+  ]);
+  assert.deepEqual(selectionSpans([region(0, 1)], 0), []);
   const points = [.6, .4, .8, .6].map(x => ({ x, y: .25 }));
   assert.deepEqual(selectionSpans([
     region(.96, .88), region(.60, .60, { type: 'lasso', points }),
