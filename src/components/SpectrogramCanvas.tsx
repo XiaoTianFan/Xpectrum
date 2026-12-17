@@ -27,6 +27,7 @@ import {
 import { createSpectrogramRenderer, SpectrogramRenderer } from '../lib/spectrogramRenderer';
 import { applyGainEdit } from '../lib/gainEditCommand';
 import { seekPlaybackToProgress } from '../lib/useAudioPlayback';
+import { selectionSpans } from '../lib/dsp/playbackLoop';
 
 const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
@@ -67,6 +68,9 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
   const currentAudioState = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
   const channelCount = currentAudioState?.channels ?? 1;
+  const isLooping = useAppStore(state => state.isLooping);
+  const length = currentAudioState?.audioBuffer.length ?? 0;
+  const loopSpans = useMemo(() => isLooping ? selectionSpans(selections, length) : [], [isLooping, selections, length]);
 
   const minSpan = Math.max(0.01, 4 / Math.max(currentAudioState?.frames ?? 0, 1));
   const timeTickCount = canvasSize.width < 480 ? 3 : 5;
@@ -92,6 +96,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !document.querySelector('dialog[open]') &&
+          !(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]'))) {
+        clearSelections();
+      }
+
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         if (e.shiftKey) {
@@ -109,7 +118,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [redo, undo]);
+  }, [clearSelections, redo, undo]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -236,7 +245,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     );
     const brushReferenceHeight = point.coordinateSpace === 'channel-local' ? rect.height / 2 : rect.height;
 
-    replaceOnCommitRef.current = !e.metaKey && !e.ctrlKey;
+    replaceOnCommitRef.current = !e.metaKey && !e.ctrlKey && !useAppStore.getState().addingSelection;
 
     const nextSelection: Partial<SelectionArea> = {
       id: crypto.randomUUID(),
@@ -314,7 +323,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     if (!gesture || gesture.kind !== 'single' || isProcessing) return;
 
     if (!gesture.dragged && (!draft || e.pointerType === 'touch')) {
-      if (!draft) clearSelections();
+      if (!draft && !isLooping) clearSelections();
       void seekPlaybackToProgress(displayXToWorldX(gesture.start.x, gesture.view) * 100);
       return;
     }
@@ -432,6 +441,14 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         </div>
       ) : null}
 
+      {loopSpans.map(({ start, end }) => {
+        const left = worldXToDisplayX(start / length, spectrogramView);
+        const right = worldXToDisplayX(end / length, spectrogramView);
+        if (right <= 0 || left >= 1) return null;
+        return <div key={start} aria-hidden="true"
+          className="loop-span absolute top-0 z-20 h-2 border-x-[3px] border-t-[3px] border-brand-blue pointer-events-none"
+          style={{ left: left * 100 + '%', width: (right - left) * 100 + '%' }} />;
+      })}
       {currentAudioState && <Playhead view={spectrogramView} />}
     </main>
   );

@@ -126,6 +126,12 @@ Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Four
 
 The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the uploaded audio and detector token.
 
+## Looping a selection
+
+Draw a region on the spectrogram, turn on **Loop** beside the playback controls, then press **Play**. The blue brackets show the repeating intervals. The player follows time only, so a narrow frequency selection still plays the full sound at those times.
+
+Use **Add to selection** (**Add** on phones) or hold Ctrl or Command while drawing another region. Separate intervals play from left to right, skipping gaps. Overlaps play once. You can change the selection while listening. **Clear** returns to a whole-file loop. Turn **Loop** off to continue past the selection. Opening another recording turns it off automatically.
+
 ## Touch controls
 
 Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet. Choose **Upload**, then use the playback controls at the bottom.

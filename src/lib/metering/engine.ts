@@ -2,7 +2,7 @@ import { Analyzer, type Readings } from './analyzer';
 import type { Request, Response } from './analyzer.worker';
 import type { MeterId } from './catalog';
 import { defaults, needsFreshSamples, type Settings } from './settings';
-import type { PcmAudio } from '../dsp/pcm';
+import type { PlaybackSource } from '../dsp/playbackLoop';
 
 type Release = (samples: Float32Array[]) => void;
 type Listener = (readings: Readings | null) => void;
@@ -24,7 +24,8 @@ export class MeterEngine {
   private resets = new Set<MeterId>();
   private settingsChanged = true;
   private nextSample?: number;
-  private backlog?: { pcm: PcmAudio; start: number; end: number };
+  private source?: PlaybackSource;
+  private backlog?: { pcm: PlaybackSource; start: number; end: number };
   private enabled: MeterId[] = [];
 
   constructor(private settings: Settings = defaults) {}
@@ -98,6 +99,7 @@ export class MeterEngine {
     this.invalidThrough.clear();
     this.deferred.clear();
     this.nextSample = undefined;
+    this.source = undefined;
     this.backlog = undefined;
     this.fallback = undefined;
     this.publish(null);
@@ -131,9 +133,10 @@ export class MeterEngine {
     this.reset();
   }
 
-  play(pcm: PcmAudio, start: number, end: number) {
+  play(pcm: PlaybackSource, start: number, end: number) {
     if (!this.enabled.length || start >= end) return;
-    if (this.nextSample !== undefined && start !== this.nextSample) this.reset();
+    if (this.nextSample !== undefined && (start !== this.nextSample || pcm !== this.source)) this.reset();
+    this.source = pcm;
     this.nextSample = end;
     if (this.backlog) this.backlog.end = end;
     else this.backlog = { pcm, start, end };

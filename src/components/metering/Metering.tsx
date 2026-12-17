@@ -93,8 +93,8 @@ export default function Metering({ active }: { active: boolean }) {
   useEffect(() => {
     engine.reset();
     if (!file) return;
-    return observePlayback((pcm, from, to) => {
-      if (pcm === file.audioBuffer) engine.play(pcm, from, to);
+    return observePlayback((pcm, from, to, source) => {
+      if (pcm === file.audioBuffer) engine.play(source, from, to);
     });
   }, [engine, file]);
   useEffect(() => {

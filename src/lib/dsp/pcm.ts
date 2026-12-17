@@ -43,18 +43,22 @@ export class PcmAudio {
     if (this.contiguous && !scratch && start + length <= this.length) {
       return this.contiguous[channel].slice(start, start + length);
     }
-    const output = scratch && scratch.buffer.byteLength >= length * Float32Array.BYTES_PER_ELEMENT
-      ? new Float32Array(scratch.buffer, 0, length) : new Float32Array(length);
+    const output = sampleBuffer(length, scratch);
+    this.copyTo(output, 0, channel, start, length);
+    if (start + length > this.length) output.fill(0, Math.max(0, this.length - start));
+    return output;
+  }
+
+  // Read a section into an existing destination, including across page boundaries.
+  copyTo(output: Float32Array, offset: number, channel: number, start: number, length: number) {
     const end = Math.min(this.length, start + length);
     for (let index = start; index < end;) {
       const page = this.planes[channel][Math.floor(index / PAGE_SIZE)];
-      const offset = index % PAGE_SIZE;
-      const count = Math.min(end - index, page.length - offset);
-      output.set(page.subarray(offset, offset + count), index - start);
+      const inPage = index % PAGE_SIZE;
+      const count = Math.min(end - index, page.length - inPage);
+      output.set(page.subarray(inPage, inPage + count), offset + index - start);
       index += count;
     }
-    if (end < start + length) output.fill(0, end - start, length);
-    return output;
   }
 
   withPatches(patches: AudioPatch[]) {
@@ -83,6 +87,11 @@ export class PcmAudio {
     }
     return new PcmAudio(this.sampleRate, this.length, planes);
   }
+}
+
+export function sampleBuffer(length: number, scratch?: Float32Array) {
+  return scratch && scratch.buffer.byteLength - scratch.byteOffset >= length * Float32Array.BYTES_PER_ELEMENT
+    ? new Float32Array(scratch.buffer, scratch.byteOffset, length) : new Float32Array(length);
 }
 
 // Only copy changed pages when starting after an edit or undo. A full reload is

@@ -1,4 +1,5 @@
 import { PAGE_SIZE, PcmAudio } from './pcm';
+import type { PlaybackSource } from './playbackLoop';
 
 const BLOCK = 4 * PAGE_SIZE;
 const LIMIT = 8;
@@ -13,7 +14,7 @@ export function needsPlaybackWindow(audio: PcmAudio) {
 export class PlaybackWindow {
   private pending = 0;
 
-  constructor(private audio: PcmAudio, private cursor: number) {}
+  constructor(private audio: PlaybackSource, private cursor: number) {}
 
   next(recycled?: Float32Array[]) {
     if (recycled) this.pending--;

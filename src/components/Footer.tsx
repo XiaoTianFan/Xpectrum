@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Pause, Play, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
 import { formatTime } from '../lib/spectrogramView';
 import { useAppStore } from '../store';
 import { useAudioPlayback, toggleAudioPlayback } from '../lib/useAudioPlayback';
@@ -8,7 +8,9 @@ export function Footer({ metering }: { metering: boolean }) {
   const isPlaying = useAppStore(state => state.isPlaying);
   const isProcessing = useAppStore(state => state.isProcessing);
   const volume = useAppStore(state => state.volume);
-  const { setVolume } = useAppStore.getState();
+  const isLooping = useAppStore(state => state.isLooping);
+  const hasSelection = useAppStore(state => state.selections.length > 0);
+  const { setVolume, toggleLoop } = useAppStore.getState();
   const { jumpToStart, jumpToEnd, jumpToProgress } = useAudioPlayback();
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
   const disabled = !loaded || isProcessing;
@@ -20,7 +22,7 @@ export function Footer({ metering }: { metering: boolean }) {
   return (
     <footer aria-label="Playback" className={'transport' + (metering ? ' with-seek' : '')}>
       <Seek disabled={disabled} onSeek={jumpToProgress} />
-      <div className="flex items-center gap-1 sm:gap-4">
+      <div className="flex items-center gap-1 sm:gap-4 sm:pl-[60px]">
         <button aria-label="Jump to start" onClick={jumpToStart} disabled={disabled} className={skipStyle}>
           <SkipBack size={20} fill="currentColor" />
         </button>
@@ -30,6 +32,11 @@ export function Footer({ metering }: { metering: boolean }) {
         </button>
         <button aria-label="Jump to end" onClick={jumpToEnd} disabled={disabled} className={skipStyle}>
           <SkipForward size={20} fill="currentColor" />
+        </button>
+        <button aria-label="Loop" aria-pressed={isLooping} onClick={toggleLoop} disabled={disabled}
+          title={hasSelection ? 'Loop selected time ranges' : 'Loop entire file'}
+          className="grid size-11 place-items-center rounded-lg text-stone-600 enabled:hover:bg-stone-200 aria-pressed:bg-brand-blue aria-pressed:text-white aria-pressed:enabled:hover:bg-brand-blue-hover disabled:opacity-40">
+          <Repeat size={21} aria-hidden="true" />
         </button>
       </div>
       <div className="flex items-center gap-2 min-w-0 justify-self-end text-stone-600">
@@ -65,7 +72,11 @@ function Seek({ onSeek, disabled }: { onSeek: (progress: number) => void; disabl
     <div className="seek">
       <span ref={elapsed} />
       <input aria-label="Seek" ref={range} type="range" min="0" max="100" step="any" disabled={disabled}
-        onChange={e => onSeek(e.target.valueAsNumber)} />
+        onChange={e => {
+          onSeek(e.target.valueAsNumber);
+          // Seeking outside the loop can snap back to the current value.
+          e.target.value = String(useAppStore.getState().playheadProgress);
+        }} />
       <span>{formatTime(duration)}</span>
     </div>
   );

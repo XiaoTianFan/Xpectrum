@@ -1,8 +1,9 @@
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './audioSession';
 import { PcmAudio, playbackUpdate } from './dsp/pcm';
 import { needsPlaybackWindow, PlaybackWindow } from './dsp/playbackWindow';
-import { useEffect } from 'react';
-import { SelectionArea, useAppStore } from '../store';
+import { PlaybackLoop, selectionSpans, type PlaybackSource } from './dsp/playbackLoop';
+import { useEffect, useMemo } from 'react';
+import { useAppStore } from '../store';
 
 let audioCtx: AudioContext | null = null;
 let workletNode: AudioWorkletNode | null = null;
@@ -16,7 +17,9 @@ let endedPlayback = false;
 let session = 0;
 let playbackWindow: PlaybackWindow | null = null;
 
-type PlayedRange = (buffer: PcmAudio, start: number, end: number) => void;
+let currentLoop: PlaybackLoop | null = null;
+
+type PlayedRange = (buffer: PcmAudio, start: number, end: number, source: PlaybackSource) => void;
 const rangeListeners = new Set<PlayedRange>();
 export function observePlayback(listener: PlayedRange) {
   rangeListeners.add(listener);
@@ -54,11 +57,14 @@ function reportPlaybackError(error: unknown) {
 export function useAudioPlayback() {
   const isPlaying = useAppStore(state => state.isPlaying);
   const volume = useAppStore(state => state.volume);
-  const selections = useAppStore(state => state.selections);
+  const loopSelections = useAppStore(state => state.isLooping ? state.selections : null);
   const documentId = useAppStore(state => state.documentId);
   const { setIsPlaying, setPlayheadProgress } = useAppStore.getState();
 
   const currentBuffer = useAppStore(state => state.audioHistory[state.currentHistoryIndex]?.audioBuffer);
+  const loop = useMemo(() => currentBuffer?.length && loopSelections
+    ? new PlaybackLoop(currentBuffer, loopSelections) : null, [currentBuffer, loopSelections]);
+
   useEffect(() => {
     // Navigation may preserve this page in the back/forward cache. Relinquish
     // the device and resume from the last position on the next explicit Play.
@@ -80,6 +86,7 @@ export function useAudioPlayback() {
   }, [documentId]);
 
   useEffect(() => {
+    currentLoop = loop;
     if (!currentBuffer) {
       closePlayback();
       pauseOffsetSeconds = 0;
@@ -88,15 +95,15 @@ export function useAudioPlayback() {
       return;
     }
 
-    pauseOffsetSeconds = clampSeconds(pauseOffsetSeconds, currentBuffer.duration);
-    latestWorkletPositionSeconds = clampSeconds(latestWorkletPositionSeconds, currentBuffer.duration);
+    pauseOffsetSeconds = playbackPosition(pauseOffsetSeconds, currentBuffer);
+    latestWorkletPositionSeconds = pauseOffsetSeconds;
     setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, currentBuffer.duration));
 
     if (!useAppStore.getState().isPlaying) {
       workletNode?.port.postMessage({ type: 'seek', session: ++session,
         offsetSamples: secondsToSamples(pauseOffsetSeconds, currentBuffer.sampleRate) });
     }
-  }, [currentBuffer, setPlayheadProgress]);
+  }, [currentBuffer, loop, setPlayheadProgress]);
 
   useEffect(() => {
     if (gainNode) {
@@ -108,12 +115,10 @@ export function useAudioPlayback() {
     if (!currentBuffer) return;
 
     if (isPlaying) {
-      if (endedPlayback || pauseOffsetSeconds >= currentBuffer.duration) {
-        endedPlayback = false;
-        pauseOffsetSeconds = 0;
-        latestWorkletPositionSeconds = 0;
-        setPlayheadProgress(0);
-      }
+      const restart = endedPlayback || pauseOffsetSeconds >= currentBuffer.duration;
+      pauseOffsetSeconds = playbackPosition(restart ? 0 : pauseOffsetSeconds, currentBuffer);
+      latestWorkletPositionSeconds = pauseOffsetSeconds;
+      setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, currentBuffer.duration));
 
       void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
       return;
@@ -127,74 +132,32 @@ export function useAudioPlayback() {
     if (!endedPlayback) {
       pauseOffsetSeconds = latestWorkletPositionSeconds;
     }
-  }, [currentBuffer, isPlaying]);
-
-  const getSelectionTimeRange = () => {
-    if (!currentBuffer || selections.length === 0) {
-      return null;
-    }
-
-    return getSelectionPlaybackRange(selections, currentBuffer.duration);
-  };
+  }, [currentBuffer, isPlaying, loop, setPlayheadProgress]);
 
   const jumpToStart = () => {
-    const duration = currentBuffer?.duration ?? 0;
-    const range = getSelectionTimeRange();
-    const nextOffset = range?.startSeconds ?? 0;
-    seekToSeconds(nextOffset, duration, currentBuffer?.sampleRate ?? 1);
-
-    if (isPlaying && currentBuffer) {
-      void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
-    }
+    if (!currentBuffer) return;
+    const spans = loop?.ranges ?? selectionSpans(useAppStore.getState().selections, currentBuffer.length);
+    const start = spans[0]?.start ?? 0;
+    seekToSeconds(start / currentBuffer.sampleRate, currentBuffer.duration, currentBuffer.sampleRate);
+    if (isPlaying) void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
   };
 
   const jumpToEnd = () => {
     if (!currentBuffer) return;
-
-    const range = getSelectionTimeRange();
-    const nextOffset = range?.endSeconds ?? currentBuffer.duration;
-    seekToSeconds(nextOffset, currentBuffer.duration, currentBuffer.sampleRate);
-
-    if (isPlaying) {
-      setIsPlaying(false);
-    }
+    const spans = loop?.ranges ?? selectionSpans(useAppStore.getState().selections, currentBuffer.length);
+    const end = spans.at(-1)?.end ?? currentBuffer.length;
+    seekToSeconds(end / currentBuffer.sampleRate, currentBuffer.duration, currentBuffer.sampleRate);
+    if (isPlaying) setIsPlaying(false);
   };
 
-  const jumpToProgress = (progressPercent: number) => {
-    if (!currentBuffer) return;
-
-    const nextOffset = (clampProgress(progressPercent) / 100) * currentBuffer.duration;
-    seekToSeconds(nextOffset, currentBuffer.duration, currentBuffer.sampleRate);
-
-    if (isPlaying) {
-      void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
-    }
-  };
-
-  return { jumpToStart, jumpToEnd, jumpToProgress };
+  return { jumpToStart, jumpToEnd, jumpToProgress: seekPlaybackToProgress };
 }
 
-export function getSelectionPlaybackRange(selections: SelectionArea[], duration: number) {
-  if (selections.length === 0 || duration <= 0) return null;
-
-  let start = 1;
-  let end = 0;
-
-  for (const selection of selections) {
-    const selectionStart = Math.min(selection.startX, selection.endX);
-    const selectionEnd = Math.max(selection.startX, selection.endX);
-    start = Math.min(start, selectionStart);
-    end = Math.max(end, selectionEnd);
-  }
-
-  if (end <= start) return null;
-
-  return {
-    startSeconds: start * duration,
-    endSeconds: end * duration,
-    startProgress: start * 100,
-    endProgress: end * 100,
-  };
+function playbackPosition(seconds: number, buffer: PcmAudio) {
+  const position = clampSeconds(seconds, buffer.duration);
+  if (!currentLoop || currentLoop.audio !== buffer) return position;
+  const offset = currentLoop.offsetAt(secondsToSamples(position, buffer.sampleRate));
+  return currentLoop.sampleAt(offset) / buffer.sampleRate;
 }
 
 export async function seekPlaybackToProgress(progressPercent: number) {
@@ -205,7 +168,7 @@ export async function seekPlaybackToProgress(progressPercent: number) {
   if (!currentBuffer) return;
 
   const nextOffset = (clampProgress(progressPercent) / 100) * currentBuffer.duration;
-  seekToSeconds(nextOffset, currentBuffer.duration, currentBuffer.sampleRate);
+  seekToSeconds(playbackPosition(nextOffset, currentBuffer), currentBuffer.duration, currentBuffer.sampleRate);
 
   if (state.isPlaying) {
     await startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
@@ -232,13 +195,16 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number) {
   pauseOffsetSeconds = clampedOffset;
   latestWorkletPositionSeconds = clampedOffset;
   endedPlayback = false;
-  const offsetSamples = secondsToSamples(clampedOffset, buffer.sampleRate);
-  playbackWindow = needsPlaybackWindow(buffer) ? new PlaybackWindow(buffer, offsetSamples) : null;
+  const sample = secondsToSamples(clampedOffset, buffer.sampleRate);
+  const offsetSamples = currentLoop?.offsetAt(sample) ?? sample;
+  const source = currentLoop ?? buffer;
+  playbackWindow = needsPlaybackWindow(buffer) ? new PlaybackWindow(source, offsetSamples) : null;
   workletNode.port.postMessage({
     type: 'play',
     session: requested,
     offsetSamples,
-    streamLength: playbackWindow ? buffer.length : undefined,
+    ranges: playbackWindow ? undefined : currentLoop?.ranges,
+    streamLength: playbackWindow ? source.length : undefined,
   });
   if (playbackWindow) {
     enqueue();
@@ -260,7 +226,7 @@ async function ensurePlaybackGraph(buffer: PcmAudio) {
   if (!workletNode) {
     // Cache the module per context. Pausing during download must not connect
     // the output until the next Play, or register the processor twice.
-    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=2`);
+    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=3`);
     try {
       await playbackModule;
     } catch (error) {
@@ -350,12 +316,13 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
     }
     const { duration, sampleRate } = buffer;
     if (message.playedFrom < message.samples) {
-      for (const listener of rangeListeners) listener(buffer, message.playedFrom, message.samples);
+      for (const listener of rangeListeners) listener(buffer, message.playedFrom, message.samples, currentLoop ?? buffer);
     }
 
     if (message.type === 'position') {
       if (state.isPlaying && playbackWindow) enqueue();
-      latestWorkletPositionSeconds = clampSeconds(message.samples / sampleRate, duration);
+      const sample = currentLoop?.sampleAt(message.samples) ?? message.samples;
+      latestWorkletPositionSeconds = clampSeconds(sample / sampleRate, duration);
       pauseOffsetSeconds = latestWorkletPositionSeconds;
       state.setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, duration));
     }

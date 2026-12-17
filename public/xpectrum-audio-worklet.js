@@ -5,6 +5,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
     this.channels = [];
     this.queue = null;
     this.length = 0;
+    this.ranges = null;
     this.position = 0;
     this.isPlaying = false;
     this.reportSize = Math.round((typeof sampleRate === 'number' ? sampleRate : 48000) / 25);
@@ -18,6 +19,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         this.channels = [];
         this.queue = null;
         this.length = this.position = this.reportStart = 0;
+        this.ranges = null;
         this.isPlaying = false;
         return;
       }
@@ -25,6 +27,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       if (message.type === 'load') {
         this.queue = null;
         this.channels = message.channels || [];
+        this.ranges = null;
         this.length = message.length || 0;
         this.reportStart = this.position = Math.min(this.position, this.length);
         this.isPlaying = false;
@@ -51,7 +54,13 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         this.session = message.session;
         this.position = clampSample(message.offsetSamples || 0, this.length);
         this.reportStart = this.position;
-        if (message.type === 'play') this.isPlaying = true;
+        // Resident files are read directly from the original planes. Streamed
+        // blocks already contain the selected audio in playback order.
+        this.ranges = message.ranges || null;
+        this.rangeIndex = 0;
+        this.cycleStart = 0;
+        while (this.ranges && this.ranges[this.rangeIndex + 1]?.offset <= this.position) this.rangeIndex++;
+        this.isPlaying = message.type === 'play';
         return;
       }
 
@@ -89,12 +98,17 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
     let written = 0;
     // Only advance for available PCM. A late block yields silence until it
     // arrives, without skipping samples or reporting them to the meters.
-    while (written < frames && this.position < this.length) {
+    const end = this.ranges ? Infinity : this.length;
+    while (written < frames && this.position < end) {
       const block = this.queue?.[0];
       const channels = block ? block.channels : this.channels;
       if (!channels.length) break;
-      const offset = this.position - (block ? block.start : 0);
-      const count = Math.min(frames - written, channels[0].length - offset);
+      const range = this.ranges?.[this.rangeIndex];
+      const offset = range
+        ? range.start + (this.position - this.cycleStart - range.offset)
+        : this.position - (block ? block.start : 0);
+      const limit = range ? range.end : channels[0].length;
+      const count = Math.min(frames - written, limit - offset);
       if (offset < 0 || count <= 0) break;
       for (let channel = 0; channel < output.length; channel++) {
         const source = channels[Math.min(channel, channels.length - 1)];
@@ -103,13 +117,19 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       }
       this.position += count;
       written += count;
+      // Continue filling this very render quantum across a selection edge.
+      // Never wait for the UI or emit a position message per wrap.
+      if (range && offset + count === limit && ++this.rangeIndex === this.ranges.length) {
+        this.rangeIndex = 0;
+        this.cycleStart = this.position;
+      }
       if (block && offset + count === channels[0].length) {
         this.queue.shift();
         this.port.postMessage({ type: 'consumed', session: this.session, channels }, channels.map(s => s.buffer));
       }
     }
     if (written < frames) for (const channel of output) channel.fill(0, written);
-    if (this.position === this.length) {
+    if (this.position === end) {
       this.isPlaying = false;
       this.report('ended');
       return true;

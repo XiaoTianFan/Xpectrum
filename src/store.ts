@@ -105,6 +105,8 @@ interface AppState {
   brushSize: number;
   setBrushSize: (size: number) => void;
   
+  addingSelection: boolean;
+  toggleAddSelection: () => void;
   selections: SelectionArea[];
   addSelection: (selection: SelectionArea) => void;
   replaceSelections: (selection: SelectionArea) => void;
@@ -132,6 +134,8 @@ interface AppState {
   detectionResult: FingerprintDetectionResult | null;
   setDetectionResult: (result: FingerprintDetectionResult | null) => void;
 
+  isLooping: boolean;
+  toggleLoop: () => void;
   isPlaying: boolean;
   setIsPlaying: (playing: boolean) => void;
   togglePlayback: () => void;
@@ -150,7 +154,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   setActiveTab: (tab) => set({ activeTab: tab }),
   
   editMode: 'manual',
-  setEditMode: (mode) => set({ editMode: mode }),
+  setEditMode: (mode) => set({ editMode: mode, addingSelection: false }),
   
   gain: 0,
   setGain: (gain) => set({ gain }),
@@ -171,10 +175,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   brushSize: 10,
   setBrushSize: (size) => set({ brushSize: size }),
   
+  addingSelection: false,
+  toggleAddSelection: () => set(state => ({
+    addingSelection: !state.addingSelection,
+    activeTool: state.activeTool ?? 'time',
+  })),
   selections: [],
   addSelection: (sel) => set((state) => ({ selections: [...state.selections, sel] })),
   replaceSelections: (sel) => set({ selections: [sel] }),
-  clearSelections: () => set({ selections: [] }),
+  clearSelections: () => set({ selections: [], addingSelection: false }),
   
   documentId: 0,
   audioHistory: [],
@@ -184,9 +193,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     documentId: state.documentId + 1,
     audioHistory: [],
     currentHistoryIndex: -1,
+    addingSelection: false,
     selections: [],
     spectrogramView: { startX: 0, endX: 1 },
     playheadProgress: 0,
+    isLooping: false,
     isPlaying: false,
     processingWarning: null,
     detectionResult: null,
@@ -196,9 +207,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     documentId: get().documentId + 1,
     audioHistory: [audioState],
     currentHistoryIndex: 0,
+    addingSelection: false,
     selections: [],
     spectrogramView: { startX: 0, endX: 1 },
     playheadProgress: 0,
+    isLooping: false,
     isPlaying: false,
     processingWarning: null,
     detectionResult: null,
@@ -212,19 +225,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     return {
       audioHistory: newHistory,
       currentHistoryIndex: newHistory.length - 1,
+      addingSelection: !!options?.preserveSelections && state.addingSelection,
       selections: options?.preserveSelections ? state.selections : []
     };
   }),
 
   undo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex > 0) {
-      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [] };
+      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], addingSelection: false };
     }
     return state;
   }),
   redo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
-      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [] };
+      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], addingSelection: false };
     }
     return state;
   }),
@@ -266,6 +280,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   detectionResult: null,
   setDetectionResult: (detectionResult) => set({ detectionResult }),
   
+  isLooping: false,
+  toggleLoop: () => set(state => state.currentHistoryIndex < 0 || state.isProcessing
+    ? state : { isLooping: !state.isLooping }),
   isPlaying: false,
   setIsPlaying: (playing: boolean) => set({ isPlaying: playing }),
   togglePlayback: () => set((state) => {

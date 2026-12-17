@@ -1,4 +1,4 @@
-import { Brush, Lasso, MoveHorizontal, MoveVertical, SlidersHorizontal, SquareDashed } from 'lucide-react';
+import { Brush, Lasso, MoveHorizontal, MoveVertical, SlidersHorizontal, SquareDashed, SquarePlus } from 'lucide-react';
 import { useAppStore } from '../store';
 import { getViewSpan, isSpectrogramViewZoomed } from '../lib/spectrogramView';
 import { cn } from '../lib/utils';
@@ -46,11 +46,13 @@ function GestureHelp() {
   const reset = useAppStore(state => state.resetSpectrogramView);
   const hasSelection = useAppStore(state => state.selections.length > 0);
   const clear = useAppStore(state => state.clearSelections);
+  const adding = useAppStore(state => state.addingSelection);
+  const toggleAddSelection = useAppStore(state => state.toggleAddSelection);
   const active = useAppStore(state => state.activeTool);
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
   const instant = useAppStore(state => state.editMode === 'instant');
   const zoomed = isSpectrogramViewZoomed(view);
-  const hint = !active ? 'Tap to seek' : instant ? 'Drag to apply gain' : 'Drag to select';
+  const hint = !active ? 'Tap to seek' : instant ? 'Drag to apply gain' : adding ? 'Drag to add' : 'Drag to select';
 
   if (!loaded) return null;
   return (
@@ -60,8 +62,14 @@ function GestureHelp() {
         {zoomed ? (1 / getViewSpan(view)).toFixed(1) + '× · Fit' : 'Fit'}
       </button>
       <span className="text-center">
-        {zoomed ? 'Pan with two fingers' : hint + ' · Pinch to zoom'}
+        {zoomed ? 'Pan with two fingers' : hasSelection ? hint : hint + ' · Pinch to zoom'}
       </span>
+      {hasSelection && !instant && (
+        <button aria-label="Add to selection" aria-pressed={adding} onClick={toggleAddSelection}
+          className="h-11 px-1.5 flex items-center gap-1 font-bold text-brand-blue rounded-sm aria-pressed:bg-brand-blue aria-pressed:text-white">
+          <SquarePlus size={15} />Add
+        </button>
+      )}
       <button aria-label="Clear selection" className="h-11 min-w-11 px-1 text-brand-blue font-bold disabled:text-stone-400"
         disabled={!hasSelection} onClick={clear}>Clear</button>
     </div>

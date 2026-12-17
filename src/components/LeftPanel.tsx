@@ -5,7 +5,7 @@ import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
 import { useState } from 'react';
-import { Fingerprint, Pencil, Redo2, Undo2, X } from 'lucide-react';
+import { Fingerprint, Pencil, Redo2, SquarePlus, Undo2, X } from 'lucide-react';
 import { tools } from './MobileToolbar';
 
 export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -15,6 +15,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
   const activeTool = useAppStore(state => state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
+  const adding = useAppStore(state => state.addingSelection);
   const audioHistory = useAppStore(state => state.audioHistory);
   const currentHistoryIndex = useAppStore(state => state.currentHistoryIndex);
   const isProcessing = useAppStore(state => state.isProcessing);
@@ -25,6 +26,8 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
     setEditMode,
     setGain,
     setActiveTool,
+    toggleAddSelection,
+    clearSelections,
     setBrushSize,
     undo,
     redo,
@@ -123,7 +126,11 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
       {activeTab === 'edit' && (
         <div className="flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
           <div className="hidden lg:flex flex-col gap-2">
-            <div className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</div>
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
+              <button aria-label="Clear selection" onClick={clearSelections} disabled={!selections.length || isProcessing}
+                className="text-xs text-brand-blue font-semibold disabled:text-stone-400">Clear</button>
+            </div>
             <div className="grid grid-cols-2 gap-2">
               {tools.map(({ tool, Icon, label }) => (
                 <button key={tool} aria-pressed={activeTool === tool}
@@ -138,6 +145,12 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
                   <span className="text-[10px] font-medium">{label}</span>
                 </button>
               ))}
+              <button aria-label="Add to selection" aria-pressed={adding} disabled={!hasAudio || editMode !== 'manual' || isProcessing}
+                title="Keep existing regions when drawing another" onClick={toggleAddSelection}
+                className="flex flex-col items-center justify-center p-3 rounded-sm gap-1 border border-dashed border-stone-400 text-stone-600 aria-pressed:border-brand-blue aria-pressed:bg-brand-blue aria-pressed:text-white disabled:opacity-40">
+                <SquarePlus size={20} />
+                <span className="text-[10px] font-medium">Add to selection</span>
+              </button>
             </div>
           </div>
 
