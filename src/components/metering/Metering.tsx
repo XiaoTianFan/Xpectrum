@@ -56,8 +56,8 @@ function LiveSource({ engine, setRate, thaw }: { engine: MeterEngine; setRate: (
         {live?.error || (share
           ? 'Choose a tab or screen and enable audio sharing.'
           : !window.isSecureContext
-            ? 'Live input needs HTTPS. Upload a recording to analyze it here.'
-            : 'This browser can’t share system audio. ' + (mic ? 'Use the microphone or upload a file.' : 'Upload a file.'))}
+            ? 'Live input needs HTTPS. Open a recording to analyze it here.'
+            : 'This browser can’t share system audio. ' + (mic ? 'Use the microphone or open a file.' : 'Open a file.'))}
       </span>
     </div>
   );

@@ -43,7 +43,7 @@ export default function App() {
 
   return (
     <div className="workspace bg-surface-main text-stone-800 h-full flex flex-col font-manrope select-none">
-      <Header view={view} switchView={switchView} fileInputRef={fileInput} onUpload={() => setToolsOpen(false)} />
+      <Header view={view} switchView={switchView} fileInputRef={fileInput} onOpen={() => setToolsOpen(false)} />
       {!metering && <MobileToolbar open={toolsOpen} setOpen={setToolsOpen} />}
       <div className="flex-1 flex min-h-0 overflow-hidden relative">
         {!metering && <>

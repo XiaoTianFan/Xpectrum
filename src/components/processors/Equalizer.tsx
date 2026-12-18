@@ -1,16 +1,18 @@
+import { parameterReset } from '../parameterReset';
 import { createPortal } from 'react-dom';
 import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Pause, Play, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { toggleAudioPlayback } from '../../lib/useAudioPlayback';
 import { coefficients, defaultEQ, eqMaxHz, hasGain, magnitude, shapes, type Band, type EQ, type Shape } from '../../lib/processors/eq';
-import { Amount, Slider } from './Controls';
+import { Amount, Choice, Slider } from './Controls';
 
 export function EQCurve({ eq, rate, selected, edit }: {
   eq: EQ; rate: number; selected?: number; edit?: (index: number, patch: Partial<Band>) => void;
 }) {
   const plot = useRef<SVGSVGElement>(null);
   const drag = useRef<number>(null);
+  const hit = useRef<number>(null);
   const [width, setWidth] = useState(640);
   const small = !edit;
   useEffect(() => {
@@ -49,6 +51,11 @@ export function EQCurve({ eq, rate, selected, edit }: {
   const frequencies = width < 490 ? [30,100,500,2000,10000] : [30,60,125,250,500,1000,2000,4000,8000,16000];
   return <svg className={small ? 'eq-mini' : 'eq-plot'} ref={plot} viewBox={'0 0 '+w+' '+h}
     height={h} preserveAspectRatio="none" role="img" aria-label={small ? 'EQ curve preview' : 'EQ response. Drag band points to change frequency and gain.'}
+    {...parameterReset(() => {
+      if (selected === undefined || hit.current !== selected) return;
+      const b = eq.bands[selected];
+      edit(selected, hasGain(b.type) ? { gain: 0 } : { gain: 0, type: b.initial?.type ?? 'bell' });
+    }, small)}
     onPointerDown={e => {
       if (small || !e.isPrimary) return;
       const [cx,cy] = position(e);
@@ -57,6 +64,7 @@ export function EQCurve({ eq, rate, selected, edit }: {
         const distance = Math.hypot(cx-x(b.hz),cy-y(hasGain(b.type) ? b.gain : 0));
         if (distance < closest) { index = i; closest = distance; }
       });
+      hit.current = index;
       if (index < 0) return;
       drag.current = index;
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -89,11 +97,12 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
   const [index, setIndex] = useState(0);
   const playing = useAppStore(s => s.isPlaying);
   const band = eq.bands[index];
+  const neutral = band.initial ?? band;
   const { setEffect } = useAppStore.getState();
   const update = (patch: Partial<EQ>) => setEffect({ ...eq, ...patch });
   const edit = (i: number, patch: Partial<Band>) => {
     setIndex(i);
-    if (Object.keys(patch).length) update({ bands: eq.bands.map((b,j) => i===j ? { ...b, ...patch } : b) });
+    if (Object.keys(patch).length) update({ bands: eq.bands.map((b,j) => i===j ? { ...b, initial: b.initial ?? { hz: b.hz, q: b.q, type: b.type }, ...patch } : b) });
   };
   const add = () => {
     const max = eqMaxHz(rate);
@@ -117,7 +126,7 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
         <button disabled={busy} className="fx-icon" onClick={close} aria-label="Collapse equalizer"><X size={19}/></button>
       </header>
       <fieldset disabled={busy}>
-        <div className="fx-segment" aria-label="Phase response" role="group">
+        <div className="fx-segment" aria-label="Phase response" {...parameterReset(() => update({phase: 'low'}))} role="group">
           <button aria-pressed={eq.phase === 'low'} onClick={() => update({ phase: 'low' })}>Low latency</button>
           <button aria-pressed={eq.phase === 'linear'} onClick={() => update({ phase: 'linear' })}>Linear phase</button>
         </div>
@@ -133,15 +142,14 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
         </div>
         <div className="eq-parameters" key={index}>
           <div className="eq-filter">
-            <label><input type="checkbox" checked={band.enabled} onChange={e => edit(index,{enabled:e.target.checked})}/> Band {index+1}</label>
-            <select aria-label="Band shape" value={band.type} onChange={e => edit(index,{ type: e.target.value as Shape })}>
-              {Object.entries(shapes).map(([key,label]) => <option key={key} value={key}>{label}</option>)}
-            </select>
+            <label {...parameterReset(() => edit(index,{enabled:true}))}><input type="checkbox" checked={band.enabled} onChange={e => edit(index,{enabled:e.target.checked})}/> Band {index+1}</label>
+            <Choice name="Band shape" value={band.type} neutral={neutral.type}
+              options={Object.entries(shapes) as [Shape, string][]} change={type => edit(index,{type})}/>
           </div>
-          <Slider name="Frequency" value={band.hz} unit="Hz" min={20} max={eqMaxHz(rate)} log change={hz => edit(index,{hz})}/>
-          <Slider name="Gain" unit="dB" value={hasGain(band.type) ? band.gain : 0} min={-18} max={18} step={.1}
+          <Slider name="Frequency" neutral={neutral.hz} value={band.hz} unit="Hz" min={20} max={eqMaxHz(rate)} log change={hz => edit(index,{hz})}/>
+          <Slider name="Gain" neutral={0} unit="dB" value={hasGain(band.type) ? band.gain : 0} min={-18} max={18} step={.1}
             disabled={!hasGain(band.type)} change={gain => edit(index,{gain})}/>
-          <Slider name="Q" value={band.q} min={.2} max={16} step={.01} log change={q => edit(index,{q})}/>
+          <Slider name="Q" neutral={neutral.q} value={band.q} min={.2} max={16} step={.01} log change={q => edit(index,{q})}/>
         </div>
         <div className="eq-foot">
           <button onClick={() => { setEffect(defaultEQ(rate)); setIndex(0); }}><RotateCcw size={15}/>Reset</button>

@@ -1,3 +1,4 @@
+import { parameterReset } from '../parameterReset';
 import { useState } from 'react';
 import { useAppStore } from '../../store';
 import { selectionSpans } from '../../lib/dsp/playbackLoop';
@@ -45,6 +46,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
   const [failed, fail] = useState(false);
   const selections = useAppStore((s) => s.selections);
   const inverted = useAppStore((s) => s.selectionInverted);
+  const defaults = useAppStore.getInitialState().trackTools;
   const { setEffect } = useAppStore.getState();
   switch (v.kind) {
     case 'repair':
@@ -63,7 +65,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             View on timeline
           </button>
           <div className="fx-label">Use neighbors in</div>
-          <div className="fx-segment">
+          <div className="fx-segment" {...parameterReset(() => setEffect({ ...v, direction: defaults.repair.direction }))}>
             {(['auto', 'time', 'frequency'] as const).map((direction) => (
               <button
                 key={direction}
@@ -79,7 +81,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             unit="%"
             min={1}
             max={100}
-            value={v.strength}
+            neutral={defaults.repair.strength} value={v.strength}
             change={(strength) => setEffect({ ...v, strength })}
           />
         </>
@@ -159,7 +161,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             unit="dB"
             min={1}
             max={48}
-            value={v.depth}
+            neutral={defaults.denoise.depth} value={v.depth}
             change={(depth) => setEffect({ ...v, depth })}
           />
           <Slider
@@ -168,7 +170,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             min={-10}
             max={12}
             step={0.5}
-            value={v.threshold}
+            neutral={defaults.denoise.threshold} value={v.threshold}
             change={(threshold) => setEffect({ ...v, threshold })}
           />
           <Slider
@@ -176,7 +178,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             unit="%"
             min={0}
             max={100}
-            value={v.smoothing}
+            neutral={defaults.denoise.smoothing} value={v.smoothing}
             change={(smoothing) => setEffect({ ...v, smoothing })}
           />
         </>
@@ -193,7 +195,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             unit="%"
             min={0}
             max={100}
-            value={v.sensitivity}
+            neutral={defaults.declick.sensitivity} value={v.sensitivity}
             change={(sensitivity) => setEffect({ ...v, sensitivity })}
           />
           <Slider
@@ -202,10 +204,10 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             min={0.1}
             max={10}
             step={0.1}
-            value={v.width}
+            neutral={defaults.declick.width} value={v.width}
             change={(width) => setEffect({ ...v, width })}
           />
-          <label className="gate-check">
+          <label className="gate-check" {...parameterReset(() => setEffect({ ...v, crackle: defaults.declick.crackle }))}>
             <input
               type="checkbox"
               checked={v.crackle}
@@ -219,7 +221,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
       return (
         <>
           <p>Track electrical hum and its harmonics. Set drift to zero for a fixed frequency.</p>
-          <div className="fx-buttons">
+          <div className="fx-buttons" {...parameterReset(() => setEffect({ ...v, hz: defaults.dehum.hz }))}>
             {[50, 60].map((hz) => (
               <button aria-pressed={hz === v.hz} key={hz} onClick={() => setEffect({ ...v, hz })}>
                 {hz} Hz
@@ -232,14 +234,14 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             min={30}
             max={200}
             step={0.1}
-            value={v.hz}
+            neutral={defaults.dehum.hz} value={v.hz}
             change={(hz) => setEffect({ ...v, hz })}
           />
           <Slider
             name="Harmonics"
             min={1}
             max={16}
-            value={v.harmonics}
+            neutral={defaults.dehum.harmonics} value={v.harmonics}
             change={(harmonics) => setEffect({ ...v, harmonics })}
           />
           <Slider
@@ -248,7 +250,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             min={0}
             max={4}
             step={0.1}
-            value={v.drift}
+            neutral={defaults.dehum.drift} value={v.drift}
             change={(drift) => setEffect({ ...v, drift })}
           />
           <Slider
@@ -256,7 +258,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
             unit="dB"
             min={1}
             max={60}
-            value={v.depth}
+            neutral={defaults.dehum.depth} value={v.depth}
             change={(depth) => setEffect({ ...v, depth })}
           />
         </>

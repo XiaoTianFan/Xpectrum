@@ -21,11 +21,11 @@ function message(error: unknown, kind: LiveKind) {
   const name = error instanceof DOMException ? error.name : '';
   const label = kind === 'system' ? 'Audio sharing' : 'Microphone access';
   if (name === 'NotAllowedError' || name === 'AbortError') {
-    return label + ' was cancelled or blocked. You can try again or upload a file.';
+    return label + ' was cancelled or blocked. You can try again or open a file.';
   }
-  if (name === 'NotFoundError') return 'No available audio input was found. Check your device or upload a file.';
+  if (name === 'NotFoundError') return 'No available audio input was found. Check your device or open a file.';
   if (name === 'NotReadableError') return 'This audio input is busy or unavailable. Check the system permissions and try again.';
-  return label + ' is unavailable in this browser. Try another input or upload a file.';
+  return label + ' is unavailable in this browser. Try another input or open a file.';
 }
 
 function createInputContext() {

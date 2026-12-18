@@ -1,5 +1,5 @@
 import { ChangeEvent, type RefObject, useEffect, useRef, useState } from 'react';
-import { Activity, AudioLines, SlidersVertical, Upload, Video } from 'lucide-react';
+import { Activity, AudioLines, SlidersVertical, FolderOpen, Video } from 'lucide-react';
 import { useAppStore } from '../store';
 import { processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
 import { stopLiveInput } from '../lib/audioSession';
@@ -14,14 +14,15 @@ interface HeaderProps {
   fileInputRef: RefObject<HTMLInputElement>;
   view: View;
   switchView: (view: View) => void;
-  onUpload: () => void;
+  onOpen: () => void;
 }
 
-export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps) {
+export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) {
   const importRef = useRef<AbortController>(null);
   const [fileName, setFileName] = useState('');
   const [progress, setProgress] = useState<string | null>(null);
   const isProcessing = useAppStore(state => state.isProcessing);
+  const hasFiles = useAppStore(state => state.recordings.length > 0);
   const tracks = useAppStore(state => state.audioTracks);
   const video = useAppStore(state => state.video);
   const videoVisible = useAppStore(state => state.videoVisible);
@@ -47,7 +48,7 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
     // Release the device as soon as a file is chosen, before decoding or
     // waiting for the live controls to unmount. Cancelling the picker keeps it.
     stopLiveInput();
-    onUpload();
+    onOpen();
     warmUpDsp();
     const controller = new AbortController();
     importRef.current = controller;
@@ -119,13 +120,13 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
           )}
           {/* iOS Files can disable WAVs when an accept filter is present.
               Validate the selected bytes instead of relying on the provider's MIME tag. */}
-          <input type="file" multiple id="header-audio-upload" aria-label="Upload audio or video file"
+          <input type="file" multiple aria-label="Open local audio or video files"
             ref={fileInputRef} onChange={handleFileChange} hidden />
-          <button className="utility-button upload-button" aria-label="Upload" title="Open one or more audio or video files" disabled={isProcessing} onClick={() => {
+          <button className="utility-button open-button" title="Open audio or video files locally in this browser" disabled={isProcessing} onClick={() => {
             fileInputRef.current?.click();
             warmUpDsp();
           }}>
-            <Upload size={17} /><span>Upload</span>
+            <FolderOpen size={18} aria-hidden="true" /><span>{hasFiles ? 'Open another' : 'Open'}</span>
           </button>
         </div>
         {progress && (

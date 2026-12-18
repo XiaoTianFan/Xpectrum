@@ -1,10 +1,11 @@
+import { parameterReset } from '../parameterReset';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, AudioLines, Gauge, Headphones } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { coefficients } from '../../lib/processors/eq';
 import type { Effect } from '../../lib/processors/model';
 import { renderEffect } from '../../lib/processors/render';
-import type { Target, TargetReport } from '../../lib/processors/target';
+import { defaultTarget, type Target, type TargetReport } from '../../lib/processors/target';
 import { Amount, Slider } from './Controls';
 import { GateControls } from './Gate';
 import { EQCurve, Equalizer } from './Equalizer';
@@ -23,7 +24,7 @@ function TargetControls({ value }: { value: Target }) {
         min={-36}
         max={-5}
         step={0.1}
-        value={value.lufs}
+        neutral={defaultTarget.lufs} value={value.lufs}
         change={(lufs) => change({ lufs })}
       />
       <Slider
@@ -32,10 +33,10 @@ function TargetControls({ value }: { value: Target }) {
         min={-12}
         max={0}
         step={0.1}
-        value={value.ceiling}
+        neutral={defaultTarget.ceiling} value={value.ceiling}
         change={(ceiling) => change({ ceiling })}
       />
-      <div className="fx-presets">
+      <div className="fx-presets" {...parameterReset(() => change({ lufs: defaultTarget.lufs }))}>
         {[-23, -16, -14, -12].map((n) => (
           <button
             key={n}

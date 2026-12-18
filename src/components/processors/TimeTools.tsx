@@ -1,10 +1,11 @@
+import { parameterReset } from '../parameterReset';
 import { useEffect, type ReactNode } from 'react';
 import { useAppStore } from '../../store';
 import { selectionSpans } from '../../lib/dsp/playbackLoop';
 import type { PcmAudio } from '../../lib/dsp/pcm';
 import { flat, straight, type Pitch, type Stretch } from '../../lib/processors/warp';
 import { deletePoint, editPoint, resetTimeline, setPoints, useTimeline } from './TimeLayer';
-import { Slider } from './Controls';
+import { Choice, Slider } from './Controls';
 
 type Props = { value: Pitch | Stretch; audio: PcmAudio; actions: ReactNode; busy: boolean; close: () => void };
 export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
@@ -15,6 +16,7 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
   const span = v.kind === 'stretch' && v.range >= 0 ? spans[v.range] : { start: 0, end: audio.length };
   const rate = audio.sampleRate;
   const set = useAppStore.getState().setEffect;
+  const defaults = useAppStore.getInitialState().trackTools;
   const controls =
     v.kind === 'pitch' ? (
       <>
@@ -22,7 +24,7 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
           name="Semitones"
           min={-24}
           max={24}
-          value={v.semitones}
+          neutral={defaults.pitch.semitones} value={v.semitones}
           change={(semitones) => set({ ...v, semitones })}
         />
         <Slider
@@ -30,38 +32,26 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
           unit="ct"
           min={-100}
           max={100}
-          value={v.cents}
+          neutral={defaults.pitch.cents} value={v.cents}
           change={(cents) => set({ ...v, cents })}
         />
-        <label className="gate-check">
+        <label className="gate-check" {...parameterReset(() => set({ ...v, automate: defaults.pitch.automate }))}>
           <input type="checkbox" checked={v.automate} onChange={(e) => set({ ...v, automate: e.target.checked })} />
           Pitch automation
         </label>
       </>
     ) : (
       <>
-        <label className="time-range">
-          Range
-          <select
-            value={span ? v.range : ''}
-            onChange={(e) => {
-              resetTimeline();
-              set({ ...v, range: Number(e.target.value), pins: straight() });
-            }}
-          >
-            {!span && (
-              <option value="" disabled>
-                Choose a range
-              </option>
-            )}
-            <option value={-1}>Whole track</option>
-            {spans.map(({ start, end }, i) => (
-              <option key={i} value={i}>
-                Selection {i + 1} · {(start / rate).toFixed(2)}–{(end / rate).toFixed(2)} s
-              </option>
-            ))}
-          </select>
-        </label>
+        <div className="time-range">
+          <span {...parameterReset(() => {
+            if (v.range !== -1) { resetTimeline(); set({ ...v, range: -1, pins: straight() }); }
+          })}>Range</span>
+          <Choice<number> name="Range" value={span ? v.range : -2} neutral={-1}
+            change={range => { resetTimeline(); set({ ...v, range, pins: straight() }); }}
+            options={[[-1, 'Whole track'], ...spans.map(({ start, end }, i): [number, string] => [
+              i, 'Selection ' + (i + 1) + ' · ' + (start / rate).toFixed(2) + '–' + (end / rate).toFixed(2) + ' s',
+            ])]} />
+        </div>
         {!spans.length && <p>Choose Select range to stretch just part of this track.</p>}
         <Slider
           name="Duration"
@@ -69,7 +59,7 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
           min={25}
           max={400}
           step={0.1}
-          value={v.percent}
+          neutral={defaults.stretch.percent} value={v.percent}
           change={(percent) => set({ ...v, percent })}
         />
         {span && (
@@ -78,13 +68,13 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
             <span>→ {(((span.end - span.start) * v.percent) / 100 / rate).toFixed(2)} s</span>
           </div>
         )}
-        <label className="gate-check">
+        <label className="gate-check" {...parameterReset(() => set({ ...v, preserve: defaults.stretch.preserve }))}>
           <input type="checkbox" checked={v.preserve} onChange={(e) => set({ ...v, preserve: e.target.checked })} />
           Preserve pitch
         </label>
         {v.preserve ? (
           <>
-            <div className="fx-segment">
+            <div className="fx-segment" {...parameterReset(() => set({ ...v, algorithm: defaults.stretch.algorithm }))}>
               {(['music', 'rhythm'] as const).map((algorithm) => (
                 <button
                   key={algorithm}
@@ -122,7 +112,7 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
         {controls}
         {(!pitch || v.automate) && (
           <>
-            <div className="fx-segment">
+            <div className="fx-segment" {...parameterReset(() => useTimeline.setState({ draw: false, selectRange: false }))}>
               {pitch ? (
                 <>
                   <button aria-pressed={!draw} onClick={() => useTimeline.setState({ draw: false })}>
@@ -189,7 +179,7 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
                 </div>
                 {pitch ? (
                   <Slider
-                    name="Pitch offset"
+                    name="Pitch offset" neutral={0}
                     unit="st"
                     min={-12}
                     max={12}
@@ -200,7 +190,7 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
                 ) : (
                   interior && (
                     <Slider
-                      name="Destination"
+                      name="Destination" neutral={span.start / rate + point.x * output}
                       unit="s"
                       min={span.start / rate}
                       max={span.start / rate + output}

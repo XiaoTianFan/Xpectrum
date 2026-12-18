@@ -1,14 +1,69 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { ChevronDown } from 'lucide-react';
+import { parameterReset } from '../parameterReset';
 import { useAppStore } from '../../store';
 
-export function Slider({ name, value, min, max, unit, step = 1, change, log = false, disabled = false }: {
-  name: string; value: number; min: number; max: number; unit?: string; step?: number;
+// A native picker takes over the screen on the first tap. Keep the
+// value in place so that the second tap still reaches the same control.
+export function Choice<T extends string | number>({ name, value, neutral, options, change }: {
+  name: string; value: T; neutral: T; options: [T, string][]; change: (next: T) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const host = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const choose = (next: T) => {
+    if (next !== value) change(next);
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  useEffect(() => {
+    if (!open) return;
+    const outside = (e: Event) => { if (!host.current?.contains(e.target as Node)) setOpen(false); };
+    document.addEventListener('pointerdown', outside, true);
+    document.addEventListener('focusin', outside);
+    return () => {
+      document.removeEventListener('pointerdown', outside, true);
+      document.removeEventListener('focusin', outside);
+    };
+  }, [open]);
+  const label = options.find(([key]) => key === value)?.[1] ?? 'Choose a range';
+  return <div className="fx-choice" ref={host} onKeyDown={e => {
+    if (open && e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      choose(value);
+    } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const items = Array.from<HTMLButtonElement>(host.current.querySelectorAll<HTMLButtonElement>('[data-option]'));
+      if (!open) setOpen(true);
+      else if (items.length) {
+        const current = items.indexOf(e.target as HTMLButtonElement);
+        const next = current < 0 ? Math.max(0, options.findIndex(([key]) => key === value)) :
+          (current + (e.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length;
+        items[next].focus();
+      }
+    }
+  }}>
+    <button ref={trigger} aria-label={name + ', ' + label} aria-expanded={open}
+      title="Double-click or double-tap to reset" {...parameterReset(() => choose(neutral))}
+      onClick={() => setOpen(!open)}><span>{label}</span><ChevronDown size={14}/></button>
+    {open && <div role="group" aria-label={name}>
+      {options.map(([key, text]) => <button key={key} data-option="" aria-pressed={key === value}
+        onClick={() => choose(key)}>{text}</button>)}
+    </div>}
+  </div>;
+}
+
+export function Slider({ name, value, neutral, min, max, unit, step = 1, change, log = false, disabled = false }: {
+  name: string; value: number; neutral: number; min: number; max: number; unit?: string; step?: number;
   change: (n: number) => void; log?: boolean; disabled?: boolean;
 }) {
   const [draft, setDraft] = useState<string>(null);
   const digits = step < .01 ? 3 : step < .1 ? 2 : step < 1 ? 1 : 0;
   const update = (n: number) => change(Number(Math.min(max, Math.max(min, n)).toFixed(digits)));
-  return <div className="fx-control" data-disabled={disabled}>
+  return <div className="fx-control" data-disabled={disabled}
+    title={'Double-click or double-tap to reset to ' + Number(neutral.toFixed(digits)) + (unit ? ' ' + unit : '')}
+    {...parameterReset(() => { setDraft(null); change(neutral); }, disabled)}>
     <label>
       <span>{name}</span>
       <input type="number" aria-label={name} value={draft ?? value} min={min} max={max} step={step} disabled={disabled}
@@ -45,14 +100,14 @@ export function Amount({ value, change }: { value: number; change: (amount: numb
   const point = (n: number, r: number) => [22+r*Math.cos(angle(n)),22+r*Math.sin(angle(n))];
   return <div className="eq-amount" role="slider" tabIndex={0} aria-valuemin={0} aria-valuemax={100}
     aria-label="EQ amount" aria-valuenow={value} aria-valuetext={value + '%'}
-    title="EQ amount · Drag up or right. Double-click for 100%."
+    title="EQ amount · Drag up or right. Double-click or double-tap for 100%."
     onPointerDown={e => {
       if (!e.isPrimary) return;
       e.currentTarget.setPointerCapture(e.pointerId);
       pointer.current = { x: e.clientX, y: e.clientY, start: value };
     }}
     onPointerMove={move} onLostPointerCapture={() => { pointer.current = null; }}
-    onDoubleClick={() => update(100)}
+    {...parameterReset(() => update(100))}
     onKeyDown={e => {
       const steps = { ArrowUp: 1, ArrowRight: 1, ArrowLeft: -1, ArrowDown: -1, PageUp: 10, PageDown: -10, Home: -100, End: 100 };
       if (steps[e.key]) { e.preventDefault(); update(value + steps[e.key]); }

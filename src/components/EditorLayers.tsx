@@ -1,3 +1,4 @@
+import { parameterReset } from './parameterReset';
 import { useEffect, useRef } from 'react';
 import { AudioLines, ChartNoAxesColumn, Layers } from 'lucide-react';
 import { useAppStore, type AudioHistoryState, type SpectrogramTimeView } from '../store';
@@ -28,7 +29,7 @@ export function LayerStrip() {
     </button>
     <input type="range" min={-100} max={100} value={blend} aria-label="Spectrogram and waveform blend"
       aria-valuetext={Math.round(spectrum * 100) + '% spectrogram, ' + Math.round(wave * 100) + '% waveform'}
-      onChange={e => set(e.target.valueAsNumber)} onDoubleClick={() => set(0)} />
+      onChange={e => set(e.target.valueAsNumber)} {...parameterReset(() => set(0))} />
     <button onClick={() => set(100)} aria-label="Waveform only" title="Waveform only">
       <AudioLines size={16} />Waveform
     </button>

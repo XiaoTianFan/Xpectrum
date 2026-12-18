@@ -22,7 +22,11 @@ type Drag = {
 type Interaction = { selected: number; draw: boolean; selectRange: boolean; drag: Drag | null };
 const initial: Interaction = { selected: 0, draw: false, selectRange: false, drag: null };
 export const useTimeline = create<Interaction>(() => initial);
-export const resetTimeline = () => useTimeline.setState(initial);
+let lastTap: { effect: Edit; index: number; time: number } | undefined;
+export const resetTimeline = () => {
+  lastTap = undefined;
+  useTimeline.setState(initial);
+};
 export const currentTool = (s: AppState) =>
   s.processorPanel === 'pitch' || s.processorPanel === 'stretch' ? s.processorPanel : null;
 const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n));
@@ -169,11 +173,22 @@ export function commitTimeEdit() {
     cancelTimeEdit();
     return;
   }
+  const previous = lastTap;
+  lastTap = undefined;
   if (added || moved) setPoints(effect, points, index);
-  else useTimeline.setState({ selected: index, drag: null });
+  else if (previous?.effect === effect && previous.index === index && performance.now() - previous.time < 400) {
+    const x = points[index].x;
+    setPoints(effect, editPoint(effect, index, x, effect.kind === 'pitch' ? 0 : x), index);
+  } else {
+    lastTap = { effect, index, time: performance.now() };
+    useTimeline.setState({ selected: index, drag: null });
+  }
 }
 export function cancelTimeEdit() {
-  if (useTimeline.getState().drag) useTimeline.setState({ drag: null });
+  if (useTimeline.getState().drag) {
+    lastTap = undefined;
+    useTimeline.setState({ drag: null });
+  }
 }
 
 export function TimeLayer({ audio, view, size }: PlotProps) {

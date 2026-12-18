@@ -1,7 +1,8 @@
+import { parameterReset } from '../parameterReset';
 import { useState } from 'react';
 import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
 import { useAppStore, type AudioHistoryState } from '../../store';
-import { features, frameAt, ids, loudnessWindows, overlay, reading, tempoRanges, type Options, type Result } from '../../lib/analysis/model';
+import { defaults, features, frameAt, ids, loudnessWindows, overlay, reading, tempoRanges, type Options, type Result } from '../../lib/analysis/model';
 import { useAnalysis, type Session } from '../../lib/analysis/session';
 import { seekPlaybackToProgress } from '../../lib/useAudioPlayback';
 import './analysis.css';
@@ -30,7 +31,7 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
     {expanded && <>
       <fieldset disabled={working}>
         <div className="mir-setup">
-          <label>Input
+          <label {...parameterReset(() => change({ input: defaults.input }))}>Input
             <select value={options.input} onChange={e => change({ input: e.target.value as Options['input'] })}>
               <option value="source">{audio.channels === 1 ? 'Mono' : 'Stereo'}</option>
               {audio.channels === 2 && <>
@@ -39,27 +40,27 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
               </>}
             </select>
           </label>
-          <label>Time step
+          <label {...parameterReset(() => change({ stepMs: defaults.stepMs }))}>Time step
             <select value={options.stepMs} onChange={e => change({ stepMs: +e.target.value })}>
               {[10,20,40].map(v => <option key={v} value={v}>{v} ms</option>)}
             </select>
           </label>
-          <label>Gate (dBFS)
+          <label {...parameterReset(() => change({ gate: defaults.gate }))}>Gate (dBFS)
             <select value={options.gate} onChange={e => change({ gate: +e.target.value })}>
               {[-75,-65,-55,-45,-35,-25].map(v => <option key={v} value={v}>{v}</option>)}
             </select>
           </label>
-          <label>Onset sensitivity
+          <label {...parameterReset(() => change({ sensitivity: defaults.sensitivity }))}>Onset sensitivity
             <select value={options.sensitivity} onChange={e => change({ sensitivity: +e.target.value })}>
               <option value={.55}>Low</option><option value={1}>Normal</option><option value={1.8}>High</option>
             </select>
           </label>
-          <label>Tempo range
+          <label {...parameterReset(() => change({ tempoRange: defaults.tempoRange }))}>Tempo range
             <select value={options.tempoRange} onChange={e => change({ tempoRange: e.target.value as Options['tempoRange'] })}>
               {Object.entries(tempoRanges).map(([key, [lo,hi]]) => <option key={key} value={key}>{lo}–{hi} BPM</option>)}
             </select>
           </label>
-          <label>Tempo window
+          <label {...parameterReset(() => change({ tempoWindow: defaults.tempoWindow }))}>Tempo window
             <select value={options.tempoWindow} onChange={e => change({tempoWindow: +e.target.value})}>
               {[4,8,12,16].map(seconds => <option key={seconds} value={seconds}>{seconds} s</option>)}
             </select>

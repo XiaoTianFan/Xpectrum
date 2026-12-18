@@ -5,7 +5,8 @@ export const shapes = {
   highpass: 'Low cut', lowpass: 'High cut', notch: 'Notch',
 };
 export type Shape = keyof typeof shapes;
-export type Band = { type: Shape; hz: number; gain: number; q: number; enabled: boolean };
+type BandDefaults = { type: Shape; hz: number; q: number };
+export type Band = BandDefaults & { gain: number; enabled: boolean; initial?: BandDefaults };
 export type EQ = { kind: 'eq'; phase: 'low' | 'linear'; amount: number; bands: Band[] };
 export const hasGain = (type: Shape) => type === 'bell' || type === 'lowShelf' || type === 'highShelf';
 export const eqMaxHz = (rate: number) => Math.min(24000, Math.floor(rate * .49));

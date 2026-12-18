@@ -1,3 +1,4 @@
+import { parameterReset } from './parameterReset';
 import { TrackTools } from './processors/TrackTools';
 import { useAppStore } from '../store';
 import { cn } from '../lib/utils';
@@ -12,6 +13,7 @@ import { AnalysisPanel } from './analysis/AnalysisPanel';
 import { tools } from './MobileToolbar';
 
 export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
+  const defaults = useAppStore.getInitialState();
   const activeTab = useAppStore(state => state.activeTab);
   const processor = useAppStore(s => s.processorPanel);
   const editMode = useAppStore(state => state.editMode);
@@ -153,7 +155,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
           {/* Brush Size Toggle */}
           {activeTool === 'brush' && (
-            <div className="flex flex-col gap-3 p-3 bg-stone-200/50 border border-stone-300 rounded-sm">
+            <div {...parameterReset(() => setBrushSize(defaults.brushSize))} className="flex flex-col gap-3 p-3 bg-stone-200/50 border border-stone-300 rounded-sm">
               <div className="flex justify-between items-center">
                 <label htmlFor="edit-brush-size" className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">
                   Brush Size
@@ -181,7 +183,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
           {/* Mode Toggle */}
           <div className="flex flex-col gap-2 mt-[0px]">
             <div className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Mode</div>
-            <div className="flex rounded-sm overflow-hidden border border-stone-300">
+            <div className="flex rounded-sm overflow-hidden border border-stone-300" {...parameterReset(() => setEditMode(defaults.editMode))}>
               <button
                 onClick={() => setEditMode('manual')}
                 className={cn(
@@ -205,32 +207,37 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
           {/* Gain Slider */}
           <div className="flex flex-col gap-2">
-            <div className="flex justify-between items-center">
-              <label htmlFor="edit-gain" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
-                Gain
-              </label>
-              <div className="text-xs font-mono text-stone-600">{gain > 0 ? `+${gain.toFixed(1)}` : gain.toFixed(1)} dB</div>
+            <div className="flex flex-col gap-2" title="Double-click or double-tap to reset" {...parameterReset(() => setGain(defaults.gain))}>
+              <div className="flex justify-between items-center">
+                <label htmlFor="edit-gain" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                  Gain
+                </label>
+                <div className="text-xs font-mono text-stone-600">{gain > 0 ? `+${gain.toFixed(1)}` : gain.toFixed(1)} dB</div>
+              </div>
+              <PanelSlider
+                id="edit-gain"
+                min={-24}
+                max={24}
+                step={0.1}
+                value={gain}
+                onChange={setGain}
+                fillMode="center"
+              />
             </div>
-            <PanelSlider
-              id="edit-gain"
-              min={-24}
-              max={24}
-              step={0.1}
-              value={gain}
-              onChange={setGain}
-              fillMode="center"
-            />
-            <div className="flex justify-between items-center mt-2">
-              <label htmlFor="edge-hardness" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
-                Edge hardness
-              </label>
-              <span className="text-xs font-mono text-stone-600">{hardness}%</span>
+            <div className="flex flex-col gap-2" title="Double-click or double-tap to reset" {...parameterReset(() => setHardness(defaults.hardness))}>
+              <div className="flex justify-between items-center mt-2">
+                <label htmlFor="edge-hardness" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                  Edge hardness
+                </label>
+                <span className="text-xs font-mono text-stone-600">{hardness}%</span>
+              </div>
+              <PanelSlider id="edge-hardness" min={0} max={100} value={hardness} onChange={setHardness} />
             </div>
-            <PanelSlider id="edge-hardness" min={0} max={100} value={hardness} onChange={setHardness} />
             <div className="flex items-center justify-between text-[11px] text-stone-500 -mt-1">
               <span>Soft</span>
               {!!selections.length && (
                 <label className="flex items-center gap-1.5 min-h-7 text-xs font-normal cursor-pointer text-stone-700"
+                  {...parameterReset(() => useAppStore.getState().setPreviewGainEdges(false))}
                   title="Show the gain mask. Solo and Invert use these edges when listening.">
                   <input type="checkbox" className="size-4 accent-brand-blue" checked={gainPreview}
                     onChange={e => useAppStore.getState().setPreviewGainEdges(e.target.checked)} />
@@ -293,35 +300,39 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
           </div>
 
           <div className="flex flex-col gap-3">
-            <div className="flex justify-between items-center">
-              <label htmlFor="fingerprint-strength" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
-                Strength
-              </label>
-              <div className="text-xs font-mono text-stone-600">{fingerprint.strength}%</div>
+            <div className="flex flex-col gap-2" title="Double-click or double-tap to reset" {...parameterReset(() => setFingerprintStrength(defaults.fingerprint.strength))}>
+              <div className="flex justify-between items-center">
+                <label htmlFor="fingerprint-strength" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                  Strength
+                </label>
+                <div className="text-xs font-mono text-stone-600">{fingerprint.strength}%</div>
+              </div>
+              <PanelSlider
+                id="fingerprint-strength"
+                min="60"
+                max="100"
+                value={fingerprint.strength}
+                onChange={setFingerprintStrength}
+              />
             </div>
-            <PanelSlider
-              id="fingerprint-strength"
-              min="60"
-              max="100"
-              value={fingerprint.strength}
-              onChange={setFingerprintStrength}
-            />
           </div>
 
           <div className="flex flex-col gap-3">
-            <div className="flex justify-between items-center">
-              <label htmlFor="fingerprint-redundancy" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
-                Redundancy
-              </label>
-              <div className="text-xs font-mono text-stone-600">{fingerprint.redundancy}x</div>
+            <div className="flex flex-col gap-2" title="Double-click or double-tap to reset" {...parameterReset(() => setFingerprintRedundancy(defaults.fingerprint.redundancy))}>
+              <div className="flex justify-between items-center">
+                <label htmlFor="fingerprint-redundancy" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                  Redundancy
+                </label>
+                <div className="text-xs font-mono text-stone-600">{fingerprint.redundancy}x</div>
+              </div>
+              <PanelSlider
+                id="fingerprint-redundancy"
+                min={8}
+                max={32}
+                value={fingerprint.redundancy}
+                onChange={setFingerprintRedundancy}
+              />
             </div>
-            <PanelSlider
-              id="fingerprint-redundancy"
-              min={8}
-              max={32}
-              value={fingerprint.redundancy}
-              onChange={setFingerprintRedundancy}
-            />
           </div>
 
           <div className="flex flex-col gap-3">

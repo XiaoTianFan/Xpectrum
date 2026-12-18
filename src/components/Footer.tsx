@@ -1,4 +1,5 @@
-import { useEffect, useRef, type ChangeEvent, type PointerEvent } from 'react';
+import { parameterReset } from './parameterReset';
+import { useEffect, useRef, type ChangeEvent, type MouseEvent } from 'react';
 import { AudioLines, Headphones, Link2, Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { playbackDb } from '../lib/loudnessMatch';
 import { gainLabel, maxGainDb, muteDb } from '../lib/playbackGain';
@@ -59,25 +60,25 @@ function PlaybackGain({ disabled }: { disabled: boolean }) {
   const value = db === muteDb ? min : db;
   const channels = useAppStore(s => s.audioHistory[s.currentHistoryIndex]?.audioBuffer.sourcePeaks?.channels);
   const { setVolumeDb: set, setLoudnessMatch, setMatchDialogOpen } = useAppStore.getState();
-  const dialog = useRef<HTMLDialogElement>(null);
+  const reset = useAppStore.getState().resetVolumeDb;
+  const { dialog, open, backdrop } = useValueDialog(reset);
   const label = gainLabel(db);
   const Icon = db === muteDb ? VolumeX : linked ? Link2 : db < -6 ? Volume1 : Volume2;
-  const reset = useThumbReset();
   const slider = {
-    ...reset, title: 'Double-click or double-tap the thumb to reset to 0 dB',
+    ...parameterReset(reset), title: 'Double-click or double-tap to reset to 0 dB',
     type: 'range', min, max, step: .1, value, disabled: disabled || (!!match?.muted && !linked),
     'aria-valuetext': label, onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.valueAsNumber),
   };
   return <div className="volume-control" data-boost={db > 0} data-linked={linked}
     title={linked ? 'Adjust all matched takes' : undefined}>
     <button className="volume-value" aria-haspopup="dialog" disabled={disabled}
-      aria-label={'Adjust playback gain, ' + label} onClick={() => dialog.current.showModal()}>
+      aria-label={'Adjust playback gain, ' + label} onClick={open}>
       <Icon size={17} aria-hidden="true"/><span>{label}</span>
     </button>
     <input {...slider} aria-label="Volume" />
     <span aria-hidden="true" className="volume-tip">{label}</span>
     <dialog className="speed-dialog gain-dialog" ref={dialog} aria-label="Playback gain"
-      onClick={e => { if (e.target === dialog.current) dialog.current.close(); }}>
+      onClick={backdrop}>
       <div>
         <div className="flex items-center justify-between">
           <h2 className="font-bold">Playback gain</h2>
@@ -86,7 +87,7 @@ function PlaybackGain({ disabled }: { disabled: boolean }) {
         </div>
         <div className="gain-adjust">
           <button onClick={() => set(value - .1)} disabled={value <= min} aria-label="Lower by 0.1 dB">−</button>
-          <output>{label}</output>
+          <output {...parameterReset(reset)}>{label}</output>
           <button onClick={() => set(value + .1)} disabled={value >= max || slider.disabled} aria-label="Raise by 0.1 dB">+</button>
         </div>
         <input {...slider} aria-label="Fine playback gain" />
@@ -111,40 +112,22 @@ function PlaybackGain({ disabled }: { disabled: boolean }) {
   </div>;
 }
 
-// Touch browsers don't reliably dispatch dblclick on native ranges. Require
-// two taps on the same thumb without a drag, leaving native scrubbing intact.
-function useThumbReset() {
-  type Tap = { input: HTMLInputElement; x: number; y: number; time: number };
-  const down = useRef<Tap>(null);
-  const last = useRef<Tap>(null);
-  const reset = useAppStore.getState().resetVolumeDb;
-  const cancel = () => { down.current = last.current = null; };
-  return {
-    onDoubleClick: reset,
-    onPointerDown(e: PointerEvent<HTMLInputElement>) {
-      const input = e.currentTarget;
-      const rect = input.getBoundingClientRect();
-      const fraction = (input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min));
-      const center = rect.left + 8 + fraction * (rect.width - 16);
-      if (!e.isPrimary || e.pointerType === 'mouse' || Math.abs(e.clientX - center) > 16) return cancel();
-      down.current = { input, x: e.clientX, y: e.clientY, time: e.timeStamp };
-    },
-    onPointerMove(e: PointerEvent<HTMLInputElement>) {
-      const start = down.current;
-      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) cancel();
-    },
-    onPointerCancel: cancel,
-    onPointerUp(e: PointerEvent<HTMLInputElement>) {
-      const start = down.current, prior = last.current;
-      if (!start || start.input !== e.currentTarget || e.timeStamp - start.time > 350) return cancel();
-      down.current = null;
-      if (prior?.input === start.input && start.time - prior.time < 400 &&
-          Math.hypot(start.x - prior.x, start.y - prior.y) <= 16) {
-        cancel();
-        reset();
-      } else last.current = start;
-    },
-  };
+// A second click on a dialog trigger lands on the native backdrop.
+// Keep the first click immediate and recognize a second in the same place.
+function useValueDialog(reset: () => void) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const last = useRef<{ x: number; y: number; time: number }>(null);
+  function open(e: MouseEvent) {
+    last.current = e.detail ? { x: e.clientX, y: e.clientY, time: e.timeStamp } : null;
+    dialog.current?.showModal();
+  }
+  function backdrop(e: MouseEvent) {
+    if (e.target !== dialog.current) return;
+    const prior = last.current;
+    dialog.current.close();
+    if (prior && e.timeStamp - prior.time < 400 && Math.hypot(e.clientX - prior.x, e.clientY - prior.y) <= 16) reset();
+  }
+  return { dialog, open, backdrop };
 }
 
 function AuditionControls({ disabled }: { disabled: boolean }) {
@@ -164,17 +147,17 @@ function AuditionControls({ disabled }: { disabled: boolean }) {
 }
 
 function SpeedControl({ disabled }: { disabled: boolean }) {
-  const dialog = useRef<HTMLDialogElement>(null);
   const speed = useAppStore(state => state.speed);
   const keepPitch = useAppStore(state => state.keepPitch);
   const { setSpeed, setKeepPitch } = useAppStore.getState();
+  const { dialog, open, backdrop } = useValueDialog(() => setSpeed(1));
   return <>
-    <button className="speed-trigger" disabled={disabled} onClick={() => dialog.current?.showModal()}
+    <button className="speed-trigger" disabled={disabled} onClick={open}
       aria-label="Playback speed" aria-haspopup="dialog" title="Playback speed"
       aria-description={speed + '× · ' + (keepPitch ? 'Preserve pitch' : 'Pitch follows speed')}
       data-adjusted={speed !== 1}>{speed}×</button>
     <dialog ref={dialog} className="speed-dialog" aria-label="Playback speed"
-      onClick={event => { if (event.target === dialog.current) dialog.current.close(); }}>
+      onClick={backdrop}>
       <div>
         <div className="flex items-center justify-between">
           <h2 className="font-bold">Playback speed</h2>
@@ -187,7 +170,7 @@ function SpeedControl({ disabled }: { disabled: boolean }) {
               onClick={() => { setSpeed(value); dialog.current.close(); }}>{value}×</button>
           ))}
         </div>
-        <label className="flex gap-2 items-center text-sm font-semibold min-h-11">
+        <label className="flex gap-2 items-center text-sm font-semibold min-h-11" {...parameterReset(() => setKeepPitch(true))}>
           <input type="checkbox" checked={keepPitch} onChange={event => setKeepPitch(event.target.checked)}
             className="size-4" />
           Preserve pitch

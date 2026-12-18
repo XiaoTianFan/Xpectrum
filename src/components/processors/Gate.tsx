@@ -1,8 +1,9 @@
+import { parameterReset } from '../parameterReset';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { EyeOff } from 'lucide-react';
 import { useAppStore } from '../../store';
-import { gateDetector, gateTrace, type Detector, type GateTrace, type NoiseGate } from '../../lib/processors/gate';
+import { defaultGate, gateDetector, gateTrace, type Detector, type GateTrace, type NoiseGate } from '../../lib/processors/gate';
 import type { PcmAudio } from '../../lib/dsp/pcm';
 import type { PlotProps } from '../EditorLayers';
 import { Slider, PlayheadReduction } from './Controls';
@@ -32,16 +33,16 @@ export function GateControls({ audio, gate, close }: { audio: PcmAudio; gate: No
     return () => useOverlay.setState({ audio: null, trace: null });
   }, [audio, trace]);
   return <>
-    <Slider name="Threshold" unit="dBFS" min={-96} max={0} step={.1} value={gate.threshold} change={threshold => update({threshold})}/>
-    <div className="fx-segment">
+    <Slider name="Threshold" unit="dBFS" min={-96} max={0} step={.1} neutral={defaultGate.threshold} value={gate.threshold} change={threshold => update({threshold})}/>
+    <div className="fx-segment" {...parameterReset(() => update({mute:defaultGate.mute}))}>
       <button aria-pressed={!gate.mute} onClick={() => update({mute:false})}>Reduce</button>
       <button aria-pressed={gate.mute} onClick={() => update({mute:true})}>Mute (−∞)</button>
     </div>
-    {!gate.mute && <Slider name="Reduction" unit="dB" min={1} max={90} value={gate.depth} change={depth => update({depth})}/>}
-    <Slider name="Fade in" unit="ms" min={0} max={500} value={gate.attack} change={attack => update({attack})}/>
-    <Slider name="Hold" unit="ms" min={0} max={1000} value={gate.hold} change={hold => update({hold})}/>
-    <Slider name="Fade out" unit="ms" min={0} max={3000} value={gate.release} change={release => update({release})}/>
-    <label className="gate-check"><input type="checkbox" checked={show} onChange={e => setGatePreview(e.target.checked)}/>Show gate overlay</label>
+    {!gate.mute && <Slider name="Reduction" unit="dB" min={1} max={90} neutral={defaultGate.depth} value={gate.depth} change={depth => update({depth})}/>}
+    <Slider name="Fade in" unit="ms" min={0} max={500} neutral={defaultGate.attack} value={gate.attack} change={attack => update({attack})}/>
+    <Slider name="Hold" unit="ms" min={0} max={1000} neutral={defaultGate.hold} value={gate.hold} change={hold => update({hold})}/>
+    <Slider name="Fade out" unit="ms" min={0} max={3000} neutral={defaultGate.release} value={gate.release} change={release => update({release})}/>
+    <label className="gate-check" {...parameterReset(() => setGatePreview(true))}><input type="checkbox" checked={show} onChange={e => setGatePreview(e.target.checked)}/>Show gate overlay</label>
     <div className="gate-stats">{trace ? <>
       <span>{trace.seconds.toFixed(2)} s affected</span><span>Now <PlayheadReduction {...trace}/></span>
     </> : error ? 'Could not load the gate overlay.' : 'Detecting quiet passages…'}</div>
