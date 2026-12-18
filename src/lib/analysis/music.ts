@@ -1,4 +1,4 @@
-import { names } from './model';
+import { names, tempoRanges, type Options } from './model';
 
 // Krumhansl–Kessler major/minor key profiles rotated over pitch classes.
 const profiles = [
@@ -57,27 +57,73 @@ export function attacks(flux: Float32Array, marks: Float32Array, dt: number, sen
   return result.map(i => i * dt);
 }
 
-// Vote with nearby inter-onset intervals. Longer intervals support a
-// candidate when they coincide with the second, third or fourth beat.
-export function tempo(times: number[], dt: number) {
-  if (times.length < 4 || dt > .12) return null;
-  let best = .15, bpm = 0;
-  for (let b = 48; b <= 210; b++) {
-    const period = 60 / b;
-    const tolerance = Math.max(dt, .035 * period);
-    let score = 0;
-    for (let i = 0; i < times.length - 1; i++) {
-      for (let j = i + 1; j < Math.min(times.length, i + 10); j++) {
-        const delta = times[j] - times[i];
-        const beats = Math.round(delta / period);
-        if (beats > 4) break;
-        if (beats < 1) continue;
-        const error = Math.abs(delta - beats * period) / tolerance;
-        if (error < 3) score += Math.exp(-.5 * error * error) / (beats * (j-i));
+// Each inter-onset interval can support up to four beats. Cache the
+// votes by integer frame lag, then slide the window by removing outgoing
+// pairs and adding incoming ones. No per-frame search over the whole file.
+export function rhythm(times: number[], dt: number, duration: number,
+  options: Pick<Options, 'tempoRange' | 'tempoWindow'>,
+  bpm: Float32Array, density: Float32Array, pulse: Float32Array) {
+  const [min, max] = tempoRanges[options.tempoRange];
+  const scores = new Float64Array(max+1);
+  const global = new Float64Array(max+1);
+  const cache = new Map<number, Float32Array>();
+  const intervals = (i: number, j: number, direction: 1 | -1, target = scores) => {
+    const lag = Math.round((times[j] - times[i])/dt);
+    if (lag*dt > 4.5 * 60/min || dt > .12) return;
+    let votes = cache.get(lag);
+    if (!votes) {
+      votes = new Float32Array(max+1);
+      for (let b: number = min; b <= max; b++) {
+        const period = 60/b;
+        const beats = Math.round(lag*dt/period);
+        if (beats < 1 || beats > 4) continue;
+        const error = Math.abs(lag*dt - beats*period) / Math.max(dt, .035*period);
+        if (error < 3) votes[b] = Math.exp(-.5*error*error)/beats;
       }
+      cache.set(lag, votes);
     }
-    score /= times.length - 1;
-    if (score > best) { best = score; bpm = b; }
+    for (let b: number = min; b <= max; b++) {
+      const weight = votes[b] / (j-i);
+      target[b] += direction * weight;
+    }
+  };
+  function best(values: Float64Array, count: number) {
+    if (count < 4 || dt > .12) return 0;
+    let peak = .3 * (count-1), winner = 0;
+    for (let b: number = min; b <= max; b++) {
+      if (values[b] > peak) { peak = values[b]; winner = b; }
+    }
+    return winner;
   }
-  return bpm || null;
+  // Include every pair in the track estimate once, even when a short
+  // local window never contains both events.
+  for (let i = 0; i < times.length; i++)
+    for (let j = i+1; j < Math.min(i+10,times.length); j++) intervals(i,j,1,global);
+  const overall = best(global, times.length);
+  const radius = options.tempoWindow / 2;
+  const stride = Math.max(1, Math.round(.25/dt));
+  let left = 0, right = 0, nearest = 0;
+  for (let f = 0; f < bpm.length; f += stride) {
+    const t = (f + .5 * Math.min(stride-1,bpm.length-1-f)) * dt;
+    const start = Math.max(0,t-radius), end = Math.min(duration,t+radius);
+    while (left < right && times[left] < start) {
+      for (let j = left+1; j < Math.min(left+10,right); j++) intervals(left,j,-1);
+      left++;
+    }
+    while (right < times.length && times[right] < end) {
+      for (let j = Math.max(left,right-9); j < right; j++) intervals(j,right,1);
+      right++;
+    }
+    const count = right - left;
+    density.fill(count / Math.max(dt, end-start), f, f+stride);
+    const local = best(scores,count);
+    if (!local) continue;
+    while (nearest+1 < times.length && Math.abs(times[nearest+1]-t) <= Math.abs(times[nearest]-t)) nearest++;
+    // Do not paint a tempo through silent passages.
+    if (Math.abs(times[nearest]-t) > 90/local) continue;
+    bpm.fill(local, f, f+stride);
+    const full = (count-1) + (count-2)/4 + (count-3)/9 + Math.max(0,count-4)/16;
+    pulse.fill(Math.min(100, 100*scores[local]/full), f, f+stride);
+  }
+  return overall || null;
 }

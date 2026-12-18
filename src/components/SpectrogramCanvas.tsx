@@ -75,7 +75,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const [software, setSoftware] = useState(false);
 
   const currentAudioState = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
-  const spectralTraces = useAnalysis(currentAudioState?.audioBuffer, s => s.visible.some(id => id !== 'onsets'));
+  const spectralTraces = useAnalysis(currentAudioState?.audioBuffer, s => s.visible.some(id => id !== 'onsets' && id !== 'tempo'));
   const amplitudeScale = blend === 100 && !spectralTraces && !selections.some(s => s.type !== 'time') &&
     (!currentSelection || currentSelection.type === 'time');
   const channelCount = currentAudioState?.channels ?? 1;

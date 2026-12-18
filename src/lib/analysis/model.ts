@@ -1,25 +1,34 @@
 export const groups = {
   tonal: 'Pitch & harmony', rhythm: 'Rhythm', level: 'Dynamics',
-  spectral: 'Spectrum', timbre: 'Timbre',
+  spectral: 'Spectrum', timbre: 'Timbre', stereo: 'Stereo',
 };
 export type Group = keyof typeof groups;
 export const allGroups = Object.keys(groups) as Group[];
 
+export const tempoRanges = {
+  auto: [48, 210], slow: [48, 100], medium: [80, 160], fast: [120, 210],
+} as const;
 export type Options = {
   groups: Group[];
   input: 'source' | 'left' | 'right' | 'mid' | 'side';
   stepMs: number;
   gate: number;
   sensitivity: number;
+  tempoRange: keyof typeof tempoRanges;
+  tempoWindow: number;
 };
 
-export const defaults: Options = { groups: allGroups, input: 'source', stepMs: 20, gate: -55, sensitivity: 1 };
+export const defaults: Options = { groups: allGroups, input: 'source', stepMs: 20, gate: -55, sensitivity: 1,
+  tempoRange: 'auto', tempoWindow: 8 };
 
 export const features = {
   pitch: ['Fundamental', 'tonal', 'Hz', '#008261'],
   centroid: ['Spectral centroid', 'spectral', 'Hz', '#a71b82'],
   onsets: ['Onsets', 'rhythm', '', '#a54c00'],
   rolloff: ['85% roll-off', 'spectral', 'Hz', '#6331b6'],
+  tempo: ['Tempo', 'rhythm', 'BPM', '#b22340'],
+  onsetRate: ['Onset rate', 'rhythm', '/s'],
+  pulse: ['Pulse strength', 'rhythm', '%'],
   rms: ['RMS', 'level', 'dBFS'],
   peak: ['Sample peak', 'level', 'dBFS'],
   crest: ['Crest factor', 'level', 'dB'],
@@ -33,6 +42,11 @@ export const features = {
   entropy: ['Spectral entropy', 'spectral', ''],
   contrast: ['Spectral contrast', 'spectral', 'dB'],
   complexity: ['Spectral peaks', 'spectral', ''],
+  bass: ['Bass energy', 'spectral', '%'],
+  brightness: ['Brightness', 'spectral', '%'],
+  chromaChange: ['Chroma change', 'tonal', ''],
+  width: ['Side energy', 'stereo', '%'],
+  correlation: ['L/R correlation', 'stereo', ''],
   chroma: ['Chroma', 'tonal', '', 12],
   mel: ['Mel bands', 'timbre', 'dB', 24],
   mfcc: ['MFCC', 'timbre', '', 13],
@@ -71,6 +85,7 @@ export function frameAt(result: Result, seconds: number) {
 export function reading(result: Result, id: Feature, frame: number) {
   const v = result.series[id];
   if (!v) return '';
+  if (id === 'tempo') return v[frame] ? v[frame] + ' BPM' : '—';
   if (id === 'onsets') return v[frame] ? 'Attack' : result.attacks.length + ' total';
   if (id === 'pitch') return v[frame] ? note(v[frame]) + ' · ' + v[frame].toFixed(1) + ' Hz' : '—';
   if (dimensions(id) > 1) return dimensions(id) + (id === 'mfcc' ? ' coeff.' : ' bands');
@@ -81,7 +96,7 @@ export function reading(result: Result, id: Feature, frame: number) {
 
 export function layout(rate: number, length: number, options: Options) {
   const window = Math.max(512, Math.min(8192, 2 ** Math.round(Math.log2(.046 * rate))));
-  // Bound retained feature matrices to about 16 MiB per long recording.
+  // Bound retained feature matrices to about 17 MiB per long recording.
   const hop = Math.max(1, Math.round(rate * options.stepMs / 1000), Math.ceil(length / 60000));
   return { rate, window, hop, frames: Math.ceil(length / hop), duration: length / rate };
 }

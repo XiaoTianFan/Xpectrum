@@ -6,6 +6,7 @@ import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/wa
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
 import { useState } from 'react';
 import { ChartNoAxesCombined, Fingerprint, Pencil, Redo2, SquarePlus, Undo2, X } from 'lucide-react';
+import { DownloadResult } from './analysis/DownloadResult';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
 import { tools } from './MobileToolbar';
 
@@ -369,11 +370,13 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
         </div>
       )}
 
-      <button onClick={() => setExporting(true)} aria-haspopup="dialog"
+      {activeTab === 'analysis' ? (
+        <DownloadResult audio={audioHistory[currentHistoryIndex]} disabled={isProcessing} />
+      ) : <button onClick={() => setExporting(true)} aria-haspopup="dialog"
         className="shrink-0 bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover disabled:opacity-50 rounded-sm"
         disabled={!hasAudio || isProcessing}>
         {isProcessing ? 'Processing' : 'Export'}
-      </button>
+      </button>}
       {exporting && hasAudio && <ExportDialog video={video} audio={audioHistory[currentHistoryIndex]}
         selections={selections.length ? selections : sharedLoop ?? selections} close={() => setExporting(false)} />}
     </aside>

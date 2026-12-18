@@ -10,18 +10,11 @@
 .mir-panel button { display: flex; gap: 6px; align-items: center; justify-content: center; border-radius: 4px; min-height: 32px; color: var(--color-brand-blue); font-weight: 700; }
 .mir-panel button:hover, .mir-summary summary:hover { background: #ffffff80; }
 .mir-panel button:disabled { opacity: .5; }
-.mir-panel h3 { font-weight: 800; font-size: 15px; }
-.mir-panel h4, .mir-panel legend { font-weight: 800; text-transform: uppercase; font-size: 10.5px; letter-spacing: .09em; color: #585450; }
+.mir-panel h4 { font-weight: 800; text-transform: uppercase; font-size: 10.5px; letter-spacing: .09em; color: #585450; }
 .mir-panel p { font-size: 12px; color: #615c54; }
 .mir-head { display: flex; align-items: center; justify-content: space-between; gap: 4px; }
 .mir-head button { font-size: 12px; }
-.mir-file, .mir-meta { color: #5b5753; font-size: 12px; }
-.mir-file { margin-top: -8px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.mir-panel fieldset { border-top: 1px solid var(--color-surface-border); padding-top: 6px; }
-.mir-panel legend { padding-right: 8px; }
-.mir-groups { display: grid; grid-template-columns: 1.2fr 1fr; margin-bottom: 12px; }
-.mir-groups label { display: flex; gap: 6px; align-items: center; cursor: pointer; font-size: 12px; min-height: 31px; }
-.mir-groups input { width: 16px; height: 16px; accent-color: var(--color-brand-blue); }
+.mir-panel fieldset { min-width: 0; }
 .mir-setup { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
 .mir-setup label { font-size: 12px; font-weight: 650; }
 .mir-setup select { width: 100%; margin-top: 4px; padding: 6px; background: #fffdfb; border: 1px solid #bbb6ad; border-radius: 4px; font-size: 13px; min-height: 35px; }
@@ -30,10 +23,10 @@
 .mir-panel .mir-show { display: none; }
 .mir-busy { display: flex; align-items: center; gap: 8px; }
 .mir-busy progress { width: 40%; flex: 1; accent-color: var(--color-brand-blue); }
-.mir-downloads { display: flex; gap: 6px; }
-.mir-downloads button { font-size: 11px; border: 1px solid #bdb9b2; background: #fffdfc; flex: 1; }
-.mir-summary { border-block: 1px solid #ccc7bf; }
-.mir-summary summary { display: flex; align-items: center; list-style: none; justify-content: space-between; font-weight: 700; cursor: pointer; min-height: 35px; }
+.mir-overview { position: relative; border-bottom: 1px solid #ccc7bf; }
+.mir-overview .mir-settings { position: absolute; right: 0; top: 0; font-size: 12px; }
+.mir-settings[aria-expanded=true] { background: #fff; padding-inline: 6px; }
+.mir-summary summary { display: flex; align-items: center; list-style: none; width: fit-content; gap: 8px; font-weight: 700; cursor: pointer; min-height: 35px; }
 .mir-summary summary::-webkit-details-marker { display: none; }
 .mir-summary[open] svg { transform: rotate(180deg); }
 .mir-summary dl { padding-bottom: 7px; font-size: 12px; }
@@ -64,10 +57,13 @@
 .mir-lane button { right: 5px; width: 31px; height: 31px; border-radius: 4px; display: grid; place-items: center; background: #fffdfbe0; }
 .mir-lane i { position: absolute; inset-block: 0; width: 1px; background: #28231d; pointer-events: none; }
 @media (max-width: 1023px) {
-  .mir-groups label, .mir-summary summary { min-height: 40px; }
   .mir-setup select { min-height: 44px; font-size: 16px; }
-  #tools-panel:has(.mir-panel) { scroll-padding-block: 5px 60px; }
-  .mir-panel .mir-show { display: flex; position: sticky; bottom: 0; }
+  .mir-summary summary { min-height: 44px; }
+  .mir-panel .mir-show { display: flex; }
+  @media (min-height: 700px) {
+    #tools-panel:has(.mir-panel) { overflow: hidden; }
+    .mir-panel { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }
+  }
 }
 @media (max-width: 650px) {
   .mir-legend { left: 53px; }
@@ -79,4 +75,43 @@
   .mir-lane { height: 42px; }
   .mir-legend { top: 4px; }
   .mir-legend b { display: none; }
+}
+.mir-bpm-axis { position: absolute; inset: 0; z-index: 16; pointer-events: none; }
+.mir-bpm-axis span {
+  position: absolute; right: 5px; transform: translateY(-50%); border-right: 2px solid currentColor;
+  background: #fffdfbef; padding: 1px 4px; font: 700 10px var(--font-manrope);
+}
+.mir-legend span.mir-tempo b { display: inline; }
+
+.export-dialog.mir-download { width: min(94vw, 550px); }
+.mir-download .export-type { grid-template-columns: 1fr 1.25fr 1fr; }
+.mir-download .export-type button { font-size: 13px; padding: 4px; line-height: 1.3; }
+.mir-download h3 { font-size: 13px; font-weight: 750; }
+.mir-file-pair { display: grid; grid-template-columns: 1.35fr 1fr; gap: 12px; align-items: end; }
+.mir-formats, .mir-choose { display: flex; align-items: center; gap: 12px; }
+.mir-formats { margin-top: 5px; min-height: 44px; }
+.mir-download input[type=checkbox] { accent-color: var(--color-brand-blue); flex: none; width: 16px; height: 16px; }
+.mir-formats label, .mir-checks label, .mir-download .mir-include {
+  display: flex; align-items: center; gap: 8px; min-height: 34px; cursor: pointer;
+}
+.mir-choose { padding-block: 4px; border-block: 1px solid var(--color-surface-border); margin-bottom: 6px; }
+.mir-choose h3 { margin-right: auto; }
+.mir-choose button { color: var(--color-brand-blue); font-size: 13px; font-weight: 750; min-height: 32px; }
+.mir-group h4 { font-size: 11px; color: #6f6861; letter-spacing: .07em; text-transform: uppercase; font-weight: 750; padding: 10px 0 4px; }
+.mir-checks { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 0 12px; }
+.mir-checks label, .mir-download .mir-include { font-weight: 550; line-height: 1.3; }
+@media (max-width: 470px) {
+  .mir-file-pair { grid-template-columns: 1fr; gap: 6px; }
+  .mir-choose { gap: 9px; }
+  .mir-formats { gap: 24px; }
+  .mir-checks label, .mir-download .export-type button { font-size: 12px; }
+}
+@media (pointer: coarse) {
+  .mir-formats label, .mir-checks label, .mir-download .mir-include { min-height: 44px; }
+}
+@media (max-width: 360px) {
+  .mir-choose { flex-wrap: wrap; }
+  .mir-choose h3 { width: 100%; }
+  .mir-checks { grid-template-columns: 1fr; }
+  .mir-setup select { padding-inline: 2px; }
 }

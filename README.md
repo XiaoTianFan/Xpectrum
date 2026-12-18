@@ -133,12 +133,12 @@ The fingerprint workflow is designed around embedded audio watermarking rather t
 
 The **Editor** starts with the Klein blue spectrogram. Drag the slider below the timeline toward **Waveform** to bring in the vermilion waveform. At the center both layers are fully opaque. Moving beyond center fades the other layer. Tap either label for a single layer or the layers button to center the slider. Both views follow the same source time as you zoom and pan.
 
-In **Tools → Analysis**, choose the feature groups, input, time step, gate and onset sensitivity, then choose **Run analysis**. The analysis uses the entire current edit of the active recording, independent of volume, monitoring, loops and speed. **Setup** changes the next run. Switching files or returning with Undo recalls the last results for that version in this browser session.
+In **Tools → Analysis**, choose **Run analysis** to calculate all available measurements. Adjust the input, time step, gate, onset sensitivity, tempo range and tempo window as needed. The analysis uses the entire current edit of the active recording, independent of volume, monitoring, loops and speed. **Setup** changes the next run. Switching files or returning with Undo recalls the last results for that version in this browser session.
 
-- Inspect the playhead readings or expand **Track summary**. Use the eye buttons to overlay the fundamental, spectral centroid, 85% roll-off and onset marks. The arrows jump between attacks.
+- Inspect the playhead readings or expand **Track summary**. Only the fundamental appears by default. Use the eye buttons to layer the local tempo, spectral centroid, 85% roll-off and onset marks. The scale on the right shows BPM. The arrows jump between attacks.
 - Choose a **Detail lane** to view a separate time series or heatmap. Tap the lane to seek. Move vertically over a heatmap to inspect a pitch class, Mel band or coefficient at the playhead.
 - On a phone, tap **View timeline** to close the tools drawer. Tap a time to seek or pinch to zoom. Switch to **Edit** to draw with the overlays visible. **Hide all** hides the analysis without deleting it.
-- **Frames CSV** saves numeric features with their times in seconds. **Summary JSON** saves settings, recording statistics and onset times. [Analysis methods and limitations](docs/ANALYSIS.md) explains the measurements.
+- **Download result** saves selected time series, track statistics or onset times as CSV, TSV or JSON. Choose multiple formats to receive a ZIP. Use **Visible** to save the active overlays and detail lane. [Analysis methods and limitations](docs/ANALYSIS.md) explains the measurements.
 
 ## Comparing recordings
 

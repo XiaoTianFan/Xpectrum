@@ -1,7 +1,7 @@
 import { fft } from '../fft';
 import { fundamentals, noteNumber, peaks } from '../metering/pitch';
 import { dimensions, features, ids, layout, type Options, type Result } from './model';
-import { attacks, keyOf, tempo } from './music';
+import { attacks, keyOf, rhythm } from './music';
 
 export type Block = { first: number; count: number; start: number; planes: Float32Array[] };
 const db = (power: number) => 10 * Math.log10(Math.max(1e-12, power));
@@ -12,6 +12,7 @@ export function createAnalysis(rate: number, length: number, options: Options) {
   const { window: n, hop, frames, duration } = shape;
   const series: Result['series'] = {};
   for (const id of ids) {
+    if (features[id][1] === 'stereo') continue;
     if (options.groups.includes(features[id][1])) series[id] = new Float32Array(frames * dimensions(id));
   }
   const { pitch, chroma, flux, rms, centroid, mel } = series;
@@ -33,6 +34,10 @@ export function createAnalysis(rate: number, length: number, options: Options) {
     const [a, b = a] = planes;
     const stereo = a !== b;
     const at = f * hop - start;
+    if (!f && stereo && options.groups.includes('stereo')) {
+      series.width = new Float32Array(frames);
+      series.correlation = new Float32Array(frames);
+    }
     // Integrate each sample only once, regardless of analysis overlap.
     if (rms) {
       for (let i = at; i < Math.min(at + hop, a.length); i++) {
@@ -41,11 +46,13 @@ export function createAnalysis(rate: number, length: number, options: Options) {
       }
     }
     let energy = 0, peak = 0, crossings = 0, valid = 0;
+    let xx = 0, yy = 0, xy = 0;
     for (let i = 0; i < n; i++) {
       const j = at - size + i;
       const inside = j >= 0 && j < a.length;
       const x = inside ? a[j] : 0, y = inside ? b[j] : 0;
       if (inside) valid++;
+      if (series.width) { xx += x*x; yy += y*y; xy += x*y; }
       if (rms) {
         energy += .5 * (x*x + y*y);
         peak = Math.max(peak, Math.abs(x), Math.abs(y));
@@ -53,6 +60,10 @@ export function createAnalysis(rate: number, length: number, options: Options) {
       }
       re[i] = x * hann[i];
       im[i] = stereo ? y * hann[i] : 0;
+    }
+    if (series.width) {
+      series.width[f] = xx + yy > 0 ? 50 * (1 - 2*xy/(xx+yy)) : 0;
+      series.correlation[f] = xx && yy ? xy / Math.sqrt(xx*yy) : 0;
     }
     if (rms) {
       rms[f] = db(energy / Math.max(valid, 1));
@@ -65,7 +76,7 @@ export function createAnalysis(rate: number, length: number, options: Options) {
     // so a centered voice and a phase-inverted stereo pair both survive.
     fft(re, im);
     let sum = 0, weighted = 0, square = 0, sumLog = 0, sumPLogP = 0;
-    let change = 0, strongest = 0;
+    let change = 0, strongest = 0, bass = 0, bright = 0;
     floor.fill(Infinity);
     ceiling.fill(0);
     const gain = 16 / (n*n);
@@ -81,6 +92,8 @@ export function createAnalysis(rate: number, length: number, options: Options) {
       sum += p;
       strongest = Math.max(strongest, p);
       if (centroid) {
+        if (k * step < 250) bass += p;
+        if (k * step >= 1500) bright += p;
         weighted += p * k;
         square += p * k * k;
         const log = Math.log(p + 1e-18);
@@ -112,6 +125,8 @@ export function createAnalysis(rate: number, length: number, options: Options) {
     }
     if (flux) flux[f] = sum > gate * gate ? Math.sqrt(change) : 0;
     if (centroid && sum > 1e-11) {
+      series.bass[f] = 100*bass/sum;
+      series.brightness[f] = 100*bright/sum;
       const center = weighted / sum;
       centroid[f] = center * step;
       series.spread[f] = Math.sqrt(Math.max(0, square / sum - center * center)) * step;
@@ -165,6 +180,18 @@ export function createAnalysis(rate: number, length: number, options: Options) {
     let max = 0;
     for (let j = 0; j < 12; j++) max = Math.max(max, chroma[f*12+j]);
     if (max) for (let j = 0; j < 12; j++) chromaSum[j] += (chroma[f*12+j] /= max);
+    // Cosine distance at a fixed 100 ms lag is independent of signal level.
+    const before = f - Math.max(1, Math.round(.1 * rate/hop));
+    if (before >= 0 && max) {
+      let dot = 0, u = 0, v = 0;
+      for (let j = 0; j < 12; j++) {
+        const a = chroma[before*12+j], b = chroma[f*12+j];
+        dot += a*b;
+        u += a*a;
+        v += b*b;
+      }
+      if (u && v) series.chromaChange[f] = Math.max(0, 1 - dot / Math.sqrt(u*v));
+    }
     if (base) {
       pitch[f] = base;
       series.salience[f] = 100 * harmonic / mass;
@@ -189,7 +216,10 @@ export function createAnalysis(rate: number, length: number, options: Options) {
         summary['Median pitch (Hz)'] = voiced.length ? round(voiced[voiced.length >> 1]) : '—';
       }
       if (flux) {
-        const bpm = tempo(times, dt);
+        const bpm = rhythm(times, dt, duration, options, series.tempo, series.onsetRate, series.pulse);
+        let low = Infinity, high = 0;
+        for (const v of series.tempo) if (v) { low = Math.min(low, v); high = Math.max(high, v); }
+        if (high) summary['Local tempo (BPM)'] = low === high ? low : low + '–' + high;
         summary['Tempo (BPM)'] = bpm ?? '—';
         summary['Onsets / s'] = round(times.length / duration);
         if (bpm) summary['Half / double time'] = bpm/2 + ' / ' + bpm*2;

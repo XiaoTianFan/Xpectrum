@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { X } from 'lucide-react';
 import { useAppStore } from '../../store';
-import { dimensions, features, frameAt, names, overlay, reading, type Feature, type Result } from '../../lib/analysis/model';
+import { dimensions, features, frameAt, names, overlay, reading, tempoRanges, type Feature, type Result } from '../../lib/analysis/model';
 import { useAnalysis } from '../../lib/analysis/session';
 import { frequencyToNormalized, getViewSpan, worldXToDisplayX } from '../../lib/spectrogramView';
 import { seekPlaybackToProgress } from '../../lib/useAudioPlayback';
@@ -52,26 +52,30 @@ export function AnalysisPlot({ audio, view, size }: PlotProps) {
         continue;
       }
       ctx.lineJoin = ctx.lineCap = 'round';
-      for (let c = 0; c < audio.channels; c++) {
-        if (result.options.input === (c === 0 ? 'right' : 'left')) continue;
+      const tempo = id === 'tempo';
+      const [min, max] = tempoRanges[result.options.tempoRange];
+      const tempoY = (bpm: number) => h * (.1 + .8*(max-bpm)/(max-min));
+      for (let c = 0; c < (tempo ? 1 : audio.channels); c++) {
+        if (!tempo && result.options.input === (c === 0 ? 'right' : 'left')) continue;
         ctx.beginPath();
         let prev = 0, prevX = -10;
         for (let i = first; i < last; i++) {
-          const hz = series[i];
-          if (!hz) { prev = 0; continue; }
+          const value = series[i];
+          if (!value) { prev = 0; continue; }
           const px = x(i);
           if (px < prevX + .65 && prev) continue;
-          const y = (c + frequencyToNormalized(hz, audio.sampleRate)) * pane;
-          if (!prev || (id === 'pitch' && Math.abs(Math.log2(hz/prev)) > .2)) ctx.moveTo(px,y);
+          const y = tempo ? tempoY(value) : (c + frequencyToNormalized(value, audio.sampleRate)) * pane;
+          if (!prev || (id === 'pitch' && Math.abs(Math.log2(value/prev)) > .2)) ctx.moveTo(px,y);
+          else if (tempo && prev !== value) ctx.lineTo(px, tempoY(prev));
           ctx.lineTo(px,y);
-          prev = hz;
+          prev = value;
           prevX = px;
         }
         ctx.strokeStyle = '#ffffffcc';
         ctx.lineWidth = 3.5;
         ctx.stroke();
         ctx.strokeStyle = color;
-        ctx.lineWidth = id === 'pitch' ? 2 : 1.6;
+        ctx.lineWidth = tempo ? 2.25 : id === 'pitch' ? 2 : 1.6;
         ctx.stroke();
       }
     }
@@ -80,15 +84,19 @@ export function AnalysisPlot({ audio, view, size }: PlotProps) {
   return <>
     <canvas ref={ref} className="plot-layer mir-curves" aria-hidden="true"/>
     <Legend result={result} visible={visible} />
+    {visible.includes('tempo') && <div className="mir-bpm-axis" aria-hidden="true" style={{ color: overlay('tempo') }}>
+      {tempoRanges[result.options.tempoRange].map((bpm, i) => <span key={bpm}
+        style={{ top: i ? '10%' : '90%' }}>{bpm} BPM</span>)}
+    </div>}
   </>;
 }
 
 function Legend({ result, visible }: { result: Result; visible: Feature[] }) {
   const frame = useAppStore(s => frameAt(result, s.playheadProgress * result.duration / 100));
   return <div className="mir-legend">
-    {visible.map(id => <span key={id} style={{ color: overlay(id) }}>
+    {visible.map(id => <span key={id} className={id === 'tempo' ? 'mir-tempo' : undefined} style={{ color: overlay(id) }}>
       <i style={{ background: overlay(id) }}/>{id === 'pitch' ? 'Pitch' : id === 'rolloff' ? 'Roll-off' :
-        id === 'onsets' ? 'Onsets' : 'Centroid'}
+        id === 'onsets' ? 'Onsets' : id === 'tempo' ? 'Tempo' : 'Centroid'}
       {id !== 'onsets' && <b>{reading(result,id,frame)}</b>}
     </span>)}
   </div>;

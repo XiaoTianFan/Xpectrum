@@ -42,7 +42,7 @@ function session(audio?: PcmAudio) {
           set({ progress: value });
         });
         if (controller.signal.aborted) return;
-        const initial: Feature[] = ['pitch', 'centroid', 'onsets'];
+        const initial: Feature[] = ['pitch'];
         const visible = (old ? get().visible : initial).filter(id => result.series[id]);
         const previous = get().lane;
         const lane = previous && result.series[previous] ? previous : !old && !visible.length ?

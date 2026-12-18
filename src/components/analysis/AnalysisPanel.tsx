@@ -1,9 +1,8 @@
 import { useState } from 'react';
-import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Download, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
+import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
 import { useAppStore, type AudioHistoryState } from '../../store';
-import { allGroups, features, frameAt, groups, ids, overlay, reading, type Options, type Result } from '../../lib/analysis/model';
+import { features, frameAt, ids, overlay, reading, tempoRanges, type Options, type Result } from '../../lib/analysis/model';
 import { useAnalysis, type Session } from '../../lib/analysis/session';
-import { download } from '../../lib/analysis/download';
 import { seekPlaybackToProgress } from '../../lib/useAudioPlayback';
 import './analysis.css';
 
@@ -12,30 +11,24 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
   const { options, result, error, progress, start, cancel, change } = session;
   const [open, setOpen] = useState(false);
   if (!audio) return <div className="mir-panel">
-    <h3>Music analysis</h3>
     <p>Open a recording to trace pitch, rhythm, dynamics, spectrum and timbre on the timeline.</p>
   </div>;
   const working = progress !== null;
   const expanded = !result || open;
   const changed = result && JSON.stringify(result.options) !== JSON.stringify(options);
   return <section className="mir-panel" aria-label="Music analysis">
-    <div className="mir-head">
-      <h3>Music analysis</h3>
-      {result && <button aria-expanded={expanded} onClick={() => setOpen(!open)}>
+    {result && <div className="mir-overview">
+      <button className="mir-settings" aria-expanded={expanded} onClick={() => setOpen(!open)}>
         <SlidersHorizontal size={14}/>Setup
-      </button>}
-    </div>
-    <div className="mir-file" title={audio.sourceFileName}>{audio.sourceFileName}</div>
+      </button>
+      <details className="mir-summary">
+        <summary>Track summary<ChevronDown size={14}/></summary>
+        <dl>{Object.entries(result.summary).map(([label, value]) =>
+          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      </details>
+    </div>}
     {expanded && <>
       <fieldset disabled={working}>
-        <legend>Feature groups</legend>
-        <div className="mir-groups">
-          {allGroups.map(group => <label key={group}>
-            <input type="checkbox" checked={options.groups.includes(group)}
-              onChange={() => change({ groups: allGroups.filter(g => options.groups.includes(g) !== (g === group)) })} />
-            {groups[group]}
-          </label>)}
-        </div>
         <div className="mir-setup">
           <label>Input
             <select value={options.input} onChange={e => change({ input: e.target.value as Options['input'] })}>
@@ -61,10 +54,19 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
               <option value={.55}>Low</option><option value={1}>Normal</option><option value={1.8}>High</option>
             </select>
           </label>
+          <label>Tempo range
+            <select value={options.tempoRange} onChange={e => change({ tempoRange: e.target.value as Options['tempoRange'] })}>
+              {Object.entries(tempoRanges).map(([key, [lo,hi]]) => <option key={key} value={key}>{lo}–{hi} BPM</option>)}
+            </select>
+          </label>
+          <label>Tempo window
+            <select value={options.tempoWindow} onChange={e => change({tempoWindow: +e.target.value})}>
+              {[4,8,12,16].map(seconds => <option key={seconds} value={seconds}>{seconds} s</option>)}
+            </select>
+          </label>
         </div>
       </fieldset>
-      <p>Analyze the full edited track. Results stay on this device for this session.</p>
-      {!working && <button className="mir-run" disabled={!options.groups.length}
+      {!working && <button className="mir-run"
         onClick={async () => {
           await start();
           setOpen(false);
@@ -82,17 +84,6 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
     {error && <p role="alert">{error}</p>}
     {result && <>
       {changed && <p>Showing the previous run until you update.</p>}
-      <div className="mir-downloads">
-        <button onClick={() => download(result, audio.sourceFileName, 'csv')}><Download size={14}/>Frames CSV</button>
-        <button onClick={() => download(result, audio.sourceFileName, 'json')}><Download size={14}/>Summary JSON</button>
-      </div>
-      <div className="mir-meta">{result.options.input === 'source' ? (audio.channels === 1 ? 'Mono' : 'Stereo') : result.options.input}
-        {' · '}{result.frames.toLocaleString()} frames · {Number((1000*result.hop/result.rate).toFixed(1))} ms step</div>
-      <details className="mir-summary">
-        <summary>Track summary<ChevronDown size={14}/></summary>
-        <dl>{Object.entries(result.summary).map(([label, value]) =>
-          <div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
-      </details>
       <div className="mir-highlights">
         {['Key estimate','Tempo (BPM)','A4 tuning (Hz)'].map((label,i) => result.summary[label] !== undefined &&
           <div key={label}><span>{['Key','BPM','A4 (Hz)'][i]}</span><strong>{result.summary[label]}</strong></div>)}
@@ -102,6 +93,12 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
     </>}
   </section>;
 }
+
+// Keep local tempo next to pitch without reordering the CSV columns.
+const traces = ids.filter(overlay).sort((a, b) => {
+  const rank = (id: string) => id === 'pitch' ? 0 : id === 'tempo' ? 1 : 2;
+  return rank(a) - rank(b);
+});
 
 function Traces({ result, session }: { result: Result; session: Session }) {
   const frame = useAppStore(s => frameAt(result, s.playheadProgress * result.duration / 100));
@@ -119,8 +116,8 @@ function Traces({ result, session }: { result: Result; session: Session }) {
       <button onClick={hide} disabled={!lane && !visible.length}>Hide all</button>
     </div>
     <div className="mir-list">
-      {ids.map(id => {
-        if (!result.series[id] || !overlay(id)) return null;
+      {traces.map(id => {
+        if (!result.series[id]) return null;
         const active = visible.includes(id);
         return <button key={id} aria-label={features[id][0]} aria-pressed={active} onClick={() => toggle(id)}>
           {active ? <Eye size={15} color={overlay(id)} /> : <EyeOff size={15}/>}
@@ -134,7 +131,6 @@ function Traces({ result, session }: { result: Result; session: Session }) {
       </div>}
     </div>
     <h4>Detail lane</h4>
-    <p>Select a reading to plot it below the editor.</p>
     <div className="mir-list">
       {ids.map(id => result.series[id] && !overlay(id) && <button key={id}
         aria-label={features[id][0]} aria-pressed={lane === id} onClick={() => toggle(id)}>
