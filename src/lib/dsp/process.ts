@@ -1,6 +1,7 @@
 import type { ChannelStrategy, SelectionArea } from '../../store';
 import { BINS, normalization, HOP_SIZE, Kernel, OVERLAP, WINDOW_SIZE } from './kernel';
 import { fillMask, FrameSpan, melMap } from './mask';
+import { bandRadius, filterBand, type BandCut } from './bandCut';
 import type { AudioPatch } from './pcm';
 
 export interface Gain {
@@ -15,6 +16,7 @@ export interface Job extends FrameSpan {
   sampleCount: number;
   samples: Float32Array[];
   gain?: Gain;
+  band?: BandCut;
 }
 
 export type JobFactory = (recycled?: Float32Array[]) => Job;
@@ -48,9 +50,9 @@ export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame:
 }
 
 export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
-  const { start, end, frames, sampleRate, samples, gain } = job;
+  const { start, end, frames, sampleRate, gain, band } = job;
+  const height = BINS / job.samples.length;
   const count = end - start;
-  const height = BINS / samples.length;
   const map = melMap(sampleRate, height);
   kernel.rowBins.set(map.bins);
   const peaks = new Float32Array(count);
@@ -61,8 +63,13 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   const first = gain ? alignedStart(start) : start;
   const last = gain ? Math.min(frames, end + OVERLAP) : end;
   const offset = (start - first) * HOP_SIZE;
-  const length = Math.min(job.sampleCount - start * HOP_SIZE, (count + OVERLAP) * HOP_SIZE);
+  const remaining = job.sampleCount - start * HOP_SIZE;
+  // Include any trailing samples after the last full STFT window.
+  const length = band && end === frames ? remaining : Math.min(remaining, (count + OVERLAP) * HOP_SIZE);
   const owned = end === frames ? length : count * HOP_SIZE;
+  const samples = band ? filterBand(job.samples, Math.min(start * HOP_SIZE, bandRadius(sampleRate)),
+    length, band, sampleRate) : job.samples;
+  if (band) result.patch = { start: start * HOP_SIZE, samples: [] };
   // One frequency selection is constant along the entire time axis.
   const repeated = gain?.selections.length === 1 && gain.selections[0].type === 'frequency';
   if (gain) {
@@ -88,7 +95,10 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
     } else {
       kernel.input.set(audio);
     }
-    result.patch?.samples.push(selected ? audio.subarray(0, owned) : null);
+    if (band) {
+      for (let i = 0; i < owned; i++) if (Math.abs(audio[i]) > 1) result.clippedSamples++;
+    }
+    result.patch?.samples.push(selected || band ? audio.subarray(0, owned) : null);
     if (audio.length < WINDOW_SIZE) kernel.input.fill(0, audio.length, WINDOW_SIZE);
     kernel.analyze(count, height, c * height);
     for (let i = 0; i < count; i++) peaks[i] = Math.max(peaks[i], kernel.peaks[i]);

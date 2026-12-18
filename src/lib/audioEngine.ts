@@ -1,6 +1,7 @@
 import type { AudioHistoryState } from '../store';
 import { BINS, BLOCK, HOP_SIZE, WINDOW_SIZE } from './dsp/kernel';
 import { editSpans, FrameSpan } from './dsp/mask';
+import { bandRadius, checkBand, type BandCut } from './dsp/bandCut';
 import { PcmAudio } from './dsp/pcm';
 import { runJobs, JobProgress } from './dsp/pool';
 import { BlockResult, Gain, inputSpan, JobFactory } from './dsp/process';
@@ -25,7 +26,7 @@ export function frameCount(length: number) {
   return Math.max(1, Math.floor((length - WINDOW_SIZE) / HOP_SIZE) + 1);
 }
 
-function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progress?: JobProgress) {
+function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progress?: JobProgress, band?: BandCut) {
   const frames = frameCount(buffer.length);
   const jobs: JobFactory[] = [];
   for (const span of spans) {
@@ -35,8 +36,14 @@ function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progres
       const end = span.end - start <= BLOCK ? span.end : start + BLOCK - start % BLOCK;
       const first = start;
       const input = inputSpan({ start, end }, frames, !!gain);
+      if (band) {
+        const radius = bandRadius(buffer.sampleRate);
+        const left = Math.min(input.start, radius);
+        input.length = (end === frames ? buffer.length - input.start : input.length + radius) + left;
+        input.start -= left;
+      }
       jobs.push(recycled => ({
-        start: first, end, frames, sampleCount: buffer.length, sampleRate: buffer.sampleRate, gain,
+        start: first, end, frames, sampleCount: buffer.length, sampleRate: buffer.sampleRate, gain, band,
         samples: buffer.planes.map((_, c) => buffer.read(c, input.start, input.length, gain ? undefined : recycled?.[c])),
       }));
       start = end;
@@ -81,6 +88,19 @@ export async function processAudioToSpectrogram(source: AudioBuffer | PcmAudio, 
   const blocks = await processSpans(audioBuffer, [{ start: 0, end: frames }], undefined, progress);
   const spectrogram = spectrumFromBlocks(audioBuffer, blocks);
   return { audioBuffer, spectrogram, frames, bins: BINS, duration, sampleRate, channels };
+}
+
+export async function reduceBand(source: PcmAudio, band: BandCut, progress?: JobProgress) {
+  const error = checkBand(band, source.sampleRate);
+  if (error) throw new RangeError(error);
+  const frames = frameCount(source.length);
+  const blocks = await processSpans(source, [{ start: 0, end: frames }], undefined, progress, band);
+  if (blocks.some(block => block.clippedSamples > 0)) {
+    throw new RangeError('This cut would cause clipping. Lower the recording gain first or try a smaller reduction.');
+  }
+  const audioBuffer = source.withPatches(blocks.map(block => block.patch!));
+  return { audioBuffer, spectrogram: spectrumFromBlocks(audioBuffer, blocks), frames, bins: BINS,
+    duration: source.duration, sampleRate: source.sampleRate, channels: source.numberOfChannels };
 }
 
 export async function editAudio(state: AudioHistoryState, gain: Gain) {

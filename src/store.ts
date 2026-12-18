@@ -35,7 +35,8 @@ export interface SelectionArea {
 
 export interface EditOperationMetadata {
   id: string;
-  type: 'load' | 'gain' | 'watermark-embed';
+  type: 'load' | 'gain' | 'watermark-embed' | 'band-cut';
+  bandCut?: import('./lib/dsp/bandCut').BandCut;
   createdAt: number;
   gainDb?: number;
   selectionCount?: number;
@@ -55,6 +56,7 @@ export interface EditOperationMetadata {
 
 export interface AudioHistoryState {
   sourceFileName: string | null;
+  sourceDepth?: number;
   audioBuffer: PcmAudio;
   spectrogram: Spectrogram;
   frames: number;
@@ -121,6 +123,7 @@ export interface AppState {
   activeRecording: number;
   comparison: number[];
   openFiles: (inputs: ImportedRecording[], alternateTrack?: boolean) => void;
+  compareCopy: (copy: AudioHistoryState) => void;
   switchRecording: (id: number) => void;
   toggleComparison: (id: number) => void;
   clearComparison: () => void;
@@ -211,6 +214,14 @@ export const useAppStore = create<AppState>((set) => ({
   comparison: [],
   openFiles: (inputs, alternateTrack) => set(state => inputs.length
     ? openRecordings(state, inputs, alternateTrack ? 'track' : 'append') : state),
+  compareCopy: audio => set(state => {
+    const next = openRecordings(state, [{ audio, tracks: state.audioTracks, video: state.video }], 'append');
+    return {
+      ...next, comparison: [state.activeRecording, next.activeRecording],
+      selections: state.selections, spectrogramView: state.spectrogramView,
+      isLooping: state.isLooping, loopOverride: state.loopOverride, playheadProgress: state.playheadProgress,
+    };
+  }),
   switchRecording: id => set(state => switchRecording(state, id)),
   toggleComparison: id => set(state => toggleComparison(state, id)),
   clearComparison: () => set({ comparison: [] }),

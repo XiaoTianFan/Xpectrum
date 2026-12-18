@@ -1,0 +1,65 @@
+.band-open, .band-actions button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: white;
+  border: 1px solid #a7a49f;
+  border-radius: 5px;
+  min-height: 38px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--color-brand-blue);
+}
+.band-open:disabled, .band-actions button:disabled { opacity: .45; }
+.band-open:enabled:hover, .band-actions button:hover { background: #e5ecff; }
+.band-dialog {
+  margin: auto;
+  width: min(94vw, 400px);
+  max-height: 94dvh;
+  border-radius: 12px;
+  border: 1px solid var(--color-surface-border);
+  background: var(--color-surface-main);
+  font-family: var(--font-manrope);
+  letter-spacing: normal;
+  box-shadow: 0 12px 40px #15193736;
+}
+.band-dialog::backdrop { background: #11182757; }
+.band-dialog > div { padding: 10px 18px 18px; }
+.band-dialog header { display: flex; align-items: center; justify-content: space-between; }
+.band-dialog header button { width: 44px; height: 44px; display: grid; place-content: center; }
+.band-dialog h2 { font-size: 17px; font-weight: 800; }
+.band-dialog p { font-size: 13px; line-height: 1.55; font-weight: 500; color: #544f4b; }
+.band-dialog p[role=alert] { color: #a92b13; }
+.band-dialog fieldset { margin: 18px 0 8px; min-width: 0; }
+.band-fields, .band-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.band-dialog label { font-size: 13px; font-weight: 700; }
+.band-fields input {
+  display: block;
+  width: 100%;
+  height: 44px;
+  border-radius: 5px;
+  border: 1px solid #aaa39d;
+  background: white;
+  margin-top: 5px;
+  padding-inline: 10px;
+  font-size: 16px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.band-depth { display: flex; flex-wrap: wrap; justify-content: space-between; margin-top: 16px; }
+.band-depth output { color: var(--color-brand-blue); }
+.band-depth input { flex-basis: 100%; min-width: 0; height: 36px; accent-color: var(--color-brand-blue); }
+.band-actions { margin-top: 18px; }
+.band-actions button { min-height: 44px; }
+.band-actions .primary { background: var(--color-brand-blue); border-color: transparent; color: white; }
+.band-actions .primary:enabled:hover { background: var(--color-brand-blue-hover); }
+.wav-save { display: flex; flex-shrink: 0; gap: 7px; }
+.wav-save select {
+  font: 600 13px var(--font-manrope);
+  background: white;
+  border: 1px solid #a7a49f;
+  border-radius: 4px;
+  padding: 0 4px;
+}
+@media (pointer:coarse) { .wav-save select { font-size: 16px; } }

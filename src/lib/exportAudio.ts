@@ -8,12 +8,11 @@ export interface SaveAudioResult {
 }
 
 const WAV_FORMAT_PCM = 1;
-const BIT_DEPTH = 16;
-const BYTES_PER_SAMPLE = BIT_DEPTH / 8;
+export type WavDepth = 16 | 24;
 const WAV_HEADER_BYTES = 44;
 const MAX_WAV_CHUNK_SIZE = 0xffffffff;
 
-export async function saveAudioToWav(audioState: AudioHistoryState | null): Promise<SaveAudioResult> {
+export async function saveAudioToWav(audioState: AudioHistoryState | null, bits: WavDepth = 16): Promise<SaveAudioResult> {
   if (!audioState?.audioBuffer) {
     return { ok: false, error: 'No audio loaded to save.' };
   }
@@ -26,7 +25,7 @@ export async function saveAudioToWav(audioState: AudioHistoryState | null): Prom
   }
 
   try {
-    const wavBuffer = encodePcm16Wav(buffer);
+    const wavBuffer = encodePcmWav(buffer, bits);
     const fileName = getExportFileName(audioState.sourceFileName);
     const blob = new Blob([wavBuffer], { type: 'audio/wav' });
     const url = URL.createObjectURL(blob);
@@ -39,7 +38,7 @@ export async function saveAudioToWav(audioState: AudioHistoryState | null): Prom
     link.click();
     link.remove();
 
-    window.setTimeout(() => URL.revokeObjectURL(url), 0);
+    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
     return { ok: true, fileName };
   } catch (error) {
     console.error('Failed to export WAV:', error);
@@ -56,21 +55,28 @@ export function getExportFileName(sourceFileName: string | null | undefined) {
 }
 
 export function encodePcm16Wav(buffer: PcmAudio) {
+  return encodePcmWav(buffer, 16);
+}
+
+export function encodePcmWav(buffer: PcmAudio, bits: WavDepth) {
+  const bytesPerSample = bits / 8;
+  const scale = 2 ** (bits - 1);
   const numChannels = buffer.numberOfChannels;
   const sampleRate = buffer.sampleRate;
-  const blockAlign = numChannels * BYTES_PER_SAMPLE;
+  const blockAlign = numChannels * bytesPerSample;
   const byteRate = sampleRate * blockAlign;
   const dataSize = buffer.length * blockAlign;
 
-  if (WAV_HEADER_BYTES + dataSize > MAX_WAV_CHUNK_SIZE) {
+  const fileSize = WAV_HEADER_BYTES + dataSize + (dataSize & 1);
+  if (fileSize > MAX_WAV_CHUNK_SIZE) {
     throw new Error('This audio file is too large for a standard PCM WAV export.');
   }
 
-  const arrayBuffer = new ArrayBuffer(WAV_HEADER_BYTES + dataSize);
+  const arrayBuffer = new ArrayBuffer(fileSize);
   const view = new DataView(arrayBuffer);
 
   writeString(view, 0, 'RIFF');
-  view.setUint32(4, 36 + dataSize, true);
+  view.setUint32(4, fileSize - 8, true);
   writeString(view, 8, 'WAVE');
 
   writeString(view, 12, 'fmt ');
@@ -80,7 +86,7 @@ export function encodePcm16Wav(buffer: PcmAudio) {
   view.setUint32(24, sampleRate, true);
   view.setUint32(28, byteRate, true);
   view.setUint16(32, blockAlign, true);
-  view.setUint16(34, BIT_DEPTH, true);
+  view.setUint16(34, bits, true);
 
   writeString(view, 36, 'data');
   view.setUint32(40, dataSize, true);
@@ -90,9 +96,12 @@ export function encodePcm16Wav(buffer: PcmAudio) {
     const channels = buffer.planes.map(plane => plane[page]);
     for (let i = 0; i < channels[0].length; i++) {
       for (let c = 0; c < numChannels; c++) {
-        const sample = Math.max(-1, Math.min(1, channels[c][i]));
-        view.setInt16(offset, Math.round(sample < 0 ? sample * 0x8000 : sample * 0x7fff), true);
-        offset += BYTES_PER_SAMPLE;
+        // Invert the signed PCM decoder with the same scale on both
+        // half cycles. +1 is one step above the largest positive code.
+        const sample = Math.max(-scale, Math.min(scale - 1, Math.round(channels[c][i] * scale)));
+        view.setUint16(offset, sample, true);
+        if (bits === 24) view.setInt8(offset + 2, sample >> 16);
+        offset += bytesPerSample;
       }
     }
   }

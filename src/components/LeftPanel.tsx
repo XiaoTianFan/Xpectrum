@@ -1,6 +1,7 @@
 import { useAppStore } from '../store';
 import { cn } from '../lib/utils';
-import { saveAudioToWav } from '../lib/exportAudio';
+import { BandReduction } from './BandReduction';
+import { saveAudioToWav, type WavDepth } from '../lib/exportAudio';
 import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
@@ -39,6 +40,8 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
     setFingerprintRedundancy,
   } = useAppStore.getState();
   const [isSaving, setIsSaving] = useState(false);
+  const [saveDepth, setSaveDepth] = useState<WavDepth | null>(null);
+  const bits = saveDepth ?? (audioHistory[currentHistoryIndex]?.sourceDepth > 16 ? 24 : 16);
 
   const handleApply = async () => {
     await applyGainEdit({ selections: [...selections], gainDb: gain, channelStrategy: 'all', preserveSelections: true });
@@ -54,7 +57,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
     setIsSaving(true);
     try {
-      const result = await saveAudioToWav(audioHistory[currentHistoryIndex]);
+      const result = await saveAudioToWav(audioHistory[currentHistoryIndex], bits);
       if (!result.ok) {
         setProcessingWarning(result.error || 'Failed to save audio. Please try again.');
         return;
@@ -205,6 +208,8 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
               </button>
             </div>
           </div>
+
+          <BandReduction finish={onClose} />
 
           {/* Gain Slider */}
           <div className="flex flex-col gap-2">
@@ -358,13 +363,18 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
         </div>
       )}
 
-      <button 
-        onClick={handleSave}
-        className="shrink-0 w-full bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
-        disabled={currentHistoryIndex < 0 || isProcessing || isSaving}
-      >
-        {isProcessing ? 'Processing' : isSaving ? 'Saving' : 'Save Audio'}
-      </button>
+      <div className="wav-save">
+        <select aria-label="WAV bit depth" value={bits} disabled={isProcessing || isSaving}
+          onChange={event => setSaveDepth(Number(event.target.value) as WavDepth)}>
+          <option value={16}>16-bit</option>
+          <option value={24}>24-bit</option>
+        </select>
+        <button onClick={handleSave}
+          className="flex-1 bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
+          disabled={currentHistoryIndex < 0 || isProcessing || isSaving}>
+          {isProcessing ? 'Processing' : isSaving ? 'Saving' : 'Save Audio'}
+        </button>
+      </div>
     </aside>
   );
 }

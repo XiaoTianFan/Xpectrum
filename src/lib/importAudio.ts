@@ -148,7 +148,7 @@ export type VideoSource = {
   jpeg?: import('./aviAudio').MotionJpeg;
 };
 
-export type DecodedMedia = { pcm: PcmAudio; tracks?: AudioTracks; video?: VideoSource };
+export type DecodedMedia = { pcm: PcmAudio; sourceDepth?: number; tracks?: AudioTracks; video?: VideoSource };
 
 function mayContainVideo(file: File, head: DataView) {
   if (head.byteLength >= 12) {
@@ -165,7 +165,7 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
   if (!file.size) throw new AudioImportError('The file is empty. Download a local copy in Files and try again.');
   const head = await read(file, 0, Math.min(65536, file.size), progress);
   const wave = await waveHeader(file, head, progress);
-  if (wave) return { pcm: await decodeWave(file, wave, progress) };
+  if (wave) return { pcm: await decodeWave(file, wave, progress), sourceDepth: wave.bits };
 
   let source: Blob = file;
   let tracks: AudioTracks | undefined;
@@ -181,7 +181,7 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
       if (avi.format) {
         const pcm = waveFormat(avi.format, 0, source.size);
         if (!pcm) throw new AudioImportError('This AVI needs audio conversion. Try a stereo PCM WAV export.');
-        return { pcm: await decodeWave(source, pcm, progress), tracks, video };
+        return { pcm: await decodeWave(source, pcm, progress), sourceDepth: pcm.bits, tracks, video };
       }
     }
   } else if (mayContainVideo(file, head)) {

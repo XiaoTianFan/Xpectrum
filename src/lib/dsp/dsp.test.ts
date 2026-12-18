@@ -204,7 +204,7 @@ test('local edits retain history and channel isolation, worklet patches and WAV 
   assert.equal(wav.getUint32(24, true), rate);
   for (const i of [0, PAGE_SIZE - 1, PAGE_SIZE, Math.round(length * 0.33), length - 1]) {
     const v = load.channels[1][i];
-    assert.equal(wav.getInt16(44 + i * 4 + 2, true), Math.round(v * (v < 0 ? 32768 : 32767)) || 0);
+    assert.equal(wav.getInt16(44 + i * 4 + 2, true), Math.min(32767, Math.round(v * 32768)) || 0);
   }
   store.undo();
   assert.equal(useAppStore.getState().currentHistoryIndex, 0);

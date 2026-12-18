@@ -67,14 +67,14 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
           return { signal, update: (part: number) => setProgress(step + ' · ' + Math.round(part * 100) + '%') };
         };
         try {
-          const { pcm, tracks: next, video: picture } = await decodeMediaFile(file, phase('Reading audio'), track);
+          const { pcm, sourceDepth, tracks: next, video: picture } = await decodeMediaFile(file, phase('Reading audio'), track);
           const analysis = await processAudioToSpectrogram(pcm, phase('Analyzing audio'));
           if (signal.aborted) return;
           const sourceFileName = next && next.labels.length > 1
             ? file.name.replace(/(\.[^.]*)?$/, ' - track ' + (next.selected + 1) + '$1')
             : file.name;
           results.push({
-            audio: { sourceFileName, ...analysis,
+            audio: { sourceFileName, sourceDepth, ...analysis,
               operation: { id: crypto.randomUUID(), type: 'load', createdAt: Date.now() } },
             tracks: next, video: picture,
           });
@@ -140,22 +140,24 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
           </div>
         )}
       </header>
-      <RecordingBar metering={view === 'metering'} />
-      {tracks && (
-        <div className="audio-tracks">
-          <AudioLines size={18} aria-hidden="true" />
-          {tracks.labels.length > 1 ? (
-            <>
-              <label htmlFor="audio-track">Audio track</label>
-              <select id="audio-track" value={tracks.selected} disabled={isProcessing}
-                onChange={event => void openFilesFromPicker([tracks.file], Number(event.target.value))}>
-                {tracks.labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
-              </select>
-            </>
-          ) : <span>Surround audio mixed to stereo</span>}
-          <span className="track-filename">{tracks.file.name}</span>
-        </div>
-      )}
+      <div className="source-controls">
+        <RecordingBar metering={view === 'metering'} />
+        {tracks && (
+          <div className="audio-tracks">
+            <AudioLines size={18} aria-hidden="true" />
+            {tracks.labels.length > 1 ? (
+              <>
+                <label htmlFor="audio-track">Audio track</label>
+                <select id="audio-track" value={tracks.selected} disabled={isProcessing}
+                  onChange={event => void openFilesFromPicker([tracks.file], Number(event.target.value))}>
+                  {tracks.labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
+                </select>
+              </>
+            ) : <span>Surround audio mixed to stereo</span>}
+            <span className="track-filename">{tracks.file.name}</span>
+          </div>
+        )}
+      </div>
     </>
   );
 }

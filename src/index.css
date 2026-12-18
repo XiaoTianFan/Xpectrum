@@ -216,6 +216,25 @@
 @media (pointer:coarse) {
   .audio-tracks select { height:44px; font-size:16px; }
 }
+.source-controls { display:contents; }
+@media (max-height:500px) and (min-width:480px) {
+  /* Keep a multi-file, multi-soundtrack video to one row on a landscape phone. */
+  .source-controls:has(.recording-bar):has(.audio-tracks) {
+    display:flex;
+    flex-shrink:0;
+  }
+  .source-controls .recording-bar { flex:1; }
+  .recording-bar + .audio-tracks {
+    width:min(30vw,255px);
+    padding-inline:4px 8px;
+    min-height:40px;
+    gap:5px;
+  }
+  .recording-bar + .audio-tracks select { flex:1; height:36px; padding-inline:4px; }
+  .recording-bar + .audio-tracks label { position:absolute; clip-path:inset(50%); }
+  .recording-bar + .audio-tracks .track-filename { display:none; }
+  .recording-bar + .audio-tracks span { font-size:11px; line-height:1.25; }
+}
 .import-progress {
   position: fixed;
   z-index: 100;

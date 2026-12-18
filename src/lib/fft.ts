@@ -1,4 +1,6 @@
-export function fft(real: Float32Array, imag: Float32Array) {
+type Samples = Float32Array | Float64Array;
+
+export function fft(real: Samples, imag: Samples) {
   const n = real.length;
   if ((n & (n - 1)) !== 0) throw new Error("n must be a power of 2");
   
@@ -41,7 +43,7 @@ export function fft(real: Float32Array, imag: Float32Array) {
   }
 }
 
-export function inverseFft(real: Float32Array, imag: Float32Array) {
+export function inverseFft(real: Samples, imag: Samples) {
   const n = real.length;
   fft(imag, real);
   for (let i = 0; i < n; i++) {
