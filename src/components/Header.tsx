@@ -3,6 +3,8 @@ import { Activity, AudioLines, SlidersVertical, Upload, Video } from 'lucide-rea
 import { useAppStore } from '../store';
 import { processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
 import { stopLiveInput } from '../lib/audioSession';
+import type { ImportedRecording } from '../lib/recordings';
+import { RecordingBar } from './RecordingBar';
 import { AudioImportError, decodeMediaFile } from '../lib/importAudio';
 import { formatTime } from '../lib/spectrogramView';
 
@@ -17,12 +19,13 @@ interface HeaderProps {
 
 export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps) {
   const importRef = useRef<AbortController>(null);
+  const [fileName, setFileName] = useState('');
   const [progress, setProgress] = useState<string | null>(null);
   const isProcessing = useAppStore(state => state.isProcessing);
   const tracks = useAppStore(state => state.audioTracks);
   const video = useAppStore(state => state.video);
   const videoVisible = useAppStore(state => state.videoVisible);
-  const { loadAudioDocument, setIsProcessing, setProcessingWarning } = useAppStore.getState();
+  const { openFiles, setIsProcessing, setProcessingWarning } = useAppStore.getState();
   useEffect(() => () => importRef.current?.abort(), []);
 
   // Subscribe to the displayed second, so playhead ticks only move the cursor.
@@ -33,11 +36,11 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
   });
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (file) void openFile(file);
+    const files = Array.from(event.target.files ?? []) as File[];
+    if (files.length) void openFilesFromPicker(files);
   };
 
-  const openFile = async (file: File, track?: number) => {
+  const openFilesFromPicker = async (files: File[], track?: number) => {
     if (isProcessing || importRef.current) return;
     if (track !== undefined && useAppStore.getState().audioHistory.length > 1 &&
         !window.confirm('Switch tracks and discard the edit history? Save your changes as a WAV first.')) return;
@@ -49,30 +52,42 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
     const controller = new AbortController();
     importRef.current = controller;
     const { signal } = controller;
-    const phase = (label: string) => {
-      setProgress(label);
-      return { signal, update: (part: number) => setProgress(`${label} · ${Math.round(part * 100)}%`) };
-    };
+    const results: ImportedRecording[] = [];
+    const failures: string[] = [];
     try {
       setIsProcessing(true);
       setProcessingWarning(null);
-      const { pcm, tracks: next, video: picture } = await decodeMediaFile(file, phase('Reading audio'), track);
-      const analysis = await processAudioToSpectrogram(pcm, phase('Analyzing audio'));
-      if (!signal.aborted) {
-        const sourceFileName = next && next.labels.length > 1
-          ? file.name.replace(/(\.[^.]*)?$/, ' - track ' + (next.selected + 1) + '$1')
-          : file.name;
-        loadAudioDocument({
-          sourceFileName, ...analysis,
-          operation: { id: crypto.randomUUID(), type: 'load', createdAt: Date.now() },
-        }, next, picture);
+      // Decode sequentially to bound temporary memory. Cancellation leaves
+      // the open set untouched. One bad file does not lose the other mixes.
+      for (const [i, file] of files.entries()) {
+        setFileName(file.name);
+        const phase = (label: string) => {
+          const step = files.length > 1 ? (i + 1) + ' / ' + files.length + ' · ' + label : label;
+          setProgress(step);
+          return { signal, update: (part: number) => setProgress(step + ' · ' + Math.round(part * 100) + '%') };
+        };
+        try {
+          const { pcm, tracks: next, video: picture } = await decodeMediaFile(file, phase('Reading audio'), track);
+          const analysis = await processAudioToSpectrogram(pcm, phase('Analyzing audio'));
+          if (signal.aborted) return;
+          const sourceFileName = next && next.labels.length > 1
+            ? file.name.replace(/(\.[^.]*)?$/, ' - track ' + (next.selected + 1) + '$1')
+            : file.name;
+          results.push({
+            audio: { sourceFileName, ...analysis,
+              operation: { id: crypto.randomUUID(), type: 'load', createdAt: Date.now() } },
+            tracks: next, video: picture,
+          });
+        } catch (error) {
+          if (signal.aborted) return;
+          const reason = error instanceof AudioImportError ? error.message :
+            'This recording could not be analyzed. Try a shorter excerpt or a lower sample rate to reduce memory use.';
+          failures.push(files.length > 1 ? file.name + ' — ' + reason : reason);
+        }
       }
-    } catch (error) {
-      if (!signal.aborted) {
-        if (!(error instanceof AudioImportError)) console.error('Audio import failed', error);
-        setProcessingWarning(error instanceof AudioImportError ? error.message :
-          'This recording could not be analyzed. Try a shorter excerpt or a lower sample rate to reduce memory use.');
-      }
+      if (results.length) openFiles(results, track !== undefined);
+      if (failures.length) setProcessingWarning(failures[0] + (failures.length > 1
+        ? ' (' + failures.length + ' files skipped)' : ''));
     } finally {
       importRef.current = null;
       setProgress(null);
@@ -104,9 +119,9 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
           )}
           {/* iOS Files can disable WAVs when an accept filter is present.
               Validate the selected bytes instead of relying on the provider's MIME tag. */}
-          <input type="file" id="header-audio-upload" aria-label="Upload audio or video file"
+          <input type="file" multiple id="header-audio-upload" aria-label="Upload audio or video file"
             ref={fileInputRef} onChange={handleFileChange} hidden />
-          <button className="utility-button upload-button" aria-label="Upload" title="Open audio or video" disabled={isProcessing} onClick={() => {
+          <button className="utility-button upload-button" aria-label="Upload" title="Open one or more audio or video files" disabled={isProcessing} onClick={() => {
             fileInputRef.current?.click();
             warmUpDsp();
           }}>
@@ -117,7 +132,7 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
           <div className="processing-overlay import-progress" role="status">
             <span className="import-spinner" />
             <strong>{progress}</strong>
-            <span>{fileInputRef.current?.files?.[0]?.name ?? tracks?.file.name}</span>
+            <span>{fileName}</span>
             <button className="utility-button" onClick={() => {
               importRef.current?.abort();
               setProgress('Cancelling…');
@@ -125,6 +140,7 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
           </div>
         )}
       </header>
+      <RecordingBar metering={view === 'metering'} />
       {tracks && (
         <div className="audio-tracks">
           <AudioLines size={18} aria-hidden="true" />
@@ -132,7 +148,7 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
             <>
               <label htmlFor="audio-track">Audio track</label>
               <select id="audio-track" value={tracks.selected} disabled={isProcessing}
-                onChange={event => void openFile(tracks.file, Number(event.target.value))}>
+                onChange={event => void openFilesFromPicker([tracks.file], Number(event.target.value))}>
                 {tracks.labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
               </select>
             </>

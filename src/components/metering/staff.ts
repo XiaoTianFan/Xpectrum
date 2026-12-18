@@ -53,7 +53,7 @@ function notationColumn(group: Voicing) {
   return { ...group, notes, space: 3.2 + occupied.length, title };
 }
 
-type Column = ReturnType<typeof notationColumn>;
+type Column = ReturnType<typeof notationColumn> & { color?: string };
 const previousInk = '#828b9f';
 
 function notation(c: Brush, groups: Column[], options: Options, x: number, width: number, height: number) {
@@ -62,7 +62,7 @@ function notation(c: Brush, groups: Column[], options: Options, x: number, width
   let required = 4 + current.space;
   for (let i = groups.length - 2; i >= 0; i--) {
     const next = groups[i];
-    if ((required + next.space) * Math.min(12, height / 11) > width) break;
+    if (!next.color && (required + next.space) * Math.min(12, height / 11) > width) break;
     required += next.space;
     columns.unshift(next);
   }
@@ -78,7 +78,7 @@ function notation(c: Brush, groups: Column[], options: Options, x: number, width
   const offset = (step: number) => (center - step) / 2 + (grand ? (step < 28 ? 1 : -1) : 0);
   const top = Math.min(grand ? -8.1 : clef === 'treble' ? -4.1 : -2.5, offset(high) - 2);
   const bottom = Math.max(grand ? 6.7 : clef === 'treble' ? 4.4 : 2.6, offset(low) + 1.3);
-  const captions = columns.length > 1 && height > 140;
+  const captions = !current.color && columns.length > 1 && height > 140;
   const labelSize = Math.min(19, Math.max(11, width / 18));
   const headroom = captions ? labelSize * 1.7 : 0;
   const maxSize = options.trail ? Math.max(12, width / 13) : 32;
@@ -99,7 +99,7 @@ function notation(c: Brush, groups: Column[], options: Options, x: number, width
   const spare = (width - required * u) / (columns.length + 1);
   let pen = x + 4 * u + spare;
   for (const group of columns) {
-    const color = group === current ? blue : previousInk;
+    const color = group.color ?? (group === current ? blue : previousInk);
     const cx = pen + (group.space - 1.6) * u;
     if (captions && group.title) {
       const textX = pen + u * group.space / 2;
@@ -179,6 +179,22 @@ export function pitchPlot({ ctx: c, w, h, settings }: Area, bg: Brush) {
   if (stacked) line(bg, 14, head, w - 14, head, grid);
   else line(bg, readout + 8, 9, readout + 8, h - 12, grid);
   return (frame: Readings | null) => {
+    if (frame?.comparison) {
+      const layers = frame.comparison;
+      const span = w / layers.length;
+      const columns = layers.map(({ reading, color, label: tag }, i) => {
+        const group = voicing(reading?.pitch?.frequencies ?? [], options);
+        const column = notationColumn(group);
+        const text = tag + ' · ' + (column.title || (group.notes.length ? group.notes.map(n => n.name).join(' ') : '—'));
+        label(c, text, span * (i + .5), h * .115, Math.min(18, h * .15, span / (text.length * .8)), color, 'center', 800);
+        return { ...column, color };
+      });
+      c.save();
+      c.translate(0, h * .22);
+      notation(c, columns, options, 12, w - 24, h * .76);
+      c.restore();
+      return;
+    }
     const data = frame?.pitch;
     const current = voicing(data?.frequencies ?? [], options);
     const history = options.trail && data ? data.previous.slice(-options.trail).map(f => voicing(f, options)) : [];

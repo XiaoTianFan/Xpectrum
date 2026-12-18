@@ -1,0 +1,127 @@
+import type { AppState, AudioHistoryState, SelectionArea } from '../store';
+import type { AudioTracks, VideoSource } from './importAudio';
+import { selectionSpans } from './dsp/playbackLoop';
+
+export interface ImportedRecording {
+  audio: AudioHistoryState;
+  tracks?: AudioTracks;
+  video?: VideoSource;
+}
+
+type Document = Pick<AppState, 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
+  'videoVisible' | 'addingSelection' | 'selections' | 'spectrogramView' | 'detectionResult'>;
+
+export interface Recording {
+  id: number;
+  label: string;
+  color: string;
+  name: string;
+  // The active document lives in the editor. Park only inactive histories,
+  // by reference, so switching never copies PCM or spectrogram tiles.
+  parked?: Document;
+}
+
+const colors = ['#1545c0', '#cc3040', '#ad7200', '#008365', '#8d43bc', '#137a9b', '#c05410', '#b02c88'];
+function label(index: number) {
+  let result = '';
+  do {
+    result = String.fromCharCode(65 + index % 26) + result;
+    index = Math.floor(index / 26) - 1;
+  } while (index >= 0);
+  return result;
+}
+
+function park(s: Document): Document {
+  const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, addingSelection,
+    selections, spectrogramView, detectionResult } = s;
+  return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, addingSelection,
+    selections, spectrogramView, detectionResult };
+}
+
+function documentFor(input?: ImportedRecording): Document {
+  return {
+    audioHistory: input ? [input.audio] : [], currentHistoryIndex: input ? 0 : -1,
+    audioTracks: input?.tracks ?? null, video: input?.video ?? null, videoVisible: !!input?.video,
+    addingSelection: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
+  };
+}
+
+export function openRecordings(state: AppState, inputs: ImportedRecording[], mode: 'open' | 'append' | 'track') {
+  const fresh = {
+    documentId: state.documentId + 1, playheadProgress: 0, isLooping: false,
+    isPlaying: false, loopOverride: null, processingWarning: null,
+  };
+  if (!inputs.length) return {
+    ...fresh, ...documentFor(), recordings: [], activeRecording: -1, comparison: [],
+  };
+  const doc = documentFor(inputs[0]);
+  if (doc.video?.file === state.video?.file) doc.videoVisible = !!doc.video && state.videoVisible;
+  if (mode === 'track' && state.activeRecording >= 0) {
+    const recordings = state.recordings.map(r => r.id === state.activeRecording
+      ? { ...r, name: inputs[0].audio.sourceFileName } : r);
+    return { ...fresh, ...doc, recordings };
+  }
+  const recordings = mode === 'append' ? state.recordings.map(r =>
+    r.id === state.activeRecording ? { ...r, parked: park(state) } : r) : [];
+  const activeRecording = (recordings.at(-1)?.id ?? -1) + 1;
+  inputs.forEach((input, i) => {
+    const id = activeRecording + i;
+    recordings.push({
+      id, label: label(id), name: input.audio.sourceFileName,
+      color: colors[id] ?? 'hsl(' + (id * 137.508 % 360) + ', 66%, 36%)',
+      parked: i ? documentFor(input) : undefined,
+    });
+  });
+  return { ...fresh, ...doc, recordings, activeRecording, comparison: [] };
+}
+
+// Share loop boundaries in seconds while A/B switching, independent of each
+// file's edit selection and zoom level. Never copy a spectral mask to a mix.
+function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistoryState): SelectionArea[] {
+  const ranges = selectionSpans(state.loopOverride ?? state.selections, from.audioBuffer.length);
+  return ranges.flatMap(({ start, end }, i) => {
+    const startX = start / from.sampleRate / to.duration;
+    const endX = Math.min(1, end / from.sampleRate / to.duration);
+    return startX < endX ? [{ id: 'loop-' + i, type: 'time', startX, endX, startY: 0, endY: 1 }] : [];
+  });
+}
+
+export function switchRecording(state: AppState, id: number, closing = false): Partial<AppState> {
+  const target = state.recordings.find(r => r.id === id);
+  if (state.isProcessing || !target?.parked) return {};
+  const from = state.audioHistory[state.currentHistoryIndex];
+  const doc = target.parked;
+  const to = doc.audioHistory[doc.currentHistoryIndex];
+  const seconds = from.duration * state.playheadProgress / 100;
+  const recordings = state.recordings.filter(r => !closing || r.id !== state.activeRecording).map(r => {
+    if (r.id === state.activeRecording) return { ...r, parked: park(state) };
+    if (r.id === id) return { ...r, parked: undefined };
+    return r;
+  });
+  const comparison = state.comparison.filter(value => !closing || value !== state.activeRecording);
+  if (comparison.length && !comparison.includes(id)) comparison.push(id);
+  const loopOverride = state.isLooping ? mappedLoop(state, from, to) : null;
+  const isLooping = !!loopOverride?.length;
+  const pastEnd = seconds >= to.duration && !isLooping;
+  return {
+    ...doc, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
+    documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),
+    isPlaying: state.isPlaying && !pastEnd, isLooping, loopOverride: isLooping ? loopOverride : null,
+    processingWarning: state.isLooping && !isLooping ? 'The loop starts beyond this recording. Loop is off.' : null,
+  };
+}
+
+export function closeRecording(state: AppState, all = false) {
+  if (state.isProcessing) return {};
+  if (all || state.recordings.length < 2) return openRecordings(state, [], 'open');
+  const index = state.recordings.findIndex(r => r.id === state.activeRecording);
+  return switchRecording(state, (state.recordings[index + 1] ?? state.recordings[index - 1]).id, true);
+}
+
+export function toggleComparison(state: AppState, id: number) {
+  const active = state.activeRecording;
+  if (id === active || !state.recordings.some(r => r.id === id)) return {};
+  const selected = state.comparison.length ? state.comparison : [active];
+  const next = selected.includes(id) ? selected.filter(i => i !== id) : [...selected, id];
+  return { comparison: next.length > 1 ? next : [] };
+}

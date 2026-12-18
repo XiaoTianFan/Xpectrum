@@ -1,4 +1,6 @@
-import { Analyzer, type Readings } from './analyzer';
+import type { Readings } from './analyzer';
+import { AnalysisGroup } from './analysisGroup';
+import { comparisonBlock, recycledPlanes, type Comparison, type ComparisonBlock } from './comparison';
 import type { Request, Response } from './analyzer.worker';
 import type { MeterId } from './catalog';
 import { defaults, needsFreshSamples, type Settings } from './settings';
@@ -10,7 +12,9 @@ const MAX_PENDING = 6;
 
 export class MeterEngine {
   private worker?: Worker;
-  private fallback?: Analyzer;
+  private fallback?: AnalysisGroup;
+  private comparison?: Comparison;
+  private switching = false;
   private onPage = false;
   private generation = 0;
   private sequence = 0;
@@ -92,8 +96,27 @@ export class MeterEngine {
     this.pending.clear();
   }
 
+  setComparison(comparison?: Comparison) {
+    const previous = this.comparison;
+    this.comparison = comparison;
+    if (previous && comparison && !this.backlog) {
+      const before = [previous.primary, ...previous.references];
+      const after = [comparison.primary, ...comparison.references];
+      if (before.length === after.length && after.every(track =>
+        before.some(old => track.label === old.label && track.audio === old.audio))) {
+        // The analysis worker keys its filters by recording. Auditioning an
+        // already visible layer does not start a new loudness session.
+        this.switching = previous.primary.audio !== comparison.primary.audio;
+        return;
+      }
+    }
+    this.recycled.length = 0;
+    this.reset();
+  }
+
   reset() {
     this.generation++;
+    this.switching = false;
     this.settingsChanged = true;
     this.resets.clear();
     this.invalidThrough.clear();
@@ -125,6 +148,7 @@ export class MeterEngine {
   }
 
   dispose() {
+    this.comparison = undefined;
     this.worker?.terminate();
     this.worker = undefined;
     this.pending.clear();
@@ -142,7 +166,14 @@ export class MeterEngine {
       end += this.nextSample - start;
       start = this.nextSample;
     }
-    if (this.nextSample !== undefined && (start !== this.nextSample || pcm !== this.source)) this.reset();
+    if (this.nextSample !== undefined && (start !== this.nextSample || pcm !== this.source)) {
+      const at = (source: PlaybackSource, offset: number) =>
+        (source instanceof PlaybackLoop ? source.sampleAt(offset) : offset) / source.sampleRate;
+      const sameTime = this.switching && this.source &&
+        Math.abs(at(this.source, this.nextSample) - at(pcm, start)) <= 1 / Math.min(this.source.sampleRate, pcm.sampleRate);
+      if (!sameTime) this.reset();
+    }
+    this.switching = false;
     this.source = pcm;
     this.nextSample = end;
     if (this.backlog) this.backlog.end = end;
@@ -163,14 +194,15 @@ export class MeterEngine {
       else this.backlog.start = to;
       const free = this.recycled.pop();
       const samples = pcm.planes.map((_, c) => pcm.read(c, start, to - start, free?.[c]));
+      const comparison = this.comparison && comparisonBlock(this.comparison, pcm, start, to, free);
       this.accept(samples, pcm.sampleRate, result => {
         if (result.length && this.recycled.length < 4) this.recycled.push(result);
-      }, to === pcm.length);
+      }, to === pcm.length, comparison);
       this.finishDeferred(to);
     }
   }
 
-  accept(samples: Float32Array[], rate: number, release: Release, end = false) {
+  accept(samples: Float32Array[], rate: number, release: Release, end = false, comparison?: ComparisonBlock) {
     if (!this.enabled.length || this.pending.size >= MAX_PENDING) {
       release(samples);
       return;
@@ -180,20 +212,20 @@ export class MeterEngine {
     const resets = this.resets.size ? [...this.resets] : undefined;
     this.settingsChanged = false;
     this.resets.clear();
+    const request: Request = { id, generation: this.generation, enabled: this.enabled, samples, rate, end, settings, resets, comparison };
+    const planes = recycledPlanes(samples, comparison);
     if (this.worker) {
       this.pending.set(id, release);
       try {
-        this.worker.postMessage({ id, generation: this.generation, enabled: this.enabled, samples, rate, end, settings, resets } satisfies Request,
-          samples.map(s => s.buffer) as ArrayBuffer[]);
+        this.worker.postMessage(request, planes.map(s => s.buffer) as ArrayBuffer[]);
         return;
       } catch {
         this.pending.delete(id);
         this.useFallback();
       }
     }
-    if (this.fallback?.rate !== rate) this.fallback = new Analyzer(rate, this.settings);
-    this.fallback.configure(settings, resets);
-    this.publish(this.fallback.process(samples, this.enabled, end));
-    release(samples);
+    this.fallback ??= new AnalysisGroup(this.settings);
+    this.publish(this.fallback.analyze(request));
+    release(planes);
   }
 }

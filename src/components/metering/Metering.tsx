@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Mic, MonitorSpeaker, RotateCcw, SlidersHorizontal, Square, X } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { observePlayback } from '../../lib/useAudioPlayback';
+import { meterSources } from '../../lib/metering/comparison';
 import { MeterEngine } from '../../lib/metering/engine';
 import { canShareAudio, canUseMicrophone, CaptureStatus, LiveKind, startCapture } from '../../lib/metering/live';
 import { layoutKey, readLayout } from '../../lib/metering/layout';
@@ -61,6 +62,9 @@ function LiveSource({ engine, setRate }: { engine: MeterEngine; setRate: (rate: 
 
 export default function Metering({ active }: { active: boolean }) {
   const file = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
+  const recordings = useAppStore(state => state.recordings);
+  const comparison = useAppStore(state => state.comparison);
+  const sources = useMemo(() => meterSources(recordings, comparison, file), [recordings, comparison, file]);
   const processing = useAppStore(state => state.isProcessing);
   const [preferences, setPreferences] = useState(readSettings);
   const [engine] = useState(() => new MeterEngine(preferences));
@@ -72,7 +76,7 @@ export default function Metering({ active }: { active: boolean }) {
   // Keep the small circular image across view switches while paused. The
   // large display canvases are released whenever the grid is unmounted.
   const keepWaterfall = !layout.hidden.includes('waterfall') && (active || !!file);
-  const waterfall = useMemo(() => keepWaterfall ? new Waterfall() : undefined, [keepWaterfall, file]);
+  const waterfall = useMemo(() => keepWaterfall ? new Waterfall() : undefined, [keepWaterfall]);
 
   useEffect(() => () => engine.dispose(), [engine]);
   useEffect(() => {
@@ -91,12 +95,12 @@ export default function Metering({ active }: { active: boolean }) {
     if (!active) setConfiguring(false);
   }, [layout, engine, active, file]);
   useEffect(() => {
-    engine.reset();
+    engine.setComparison(sources);
     if (!file) return;
     return observePlayback((pcm, from, to, source) => {
       if (pcm === file.audioBuffer) engine.play(source, from, to);
     });
-  }, [engine, file]);
+  }, [engine, file, sources]);
   useEffect(() => {
     if (!reset) return;
     const timer = window.setTimeout(() => setReset(false), 900);

@@ -23,6 +23,8 @@ const format = (n: number, unit = '') => Number.isFinite(n) ?
 
 function describe(id: MeterId, f: Readings | null, settings: Settings) {
   if (!f) return 'Waiting for audio';
+  if (f.comparison) return f.comparison.map(({ label, reading }) =>
+    label + ' ' + (reading ? describe(id, reading, settings) : 'Ended')).join(' · ');
   if (id === 'pitch' && f.pitch) return belowGate(f.pitch, settings.pitch)
     ? 'Below noise gate at ' + settings.pitch.gateDb + ' dBFS'
     : describePitch(f.pitch.frequencies, settings.pitch);
@@ -97,7 +99,7 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
     let probe: number | undefined;
     let readout: string | void;
     let w = 0, h = 0, pending = 0, nextLabel = 0, labelTimer = 0, visible = true;
-    let isMono = mono;
+    let isMono = mono, sharedRate = rate, comparing = false;
     let range = historyScale(null, settings.history);
     const background = document.createElement('canvas');
 
@@ -118,7 +120,7 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
         el.width = Math.round(w * scale);
         el.height = Math.round(h * scale);
         ctx.setTransform(el.width / w, 0, 0, el.height / h, 0, 0);
-        plot = makePlot({ ctx, w, h, mono: isMono, rate, settings }, id, background, range, waterfall);
+        plot = makePlot({ ctx, w, h, mono: isMono, rate: sharedRate, comparing, settings }, id, background, range, waterfall);
       }
       readout = plot(frame, probe);
       // Limit accessibility updates while ensuring the final paused value
@@ -151,9 +153,9 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
     document.addEventListener('visibilitychange', schedule);
     const remove = engine.observe(data => {
       // LUFS values and their ring buffer only change every 100 ms.
-      if ((id === 'loudness' || id === 'history' || id === 'dynamics') && data?.[id] &&
+      if (!data?.comparison && (id === 'loudness' || id === 'history' || id === 'dynamics') && data?.[id] &&
           frame?.[id]?.blocks === data[id].blocks) return;
-      if (id === 'pitch' && data?.pitch && frame?.pitch &&
+      if (!data?.comparison && id === 'pitch' && data?.pitch && frame?.pitch &&
           samePitchDisplay(frame.pitch, data.pitch, settings.pitch)) return;
       frame = data;
       if (id === 'history') {
@@ -163,8 +165,12 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
           plot = undefined;
         }
       }
-      if (data && isMono !== data.mono) {
-        isMono = data.mono;
+      const nextMono = data?.comparison ? data.comparison.every(l => !l.reading || l.reading.mono) : data?.mono ?? mono;
+      const nextRate = data?.comparison ? Math.max(rate, ...data.comparison.map(l => l.reading?.rate ?? 0)) : rate;
+      if (isMono !== nextMono || comparing !== !!data?.comparison || sharedRate !== nextRate) {
+        isMono = nextMono;
+        comparing = !!data?.comparison;
+        sharedRate = nextRate;
         plot = undefined;
       }
       waterfall?.add(data);

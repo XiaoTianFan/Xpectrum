@@ -1,4 +1,6 @@
-import { Analyzer, type Readings } from './analyzer';
+import type { Readings } from './analyzer';
+import { AnalysisGroup } from './analysisGroup';
+import { recycledPlanes, type ComparisonBlock } from './comparison';
 import type { MeterId } from './catalog';
 import type { Settings } from './settings';
 
@@ -9,6 +11,7 @@ export interface Request {
   enabled: MeterId[];
   end: boolean;
   samples: Float32Array[];
+  comparison?: ComparisonBlock;
   settings?: Settings;
   resets?: MeterId[];
 }
@@ -20,16 +23,16 @@ export interface Response {
   readings: Readings;
 }
 
-let analyzer: Analyzer;
+let analyzer: AnalysisGroup;
 let session = -1;
 self.onmessage = ({ data }: MessageEvent<Request>) => {
-  const { id, rate, enabled, generation, samples } = data;
-  if (session !== generation || analyzer.rate !== rate) {
-    analyzer = new Analyzer(rate);
+  const { id, generation } = data;
+  if (session !== generation) {
+    analyzer = new AnalysisGroup();
     session = generation;
   }
-  analyzer.configure(data.settings, data.resets);
-  const readings = analyzer.process(samples, enabled, data.end);
+  const readings = analyzer.analyze(data);
+  const samples = recycledPlanes(data.samples, data.comparison);
   // Return the input storage to the producer. Readouts are compact snapshots,
   // never the worker's filter delay lines or its FFT scratch memory.
   self.postMessage({ id, generation, samples, readings } satisfies Response,

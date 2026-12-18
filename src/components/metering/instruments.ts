@@ -3,7 +3,7 @@ import { loudnessReference, type Settings } from '../../lib/metering/settings';
 import type { MeterId } from '../../lib/metering/catalog';
 
 export type Brush = CanvasRenderingContext2D;
-export type Area = { ctx: Brush; w: number; h: number; mono: boolean; rate: number; settings: Settings };
+export type Area = { ctx: Brush; w: number; h: number; mono: boolean; rate: number; settings: Settings; comparing?: boolean };
 export const blue = '#002fa7';
 export const ink = '#242322';
 export const soft = '#55514e';
@@ -89,7 +89,7 @@ const bars = (truePeak: boolean): MakeInstrument => ({ ctx: c, w, h, mono, setti
   const axis = truePeak ? (maximum ? 'Max' : 'Current') + ' dBTP' :
     (levels.display === 'both' ? '' : rmsOnly ? 'RMS ' : 'Peak ') + 'dBFS';
   label(bg, axis, x + width / 2, h - 9, 11);
-  return frame => {
+  const draw = (frame: Readings | null, color?: string, tag?: string, row = 0, count = 1) => {
     for (let i = 0; i < rows.length; i++) {
       const y = rows[i];
       const channel = i === 0 ? 'left' : 'right';
@@ -97,22 +97,39 @@ const bars = (truePeak: boolean): MakeInstrument => ({ ctx: c, w, h, mono, setti
       const rms = !truePeak && frame?.[channel] ? rmsValue(frame[channel].rms, levels) : -Infinity;
       if (value) {
         const end = pos(rmsOnly ? rms : value.peak);
-        c.fillStyle = truePeak || levels.display !== 'both' ? blue : '#8b9bea';
+        if (color) c.globalAlpha = .22;
+        c.fillStyle = color ?? (truePeak || levels.display !== 'both' ? blue : '#8b9bea');
         c.fillRect(x, y - height / 2, end - x, height);
         if (!truePeak && levels.display === 'both') {
-          c.fillStyle = blue;
+          c.fillStyle = color ?? blue;
           c.fillRect(x, y - height / 2, pos(rms) - x, height);
         }
-        if (end > x) line(c, end, y - height / 2, end, y + height / 2, blue, 2);
+        if (color) {
+          c.globalAlpha = .86;
+          const center = y + height * ((row + .5) / count - .5);
+          line(c, x, center, end, center, color, Math.max(1, height / count * .57));
+        }
+        if (end > x) line(c, end, y - height / 2, end, y + height / 2, color ?? blue, 2);
         if (!rmsOnly && (truePeak || levels.hold !== 0) && value.hold > floor) {
           const peak = pos(value.hold);
-          line(c, peak, y - height / 2 - 1, peak, y + height / 2 + 1, value.hold >= threshold ? hot : ink, 2);
+          if (color) c.setLineDash([2, 2]);
+          line(c, peak, y - height / 2 - 1, peak, y + height / 2 + 1, color ?? (value.hold >= threshold ? hot : ink), 2);
+          if (color) c.setLineDash([]);
         }
       }
       const shown = maximum ? value?.hold : rmsOnly ? rms : value?.peak;
-      label(c, number(shown) + unit, w - 11, y, w > 280 ? 13 : 11,
+      c.globalAlpha = 1;
+      if (color) {
+        const step = Math.min(17, y0 / rows.length / count);
+        if (step >= 10 || !row) label(c, tag + '  ' + (value ? number(shown) : '—'), w - 6,
+          y + (step >= 10 ? (row - (count - 1) / 2) * step : 0), Math.min(12, Math.max(10, step - 1)), color, 'right', 700);
+      } else label(c, number(shown) + unit, w - 11, y, w > 280 ? 13 : 11,
         shown >= (truePeak ? threshold : 0) ? hot : ink, 'right', 700);
     }
+  };
+  return frame => {
+    if (!frame?.comparison) return draw(frame);
+    frame.comparison.forEach(({ reading, label, color }, i, layers) => draw(reading, color, label, i, layers.length));
   };
 };
 
@@ -151,6 +168,27 @@ const vu: MakeInstrument = ({ ctx: c, w, h, mono, settings }, bg) => {
   return frame => {
     for (let i = 0; i < count; i++) {
       const x = center(i);
+      if (frame?.comparison) {
+        const layers = frame.comparison;
+        layers.forEach(({ reading, color, label: tag }, k) => {
+          const ch = i ? reading?.right : reading?.left;
+          const value = vuValue(ch?.vu, settings.vu);
+          if (ch) {
+            const a = angle(value);
+            c.globalAlpha = .8;
+            line(c, x, y, x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4), color, 2.4);
+            c.globalAlpha = 1;
+          }
+          const span = (width - 4) / layers.length;
+          if (span >= 34) {
+            label(c, (span >= 49 ? tag + ' ' : '') + (ch ? number(value) : '—'),
+              x + span * (k - (layers.length - 1) / 2), y + 18, span < 47 ? 10 : 11, color, 'center', 700);
+          } else if (!k) label(c, tag + ' ' + number(value), x, y + 18, 12, color, 'center', 700);
+        });
+        dot(c, x, y, 4, ink);
+        label(c, names[i], x - r * .68, y - 1, 10);
+        continue;
+      }
       const value = vuValue((i ? frame?.right : frame?.left)?.vu, settings.vu);
       const a = angle(value);
       line(c, x, y, x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4), blue, 2);
@@ -186,11 +224,51 @@ const metrics = (dynamics: boolean): MakeInstrument => ({ ctx: c, w, h, settings
     label(bg, titles[key], w * (0.25 + i / 2), h * 0.65, Math.min(14, small * 0.85), ink, 'center', 600);
   });
   return frame => {
-    const read = (key: string) => {
-      if (!dynamics) return loudnessText(frame, key, settings.loudness);
-      const value = frame?.dynamics?.[key];
+    const read = (key: string, source = frame) => {
+      if (!dynamics) return loudnessText(source, key, settings.loudness);
+      const value = source?.dynamics?.[key];
       return value === undefined ? '—' : number(value) + (key === 'range' ? ' LU' : ' dB');
     };
+    if (frame?.comparison) {
+      // Numeric values stay separate and readable. The colored markers
+      // above them share one absolute scale for the primary measurement.
+      const layers = frame.comparison;
+      c.clearRect(0, h * .195, w, h * .805);
+      const y = h * .295, left = 14, width = w - 28;
+      const low = dynamics ? 0 : -48;
+      const high = dynamics ? 30 : 0;
+      const x = (value: number) => left + width * clamp((value - low) / (high - low));
+      line(c, left, y, w - left, y, grid, 8);
+      if (!dynamics && target !== null) line(c, x(target), y - 9, x(target), y + 9, ink, 1);
+      const row = Math.min(32, h * .45 / layers.length);
+      const titles = dynamics ? { range: 'LRA', crest: 'Crest', plr: 'PLR' } :
+        { integrated: 'Integrated', momentary: 'Momentary', shortTerm: 'Short-term' };
+      const keys = [primary, ...secondary];
+      const column = (w - 29) / 3;
+      keys.forEach((key, i) => label(c, titles[key], 25 + column * (i + .5), h * .48,
+        Math.max(8, Math.min(12, column / 6)), soft, 'center', 600));
+      layers.forEach(({ reading, color, label: tag }, i) => {
+        const field = !dynamics && primary === 'integrated' && settings.loudness.reference === 'legacy' ? 'ungated' : primary;
+        const level = (dynamics ? reading?.dynamics : reading?.loudness)?.[field];
+        if (Number.isFinite(level)) {
+          const end = x(level);
+          c.globalAlpha = .23;
+          line(c, left, y, end, y, color, 8);
+          c.globalAlpha = .9;
+          line(c, end, y - 8, end, y + 8, color, 3);
+          c.globalAlpha = 1;
+        }
+        if (row < 9 && i >= 1) return;
+        const cy = row < 9 ? h * .74 : h * .515 + (i + .5) * row;
+        const size = Math.max(9, Math.min(row * .75, 16, column / 5.8));
+        label(c, tag, 12, cy, size, color, 'center', 800);
+        keys.forEach((key, j) => {
+          const text = reading ? read(key, reading) : '—';
+          label(c, text, 25 + column * (j + .5), cy, Math.min(size, column / (text.length * .64)), color, 'center', j ? 600 : 800);
+        });
+      });
+      return;
+    }
     label(c, read(primary), w / 2, h * 0.35, big, blue, 'center', 800);
     label(c, read(secondary[0]), w * 0.25, h * 0.83, small, blue, 'center', 700);
     label(c, read(secondary[1]), w * 0.75, h * 0.83, small, blue, 'center', 700);
@@ -207,6 +285,25 @@ const scale = (balance: boolean): MakeInstrument => ({ ctx: c, w, h, settings },
     label(bg, balance ? ['L', 'C', 'R'][v + 1] : v === 1 ? '+1.0' : v.toFixed(1), px, y + 20, 11);
   }
   return frame => {
+    if (frame?.comparison) {
+      const layers = frame.comparison;
+      const span = (w - 8) / layers.length;
+      layers.forEach(({ reading, color, label: tag }, i) => {
+        const n = balance ? reading?.balance : reading?.correlation;
+        const text = n === undefined ? '—' : balance ? balanceText(n, settings.balance.readout) : n.toFixed(2);
+        const cx = 4 + (i + .5) * span;
+        label(c, tag, cx, h * .15, 12, color, 'center', 800);
+        if (span >= 40) label(c, text, cx, h * .38, Math.min(h * .23, span / (text.length * .72)), color, 'center', 800);
+        if (n !== undefined) {
+          const px = w / 2 + n * (w / 2 - x);
+          c.globalAlpha = .74;
+          line(c, px, y - 10, px, y + 8, color, 2);
+          dot(c, px, y - 5 + 10 * (i / (layers.length - 1)), 5, color);
+          c.globalAlpha = 1;
+        }
+      });
+      return;
+    }
     const value = balance ? frame?.balance : frame?.correlation;
     const text = value === undefined ? '—' : balance ? balanceText(value, settings.balance.readout) : (value > 0 ? '+' : '') + value.toFixed(2);
     label(c, text, w / 2, h * 0.31, Math.min(60, balance && settings.balance.readout === 'db' ? w * 0.14 : w * 0.18, h * 0.42), blue, 'center', 800);
@@ -246,9 +343,8 @@ const stereoImage: MakeInstrument = ({ ctx: c, w, h, settings }, bg) => {
     label(bg, 'R', x + offset, polar ? y - offset : y, 13, ink, 'center', 700);
   }
 
-  return frame => {
-    if (!frame?.scope) return;
-    const p = frame.scope;
+  const peak = (p?: Float32Array) => {
+    if (!p) return .001;
     let max = 0.001;
     if (gain === 'auto') {
       for (let i = 0; i < p.length; i += 2) {
@@ -256,6 +352,9 @@ const stereoImage: MakeInstrument = ({ ctx: c, w, h, settings }, bg) => {
         max = Math.max(max, xy ? (Math.abs(a) + Math.abs(b)) ** 2 : a * a + b * b);
       }
     }
+    return max;
+  };
+  const draw = (p: Float32Array, max: number, color?: string) => {
     const scale = r * (gain === 'auto' ? 0.95 / Math.sqrt(max) : 10 ** (Number(gain) / 20));
     if (polar) {
       bins.fill(0);
@@ -272,10 +371,12 @@ const stereoImage: MakeInstrument = ({ ctx: c, w, h, settings }, bg) => {
         c.lineTo(x - bins[i] * Math.cos(theta), y - bins[i] * Math.sin(theta));
       }
       c.closePath();
-      c.fillStyle = '#315bda50';
+      c.fillStyle = color ?? '#315bda50';
+      if (color) c.globalAlpha = .17;
       c.fill();
+      if (color) c.globalAlpha = .85;
       c.lineWidth = 1.6;
-      c.strokeStyle = blue;
+      c.strokeStyle = color ?? blue;
       c.stroke();
       return;
     }
@@ -284,7 +385,7 @@ const stereoImage: MakeInstrument = ({ ctx: c, w, h, settings }, bg) => {
     if (xy) c.rect(x - r, y - r, 2 * r, 2 * r);
     else c.arc(x, y, r, 0, 2 * Math.PI);
     c.clip();
-    c.fillStyle = '#002fa7af';
+    c.fillStyle = color ?? '#002fa7af';
     c.beginPath();
     for (let i = 0; i < p.length; i += 2) {
       const px = x + (xy ? p[i + 1] - p[i] : p[i]) * scale;
@@ -294,10 +395,22 @@ const stereoImage: MakeInstrument = ({ ctx: c, w, h, settings }, bg) => {
     }
     if (trace !== 'dots') {
       c.lineWidth = trace === 'line' ? 1 : 0.65;
-      c.strokeStyle = trace === 'line' ? '#002fa78a' : '#002fa729';
+      c.strokeStyle = color ?? (trace === 'line' ? '#002fa78a' : '#002fa729');
+      if (color) c.globalAlpha = trace === 'line' ? .5 : .2;
       c.stroke();
     }
     c.restore();
+  };
+  return frame => {
+    if (frame?.comparison) {
+      const max = Math.max(...frame.comparison.map(layer => peak(layer.reading?.scope)));
+      c.save();
+      for (const { reading, color } of frame.comparison) {
+        c.globalAlpha = .48;
+        if (reading?.scope) draw(reading.scope, max, color);
+      }
+      c.restore();
+    } else if (frame?.scope) draw(frame.scope, peak(frame.scope));
   };
 };
 

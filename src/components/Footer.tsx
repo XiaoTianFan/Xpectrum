@@ -10,7 +10,7 @@ export function Footer({ metering }: { metering: boolean }) {
   const isProcessing = useAppStore(state => state.isProcessing);
   const volume = useAppStore(state => state.volume);
   const isLooping = useAppStore(state => state.isLooping);
-  const hasSelection = useAppStore(state => state.selections.length > 0);
+  const hasSelection = useAppStore(state => (state.loopOverride ?? state.selections).length > 0);
   const { setVolume, toggleLoop } = useAppStore.getState();
   const { jumpToStart, jumpToEnd, jumpToProgress } = useAudioPlayback();
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);

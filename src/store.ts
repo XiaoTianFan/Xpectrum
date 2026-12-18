@@ -1,3 +1,4 @@
+import { closeRecording, openRecordings, switchRecording, toggleComparison, type ImportedRecording, type Recording } from './lib/recordings';
 import type { Speed } from './lib/dsp/playbackRate';
 import type { PcmAudio } from './lib/dsp/pcm';
 import type { AudioTracks, VideoSource } from './lib/importAudio';
@@ -85,7 +86,7 @@ export interface FingerprintDetectionResult {
   message: string;
 }
 
-interface AppState {
+export interface AppState {
   activeTab: 'edit' | 'fingerprint';
   setActiveTab: (tab: 'edit' | 'fingerprint') => void;
   
@@ -116,6 +117,14 @@ interface AppState {
   
   // This stays stable when the oldest undo entries are evicted.
   documentId: number;
+  recordings: Recording[];
+  activeRecording: number;
+  comparison: number[];
+  openFiles: (inputs: ImportedRecording[], alternateTrack?: boolean) => void;
+  switchRecording: (id: number) => void;
+  toggleComparison: (id: number) => void;
+  clearComparison: () => void;
+  closeAll: () => void;
   audioHistory: AudioHistoryState[];
   currentHistoryIndex: number;
   audioTracks: AudioTracks | null;
@@ -140,6 +149,7 @@ interface AppState {
   detectionResult: FingerprintDetectionResult | null;
   setDetectionResult: (result: FingerprintDetectionResult | null) => void;
 
+  loopOverride: SelectionArea[] | null;
   isLooping: boolean;
   toggleLoop: () => void;
   isPlaying: boolean;
@@ -159,7 +169,7 @@ interface AppState {
   setIsProcessing: (proc: boolean) => void;
 }
 
-export const useAppStore = create<AppState>((set, get) => ({
+export const useAppStore = create<AppState>((set) => ({
   activeTab: 'edit',
   setActiveTab: (tab) => set({ activeTab: tab }),
   
@@ -191,11 +201,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     activeTool: state.activeTool ?? 'time',
   })),
   selections: [],
-  addSelection: (sel) => set((state) => ({ selections: [...state.selections, sel] })),
-  replaceSelections: (sel) => set({ selections: [sel] }),
-  clearSelections: () => set({ selections: [], addingSelection: false }),
+  addSelection: (sel) => set((state) => ({ selections: [...state.selections, sel], loopOverride: null })),
+  replaceSelections: (sel) => set({ selections: [sel], loopOverride: null }),
+  clearSelections: () => set({ selections: [], addingSelection: false, loopOverride: null }),
   
   documentId: 0,
+  recordings: [],
+  activeRecording: -1,
+  comparison: [],
+  openFiles: (inputs, alternateTrack) => set(state => inputs.length
+    ? openRecordings(state, inputs, alternateTrack ? 'track' : 'append') : state),
+  switchRecording: id => set(state => switchRecording(state, id)),
+  toggleComparison: id => set(state => toggleComparison(state, id)),
+  clearComparison: () => set({ comparison: [] }),
+  closeAll: () => set(state => closeRecording(state, true)),
   audioTracks: null,
   video: null,
   videoVisible: false,
@@ -203,39 +222,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   audioHistory: [],
   currentHistoryIndex: -1,
 
-  closeAudioDocument: () => set(state => state.isProcessing ? state : ({
-    documentId: state.documentId + 1,
-    audioTracks: null,
-    video: null,
-    videoVisible: false,
-    audioHistory: [],
-    currentHistoryIndex: -1,
-    addingSelection: false,
-    selections: [],
-    spectrogramView: { startX: 0, endX: 1 },
-    playheadProgress: 0,
-    isLooping: false,
-    isPlaying: false,
-    processingWarning: null,
-    detectionResult: null,
-  })),
+  closeAudioDocument: () => set(state => closeRecording(state)),
+  loadAudioDocument: (audio, tracks, video) => set(state => openRecordings(state, [{ audio, tracks, video }], 'open')),
 
-  loadAudioDocument: (audioState: AudioHistoryState, audioTracks = null, video = null) => set({
-    audioTracks, video,
-    videoVisible: !!video && (get().video?.file !== video.file || get().videoVisible),
-    documentId: get().documentId + 1,
-    audioHistory: [audioState],
-    currentHistoryIndex: 0,
-    addingSelection: false,
-    selections: [],
-    spectrogramView: { startX: 0, endX: 1 },
-    playheadProgress: 0,
-    isLooping: false,
-    isPlaying: false,
-    processingWarning: null,
-    detectionResult: null,
-  }),
-  
   pushAudioHistory: (audioState: AudioHistoryState, options) => set((state) => {
     const newHistory = state.audioHistory.slice(0, state.currentHistoryIndex + 1);
     newHistory.push(audioState);
@@ -245,19 +234,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       audioHistory: newHistory,
       currentHistoryIndex: newHistory.length - 1,
       addingSelection: !!options?.preserveSelections && state.addingSelection,
+      loopOverride: options?.preserveSelections ? state.loopOverride : null,
       selections: options?.preserveSelections ? state.selections : []
     };
   }),
 
   undo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex > 0) {
-      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], addingSelection: false };
+      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], addingSelection: false, loopOverride: null };
     }
     return state;
   }),
   redo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
-      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], addingSelection: false };
+      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], addingSelection: false, loopOverride: null };
     }
     return state;
   }),
@@ -299,9 +289,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   detectionResult: null,
   setDetectionResult: (detectionResult) => set({ detectionResult }),
   
+  loopOverride: null,
   isLooping: false,
   toggleLoop: () => set(state => state.currentHistoryIndex < 0 || state.isProcessing
-    ? state : { isLooping: !state.isLooping }),
+    ? state : { isLooping: !state.isLooping, loopOverride: null }),
   isPlaying: false,
   setIsPlaying: (playing: boolean) => set({ isPlaying: playing }),
   togglePlayback: () => set((state) => {

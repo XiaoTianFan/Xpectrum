@@ -23,18 +23,28 @@ export class Waterfall {
   private colors = new Uint8ClampedArray(256 * 4);
   private options: Settings['waterfall'];
 
-  constructor() {
+  private layers?: Map<string, Waterfall>;
+  private rgb?: number[];
+  private rate = 48000;
+
+  constructor(color?: string) {
     this.canvas.width = 30 * 25;
     this.canvas.height = SPECTRUM_BINS / 2;
     this.values = new Uint8Array(this.canvas.width * this.canvas.height);
     this.context = this.canvas.getContext('2d')!;
     this.stripe = this.context.createImageData(1, this.canvas.height);
+    if (color) {
+      this.context.fillStyle = color;
+      const hex = this.context.fillStyle;
+      this.rgb = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+    }
     this.configure(defaults.waterfall);
   }
 
   configure(options: Settings['waterfall']) {
     const recolor = this.options?.palette !== options.palette || this.options?.floor !== options.floor;
     this.options = options;
+    this.layers?.forEach(layer => layer.configure(options));
     if (!recolor) return;
     const palette = palettes[options.palette];
     // Index zero is transparent and reserved for missing history.
@@ -43,9 +53,9 @@ export class Waterfall {
       const t = Math.max(0, Math.min(1, 1 - db / options.floor)) * (palette.length - 1);
       const j = Math.min(palette.length - 2, Math.floor(t));
       for (let k = 0; k < 3; k++) {
-        this.colors[i * 4 + k] = palette[j][k] + (palette[j + 1][k] - palette[j][k]) * (t - j);
+        this.colors[i * 4 + k] = this.rgb?.[k] ?? (palette[j][k] + (palette[j + 1][k] - palette[j][k]) * (t - j));
       }
-      this.colors[i * 4 + 3] = 255;
+      this.colors[i * 4 + 3] = this.rgb ? 210 * t / (palette.length - 1) : 255;
     }
     if (this.column >= 0) {
       const { width, height } = this.canvas;
@@ -66,6 +76,21 @@ export class Waterfall {
   }
 
   add(frame: Readings | null) {
+    if (frame?.comparison) {
+      this.layers ??= new Map();
+      for (const { label, color, reading } of frame.comparison) {
+        let layer = this.layers.get(label);
+        if (!layer) {
+          layer = new Waterfall(color);
+          layer.configure(this.options);
+          this.layers.set(label, layer);
+        }
+        layer.add(reading);
+      }
+      return;
+    }
+    this.layers = undefined;
+    if (frame) this.rate = frame.rate;
     const { width, height } = this.canvas;
     if (!frame?.waterfall) {
       if (this.column !== -1) {
@@ -91,7 +116,18 @@ export class Waterfall {
     this.column = column;
   }
 
-  draw(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number) {
+  draw(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, rate = this.rate) {
+    if (this.layers) {
+      ctx.save();
+      ctx.globalCompositeOperation = 'multiply';
+      const scale = frequencyScale(rate);
+      for (const layer of this.layers.values()) {
+        const height = h * scale.position(frequencyScale(layer.rate).high);
+        layer.draw(ctx, x, y + h - height, w, height);
+      }
+      ctx.restore();
+      return;
+    }
     if (this.column < 0) return;
     const { width, height } = this.canvas;
     const count = this.options.seconds * 25;
@@ -110,6 +146,13 @@ function waveRadius(height: number, count: number) {
 type HistoryScale = { seconds: number; low: number; high: number };
 
 export function historyScale(frame?: Readings, options = defaults.history): HistoryScale {
+  if (frame?.comparison) {
+    const scales = frame.comparison.map(l => historyScale(l.reading, options));
+    return {
+      low: Math.min(...scales.map(s => s.low)), high: Math.max(...scales.map(s => s.high)),
+      seconds: Math.max(...scales.map(s => s.seconds)),
+    };
+  }
   const data = frame?.history;
   const blocks = data?.blocks ?? 0;
   const seconds = options.seconds || [5, 10, 20, 30].find(n => n * 10 >= blocks) || 60;
@@ -187,7 +230,8 @@ function axis(area: Area, id: MeterId, range: HistoryScale) {
     for (let i = 0; i < count; i++) {
       const cy = y + (i + 0.5) * height / count;
       const radius = waveRadius(height, count);
-      if (overlay) {
+      if (overlay && area.comparing) label(c, names.join('/'), 11, cy, 10, ink, 'center', 700);
+      else if (overlay) {
         label(c, names[0], 11, cy - 9, 12, blue, 'center', 700);
         label(c, names[1], 11, cy + 9, 12, hot, 'center', 700);
       } else label(c, mono ? 'M' : names[i], 11, cy, 12, ink, 'center', 700);
@@ -249,28 +293,31 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
   gradient.addColorStop(0, '#214de78c');
   gradient.addColorStop(1, '#768df51a');
 
-  return (frame: Readings | null, probe?: number) => {
-    restore();
-    if (!frame) return;
+  const scale = frequencyScale(a.rate, id === 'spectrum' ? settings.spectrum : undefined);
+  const layer = (frame: Readings, color?: string) => {
     c.save();
     c.beginPath();
     c.rect(x, y, width, height);
     c.clip();
+    const source = frequencyScale(frame.rate, id === 'spectrum' ? settings.spectrum : undefined);
+    const span = width * scale.position(source.high);
+    if (color) c.globalAlpha = .9;
     if (id === 'spectrum' && frame.spectrum) {
       const trace = (data: Float32Array, hold: boolean) => {
         c.beginPath();
         for (let i = 0; i < data.length; i++) {
-          c.lineTo(x + i * width / (data.length - 1), y + Math.min(1, Math.max(0, data[i] / settings.spectrum.floor)) * height);
+          c.lineTo(x + i * span / (data.length - 1), y + Math.min(1, Math.max(0, data[i] / settings.spectrum.floor)) * height);
         }
-        c.strokeStyle = hold ? '#7189dc' : blue;
+        c.strokeStyle = color ?? (hold ? '#7189dc' : blue);
         c.lineWidth = hold ? 1 : 1.6;
         if (hold) c.setLineDash([2, 3]);
         c.stroke();
         if (hold) c.setLineDash([]);
         else {
-          c.lineTo(x + width, y + height);
+          c.lineTo(x + span, y + height);
           c.lineTo(x, y + height);
-          c.fillStyle = gradient;
+          if (color) c.globalAlpha = .115;
+          c.fillStyle = color ?? gradient;
           c.fill();
         }
       };
@@ -278,30 +325,42 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
       trace(frame.spectrum, false);
     } else if (multiband && frame.bandCorrelation) {
       const values = frame.bandCorrelation;
-      const dx = width / values.length;
+      const dx = span / values.length;
       const zero = y + height / 2;
       for (let i = 0; i < values.length; i++) {
         const v = values[i];
         if (!Number.isFinite(v)) continue;
         const cx = x + dx * (i + 0.5), extent = v * height / 2;
-        const color = v < 0 ? hot : blue;
-        c.fillStyle = color;
+        const fill = color ?? (v < 0 ? hot : blue);
+        if (color) c.globalAlpha = .28;
+        c.fillStyle = fill;
         c.fillRect(cx - dx * 0.34, zero, dx * 0.68, Math.abs(extent) > 1 ? -extent : v < 0 ? 1 : -1);
-        if (dx >= 48 && height > 72) {
-          label(c, (v > 0 ? '+' : '') + v.toFixed(2), cx, zero + (v < 0 ? -12 : 12), 11, color);
+        if (color) {
+          c.globalAlpha = .9;
+          line(c, cx - dx * .34, zero - extent, cx + dx * .34, zero - extent, color, 3);
+        } else if (dx >= 48 && height > 72) {
+          label(c, (v > 0 ? '+' : '') + v.toFixed(2), cx, zero + (v < 0 ? -12 : 12), 11, fill);
         }
       }
     } else if (id === 'spread' && frame.spread) {
-      const dx = width / frame.spread.length;
-      c.fillStyle = blue;
+      const dx = span / frame.spread.length;
+      c.fillStyle = color ?? blue;
       c.beginPath();
       for (let i = 0; i < frame.spread.length; i++) {
         const level = height * frame.spread[i];
-        if (settings.spread.style === 'bars') c.fillRect(x + (i + 0.15) * dx, y + height, dx * 0.7, -level);
+        if (settings.spread.style === 'bars') {
+          if (color) c.globalAlpha = .28;
+          const left = x + (i + .15) * dx;
+          c.fillRect(left, y + height, dx * .7, -level);
+          if (color) {
+            c.globalAlpha = .88;
+            line(c, left, y + height - level, left + .7 * dx, y + height - level, color, 2.4);
+          }
+        }
         else c.lineTo(x + (i + 0.5) * dx, y + height - level);
       }
       if (settings.spread.style === 'line') {
-        c.strokeStyle = blue;
+        c.strokeStyle = color ?? blue;
         c.lineWidth = 2;
         c.stroke();
       }
@@ -321,21 +380,23 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
           else c.lineTo(px, py);
           gap = false;
         }
-        c.strokeStyle = line ? blue : '#788fe0';
+        if (color) c.setLineDash(line ? [] : [4, 3]);
+        c.strokeStyle = color ?? (line ? blue : '#788fe0');
         c.lineWidth = line ? 2 : 1.4;
         c.stroke();
       }
     } else if (id === 'waveform' && frame.wave) {
       const { values, head } = frame.wave;
       const { gain, mode } = settings.waveform;
-      const overlay = !frame.mono && mode === 'overlay';
-      const count = frame.mono || overlay ? 1 : 2;
+      const overlay = !a.mono && mode === 'overlay';
+      const count = a.mono || overlay ? 1 : 2;
       const dx = width / WAVE_COLUMNS;
       const multiplier = 10 ** (Number(gain) / 20);
       const radius = waveRadius(height, count);
       for (let channel = 0; channel < (frame.mono ? 1 : 2); channel++) {
         const cy = y + ((overlay ? 0 : channel) + 0.5) * height / count;
-        c.fillStyle = mode === 'envelope' ? '#002fa74d' : overlay ? (channel ? '#c6411f9a' : '#002fa7ad') : blue;
+        if (color) c.globalAlpha = mode === 'envelope' ? .13 : overlay ? .29 : .48;
+        c.fillStyle = color ?? (mode === 'envelope' ? '#002fa74d' : overlay ? (channel ? '#c6411f9a' : '#002fa7ad') : blue);
         c.beginPath();
         for (let i = 0; i < WAVE_COLUMNS; i++) {
           const j = 4 * ((head + i) % WAVE_COLUMNS) + 2 * channel;
@@ -348,7 +409,8 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
           } else c.fillRect(x + dx * i, cy - radius * max, Math.max(dx, 1), Math.max(0.8, radius * (max - min)));
         }
         if (mode === 'envelope') {
-          c.strokeStyle = blue;
+          if (color) c.globalAlpha = .84;
+          c.strokeStyle = color ?? blue;
           c.lineWidth = 1.4;
           c.stroke();
           c.beginPath();
@@ -360,8 +422,15 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
           c.stroke();
         }
       }
-    } else if (id === 'waterfall') waterfall.draw(c, x, y, width, height);
+    } else if (id === 'waterfall') waterfall.draw(c, x, y, width, height, a.rate);
     c.restore();
-    if (probe !== undefined) return drawProbe(c, id, probe, frame, settings, x, y, width, height);
+  };
+  return (frame: Readings | null, probe?: number) => {
+    restore();
+    if (!frame) return;
+    if (frame.comparison && id !== 'waterfall') {
+      for (const { reading, color } of frame.comparison) if (reading) layer(reading, color);
+    } else layer(frame);
+    if (probe !== undefined) return drawProbe(c, id, probe, frame, settings, x, y, width, height, a.rate);
   };
 }

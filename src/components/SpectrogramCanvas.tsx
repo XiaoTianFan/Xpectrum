@@ -36,6 +36,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const activeTool = useAppStore(state => state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
+  const loopSelections = useAppStore(state => state.loopOverride ?? state.selections);
   const isProcessing = useAppStore(state => state.isProcessing);
   const editMode = useAppStore(state => state.editMode);
   const gain = useAppStore(state => state.gain);
@@ -70,7 +71,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const channelCount = currentAudioState?.channels ?? 1;
   const isLooping = useAppStore(state => state.isLooping);
   const length = currentAudioState?.audioBuffer.length ?? 0;
-  const loopSpans = useMemo(() => isLooping ? selectionSpans(selections, length) : [], [isLooping, selections, length]);
+  const loopSpans = useMemo(() => isLooping ? selectionSpans(loopSelections, length) : [], [isLooping, loopSelections, length]);
 
   const minSpan = Math.max(0.01, 4 / Math.max(currentAudioState?.frames ?? 0, 1));
   const timeTickCount = canvasSize.width < 480 ? 3 : 5;

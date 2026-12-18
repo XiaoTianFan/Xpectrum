@@ -1,3 +1,4 @@
+import type { TrackKey } from './comparison';
 import { MeterId, meterIds, WAVE_COLUMNS } from './catalog';
 import { Frequency } from './frequency';
 import { Loudness } from './loudness';
@@ -113,6 +114,7 @@ class PeakPair {
 }
 
 export interface Readings {
+  comparison?: (TrackKey & { reading: Readings | null })[];
   rate: number;
   mono: boolean;
   seconds: number;

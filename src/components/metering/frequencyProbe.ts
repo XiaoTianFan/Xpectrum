@@ -72,20 +72,41 @@ export function observeProbe(el: HTMLCanvasElement, id: MeterId, count: number, 
 }
 
 export function drawProbe(c: Brush, id: MeterId, index: number, frame: Readings, settings: Settings,
-  x: number, y: number, width: number, height: number) {
+  x: number, y: number, width: number, height: number, rate = frame.rate) {
   const values = id === 'correlation' ? frame.bandCorrelation : id === 'spread' ? frame.spread : frame.spectrum;
   if (!values) return;
-  const { frequency } = frequencyScale(frame.rate, id === 'spectrum' ? settings.spectrum : undefined);
+  const { frequency } = frequencyScale(rate, id === 'spectrum' ? settings.spectrum : undefined);
   const n = values.length, value = values[index], ratio = (index + 0.5) / n;
   const center = frequency(ratio);
   const hz = id === 'spectrum' ? center.toFixed(center < 100 ? 1 : 0) :
     Math.round(frequency(index / n)) + '–' + Math.round(frequency((index + 1) / n));
-  const result = !Number.isFinite(value) ? 'No signal' : id === 'spectrum' ? value.toFixed(1) + ' dBFS' :
-    id === 'spread' ? (value * 100).toFixed(1) + '%' : (value > 0 ? '+' : '') + value.toFixed(2);
-  const text = hz + ' Hz · ' + result;
+  const format = (v: number) => !Number.isFinite(v) ? 'No signal' : id === 'spectrum' ? v.toFixed(1) + ' dBFS' :
+    id === 'spread' ? (v * 100).toFixed(1) + '%' : (v > 0 ? '+' : '') + v.toFixed(2);
+  const text = hz + ' Hz · ' + format(value);
   const px = x + ratio * width;
   const size = width < 230 ? 10 : 11;
   c.font = '600 ' + size + 'px Manrope, Arial, sans-serif';
+  if (frame.comparison) {
+    const rows = frame.comparison.map(({ reading, label: tag, color }) => {
+      if (!reading) return { color, text: tag + '  Ended' };
+      const scale = frequencyScale(reading.rate, id === 'spectrum' ? settings.spectrum : undefined);
+      const bins = id === 'correlation' ? reading.bandCorrelation : id === 'spread' ? reading.spread : reading.spectrum;
+      const k = Math.floor(scale.position(center) * n);
+      return { color, text: tag + '  ' + (k >= 0 && k < n ? format(bins?.[k]) : '—') };
+    });
+    const labelWidth = Math.min(width, Math.max(c.measureText(hz + ' Hz').width,
+      ...rows.map(r => c.measureText(r.text).width)) + 18);
+    const left = Math.max(x, Math.min(px - labelWidth / 2, x + width - labelWidth));
+    const row = Math.min(18, (height - 4) / (rows.length + 1));
+    line(c, px, y, px, y + height, '#545d74');
+    c.fillStyle = '#fffffff2';
+    c.fillRect(left, y, labelWidth, row * (rows.length + 1) + 4);
+    c.strokeStyle = '#a7a29b';
+    c.strokeRect(left, y, labelWidth, row * (rows.length + 1) + 4);
+    label(c, hz + ' Hz', left + labelWidth / 2, y + row / 2 + 2, Math.min(size, row), '#333');
+    rows.forEach(({ color, text }, i) => label(c, text, left + 8, y + row * (i + 1.5) + 2, Math.min(size, row), color, 'left', 700));
+    return hz + ' Hz · ' + rows.map(r => r.text).join(' · ');
+  }
   const labelWidth = Math.min(width, c.measureText(text).width + 18);
   const left = Math.max(x, Math.min(px - labelWidth / 2, x + width - labelWidth));
   line(c, px, y, px, y + height, '#545d74');

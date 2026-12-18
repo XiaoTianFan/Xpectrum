@@ -33,22 +33,37 @@ export function observePlayback(listener: PlayedRange) {
 export function toggleAudioPlayback() {
   const state = useAppStore.getState();
   const buffer = getCurrentBuffer();
-  if (!state.isPlaying && !state.isProcessing && buffer) {
-    try {
-      const context = getPlaybackContext(buffer);
-      // Queue resume even if a fast pause has not finished suspending yet.
-      const ready = resuming = context.resume();
-      void ready.catch(error => {
-        if (ready === resuming && useAppStore.getState().isPlaying) reportPlaybackError(error);
-      }).finally(() => {
-        if (ready === resuming) resuming = null;
-      });
-    } catch (error) {
-      reportPlaybackError(error);
-      return;
-    }
-  }
+  if (!state.isPlaying && !state.isProcessing && buffer && !unlockOutput(buffer)) return;
   state.togglePlayback();
+}
+
+// A/B switching can change the sample rate and require a new context. Keep
+// its resume call inside the gesture on phones, just like pressing Play.
+export function selectRecording(id: number) {
+  const state = useAppStore.getState();
+  if (state.isProcessing || id === state.activeRecording) return;
+  state.switchRecording(id);
+  const buffer = getCurrentBuffer();
+  if (buffer && useAppStore.getState().isPlaying && audioCtx?.sampleRate !== buffer.sampleRate) {
+    unlockOutput(buffer);
+  }
+}
+
+function unlockOutput(buffer: PcmAudio) {
+  try {
+    const context = getPlaybackContext(buffer);
+    // Queue resume even if a fast pause has not finished suspending yet.
+    const ready = resuming = context.resume();
+    void ready.catch(error => {
+      if (ready === resuming && useAppStore.getState().isPlaying) reportPlaybackError(error);
+    }).finally(() => {
+      if (ready === resuming) resuming = null;
+    });
+  } catch (error) {
+    reportPlaybackError(error);
+    return false;
+  }
+  return true;
 }
 
 function reportPlaybackError(error: unknown) {
@@ -62,7 +77,7 @@ export function useAudioPlayback() {
   const volume = useAppStore(state => state.volume);
   const speed = useAppStore(state => state.speed);
   const stretch = useAppStore(state => state.speed !== 1 && state.keepPitch);
-  const loopSelections = useAppStore(state => state.isLooping ? state.selections : null);
+  const loopSelections = useAppStore(state => state.isLooping ? state.loopOverride ?? state.selections : null);
   const documentId = useAppStore(state => state.documentId);
   const { setIsPlaying, setPlayheadProgress } = useAppStore.getState();
 
@@ -83,8 +98,10 @@ export function useAudioPlayback() {
   useEffect(() => {
     session++;
     playbackWindow = null;
-    pauseOffsetSeconds = 0;
-    latestWorkletPositionSeconds = 0;
+    const state = useAppStore.getState();
+    const duration = state.audioHistory[state.currentHistoryIndex]?.duration ?? 0;
+    pauseOffsetSeconds = duration * state.playheadProgress / 100;
+    latestWorkletPositionSeconds = pauseOffsetSeconds;
     endedPlayback = false;
     if (loadedBuffer) workletNode?.port.postMessage({ type: 'unload' });
     loadedBuffer = resident = null;
@@ -109,7 +126,7 @@ export function useAudioPlayback() {
       workletNode?.port.postMessage({ type: 'seek', session: ++session,
         offsetSamples: secondsToSamples(pauseOffsetSeconds, currentBuffer.sampleRate) });
     }
-  }, [currentBuffer, loop, setPlayheadProgress]);
+  }, [documentId, currentBuffer, loop, setPlayheadProgress]);
 
   useEffect(() => {
     if (gainNode) {
@@ -138,7 +155,7 @@ export function useAudioPlayback() {
     if (!endedPlayback) {
       pauseOffsetSeconds = latestWorkletPositionSeconds;
     }
-  }, [currentBuffer, isPlaying, loop, speed, stretch, setPlayheadProgress]);
+  }, [documentId, currentBuffer, isPlaying, loop, speed, stretch, setPlayheadProgress]);
 
   const jumpToStart = () => {
     if (!currentBuffer) return;
