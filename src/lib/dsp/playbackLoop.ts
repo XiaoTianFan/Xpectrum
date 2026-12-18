@@ -1,5 +1,8 @@
 import type { SelectionArea } from '../../store';
 import { PcmAudio, sampleBuffer } from './pcm';
+import { RegionReader, type Audition, type SampleSpan } from './audition';
+import { frameCount, HOP_SIZE, OVERLAP } from './kernel';
+import { editSpans } from './mask';
 
 export type PlaybackSource = PcmAudio | PlaybackLoop;
 
@@ -7,9 +10,41 @@ export type PlaybackSource = PcmAudio | PlaybackLoop;
 // frame points to the same source time, including the order of loop cuts.
 export function sharesTimeline(before: PlaybackSource, after: PlaybackSource) {
   if (before.sampleRate !== after.sampleRate) return false;
-  if (!(before instanceof PlaybackLoop)) return !(after instanceof PlaybackLoop);
-  return after instanceof PlaybackLoop && before.ranges.length === after.ranges.length &&
+  if (!(before instanceof PlaybackLoop) || !(after instanceof PlaybackLoop)) {
+    const loop = before instanceof PlaybackLoop ? before : after;
+    return !(loop instanceof PlaybackLoop) || (!loop.repeat && loop.length === loop.audio.length);
+  }
+  return before.repeat === after.repeat && before.ranges.length === after.ranges.length &&
     before.ranges.every(({ start, end }, i) => start === after.ranges[i].start && end === after.ranges[i].end);
+}
+
+// Keep the same loop for comparing the inside and outside of a spectral
+// shape. For a pure time cut there is nothing else to hear inside it, so
+// audition the unselected intervals in chronological order instead.
+export function auditionSpans(selections: SelectionArea[], length: number, mode: Audition | null,
+  repeat: boolean, gainPreview = false) {
+  if (gainPreview && mode && length && (mode === 'solo' || repeat)) {
+    // The tails of the actual edit extend beyond its drawn time bounds.
+    // Include the complete synthesis windows and merge overlapping tails.
+    const frames = frameCount(length);
+    return mergeSpans(editSpans(selections, frames, 0).map(span => ({
+      start: span.start * HOP_SIZE,
+      end: span.end === frames ? length : (span.end + OVERLAP) * HOP_SIZE,
+    })), length);
+  }
+  const selected = selectionSpans(selections, length);
+  if (mode !== 'invert' || !selected.length) return selected;
+  if (gainPreview || !selections.every(s => s.type === 'time')) {
+    return repeat ? selected : [{ start: 0, end: length }];
+  }
+  const remaining: SampleSpan[] = [];
+  let cursor = 0;
+  for (const { start, end } of selected) {
+    if (cursor < start) remaining.push({ start: cursor, end: start });
+    cursor = end;
+  }
+  if (cursor < length) remaining.push({ start: cursor, end: length });
+  return remaining;
 }
 
 // Half-open sample intervals. Only the horizontal extent matters, even when
@@ -34,7 +69,11 @@ export function selectionSpans(selections: SelectionArea[], length: number) {
     return { start, end: Math.max(start + 1, Math.round(to * length)) };
   }).filter(span => span.end > span.start).sort((a, b) => a.start - b.start);
 
-  const merged: { start: number; end: number }[] = [];
+  return mergeSpans(spans, length);
+}
+
+function mergeSpans(spans: SampleSpan[], length: number) {
+  const merged: SampleSpan[] = [];
   for (const span of spans) {
     const last = merged.at(-1);
     if (last && span.start <= last.end) last.end = Math.max(last.end, span.end);
@@ -47,15 +86,25 @@ export function selectionSpans(selections: SelectionArea[], length: number) {
 // The audio clock runs forward continuously, even when the cursor wraps.
 // The streaming player and the meters read the same sequence of samples.
 export class PlaybackLoop {
-  readonly length = Infinity;
+  readonly length: number;
   readonly ranges: { start: number; end: number; offset: number }[];
   readonly period: number;
+  private reader?: RegionReader;
+  private silence = false;
   get sampleRate() { return this.audio.sampleRate; }
   get planes() { return this.audio.planes; }
 
-  constructor(readonly audio: PcmAudio, selections: SelectionArea[]) {
-    const spans = selectionSpans(selections, audio.length);
-    if (!spans.length) throw new RangeError('Cannot loop an empty recording');
+  constructor(readonly audio: PcmAudio, selections: SelectionArea[], readonly mode: Audition | null = null,
+    readonly repeat = true, gainHardness?: number) {
+    if (!audio.length) throw new RangeError('Cannot loop an empty recording');
+    const spans = auditionSpans(selections, audio.length, mode, repeat, gainHardness !== undefined);
+    if (!spans.length) {
+      // Inverting a full-file time selection intentionally yields silence.
+      spans.push({ start: 0, end: audio.length });
+      this.silence = true;
+    } else if (mode && (gainHardness !== undefined || selections.some(s => s.type !== 'time'))) {
+      this.reader = new RegionReader(audio, selections, selectionSpans(selections, audio.length), mode, gainHardness);
+    }
     let offset = 0;
     this.ranges = spans.map(span => {
       const range = { ...span, offset };
@@ -63,6 +112,11 @@ export class PlaybackLoop {
       return range;
     });
     this.period = offset;
+    this.length = repeat ? Infinity : offset;
+  }
+
+  prepare() {
+    return this.reader?.prepare();
   }
 
   // A seek outside the loop, including exactly at its end, starts a new pass.
@@ -72,6 +126,7 @@ export class PlaybackLoop {
   }
 
   sampleAt(offset: number) {
+    if (offset >= this.length) return this.ranges.at(-1).end;
     const phase = offset % this.period;
     const range = this.ranges.find(r => phase < r.offset + r.end - r.start)!;
     return range.start + phase - range.offset;
@@ -79,6 +134,11 @@ export class PlaybackLoop {
 
   read(channel: number, offset: number, frames: number, scratch?: Float32Array) {
     const output = sampleBuffer(frames, scratch);
+    if (this.silence || offset >= this.length) return output.fill(0);
+    if (offset + frames > this.length) {
+      frames = this.length - offset;
+      output.fill(0, frames);
+    }
     const firstPass = Math.min(frames, this.period);
     let phase = offset % this.period;
     let written = 0;
@@ -87,7 +147,7 @@ export class PlaybackLoop {
       const range = this.ranges[index];
       const from = range.start + phase - range.offset;
       const count = Math.min(firstPass - written, range.end - from);
-      this.audio.copyTo(output, written, channel, from, count);
+      (this.reader ?? this.audio).copyTo(output, written, channel, from, count);
       written += count;
       index = (index + 1) % this.ranges.length;
       phase = this.ranges[index].offset;

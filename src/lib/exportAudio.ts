@@ -1,3 +1,4 @@
+import type { MovieFormat } from './export/movie';
 import type { SelectionArea } from '../store';
 import { loadKernel } from './dsp/kernel';
 import type { PcmAudio } from './dsp/pcm';
@@ -5,8 +6,8 @@ import type { Encoder, EncodeJob } from './export/encode';
 import { pcmBlock, pcmHeader, type ExportOptions } from './export/pcm';
 import { chunks, exportRanges, sourceBlock } from './export/render';
 
-export function exportName(name: string, format: ExportOptions['format']) {
-  const base = name.trim().replace(/\.(wav|aiff?|mp3)$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
+export function exportName(name: string, format: ExportOptions['format'] | MovieFormat) {
+  const base = name.trim().replace(/\.(wav|aiff?|mp3|mp4|mov|webm)$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
     .replace(/\s+/g, ' ').replace(/\.+$/g, '').slice(0, 120);
   return (base || 'audio') + '.' + format;
 }

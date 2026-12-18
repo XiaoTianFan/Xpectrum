@@ -1,5 +1,5 @@
 import { PAGE_SIZE, PcmAudio } from './pcm';
-import type { PlaybackSource } from './playbackLoop';
+import { PlaybackLoop, type PlaybackSource } from './playbackLoop';
 
 const BLOCK = 4 * PAGE_SIZE;
 const LIMIT = 8;
@@ -20,7 +20,10 @@ export class PlaybackWindow {
     if (recycled) this.pending--;
     if (this.cursor >= this.audio.length || this.pending >= LIMIT) return;
     const start = this.cursor;
-    const frames = Math.min(BLOCK, this.audio.length - start);
+    // Limit spectral reconstruction per tick and keep the worklet's
+    // lookahead inside the audition cache shared with the meters.
+    const block = this.audio instanceof PlaybackLoop && this.audio.mode ? PAGE_SIZE : BLOCK;
+    const frames = Math.min(block, this.audio.length - start);
     const channels = this.audio.planes.map((_, c) => this.audio.read(c, start, frames, recycled?.[c]));
     this.cursor += frames;
     this.pending++;

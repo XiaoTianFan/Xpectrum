@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Mic, MonitorSpeaker, RotateCcw, Snowflake, SlidersHorizontal, Square, X } from 'lucide-react';
 import { useAppStore } from '../../store';
-import { observePlayback } from '../../lib/useAudioPlayback';
+import { observePlayback, playbackSource } from '../../lib/useAudioPlayback';
 import { PlaybackLoop } from '../../lib/dsp/playbackLoop';
 import { meterSources } from '../../lib/metering/comparison';
 import { MeterEngine } from '../../lib/metering/engine';
@@ -79,6 +79,10 @@ export default function Metering({ active }: { active: boolean }) {
   const [preview, setPreview] = useState(0);
   const previewTimer = useRef<number>(undefined);
   const pausedAt = useAppStore(state => !state.isPlaying && active && sources ? state.playheadProgress : null);
+  const audition = useAppStore(state => state.audition);
+  const gainEdges = useAppStore(state => state.previewGainEdges ? state.hardness : undefined);
+  const ranges = useAppStore(state => state.audition || state.isLooping ? state.loopOverride ?? state.selections : null);
+  const repeat = useAppStore(state => state.isLooping);
   // Keep the small circular image across view switches while paused. The
   // large display canvases are released whenever the grid is unmounted.
   const keepWaterfall = !layout.hidden.includes('waterfall') && (active || !!file);
@@ -132,15 +136,17 @@ export default function Metering({ active }: { active: boolean }) {
     }
     // Debounce scrubbing and rapid multi-selects. Only the settled position
     // needs analysis, and active playback supplies its own clock.
-    previewTimer.current = window.setTimeout(() => {
-      const state = useAppStore.getState();
-      if (state.isPlaying || state.audioHistory[state.currentHistoryIndex] !== file) return;
+    let cancelled = false;
+    previewTimer.current = window.setTimeout(async () => {
       const pcm = file.audioBuffer;
-      const source = state.isLooping ? new PlaybackLoop(pcm, state.loopOverride ?? state.selections) : pcm;
+      const source = playbackSource(pcm);
+      if (source instanceof PlaybackLoop) await source.prepare();
+      const state = useAppStore.getState();
+      if (cancelled || state.isPlaying || state.audioHistory[state.currentHistoryIndex] !== file) return;
       setPreview(engine.previewComparison(source, Math.round(pcm.length * pausedAt / 100)));
     }, 130);
-    return () => window.clearTimeout(previewTimer.current);
-  }, [engine, file, sources, pausedAt]);
+    return () => { cancelled = true; window.clearTimeout(previewTimer.current); };
+  }, [engine, file, sources, pausedAt, audition, gainEdges, ranges, repeat]);
   useEffect(() => {
     if (!reset) return;
     const timer = window.setTimeout(() => setReset(false), 900);

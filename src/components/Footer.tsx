@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react';
-import { Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { Headphones, Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
 import { speeds } from '../lib/dsp/playbackRate';
 import { formatTime } from '../lib/spectrogramView';
 import { useAppStore } from '../store';
@@ -11,6 +11,7 @@ export function Footer({ metering }: { metering: boolean }) {
   const volume = useAppStore(state => state.volume);
   const isLooping = useAppStore(state => state.isLooping);
   const hasSelection = useAppStore(state => (state.loopOverride ?? state.selections).length > 0);
+  const canAudition = useAppStore(state => state.selections.length > 0);
   const { setVolume, toggleLoop } = useAppStore.getState();
   const { jumpToStart, jumpToEnd, jumpToProgress } = useAudioPlayback();
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
@@ -21,7 +22,7 @@ export function Footer({ metering }: { metering: boolean }) {
 
   if (metering && !loaded) return null;
   return (
-    <footer aria-label="Playback" className={'transport' + (metering ? ' with-seek' : '')}>
+    <footer aria-label="Playback" className={'transport' + (metering ? ' with-seek' : '') + (canAudition ? ' has-audition' : '')}>
       <Seek disabled={disabled} onSeek={jumpToProgress} />
       <div className="transport-controls flex items-center gap-1 sm:gap-3">
         <button aria-label="Jump to start" onClick={jumpToStart} disabled={disabled} className={skipStyle}>
@@ -41,6 +42,7 @@ export function Footer({ metering }: { metering: boolean }) {
         </button>
         <SpeedControl disabled={disabled} />
       </div>
+      {canAudition && <AuditionControls disabled={disabled} />}
       <div className="volume-control flex items-center gap-2 min-w-0 justify-self-end text-stone-600">
         <VolumeIcon size={18} className="shrink-0" />
         <input type="range" min="0" max="100" value={volume} aria-label="Volume"
@@ -48,6 +50,22 @@ export function Footer({ metering }: { metering: boolean }) {
           className="h-11 w-24 min-w-0 accent-brand-blue" />
       </div>
     </footer>
+  );
+}
+
+function AuditionControls({ disabled }: { disabled: boolean }) {
+  const mode = useAppStore(state => state.audition);
+  const edges = useAppStore(state => state.previewGainEdges);
+  const toggle = useAppStore.getState().toggleAudition;
+  return (
+    <div className="audition" role="group" aria-label="Listen to selection">
+      <button disabled={disabled} aria-pressed={mode === 'solo'} onClick={() => toggle('solo')}
+        title={edges ? 'Hear the sound affected by gain' : 'Hear only the selected regions'}>
+        <Headphones size={15} aria-hidden="true" />Solo
+      </button>
+      <button disabled={disabled} aria-pressed={mode === 'invert'} onClick={() => toggle('invert')}
+        title="Hear everything outside the selected regions">Invert</button>
+    </div>
   );
 }
 

@@ -1,5 +1,6 @@
 import { closeRecording, openRecordings, switchRecording, toggleComparison, type ImportedRecording, type Recording } from './lib/recordings';
 import type { Speed } from './lib/dsp/playbackRate';
+import type { Audition } from './lib/dsp/audition';
 import type { PcmAudio } from './lib/dsp/pcm';
 import type { AudioTracks, VideoSource } from './lib/importAudio';
 import type { Spectrogram } from './lib/audioEngine';
@@ -156,6 +157,10 @@ export interface AppState {
   setDetectionResult: (result: FingerprintDetectionResult | null) => void;
 
   loopOverride: SelectionArea[] | null;
+  audition: Audition | null;
+  toggleAudition: (mode: Audition) => void;
+  previewGainEdges: boolean;
+  setPreviewGainEdges: (value: boolean) => void;
   isLooping: boolean;
   toggleLoop: () => void;
   isPlaying: boolean;
@@ -211,7 +216,7 @@ export const useAppStore = create<AppState>((set) => ({
   selections: [],
   addSelection: (sel) => set((state) => ({ selections: [...state.selections, sel], loopOverride: null })),
   replaceSelections: (sel) => set({ selections: [sel], loopOverride: null }),
-  clearSelections: () => set({ selections: [], addingSelection: false, loopOverride: null }),
+  clearSelections: () => set({ selections: [], addingSelection: false, loopOverride: null, audition: null, previewGainEdges: false }),
   
   documentId: 0,
   recordings: [],
@@ -250,6 +255,8 @@ export const useAppStore = create<AppState>((set) => ({
       audioHistory: newHistory,
       currentHistoryIndex: newHistory.length - 1,
       addingSelection: !!options?.preserveSelections && state.addingSelection,
+      audition: options?.preserveSelections ? state.audition : null,
+      previewGainEdges: !!options?.preserveSelections && state.previewGainEdges,
       loopOverride: options?.preserveSelections ? state.loopOverride : null,
       selections: options?.preserveSelections ? state.selections : []
     };
@@ -257,13 +264,15 @@ export const useAppStore = create<AppState>((set) => ({
 
   undo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex > 0) {
-      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], addingSelection: false, loopOverride: null };
+      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], addingSelection: false, loopOverride: null,
+        audition: null, previewGainEdges: false };
     }
     return state;
   }),
   redo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
-      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], addingSelection: false, loopOverride: null };
+      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], addingSelection: false, loopOverride: null,
+        audition: null, previewGainEdges: false };
     }
     return state;
   }),
@@ -306,6 +315,14 @@ export const useAppStore = create<AppState>((set) => ({
   setDetectionResult: (detectionResult) => set({ detectionResult }),
   
   loopOverride: null,
+  audition: null,
+  toggleAudition: mode => set(state => {
+    if (state.isProcessing || !state.selections.length || state.currentHistoryIndex < 0) return state;
+    if (state.audition === mode) return { audition: null, previewGainEdges: false };
+    return { audition: mode, loopOverride: null };
+  }),
+  previewGainEdges: false,
+  setPreviewGainEdges: value => set(state => ({ previewGainEdges: !!state.audition && value })),
   isLooping: false,
   toggleLoop: () => set(state => state.currentHistoryIndex < 0 || state.isProcessing
     ? state : { isLooping: !state.isLooping, loopOverride: null }),

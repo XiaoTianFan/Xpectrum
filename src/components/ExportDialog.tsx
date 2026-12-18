@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import type { AudioHistoryState, SelectionArea } from '../store';
 import { exportName, exportRecording } from '../lib/exportAudio';
+import type { MovieFormat } from '../lib/export/movie';
+import type { VideoSource } from '../lib/importAudio';
 import type { ExportOptions } from '../lib/export/pcm';
 import { selectionSpans } from '../lib/dsp/playbackLoop';
 import './exportDialog.css';
@@ -13,8 +15,8 @@ const descriptions = {
   regions: 'Isolate the time and frequency shapes you drew and skip the gaps.',
 };
 
-export function ExportDialog({ audio, selections, close }: {
-  audio: AudioHistoryState; selections: SelectionArea[]; close: () => void;
+export function ExportDialog({ audio, video, selections, close }: {
+  audio: AudioHistoryState; video?: VideoSource; selections: SelectionArea[]; close: () => void;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const task = useRef<AbortController>(null);
@@ -27,10 +29,17 @@ export function ExportDialog({ audio, selections, close }: {
   const [error, setError] = useState('');
   const [download, setDownload] = useState<{ url: string; filename: string }>(null);
   const busy = progress !== null;
-  const { format, scope, channel, rate, bitrate, depth } = options;
-  const mp3 = format === 'mp3';
+  const [includeVideo, setIncludeVideo] = useState(false);
+  const [movieFormat, setMovieFormat] = useState<MovieFormat>('mp4');
+  const [movieRate, setMovieRate] = useState(audio.sampleRate);
+  const movie = !!video && includeVideo;
+  const { scope, channel, depth } = options;
+  const format = movie ? movieFormat : options.format;
+  const compressed = format === 'mp3' || format === 'mp4' || format === 'webm';
   const pcmRate = useRef(audio.sampleRate);
-  const rates = mp3 ? mp3Rates : [...new Set([audio.sampleRate, 8000, 16000, 22050, 32000, 44100, 48000, 88200, 96000])].sort((a, b) => a - b);
+  const rates = format === 'webm' ? [48000] : format === 'mp4' ? [44100, 48000] : format === 'mp3' ? mp3Rates :
+    [...new Set([audio.sampleRate, 8000, 16000, 22050, 32000, 44100, 48000, 88200, 96000])].sort((a, b) => a - b);
+  const rate = movie ? (rates.includes(movieRate) ? movieRate : 48000) : options.rate;
   const update = (change: Partial<ExportOptions>) => {
     setOptions({ ...options, ...change });
     setDownload(null);
@@ -39,7 +48,10 @@ export function ExportDialog({ audio, selections, close }: {
   const duration = selectionSpans(scope === 'all' ? [] : selections, audio.audioBuffer.length)
     .reduce((n, r) => n + r.end - r.start, 0) / audio.sampleRate;
   const channels = channel === 'source' ? audio.channels : 1;
-  const size = duration * (mp3 ? bitrate * 1000 : rate * channels * depth) / 8;
+  // AAC-LC is limited to 6144 bits per 1024 samples for a mono stream.
+  const bitrates = format === 'mp4' && channels === 1 ? [128, 160, 192, 256] : [128, 160, 192, 256, 320];
+  const bitrate = Math.min(options.bitrate, bitrates.at(-1));
+  const size = duration * (compressed ? bitrate * 1000 : rate * channels * depth) / 8;
   useEffect(() => {
     const el = dialog.current;
     el.showModal();
@@ -54,7 +66,10 @@ export function ExportDialog({ audio, selections, close }: {
     setError('');
     setProgress(0);
     try {
-      const blob = await exportRecording(audio.audioBuffer, selections, options, controller.signal, setProgress);
+      const blob = movie
+        ? await (await import('../lib/export/movie')).exportMovie(video, audio.audioBuffer, selections,
+          { ...options, rate, bitrate }, movieFormat, controller.signal, setProgress)
+        : await exportRecording(audio.audioBuffer, selections, options, controller.signal, setProgress);
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const filename = exportName(name, format);
@@ -79,11 +94,19 @@ export function ExportDialog({ audio, selections, close }: {
       onCancel={e => { e.preventDefault(); close(); }} onClick={e => { if (e.target === dialog.current && !busy) close(); }}>
       <form onSubmit={event => { event.preventDefault(); if (download) close(); else void run(); }}>
         <header>
-          <h2 id="export-heading">Export audio</h2>
+          <h2 id="export-heading">Export</h2>
           <button type="button" aria-label="Close export" onClick={close}><X size={19} /></button>
         </header>
         <div className="export-scroll">
           <fieldset disabled={busy}>
+            {video && <div className="export-type" role="group" aria-label="Export type">
+              <button type="button" aria-pressed={!movie} onClick={() => { setIncludeVideo(false); update({}); }}>
+                Audio only
+              </button>
+              <button type="button" aria-pressed={movie} onClick={() => { setIncludeVideo(true); update({}); }}>
+                Video + audio
+              </button>
+            </div>}
             <label>File name
               <span className="export-name"><input required aria-label="File name" maxLength={100} value={name} spellCheck={false}
                 onChange={e => { setDownload(null); setName(e.target.value); }} /><span aria-hidden="true">.{format}</span></span>
@@ -91,25 +114,37 @@ export function ExportDialog({ audio, selections, close }: {
             <div className="export-pair">
               <label>Format
                 <select value={format} onChange={e => {
-                  const format = e.target.value as ExportOptions['format'];
-                  if (!mp3) pcmRate.current = rate;
-                  update({ format, rate: format === 'mp3' ? (mp3Rates.includes(rate) ? rate : 48000) : mp3 ? pcmRate.current : rate });
+                  if (movie) {
+                    setMovieFormat(e.target.value as MovieFormat);
+                    update({});
+                  } else {
+                    const next = e.target.value as ExportOptions['format'];
+                    if (format !== 'mp3') pcmRate.current = rate;
+                    update({ format: next, rate: next === 'mp3' ? (mp3Rates.includes(rate) ? rate : 48000) : pcmRate.current });
+                  }
                 }}>
-                  <option value="wav">WAV</option><option value="aiff">AIFF</option><option value="mp3">MP3</option>
+                  {movie ? <>
+                    <option value="mp4">MP4 · AAC</option><option value="mov">MOV · PCM</option><option value="webm">WebM · Opus</option>
+                  </> : <>
+                    <option value="wav">WAV</option><option value="aiff">AIFF</option><option value="mp3">MP3</option>
+                  </>}
                 </select>
               </label>
-              {mp3 ? <label>Bit rate
+              {compressed ? <label>Bit rate
                 <select value={bitrate} onChange={e => update({ bitrate: +e.target.value })}>
-                  {[128, 160, 192, 256, 320].map(v => <option key={v} value={v}>{v} kbps</option>)}
+                  {bitrates.map(v => <option key={v} value={v}>{v} kbps</option>)}
                 </select>
               </label> : <label>Bit depth
                 <select value={depth} onChange={e => update({ depth: +e.target.value as ExportOptions['depth'] })}>
                   <option value={16}>16-bit</option><option value={24}>24-bit</option>
-                  <option value={32}>{format === 'wav' ? '32-bit float' : '32-bit PCM'}</option>
+                  <option value={32}>{format === 'aiff' ? '32-bit PCM' : '32-bit float'}</option>
                 </select>
               </label>}
               <label>Sample rate
-                <select value={rate} onChange={e => update({ rate: +e.target.value })}>
+                <select value={rate} disabled={rates.length === 1} onChange={e => {
+                  if (movie) { setMovieRate(+e.target.value); update({}); }
+                  else update({ rate: +e.target.value });
+                }}>
                   {rates.map(r => <option key={r} value={r}>{r / 1000} kHz</option>)}
                 </select>
               </label>
@@ -130,21 +165,23 @@ export function ExportDialog({ audio, selections, close }: {
                 <option value="regions" disabled={!selections.length}>Selected regions only</option>
               </select>
             </label>
-            <p>{selections.length ? descriptions[scope] : 'Draw a selection first to export a time range or isolated region.'}</p>
+            <p>{selections.length || movie ? descriptions[scope] : 'Draw a selection first to export a time range or isolated region.'}
+              {movie && (scope === 'all' ? ' Your edited audio replaces the original soundtrack.' :
+                ' The video follows the same cuts and uses your edited audio.')}</p>
           </fieldset>
           {error && <p role="alert">{error}</p>}
         </div>
         <footer>
-          {busy ? <progress max={100} value={progress} aria-label="Exporting audio" /> : download ?
+          {busy ? <progress max={100} value={progress} aria-label={movie ? 'Exporting video' : 'Exporting audio'} /> : download ?
             <a href={download.url} download={download.filename}>Download again</a> :
-            <span>{duration.toFixed(2)} s · {channels === 2 ? 'Stereo' : 'Mono'} · ≈ {size < 1e6 ? Math.ceil(size / 1000) + ' KB' : (size / 1e6).toFixed(1) + ' MB'}</span>}
+            <span>{duration.toFixed(2)} s · {channels === 2 ? 'Stereo' : 'Mono'} · {movie ? format.toUpperCase() : '≈ ' + (size < 1e6 ? Math.ceil(size / 1000) + ' KB' : (size / 1e6).toFixed(1) + ' MB')}</span>}
           {busy ? <button key="cancel" type="button" onClick={event => {
             // An abort can restore the submit button before WebKit finishes
             // dispatching this click. Never let the tap start another export.
             event.preventDefault();
             task.current?.abort();
           }}>Cancel {progress}%</button> :
-            <button type="submit" disabled={!name.trim()}>{download ? 'Done' : <><Download size={16}/>Export</>}</button>}
+            <button type="submit" aria-label={download ? 'Done' : 'Export ' + format.toUpperCase()} disabled={!name.trim()}>{download ? 'Done' : <><Download size={16}/>Export</>}</button>}
         </footer>
       </form>
     </dialog>

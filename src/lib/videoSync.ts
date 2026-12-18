@@ -1,14 +1,16 @@
 import type { VideoSource } from './importAudio';
 import { useAppStore, type AudioHistoryState, type SelectionArea } from '../store';
-import { selectionSpans } from './dsp/playbackLoop';
+import { auditionSpans } from './dsp/playbackLoop';
+import type { Audition } from './dsp/audition';
 
 // A native decoder can enter its ended state before the next audio tick.
 // Use the source clock directly for loops reaching the end of the movie.
 export function loopsToVideoEnd(
   source: VideoSource, audio: AudioHistoryState | undefined, loop: SelectionArea[] | null,
+  mode: Audition | null = null, previewGainEdges = false,
 ) {
   if (!loop || !audio || source.jpeg) return false;
-  const end = selectionSpans(loop, audio.audioBuffer.length).at(-1)?.end ?? 0;
+  const end = auditionSpans(loop, audio.audioBuffer.length, mode, true, previewGainEdges).at(-1)?.end ?? audio.audioBuffer.length;
   const duration = source.videoEnd ?? audio.duration + source.offset;
   return end / audio.sampleRate + source.offset >= duration - .15;
 }

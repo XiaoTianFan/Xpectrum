@@ -198,15 +198,19 @@ export class MeterEngine {
   // A normal pause keeps the actual readings, including integrated loudness.
   previewComparison(pcm: PlaybackSource, sample: number) {
     if (!this.comparison || !this.enabled.length) return 0;
-    if (this.source && this.nextSample !== undefined) {
+    const changedMonitor = this.source !== pcm && ((pcm instanceof PlaybackLoop && pcm.mode) ||
+      (this.source instanceof PlaybackLoop && this.source.mode));
+    if (this.source && !changedMonitor && this.nextSample !== undefined) {
       const at = this.source instanceof PlaybackLoop ? this.source.sampleAt(this.nextSample) : this.nextSample;
       const tolerance = 1 / Math.min(pcm.sampleRate, this.source.sampleRate);
       if (Math.abs(sample / pcm.sampleRate - at / this.source.sampleRate) <= tolerance) return this.previewSeconds;
     }
     this.reset();
     // Follow the selected intervals backwards for at most one pass.
-    const loop = pcm instanceof PlaybackLoop;
-    const end = loop ? pcm.period + pcm.offsetAt(sample) : sample;
+    const loop = pcm instanceof PlaybackLoop && pcm.repeat;
+    const end = pcm instanceof PlaybackLoop
+      ? loop ? pcm.period + pcm.offsetAt(sample) : sample === pcm.sampleAt(pcm.length) ? pcm.length : pcm.offsetAt(sample)
+      : sample;
     const frames = Math.min(loop ? pcm.period : end, pcm.sampleRate * 3);
     if (frames <= 0) return 0;
     this.play(pcm, end - frames, end);
@@ -220,7 +224,7 @@ export class MeterEngine {
     if (this.previewSeconds) this.reset();
     // A resumed worklet starts in the current cycle. Preserve cumulative
     // readings if it restarts on precisely the sample that follows Pause.
-    if (pcm === this.source && pcm instanceof PlaybackLoop && this.nextSample > start &&
+    if (pcm === this.source && pcm instanceof PlaybackLoop && pcm.repeat && this.nextSample > start &&
         (this.nextSample - start) % pcm.period === 0) {
       end += this.nextSample - start;
       start = this.nextSample;

@@ -8,7 +8,9 @@ export interface FrameSpan {
   end: number;
 }
 
-export function editSpans(selections: SelectionArea[], frames: number): FrameSpan[] {
+// Edit workers need three adjacent windows on each side, plus one column
+// for path anti-aliasing. Audition uses the contributing windows directly.
+export function editSpans(selections: SelectionArea[], frames: number, pad = OVERLAP + 1): FrameSpan[] {
   const spans = selections.map(selection => {
     let left = Math.min(selection.startX, selection.endX);
     let right = Math.max(selection.startX, selection.endX);
@@ -22,9 +24,6 @@ export function editSpans(selections: SelectionArea[], frames: number): FrameSpa
       }
     }
     const radius = selection.type === 'brush' ? brushWidth(selection, frames) / 2 : 0;
-    // A changed window affects three adjacent windows on each side. Include
-    // one extra column for Canvas anti-aliasing at path boundaries.
-    const pad = OVERLAP + 1;
     return {
       start: Math.max(0, Math.floor(left * frames - radius) - pad),
       end: Math.min(frames, Math.ceil(right * frames + radius) + pad),

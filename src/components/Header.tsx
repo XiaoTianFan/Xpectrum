@@ -43,7 +43,7 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
   const openFilesFromPicker = async (files: File[], track?: number) => {
     if (isProcessing || importRef.current) return;
     if (track !== undefined && useAppStore.getState().audioHistory.length > 1 &&
-        !window.confirm('Switch tracks and discard the edit history? Save your changes as a WAV first.')) return;
+        !window.confirm('Switch tracks and discard the edit history? Export your changes first.')) return;
     // Release the device as soon as a file is chosen, before decoding or
     // waiting for the live controls to unmount. Cancelling the picker keeps it.
     stopLiveInput();

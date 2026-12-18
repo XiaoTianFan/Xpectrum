@@ -378,3 +378,56 @@
   .volume-control svg { width: 16px; }
   .transport { column-gap: 6px; }
 }
+
+/* Keep the transport reachable when a selection exposes the monitor. */
+@media (min-width: 1024px) and (max-height: 860px) {
+  .edit-tools { gap: 12px; }
+  .edit-tools .grid button { padding-block: 7px; }
+}
+.transport.has-audition {
+  grid-template-columns: minmax(0, 1fr) auto auto minmax(0, 1fr);
+}
+.audition {
+  display: flex;
+  align-items: stretch;
+  border: 1px solid #a7a49f;
+  border-radius: 6px;
+  color: #494440;
+}
+.audition button {
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 0 12px; min-height: 38px;
+  font-size: 13px; font-weight: 750;
+}
+.audition button:first-child { border-radius: 5px 0 0 5px; }
+.audition button:last-child { border-radius: 0 5px 5px 0; border-left: 1px solid #a7a49f; }
+.audition button:enabled:hover { background: #e6e3de; }
+.audition button[aria-pressed=true] { background: var(--color-brand-blue); color: white; }
+.audition button[aria-pressed=true]:enabled:hover { background: var(--color-brand-blue-hover); }
+.audition button[aria-pressed=true]:focus-visible { outline-color: white; }
+.audition button:disabled { opacity: .45; }
+@media (pointer:coarse) {
+  .audition button { min-height: 42px; }
+}
+@media (max-width: 850px) {
+  .has-audition .transport-controls { gap: 0; }
+  .transport.has-audition { column-gap: 7px; }
+  .audition button { padding: 0 9px; }
+}
+@media (max-width: 720px) {
+  .transport.has-audition { grid-template-columns: minmax(0, 1fr) auto auto minmax(82px, .65fr); }
+  .has-audition .seek { gap: 3px; }
+  .audition svg { display: none; }
+}
+@media (max-width: 639px) and (min-height: 501px), (max-width: 549px) {
+  .transport.has-audition { grid-template-columns: auto auto minmax(0, 1fr); }
+}
+@media (max-width: 469px) {
+  .transport.has-audition { grid-template-columns: auto minmax(0, 1fr); padding-block: 2px 5px; }
+  .has-audition .transport-controls { grid-column: 1/-1; justify-content: space-around; }
+  .audition { min-width: 46vw; }
+  .audition button { flex: 1; }
+  .audition svg { display: block; }
+  .has-audition .volume-control { width: 100%; justify-content: flex-end; }
+  .has-audition input[aria-label=Volume] { width: min(32vw, 144px); }
+}

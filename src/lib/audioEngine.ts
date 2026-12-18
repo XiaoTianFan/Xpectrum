@@ -1,12 +1,12 @@
 import type { AudioHistoryState } from '../store';
-import { BINS, BLOCK, HOP_SIZE, WINDOW_SIZE } from './dsp/kernel';
+import { BINS, BLOCK, frameCount, HOP_SIZE, WINDOW_SIZE } from './dsp/kernel';
 import { editSpans, FrameSpan } from './dsp/mask';
 import { bandRadius, checkBand, type BandCut } from './dsp/bandCut';
 import { PcmAudio } from './dsp/pcm';
 import { runJobs, JobProgress } from './dsp/pool';
 import { BlockResult, Gain, inputSpan, JobFactory } from './dsp/process';
 
-export { WINDOW_SIZE, HOP_SIZE };
+export { frameCount, WINDOW_SIZE, HOP_SIZE };
 export { warmUpDsp } from './dsp/pool';
 
 export interface SpectrumTile {
@@ -20,10 +20,6 @@ export interface Spectrogram {
   peakPower: number;
   frames: number;
   channels: number;
-}
-
-export function frameCount(length: number) {
-  return Math.max(1, Math.floor((length - WINDOW_SIZE) / HOP_SIZE) + 1);
 }
 
 function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progress?: JobProgress, band?: BandCut) {

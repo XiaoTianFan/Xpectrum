@@ -27,7 +27,7 @@ import {
 import { createSpectrogramRenderer, SpectrogramRenderer } from '../lib/spectrogramRenderer';
 import { applyGainEdit } from '../lib/gainEditCommand';
 import { seekPlaybackToProgress } from '../lib/useAudioPlayback';
-import { selectionSpans } from '../lib/dsp/playbackLoop';
+import { auditionSpans } from '../lib/dsp/playbackLoop';
 
 const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
@@ -70,8 +70,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const currentAudioState = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
   const channelCount = currentAudioState?.channels ?? 1;
   const isLooping = useAppStore(state => state.isLooping);
+  const audition = useAppStore(state => state.audition);
+  const gainPreview = useAppStore(state => state.previewGainEdges);
   const length = currentAudioState?.audioBuffer.length ?? 0;
-  const loopSpans = useMemo(() => isLooping ? selectionSpans(loopSelections, length) : [], [isLooping, loopSelections, length]);
+  const loopSpans = useMemo(() => isLooping ? auditionSpans(loopSelections, length, audition, true, gainPreview) : [],
+    [isLooping, loopSelections, length, audition, gainPreview]);
 
   const minSpan = Math.max(0.01, 4 / Math.max(currentAudioState?.frames ?? 0, 1));
   const timeTickCount = canvasSize.width < 480 ? 3 : 5;
@@ -325,7 +328,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     if (!gesture || gesture.kind !== 'single' || isProcessing) return;
 
     if (!gesture.dragged && (!draft || e.pointerType === 'touch')) {
-      if (!draft && !isLooping) clearSelections();
+      if (!draft && !isLooping && !audition) clearSelections();
       void seekPlaybackToProgress(displayXToWorldX(gesture.start.x, gesture.view) * 100);
       return;
     }

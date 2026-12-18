@@ -1,6 +1,6 @@
 import type { AppState, AudioHistoryState, SelectionArea } from '../store';
 import type { AudioTracks, VideoSource } from './importAudio';
-import { selectionSpans } from './dsp/playbackLoop';
+import { auditionSpans } from './dsp/playbackLoop';
 
 export interface ImportedRecording {
   audio: AudioHistoryState;
@@ -49,7 +49,7 @@ function documentFor(input?: ImportedRecording): Document {
 export function openRecordings(state: AppState, inputs: ImportedRecording[], mode: 'open' | 'append' | 'track') {
   const fresh = {
     documentId: state.documentId + 1, playheadProgress: 0, isLooping: false,
-    isPlaying: false, loopOverride: null, processingWarning: null,
+    isPlaying: false, loopOverride: null, processingWarning: null, audition: null, previewGainEdges: false,
   };
   if (!inputs.length) return {
     ...fresh, ...documentFor(), recordings: [], activeRecording: -1, comparison: [],
@@ -87,7 +87,8 @@ function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistorySt
   if (!state.selections.length) return [];
   // Keep endpoints beyond the next file's length. The playback loop clips
   // them for this pass, and a switch back restores the full selection.
-  return selectionSpans(state.selections, from.audioBuffer.length).map(({ start, end }, i) => ({
+  const intervals = auditionSpans(state.selections, from.audioBuffer.length, state.audition, true, state.previewGainEdges);
+  return intervals.map(({ start, end }, i) => ({
     id: 'loop-' + i, type: 'time', startY: 0, endY: 1,
     startX: start / from.sampleRate / to.duration,
     endX: end / from.sampleRate / to.duration,
@@ -115,6 +116,7 @@ export function switchRecording(state: AppState, id: number, closing = false): P
     ...doc, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
     documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),
     isPlaying: state.isPlaying && !pastEnd, isLooping, loopOverride: isLooping ? loopOverride : null,
+    audition: null, previewGainEdges: false,
     processingWarning: state.isLooping && !isLooping ? 'The loop starts beyond this recording. Loop is off.' : null,
   };
 }

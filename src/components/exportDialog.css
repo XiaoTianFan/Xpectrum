@@ -53,3 +53,12 @@
   .export-dialog header { padding-block: 0; }
   .export-dialog footer { padding-block: 5px; }
 }
+.export-type {
+  display: grid; grid-template-columns: 1fr 1fr; overflow: hidden;
+  border: 1px solid #aaa39d; border-radius: 6px;
+}
+.export-type button { min-height: 42px; font-size: 14px; font-weight: 700; }
+.export-type button[aria-pressed=true] { background: var(--color-brand-blue); color: white; }
+.export-type button:focus-visible { outline-offset: -4px; }
+.export-type button[aria-pressed=true]:focus-visible { outline-color: white; }
+.export-dialog select:disabled { opacity: .75; }

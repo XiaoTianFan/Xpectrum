@@ -2,7 +2,7 @@
 
 Xpectrum is a browser-based spectrogram editor and audio meter. Switch between **Spectrogram** and **Metering** during playback, or use live input when no file is open. Audio processing stays on the device.
 
-The project is built as a client-side React application. Users can open an audio file or a video soundtrack, generate a spectrogram, select regions of time and frequency, apply gain edits, play back the result, export WAV, AIFF or MP3 audio, and experiment with embedded audio fingerprinting for provenance workflows.
+The project is built as a client-side React application. Users can open an audio file or a video soundtrack, generate a spectrogram, select regions of time and frequency, apply gain edits, play back the result, export audio or video with an edited soundtrack, and experiment with embedded audio fingerprinting for provenance workflows.
 
 > Status: early v1 prototype. Core editing and watermarking workflows are being actively developed, and some DSP architecture is still evolving.
 
@@ -21,8 +21,8 @@ The project is built as a client-side React application. Users can open an audio
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools
 - [Manual and instant gain edits with adjustable edge hardness](#adjusting-gain)
 - Undo and redo history for audio operations
-- Playback transport with playhead tracking, [selection looping](#looping-a-selection) and volume control
-- [WAV, AIFF and MP3 export](#exporting-audio) for whole takes, time ranges, isolated regions or individual channels
+- Playback transport with [Solo and Invert](#listening-to-a-selection), [selection looping](#looping-a-selection) and volume control
+- [Audio and video export](#exporting-audio-and-video) for whole takes, time ranges, isolated regions or individual channels
 - Embedded fingerprint/watermark controls with payload, key generation, embed, and detect flows
 - Tiled WebGL2 spectrogram with a Canvas 2D fallback
 - Worker-based WebAssembly SIMD analysis and incremental gain edits
@@ -148,9 +148,11 @@ In **Tools → Edit**, use **Frequency** to select a steady noise across the rec
 
 **Edge hardness** starts at 100% for a sharp boundary. Move it toward **Soft** to taper the gain inside the selection. At 0% the transition can extend up to 180 ms in time and 24 FFT bins in frequency. Narrow selections use a shorter transition so the middle still gets the requested gain. Overlapping shapes act as a single selection. Use **Undo** to compare.
 
-## Exporting audio
+## Exporting audio and video
 
-In **Spectrogram**, choose **Save Audio**. Give the file a name and select a format and sample rate. WAV offers 16- or 24-bit PCM and 32-bit float. AIFF offers 16-, 24- or 32-bit PCM. MP3 offers 128–320 kbps at 32, 44.1 or 48 kHz.
+In **Spectrogram**, choose **Export**. On a phone, open **Tools** first. Give the file a name and select a format and sample rate. WAV offers 16- or 24-bit PCM and 32-bit float. AIFF offers 16-, 24- or 32-bit PCM. MP3 offers 128–320 kbps at 32, 44.1 or 48 kHz.
+
+If you opened a movie, choose **Audio only** for a separate soundtrack or **Video + audio** for a single video file. The latter replaces the original soundtracks with the current edited track. Choose MP4 with AAC, MOV with 16- or 24-bit PCM or 32-bit float, or WebM with Opus. The sample rate, bit rate, bit depth and channel choices control the soundtrack.
 
 For a stereo recording, keep both channels or export **Left**, **Right**, **Mid** (L + R)/2 or **Side** (L − R)/2 as a mono file. Change the channel and file name to export another stem.
 
@@ -162,7 +164,9 @@ For a stereo recording, keep both channels or export **Left**, **Right**, **Mid*
 
 Both selection options join intervals in time order, skip gaps and include overlaps once. For example, **Frequency** spans the full recording. Choose **Selected regions only** to isolate that band. A **Time** selection includes all frequencies, so its two selection exports sound the same. Spectral isolation uses finite FFT windows, so very close frequencies can overlap.
 
-Choose **Export** to download a copy. If the browser blocks the automatic download, tap **Download again**. Use WAV or AIFF for exact sample lengths. MP3 encoders can add a short delay and padding. WAV and AIFF files must fit within the 4 GB container limit.
+For **Video + audio**, both selection options cut the picture at the same times as the sound and join the clips in order. **Selected regions only** also isolates the selected frequencies in the soundtrack. Xpectrum copies compatible full-length video streams when their timing matches. Cuts and format changes can require re-encoding, which depends on the browser’s WebCodecs support for the source and destination. If a codec is unavailable, try a different format or **Audio only**.
+
+Choose **Export** to download a copy. If the browser blocks the automatic download, tap **Download again**. Use WAV or AIFF for exact sample lengths. Compressed audio can include a short encoder delay or padding. WAV and AIFF files must fit within the 4 GB container limit.
 
 ## Opening videos
 
@@ -172,9 +176,19 @@ A floating picture follows the audio in **Spectrogram** and **Metering**, includ
 
 Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
 
+## Listening to a selection
+
+Draw a selection in **Spectrogram** to reveal **Solo** and **Invert** beside the playback controls. Choose a mode before pressing Play or switch while listening. Tap the active button again to hear the full mix. Clearing the selection or switching recordings also releases the mode.
+
+- **Solo** plays the selected sound once, skipping gaps and stopping at the end of the last region. It uses the same isolation as **Selected regions only** before export conversion. Turn on **Loop** to repeat.
+- **Invert** plays the original audio with the selected sound subtracted. With **Loop** on, it repeats the same intervals so you can compare the frequencies inside and outside a shape. For time-only selections, it plays the remaining intervals. Inverting a selection that covers the entire recording in time and frequency leaves silence.
+- To check a gain edit, enable **Preview gain edges** below **Edge hardness** while Solo or Invert is on. Solo then plays the part the gain control will affect, including the tapered edges. Invert plays what remains. The preview follows hardness as you adjust it. Use **Apply Gain** to commit the gain amount.
+
+These listening modes keep the drawn shapes and source audio intact. They do not change the target of an edit or export. The active meter layer follows the audition and the other recordings remain available as references.
+
 ## Looping a selection
 
-Draw a region on the spectrogram, turn on **Loop** beside the playback controls, then press **Play**. The blue brackets show the repeating intervals. The player follows time only, so a narrow frequency selection still plays the full sound at those times.
+Draw a region on the spectrogram, turn on **Loop** beside the playback controls, then press **Play**. The blue brackets show the repeating intervals. With Solo and Invert off, Loop follows time only, so a narrow frequency selection still plays the full sound at those times.
 
 Use **Add to selection** (**Add** on phones) or hold Ctrl or Command while drawing another region. Separate intervals play from left to right, skipping gaps. Overlaps play once. You can change the selection while listening. **Clear** returns to a whole-file loop. Turn **Loop** off to continue past the selection. Importing new files turns it off. Switching between open recordings carries the loop across in seconds.
 
@@ -185,7 +199,7 @@ Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet
 - Tap the spectrogram to seek. Drag with one finger to draw with the selected tool. **Box** selects a rectangle and **Freq** selects a frequency band.
 - Pinch to zoom the time axis. Slide two fingers together to pan. Adding a second finger cancels the current stroke without applying gain or removing a previous selection.
 - Tap **Fit** to see the entire file again, or **Clear** to discard the selection.
-- Open **Tools** for gain, brush size, undo and redo, fingerprinting, and audio export. Tap **Tools** again to return to the canvas.
+- Open **Tools** for gain, brush size, undo and redo, fingerprinting, and export. Tap **Tools** again to return to the canvas.
 
 ## Metering
 

@@ -12,10 +12,13 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
   const activeTab = useAppStore(state => state.activeTab);
   const editMode = useAppStore(state => state.editMode);
   const hardness = useAppStore(state => state.hardness);
+  const audition = useAppStore(state => state.audition);
+  const gainPreview = useAppStore(state => state.previewGainEdges);
   const gain = useAppStore(state => state.gain);
   const activeTool = useAppStore(state => state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
+  const video = useAppStore(state => state.video);
   const sharedLoop = useAppStore(state => state.loopOverride);
   const adding = useAppStore(state => state.addingSelection);
   const audioHistory = useAppStore(state => state.audioHistory);
@@ -105,7 +108,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
-        <div className="flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
+        <div className="edit-tools flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
           <div className="hidden lg:flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
@@ -211,8 +214,17 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
               <span className="text-xs font-mono text-stone-600">{hardness}%</span>
             </div>
             <PanelSlider id="edge-hardness" min={0} max={100} value={hardness} onChange={setHardness} />
-            <div className="flex justify-between text-[11px] text-stone-500 -mt-1">
-              <span>Soft</span><span>Hard</span>
+            <div className="flex items-center justify-between text-[11px] text-stone-500 -mt-1">
+              <span>Soft</span>
+              {audition && (
+                <label className="flex items-center gap-1.5 min-h-7 text-xs font-semibold cursor-pointer text-stone-700"
+                  title="Use the current edge hardness for listening. Region exports always use the drawn outline.">
+                  <input type="checkbox" className="size-4 accent-brand-blue" checked={gainPreview}
+                    onChange={e => useAppStore.getState().setPreviewGainEdges(e.target.checked)} />
+                  Preview gain edges
+                </label>
+              )}
+              <span>Hard</span>
             </div>
             {editMode === 'manual' && (
               <button 
@@ -352,9 +364,9 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
       <button onClick={() => setExporting(true)} aria-haspopup="dialog"
         className="shrink-0 bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover disabled:opacity-50 rounded-sm"
         disabled={!hasAudio || isProcessing}>
-        {isProcessing ? 'Processing' : 'Save Audio'}
+        {isProcessing ? 'Processing' : 'Export'}
       </button>
-      {exporting && hasAudio && <ExportDialog audio={audioHistory[currentHistoryIndex]}
+      {exporting && hasAudio && <ExportDialog video={video} audio={audioHistory[currentHistoryIndex]}
         selections={selections.length ? selections : sharedLoop ?? selections} close={() => setExporting(false)} />}
     </aside>
   );

@@ -5,6 +5,11 @@ export const HOP_SIZE = 512;
 export const BINS = WINDOW_SIZE / 2;
 export const BLOCK = 256;
 export const OVERLAP = WINDOW_SIZE / HOP_SIZE - 1;
+
+export function frameCount(length: number) {
+  return Math.max(1, Math.floor((length - WINDOW_SIZE) / HOP_SIZE) + 1);
+}
+
 // Up to three additional aligned frames, plus both overlap margins.
 const CAPACITY = BLOCK + 12;
 const SAMPLES = (CAPACITY + OVERLAP) * HOP_SIZE;
