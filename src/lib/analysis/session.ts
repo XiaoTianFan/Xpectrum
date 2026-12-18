@@ -2,6 +2,7 @@ import { createStore } from 'zustand/vanilla';
 import { useStore } from 'zustand';
 import type { PcmAudio } from '../dsp/pcm';
 import { defaults, overlay, type Options, type Feature, type Result } from './model';
+import { trackLevels } from './measureLevels';
 import { run } from './run';
 
 export type Session = {
@@ -42,6 +43,7 @@ function session(audio?: PcmAudio) {
           set({ progress: value });
         });
         if (controller.signal.aborted) return;
+        if (result.sourceLevel) trackLevels.set(audio, result.sourceLevel);
         const initial: Feature[] = ['pitch'];
         const visible = (old ? get().visible : initial).filter(id => result.series[id]);
         const previous = get().lane;

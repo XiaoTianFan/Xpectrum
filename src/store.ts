@@ -1,4 +1,4 @@
-import { clampGain } from './lib/playbackGain';
+import { adjustGain, resetGain, type LoudnessMatch } from './lib/loudnessMatch';
 import { closeRecording, openRecordings, switchRecording, toggleComparison, type ImportedRecording, type Recording } from './lib/recordings';
 import type { Speed } from './lib/dsp/playbackRate';
 import type { Audition } from './lib/dsp/audition';
@@ -178,8 +178,13 @@ export interface AppState {
   keepPitch: boolean;
   setSpeed: (speed: Speed) => void;
   setKeepPitch: (value: boolean) => void;
+  loudnessMatch: LoudnessMatch | null;
+  setLoudnessMatch: (match: LoudnessMatch | null) => void;
+  matchDialogOpen: boolean;
+  setMatchDialogOpen: (open: boolean) => void;
   volumeDb: number;
   setVolumeDb: (db: number) => void;
+  resetVolumeDb: () => void;
   
   isProcessing: boolean;
   setIsProcessing: (proc: boolean) => void;
@@ -354,7 +359,12 @@ export const useAppStore = create<AppState>((set) => ({
   setSpeed: speed => set({ speed }),
   setKeepPitch: keepPitch => set({ keepPitch }),
   volumeDb: 0,
-  setVolumeDb: db => set({ volumeDb: clampGain(db) }),
+  setVolumeDb: db => set(state => adjustGain(state, db)),
+  resetVolumeDb: () => set(resetGain),
+  loudnessMatch: null,
+  setLoudnessMatch: loudnessMatch => set({ loudnessMatch }),
+  matchDialogOpen: false,
+  setMatchDialogOpen: matchDialogOpen => set({ matchDialogOpen }),
   
   isProcessing: false,
   setIsProcessing: (proc) => set(proc ? { isProcessing: proc, isPlaying: false } : { isProcessing: proc }),

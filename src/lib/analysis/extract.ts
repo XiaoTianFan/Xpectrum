@@ -212,6 +212,7 @@ export function createAnalysis(rate: number, length: number, options: Options) {
       for (let f = first; f < first + count; f++) analyzeFrame(f, start, planes);
     },
     finish(): Result {
+      let sourceLevel: Result['sourceLevel'];
       const summary: Result['summary'] = {};
       const dt = hop / rate;
       const times = flux ? attacks(flux, series.onsets, dt, options.sensitivity) : [];
@@ -233,6 +234,7 @@ export function createAnalysis(rate: number, length: number, options: Options) {
       }
       if (rms) {
         const { integrated } = loudness.snapshot(false);
+        if (options.input === 'source') sourceLevel = { lufs: integrated, peakDb: 20 * Math.log10(maxPeak) };
         summary['Integrated LUFS'] = Number.isFinite(integrated) ? round(integrated) : '—';
         summary['RMS (dBFS)'] = round(db(totalEnergy/length));
         summary['Peak (dBFS)'] = round(db(maxPeak*maxPeak));
@@ -259,7 +261,7 @@ export function createAnalysis(rate: number, length: number, options: Options) {
         summary['Strongest Mel band'] = strongest > frames*1e-11 ? brightest + 1 : '—';
         summary['Mean MFCC C0'] = round(series.mfcc.reduce((a,x,i) => i%13 ? a : a+x, 0)/frames);
       }
-      return { ...shape, options, series, summary, attacks: times };
+      return { ...shape, options, series, summary, attacks: times, sourceLevel };
     },
   };
 }

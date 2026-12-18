@@ -470,3 +470,9 @@
   .volume-value svg { width: 14px; height: 14px; }
   .volume-control > input { height: 24px; max-width: 100%; }
 }
+.volume-control[data-linked=true] .volume-value { color: var(--color-brand-blue); }
+.gain-match {
+  display: flex; gap: 6px; align-items: center; justify-content: center;
+  width: 100%; min-height: 44px; margin-top: 10px; border-radius: 6px;
+  font-size: 13px; color: var(--color-brand-blue); background: #e2e9fc; font-weight: 700;
+}

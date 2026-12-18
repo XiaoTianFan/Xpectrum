@@ -1,5 +1,6 @@
-import { useEffect, useRef, type ChangeEvent } from 'react';
-import { Headphones, Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { useEffect, useRef, type ChangeEvent, type PointerEvent } from 'react';
+import { AudioLines, Headphones, Link2, Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { playbackDb } from '../lib/loudnessMatch';
 import { gainLabel, maxGainDb, muteDb } from '../lib/playbackGain';
 import { speeds } from '../lib/dsp/playbackRate';
 import { formatTime } from '../lib/spectrogramView';
@@ -48,17 +49,27 @@ export function Footer({ metering }: { metering: boolean }) {
 }
 
 function PlaybackGain({ disabled }: { disabled: boolean }) {
-  const db = useAppStore(s => s.volumeDb);
+  const db = useAppStore(playbackDb);
+  const multiple = useAppStore(s => s.recordings.length > 1);
+  const match = useAppStore(s => s.loudnessMatch);
+  const base = useAppStore(s => s.loudnessMatch?.gains.get(s.activeRecording));
+  const linked = !!base;
+  const min = linked ? Math.round((base.db + match.minTrim - .1) * 10) / 10 : muteDb;
+  const max = linked ? Math.round((base.db + match.maxTrim) * 10) / 10 : maxGainDb;
+  const value = db === muteDb ? min : db;
   const channels = useAppStore(s => s.audioHistory[s.currentHistoryIndex]?.audioBuffer.sourcePeaks?.channels);
-  const set = useAppStore.getState().setVolumeDb;
+  const { setVolumeDb: set, setLoudnessMatch, setMatchDialogOpen } = useAppStore.getState();
   const dialog = useRef<HTMLDialogElement>(null);
   const label = gainLabel(db);
-  const Icon = db === muteDb ? VolumeX : db < -6 ? Volume1 : Volume2;
+  const Icon = db === muteDb ? VolumeX : linked ? Link2 : db < -6 ? Volume1 : Volume2;
+  const reset = useThumbReset();
   const slider = {
-    type: 'range', min: muteDb, max: maxGainDb, step: .1, value: db, disabled,
+    ...reset, title: 'Double-click or double-tap the thumb to reset to 0 dB',
+    type: 'range', min, max, step: .1, value, disabled: disabled || (!!match?.muted && !linked),
     'aria-valuetext': label, onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.valueAsNumber),
   };
-  return <div className="volume-control" data-boost={db > 0}>
+  return <div className="volume-control" data-boost={db > 0} data-linked={linked}
+    title={linked ? 'Adjust all matched takes' : undefined}>
     <button className="volume-value" aria-haspopup="dialog" disabled={disabled}
       aria-label={'Adjust playback gain, ' + label} onClick={() => dialog.current.showModal()}>
       <Icon size={17} aria-hidden="true"/><span>{label}</span>
@@ -74,20 +85,66 @@ function PlaybackGain({ disabled }: { disabled: boolean }) {
             onClick={() => dialog.current.close()}><X size={18}/></button>
         </div>
         <div className="gain-adjust">
-          <button onClick={() => set(db - .1)} disabled={db <= muteDb} aria-label="Lower by 0.1 dB">−</button>
+          <button onClick={() => set(value - .1)} disabled={value <= min} aria-label="Lower by 0.1 dB">−</button>
           <output>{label}</output>
-          <button onClick={() => set(db + .1)} disabled={db >= maxGainDb} aria-label="Raise by 0.1 dB">+</button>
+          <button onClick={() => set(value + .1)} disabled={value >= max || slider.disabled} aria-label="Raise by 0.1 dB">+</button>
         </div>
         <input {...slider} aria-label="Fine playback gain" />
         <div className="gain-presets">
-          <button onClick={() => set(muteDb)}>Mute</button>
-          <button onClick={() => set(0)}>Reset to 0 dB</button>
+          {match?.muted
+            ? <button onClick={() => setLoudnessMatch({ ...match, muted: false })}>Unmute</button>
+            : <button onClick={() => set(muteDb)}>Mute</button>}
+          {linked ? <button onClick={() => setLoudnessMatch({ ...match, muted: false, trim: 0 })}>Reset match</button>
+            : <button disabled={slider.disabled} onClick={() => set(0)}>Reset to 0 dB</button>}
         </div>
         {channels && <p>The numbered bars show the {channels} source channels. Playback and edits use the stereo mix.</p>}
-        <p>Playback only for this recording. Boosting above 0 dB can cause clipping.</p>
+        <p>{linked ? 'Linked playback gain. Adjusting this slider changes all matched takes equally.'
+          : 'Playback only for this recording. Boosting above 0 dB can cause clipping.'}</p>
+        {multiple && <button className="gain-match" aria-haspopup="dialog" onClick={() => {
+          dialog.current.close();
+          setMatchDialogOpen(true);
+        }}>
+          <AudioLines size={16} /> Match loudness{match && (match.muted ? ' · Muted' : ' · ' + (match.target + match.trim).toFixed(1) + ' LUFS')}
+        </button>}
       </div>
     </dialog>
   </div>;
+}
+
+// Touch browsers don't reliably dispatch dblclick on native ranges. Require
+// two taps on the same thumb without a drag, leaving native scrubbing intact.
+function useThumbReset() {
+  type Tap = { input: HTMLInputElement; x: number; y: number; time: number };
+  const down = useRef<Tap>(null);
+  const last = useRef<Tap>(null);
+  const reset = useAppStore.getState().resetVolumeDb;
+  const cancel = () => { down.current = last.current = null; };
+  return {
+    onDoubleClick: reset,
+    onPointerDown(e: PointerEvent<HTMLInputElement>) {
+      const input = e.currentTarget;
+      const rect = input.getBoundingClientRect();
+      const fraction = (input.valueAsNumber - Number(input.min)) / (Number(input.max) - Number(input.min));
+      const center = rect.left + 8 + fraction * (rect.width - 16);
+      if (!e.isPrimary || e.pointerType === 'mouse' || Math.abs(e.clientX - center) > 16) return cancel();
+      down.current = { input, x: e.clientX, y: e.clientY, time: e.timeStamp };
+    },
+    onPointerMove(e: PointerEvent<HTMLInputElement>) {
+      const start = down.current;
+      if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) cancel();
+    },
+    onPointerCancel: cancel,
+    onPointerUp(e: PointerEvent<HTMLInputElement>) {
+      const start = down.current, prior = last.current;
+      if (!start || start.input !== e.currentTarget || e.timeStamp - start.time > 350) return cancel();
+      down.current = null;
+      if (prior?.input === start.input && start.time - prior.time < 400 &&
+          Math.hypot(start.x - prior.x, start.y - prior.y) <= 16) {
+        cancel();
+        reset();
+      } else last.current = start;
+    },
+  };
 }
 
 function AuditionControls({ disabled }: { disabled: boolean }) {

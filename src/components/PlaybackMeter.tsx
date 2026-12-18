@@ -1,3 +1,4 @@
+import { playbackDb } from '../lib/loudnessMatch';
 import { useEffect, useRef } from 'react';
 import { useAppStore } from '../store';
 import { amplitude } from '../lib/playbackGain';
@@ -69,7 +70,7 @@ export function PlaybackMeter({ audio }: { audio: PcmAudio }) {
       for (let c = 0; c < audio.numberOfChannels; c++) update(c, peaks[c], now, elapsed);
       if (surround) {
         surround.read(source, start, end, inputs);
-        const gain = amplitude(useAppStore.getState().volumeDb);
+        const gain = amplitude(playbackDb(useAppStore.getState()));
         for (let c = 0; c < inputs.length; c++) update(c + audio.numberOfChannels, inputs[c] * gain, now, elapsed);
       }
     });

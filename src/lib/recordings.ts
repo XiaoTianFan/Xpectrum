@@ -50,6 +50,7 @@ function documentFor(input?: ImportedRecording): Document {
 
 export function openRecordings(state: AppState, inputs: ImportedRecording[], mode: 'open' | 'append' | 'track') {
   const fresh = {
+    ...(!inputs.length || mode === 'open' ? { loudnessMatch: null, matchDialogOpen: false } : {}),
     documentId: state.documentId + 1, playheadProgress: 0, isLooping: false,
     isPlaying: false, loopOverride: null, processingWarning: null, audition: null, previewGainEdges: false,
   };
@@ -119,6 +120,8 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   const isLooping = loopOverride !== null && (!loopOverride.length || loopOverride.some(r => r.startX < 1));
   const pastEnd = seconds >= to.duration && !isLooping;
   return {
+    ...(closing && (recordings.length < 2 || state.loudnessMatch?.reference === state.activeRecording)
+      ? { loudnessMatch: null, matchDialogOpen: false } : {}),
     ...doc, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
     documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),
     isPlaying: state.isPlaying && !pastEnd, isLooping, loopOverride: isLooping ? loopOverride : null,

@@ -1,3 +1,4 @@
+import { playbackDb } from './loudnessMatch';
 import { amplitude } from './playbackGain';
 import { timelineMode } from './dsp/audition';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './audioSession';
@@ -78,7 +79,7 @@ function reportPlaybackError(error: unknown) {
 
 export function useAudioPlayback() {
   const isPlaying = useAppStore(state => state.isPlaying);
-  const volumeDb = useAppStore(state => state.volumeDb);
+  const volumeDb = useAppStore(playbackDb);
   const speed = useAppStore(state => state.speed);
   const stretch = useAppStore(state => state.speed !== 1 && state.keepPitch);
   const repeat = useAppStore(state => state.isLooping);
@@ -261,7 +262,7 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number, all
   if (playbackWindow) resident = null;
   workletNode.port.postMessage({
     type: 'play',
-    session: requested, gain: amplitude(useAppStore.getState().volumeDb),
+    session: requested, gain: amplitude(playbackDb(useAppStore.getState())),
     offsetSamples: monitor ? 0 : offsetSamples,
     ranges: playbackWindow ? undefined : loop?.ranges,
     streamLength: playbackWindow ? monitor?.length ?? source.length : undefined,
@@ -297,7 +298,7 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
   const next = previous + 1;
   workletNode.port.postMessage({
     type: 'play', session: next, continueSession: previous, compare: !monitorChange && comparison.includes(clock.recording),
-    gain: amplitude(useAppStore.getState().volumeDb),
+    gain: amplitude(playbackDb(useAppStore.getState())),
     offsetSamples: position, streamLength: monitor?.length ?? source.length, blocks,
   }, blocks.flatMap(block => block.channels.map(s => s.buffer as ArrayBuffer)));
   session = next;

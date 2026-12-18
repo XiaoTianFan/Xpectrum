@@ -4,6 +4,8 @@ import { useAppStore } from '../store';
 import { selectRecording } from '../lib/useAudioPlayback';
 import { gainLabel } from '../lib/playbackGain';
 import { formatTime } from '../lib/spectrogramView';
+import { matchedDb, playbackDb } from '../lib/loudnessMatch';
+import { MatchLoudness } from './MatchLoudness';
 import './recordingBar.css';
 
 export function RecordingBar({ metering }: { metering: boolean }) {
@@ -13,7 +15,8 @@ export function RecordingBar({ metering }: { metering: boolean }) {
   const processing = useAppStore(s => s.isProcessing);
   const group = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDialogElement>(null);
-  const activeDb = useAppStore(s => s.volumeDb);
+  const activeDb = useAppStore(playbackDb);
+  const match = useAppStore(s => s.loudnessMatch);
   const current = useAppStore(s => s.audioHistory[s.currentHistoryIndex]);
   const { toggleComparison, clearComparison } = useAppStore.getState();
   useEffect(() => {
@@ -61,6 +64,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
               const doc = file.parked;
               const audio = doc ? doc.audioHistory[doc.currentHistoryIndex] : current;
               const listening = active === file.id;
+              const db = listening ? activeDb : matchedDb(match, file.id, audio.audioBuffer, doc.volumeDb);
               return <li key={file.id} style={{ '--track': file.color } as CSSProperties}>
                 <button aria-pressed={listening} onClick={() => {
                   list.current.close();
@@ -68,7 +72,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
                 }}>
                   <b>{file.label}</b>
                   <span>{file.name}
-                    <small>{formatTime(audio.duration)} · {audio.sampleRate / 1000} kHz · {audio.audioBuffer.sourcePeaks ? audio.audioBuffer.sourcePeaks.channels + ' ch → Stereo' : audio.channels === 1 ? 'Mono' : 'Stereo'} · {gainLabel(doc?.volumeDb ?? activeDb)}</small>
+                    <small>{formatTime(audio.duration)} · {audio.sampleRate / 1000} kHz · {audio.audioBuffer.sourcePeaks ? audio.audioBuffer.sourcePeaks.channels + ' ch → Stereo' : audio.channels === 1 ? 'Mono' : 'Stereo'} · {gainLabel(db)}</small>
                   </span>
                 </button>
                 {metering && <label>
@@ -94,6 +98,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
           </button>
         ))}
       </div>
+      <MatchLoudness />
       {metering ? (
         <>
           <span title="Overlay meters" className="recording-label compare-label">

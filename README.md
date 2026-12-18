@@ -152,6 +152,14 @@ Use **Upload** to select multiple files at once. Upload again to add another tak
 
 ## Matching playback levels
 
+With two or more recordings open, select **Match** in the recording bar, pick a reference and check the proposed gains. Choose **Match to A** (or the selected letter) to apply. The button now shows the reference. Reopen it to change the reference or **Turn off** to recover each take’s manual setting. The playback gain dialog also opens **Match loudness**.
+
+The target is the reference’s full-track integrated LUFS plus its manual playback gain. For example, a −14 LUFS reference at −2 dB sets a −16 LUFS target. A −21 LUFS take receives +5 dB. If a take would exceed +12 dB gain or 0 dBFS sample peak, Xpectrum lowers the whole group by the same amount and shows the reduction. This check covers source samples only. Intersample peaks, Solo and speed processing can still exceed full scale.
+
+While linked, moving the slider on any matched take moves all of them equally. **Reset match** returns to the calculated target. Xpectrum measures each full edited recording in the background and reuses the result on switching or undo. Added takes join automatically. Muted takes, clips shorter than 400 ms and recordings below the loudness gate are excluded. Closing the reference ends matching.
+
+Double-click or double-tap either playback slider’s thumb to reset the current take to **0 dB**. Linked takes follow when the limits allow. If that would exceed the group’s range, Xpectrum turns matching off and resets the active take.
+
 Use the speaker slider to match takes by ear. Each recording starts at 0 dB (unity). The bottom stop mutes playback and the upper limit is +12 dB. Tap the dB value for a larger slider, 0.1 dB adjustments and **Reset to 0 dB**. The headphones menu lists the saved levels. Settings stay with each open take and alternate video soundtrack in the current session. Edits and Undo preserve the playback gain.
 
 For example, if A measures −14 LUFS and B measures −18 LUFS, try setting A to −4 dB and keeping B at 0 dB. Reducing the louder take preserves headroom. Playback gain leaves the file, exports, analysis and Metering comparisons unchanged.

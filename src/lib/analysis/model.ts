@@ -66,6 +66,7 @@ export function overlay(id: Feature) {
 }
 
 export type Result = {
+  sourceLevel?: import('./trackLevel').TrackLevel;
   options: Options;
   frames: number;
   hop: number;
