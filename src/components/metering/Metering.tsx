@@ -67,7 +67,8 @@ export default function Metering({ active }: { active: boolean }) {
   const file = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
   const recordings = useAppStore(state => state.recordings);
   const comparison = useAppStore(state => state.comparison);
-  const sources = useMemo(() => meterSources(recordings, comparison, file), [recordings, comparison, file]);
+  const match=useAppStore(s=>s.alignmentPreview ?? s.alignment);
+  const sources = useMemo(() => meterSources(recordings, comparison, file, match), [recordings, comparison, file, match]);
   const processing = useAppStore(state => state.isProcessing);
   const [preferences, setPreferences] = useState(readSettings);
   const [engine] = useState(() => new MeterEngine(preferences));

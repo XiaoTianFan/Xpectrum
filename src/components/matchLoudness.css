@@ -55,3 +55,12 @@
   .match-file { gap: 5px; }
   .match-status { padding: 8px; font-size: 12px; }
 }
+.match-views,.match-listen {display:flex; gap:4px; margin-bottom:12px; font-size:13px;}
+.match-views {padding:3px; border-radius:7px; background:#e4e0d9;}
+.match-views button,.match-listen button {min-height:40px; border-radius:5px; font-weight:700; flex:1;}
+.match-views [aria-pressed=true] {background:#fff; color:var(--color-brand-blue);}
+.match-listen {flex-wrap:wrap;}
+.match-listen button {padding-inline:10px; min-width:40px; border:1px solid #d5cec3;}
+.match-listen [aria-pressed=true] {background:var(--color-brand-blue);color:white;}
+.match-listen button:disabled {opacity:.45;}
+.match-list label > span:last-child {overflow-wrap:anywhere;}

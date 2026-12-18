@@ -123,7 +123,7 @@ export class MeterEngine {
       const before = [previous.primary, ...previous.references];
       const after = [comparison.primary, ...comparison.references];
       if (before.length === after.length && after.every(track =>
-        before.some(old => track.label === old.label && track.audio === old.audio))) {
+        before.some(old => track.label === old.label && track.audio === old.audio && track.offset === old.offset))) {
         // The analysis worker keys its filters by recording. Auditioning an
         // already visible layer does not start a new loudness session.
         this.switching = previous.primary.audio !== comparison.primary.audio;

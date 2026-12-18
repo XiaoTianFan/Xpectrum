@@ -5,6 +5,7 @@ import { useAppStore, type AppState } from '../store';
 import { measureLevels, trackLevels } from '../lib/analysis/measureLevels';
 import { eligible, matchedDb, planMatch, type MatchSource } from '../lib/loudnessMatch';
 import { gainLabel, muteDb } from '../lib/playbackGain';
+import { TimeMatch } from './TimeMatch';
 import './matchLoudness.css';
 
 function scanInputs(s: AppState) {
@@ -24,15 +25,15 @@ function sourcesFor(s: AppState): MatchSource[] {
 
 export function MatchLoudness() {
   const open = useAppStore(s => s.matchDialogOpen);
-  const reference = useAppStore(s => s.loudnessMatch?.reference);
+  const reference = useAppStore(s => s.loudnessMatch?.reference ?? s.alignment?.reference);
   const label = useAppStore(s => reference === undefined ? '' : s.recordings.find(r => r.id === reference)?.label);
   const busy = useAppStore(s => s.isProcessing);
   const enabled = reference !== undefined;
   return <>
-    <button type="button" className="match-trigger" aria-label="Match loudness" aria-pressed={enabled}
+    <button type="button" className="match-trigger" aria-label="Match recordings" aria-pressed={enabled}
       aria-description={enabled ? 'Matched to recording ' + label : undefined}
       aria-haspopup="dialog" disabled={busy} onClick={() => useAppStore.getState().setMatchDialogOpen(true)}
-      title={enabled ? 'Loudness matched to ' + label : 'Match playback loudness by integrated LUFS'}>
+      title={enabled ? 'Matching enabled · '+label : 'Match playback loudness and time'}>
       <AudioLines size={16} aria-hidden="true"/><span>{enabled ? 'Ref ' + label : 'Match'}</span>
     </button>
     {(open || enabled) && <MatchSession open={open} />}
@@ -82,6 +83,7 @@ function MatchDialog({ progress, error }: { progress: number; error: boolean }) 
   const files = useAppStore(s => s.recordings);
   const match = useAppStore(s => s.loudnessMatch);
   const state = useAppStore.getState();
+  const [timing,setTiming]=useState(false);
   const [choice, setChoice] = useState(match?.reference ?? state.activeRecording);
   const sources = sourcesFor(state);
   const ready = progress === 100 && !error;
@@ -96,9 +98,14 @@ function MatchDialog({ progress, error }: { progress: number; error: boolean }) 
     onClose={() => state.setMatchDialogOpen(false)} onClick={e => { if (e.target === dialog.current) close(); }}>
     <div>
       <header>
-        <h2 id="match-title">Match loudness</h2>
-        <button aria-label="Close loudness matching" onClick={close}><X size={18}/></button>
+        <h2 id="match-title">Match recordings</h2>
+        <button aria-label="Close matching" onClick={close}><X size={18}/></button>
       </header>
+      <div className="match-views">
+        <button aria-pressed={!timing} onClick={()=>setTiming(false)}>Loudness</button>
+        <button aria-pressed={timing} onClick={()=>setTiming(true)}>Time alignment</button>
+      </div>
+      {timing?<TimeMatch close={close}/>:<>
       <p>Pick a reference. Its integrated LUFS and manual playback gain set the target for all takes.</p>
       <div className="match-columns"><span>Reference</span><span>LUFS</span><span>Matched gain</span></div>
       <div className="match-list" role="radiogroup" aria-label="Reference recording">
@@ -145,6 +152,7 @@ function MatchDialog({ progress, error }: { progress: number; error: boolean }) 
           close();
         }}>{same ? 'Done' : label ? 'Match to ' + label : 'Match'}</button>
       </div>
+      </>}
     </div>
   </dialog>;
 }

@@ -1,3 +1,5 @@
+import { offsetBetween } from './processors/alignment';
+import { mapRegions, mapTime } from './processors/warp';
 import { playbackDb } from './loudnessMatch';
 import { amplitude } from './playbackGain';
 import { timelineMode } from './dsp/audition';
@@ -93,9 +95,11 @@ export function useAudioPlayback() {
 
   const currentBuffer = useAppStore(monitorBuffer);
   const liveEQ = useAppStore(s => s.monitor?.kind === 'live' ? s.trackTools.eq : null);
+  const warp = useAppStore(previewWarp);
+  const previousWarp = useRef(warp);
   const loop = useMemo(() => currentBuffer?.length && loopSelections
-    ? new PlaybackLoop(currentBuffer, loopSelections, audition, repeat, gainEdges) : null,
-    [currentBuffer, loopSelections, audition, repeat, gainEdges]);
+    ? new PlaybackLoop(currentBuffer, warp ? mapRegions(loopSelections,warp) : loopSelections, audition, repeat, gainEdges) : null,
+    [currentBuffer, loopSelections, audition, repeat, gainEdges, warp]);
 
   useEffect(() => {
     // Navigation may preserve this page in the back/forward cache. Relinquish
@@ -132,6 +136,12 @@ export function useAudioPlayback() {
       return;
     }
 
+    if (previousWarp.current !== warp) {
+      const state=useAppStore.getState();
+      const source=state.audioHistory[state.currentHistoryIndex];
+      pauseOffsetSeconds=mapTime(warp,source.duration*state.playheadProgress/100);
+      previousWarp.current=warp;
+    }
     pauseOffsetSeconds = playbackPosition(pauseOffsetSeconds, currentBuffer);
     latestWorkletPositionSeconds = pauseOffsetSeconds;
     setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, currentBuffer.duration));
@@ -184,7 +194,7 @@ export function useAudioPlayback() {
 
   const jumpToStart = () => {
     if (!currentBuffer) return;
-    const spans = loop?.ranges ?? selectionSpans(useAppStore.getState().selections, currentBuffer.length);
+    const spans = loop?.ranges ?? selectionSpans(previewRegions(), currentBuffer.length);
     const start = spans[0]?.start ?? 0;
     seekToSeconds(start / currentBuffer.sampleRate, currentBuffer.duration, currentBuffer.sampleRate);
     if (isPlaying) void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
@@ -192,7 +202,7 @@ export function useAudioPlayback() {
 
   const jumpToEnd = () => {
     if (!currentBuffer) return;
-    const spans = loop?.ranges ?? selectionSpans(useAppStore.getState().selections, currentBuffer.length);
+    const spans = loop?.ranges ?? selectionSpans(previewRegions(), currentBuffer.length);
     const end = spans.at(-1)?.end ?? currentBuffer.length;
     seekToSeconds(end / currentBuffer.sampleRate, currentBuffer.duration, currentBuffer.sampleRate);
     if (isPlaying) setIsPlaying(false);
@@ -219,7 +229,7 @@ export async function seekPlaybackToProgress(progressPercent: number) {
 
   if (!currentBuffer) return;
 
-  const nextOffset = (clampProgress(progressPercent) / 100) * currentBuffer.duration;
+  const nextOffset = mapTime(previewWarp(state),clampProgress(progressPercent) / 100 * state.audioHistory[state.currentHistoryIndex].duration);
   seekToSeconds(playbackPosition(nextOffset, currentBuffer), currentBuffer.duration, currentBuffer.sampleRate);
 
   if (state.isPlaying) {
@@ -292,7 +302,13 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
       workletNode.channelCount !== outputChannels(buffer) || speed !== clock.speed ||
       (speed !== 1 && keepPitch !== clock.keepPitch)) return false;
 
-  const { position, start } = clock;
+  const state=useAppStore.getState();
+  const shift=Math.round(buffer.sampleRate*offsetBetween(state.alignmentPreview ?? state.alignment,clock.recording,activeRecording));
+  if (shift && (loop || clock.source instanceof PlaybackLoop)) return false;
+  if (clock.source instanceof PlaybackLoop && !monitorChange && !loop) return false;
+  const position=clock.position+(speed===1 ? shift : 0);
+  const start=clock.start+shift;
+  if (position<0 || (speed!==1 && start<0)) return false;
   const monitor = speed === 1 ? null : new RateWindow(source, start, speed, keepPitch, position);
   const stream = monitor ?? new PlaybackWindow(source, position);
   const blocks: { start: number; channels: Float32Array[] }[] = [];
@@ -304,7 +320,7 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
   if (!blocks.length) return false;
   const next = previous + 1;
   workletNode.port.postMessage({
-    type: 'play', session: next, continueSession: previous, compare: !monitorChange && comparison.includes(clock.recording),
+    type: 'play', session: next, continueSession: previous, shift:speed===1 ? shift : 0, compare: !monitorChange && comparison.includes(clock.recording),
     gain: amplitude(playbackDb(useAppStore.getState())), eq: liveFilters(),
     offsetSamples: position, streamLength: monitor?.length ?? source.length, blocks,
   }, blocks.flatMap(block => block.channels.map(s => s.buffer as ArrayBuffer)));
@@ -312,7 +328,7 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
   loadedBuffer = buffer;
   resident = null;
   playbackWindow = stream;
-  clock = { ...clock, session, recording: activeRecording, source };
+  clock = { ...clock, session, recording: activeRecording, source, position, start };
   return true;
 }
 
@@ -330,7 +346,7 @@ async function ensurePlaybackGraph(buffer: PcmAudio, stream: boolean) {
   if (!workletNode) {
     // Cache the module per context. Pausing during download must not connect
     // the output until the next Play, or register the processor twice.
-    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=6`);
+    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=7`);
     try {
       await playbackModule;
     } catch (error) {
@@ -483,9 +499,16 @@ function seekToSeconds(seconds: number, duration: number, sampleRate: number) {
   });
 }
 
+function previewWarp(s: AppState) {
+  return s.monitor?.kind==='rendered' && s.monitor.listen ? s.monitor.map : undefined;
+}
+function previewRegions() {
+  const state=useAppStore.getState(), warp=previewWarp(state);
+  return warp ? mapRegions(state.selections,warp) : state.selections;
+}
 function monitorBuffer(state: AppState) {
   const monitor = state.monitor;
-  if (monitor?.kind === 'rendered' && monitor.listen) return monitor.buffer;
+  if (monitor?.kind === 'rendered' && monitor.listen) return monitor.removed ? monitor.difference : monitor.buffer;
   return state.audioHistory[state.currentHistoryIndex]?.audioBuffer ?? null;
 }
 
@@ -503,6 +526,8 @@ function secondsToSamples(seconds: number, sampleRate: number) {
 }
 
 function secondsToProgress(seconds: number, duration: number) {
+  const warp=previewWarp(useAppStore.getState());
+  if (warp) return clampProgress(100*mapTime(warp,seconds,true)/warp.at(-1).x);
   if (duration <= 0) return 0;
   return clampProgress((seconds / duration) * 100);
 }

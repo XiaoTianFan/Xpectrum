@@ -34,7 +34,7 @@ function phases(speed: Speed) {
 
 // WSOLA. Keep every channel on one time map by measuring similarity on
 // the more energetic channel and applying the winning lag to both channels.
-function bestLag(tail: Float32Array[], input: Float32Array[], center: number, limit: number, stride: number) {
+export function bestLag(tail: Float32Array[], input: Float32Array[], center: number, limit: number, stride: number) {
   const length = tail[0].length;
   let channel = 0, power = 0;
   for (let c = 0; c < tail.length; c++) {

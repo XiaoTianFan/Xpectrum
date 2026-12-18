@@ -19,7 +19,9 @@ The project is built as a client-side React application. Users can open an audio
 - Permission-based tab or system audio capture where supported, with a separate microphone option
 - Mono and stereo file support for v1 workflows
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools
-- [Whole-track EQ, loudness targeting and noise gate](#whole-track-processing) with playback previews
+- [EQ, loudness, noise gate, spectral repair, de-noise, de-click and de-hum](#whole-track-processing) with previews
+- [Pitch automation and time stretching](#pitch-and-time) with independent playback speed
+- [Automatic time alignment](#matching-time) for comparing mixes with different lead-ins
 - [Manual and instant gain edits with adjustable edge hardness](#adjusting-gain)
 - Undo and redo history for audio operations
 - Playback transport with [Solo and Invert](#listening-to-a-selection), [selection looping](#looping-a-selection) and volume control
@@ -148,12 +150,12 @@ Use **Upload** to select multiple files at once. Upload again to add another tak
 
 - Choose **Listen** A, B or C, or use the number keys **1–9**. Open the headphones menu to check full filenames, durations, sample rates and channel counts. Switching keeps the current time in seconds and continues playback if it was running. Only one recording is audible. A shorter take stops at its end.
 - In **Metering**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
-- For a repeated comparison, select a phrase in **Editor** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Align files to the same start time before importing if they have different lead-ins.
+- For a repeated comparison, select a phrase in **Editor** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Choose **Match → Time alignment** if the recordings have different lead-ins.
 - Use **×** to close the current take. In **Editor**, the list with an × closes all recordings. Save any edits first.
 
 ## Whole-track processing
 
-In **Editor → Edit**, open **Equalizer**, **Loudness** or **Noise gate**. On a phone, first tap **Tools**. Each tool processes the full current recording or the video's decoded audio mix. Selections still control looping and Solo. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Metering never commits audio. Each open recording keeps its own settings.
+In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. The tools process the current recording or the video's decoded audio mix. Spectral Repair targets drawn regions and Time stretch can use a selected time range. Selections still control looping and Solo. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Metering never commits audio. Each open recording keeps its own settings.
 
 ### Equalizer
 
@@ -176,9 +178,31 @@ Set the threshold in dBFS. **Reduce** lowers quiet audio by the chosen depth. **
 
 The teal overlay covers affected time ranges on both the waveform and spectrogram. The line drops as the gate closes. The readout follows attenuation at the playhead. On mobile, **View on timeline** closes the panel and keeps the overlay visible. **Prepare preview** and **Preview** let you listen before applying.
 
+### Restoration
+
+Use **Prepare preview**, then toggle **Preview** during playback. **Listen to removed signal only** plays the difference to help you hear when a setting affects the music. **Apply edit** keeps the cleaned audio, even when listening to the difference.
+
+- **Spectral Repair** reconstructs sound inside a spectrogram selection. Paint over a defect with a small margin. Time mode predicts missing audio from surrounding frames. Frequency mode interpolates from nearby bins. Auto chooses based on the region. Strength blends the repair. Reconstruction is an estimate, particularly on long gaps or changing notes.
+- **De-noise** reduces background sound underneath music. Mark room tone and choose **Learn selection** to store a per-channel noise print from the selected time intervals. The print stays available when you change selections. **Automatic** estimates noise from low-energy frames at each frequency. Adjust reduction, threshold and smoothing while listening for lost detail.
+- **De-click** interpolates short impulsive defects. **De-crackle** adds a pass for smaller clicks. Start conservatively on percussion.
+- **De-hum** follows a 50 Hz, 60 Hz or custom fundamental and its harmonics. Set drift to zero for fixed hum. The preview reports the frequency range it tracked.
+
+## Pitch and time
+
+- **Pitch shift** changes the whole track by semitones and cents without changing its duration. **Draw pitch automation** adds a changing offset. Tap to place points, drag them or draw with **Freehand**. Select a point for exact adjustment. Uncheck automation to hear only the base shift.
+- **Time stretch** works on a whole track or selected interval. Draw a time selection first and choose it in **Range**. With multiple disjoint selections, choose the interval to edit. **Duration** controls the interval length. In **Edit stretch pins**, tap the source waveform and drag its lower handle to reposition a sound. Endpoints follow the chosen duration and pins stay in order. Each interval supports ⅛ to 8 times its original duration.
+- With **Preserve pitch** on, **Music** uses the [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) spectral engine ([MIT license](public/signalsmith-stretch-LICENSE.txt)). **Rhythm** uses short, correlated waveform overlaps. With preservation off, bandlimited varispeed links pitch to local speed. Extreme shifts and short intervals can introduce artifacts.
+- Use **Prepare preview**, then **Preview**. The editor cursor follows source time until you apply the edit. Footer speed runs independently and never changes exports. Applying updates the selection, playhead and waveform, and retimes video preview and picture export. Video retiming requires browser support for decoding and encoding the picture.
+
+## Matching time
+
+Choose **Match → Time alignment**, pick a reference and select **Find offsets**. Xpectrum compares transients and refines the delay with waveform correlation. The result is one offset per recording. This works best for versions of the same performance with different lead-ins. **Fit** shows correlation strength. Repeated patterns can have several plausible matches. The tool does not correct clock drift or different tempos.
+
+Enable **Preview**, play, and switch between letter buttons to compare. **Apply alignment** keeps the offsets for switching, loops and meter overlays in this session. Unmatched takes retain their original timing. Turning off alignment leaves loudness matching intact. A time stretch clears the old alignment. Both matching tools affect monitoring only.
+
 ## Matching playback levels
 
-With two or more recordings open, select **Match** in the recording bar, pick a reference and check the proposed gains. Choose **Match to A** (or the selected letter) to apply. The button now shows the reference. Reopen it to change the reference or **Turn off** to recover each take’s manual setting. The playback gain dialog also opens **Match loudness**.
+With two or more recordings open, select **Match → Loudness** in the recording bar, pick a reference and check the proposed gains. Choose **Match to A** (or the selected letter) to apply. The button now shows the reference. Reopen it to change the reference or **Turn off** to recover each take’s manual setting. The playback gain dialog also opens **Match loudness**.
 
 The target is the reference’s full-track integrated LUFS plus its manual playback gain. For example, a −14 LUFS reference at −2 dB sets a −16 LUFS target. A −21 LUFS take receives +5 dB. If a take would exceed +12 dB gain or 0 dBFS sample peak, Xpectrum lowers the whole group by the same amount and shows the reduction. This check covers source samples only. Intersample peaks, Solo and speed processing can still exceed full scale.
 

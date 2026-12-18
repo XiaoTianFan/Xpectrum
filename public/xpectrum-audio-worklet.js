@@ -107,7 +107,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         this.gain = this.target = message.gain ?? 1;
         this.ramp = 0;
         this.peaks.fill(0);
-        this.position = clampSample(follow ? this.position : offset, this.length);
+        this.position = clampSample(follow ? this.position + (message.shift || 0) : offset, this.length);
         // Visible reference tracks were measured on the same timeline. Pass
         // their unreported tail along once, including across a loop boundary.
         this.reportStart = follow && message.compare ? Math.min(offset, this.position) : this.position;

@@ -1,3 +1,4 @@
+import { offsetBetween } from './processors/alignment';
 import { toolsFor } from './processors/model';
 import type { AppState, AudioHistoryState, SelectionArea } from '../store';
 import type { AudioTracks, VideoSource } from './importAudio';
@@ -51,6 +52,8 @@ function documentFor(input?: ImportedRecording): Document {
 
 export function openRecordings(state: AppState, inputs: ImportedRecording[], mode: 'open' | 'append' | 'track') {
   const fresh = {
+    alignmentPreview:null,
+    ...(mode!=='append' || !inputs.length ? {alignment:null} : {}),
     ...(!inputs.length || mode === 'open' ? { loudnessMatch: null, matchDialogOpen: false } : {}),
     monitor: null, gatePreview: false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: 0, isLooping: false,
@@ -86,11 +89,11 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
 
 // Share loop boundaries in seconds while A/B switching, independent of each
 // file's edit selection and zoom level. Never copy a spectral mask to a mix.
-function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistoryState): SelectionArea[] {
+function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistoryState, offset: number): SelectionArea[] {
   if (state.loopOverride) {
     const ratio = from.duration / to.duration;
     return state.loopOverride.map(range => ({
-      ...range, startX: range.startX * ratio, endX: range.endX * ratio,
+      ...range, startX: range.startX * ratio + offset/to.duration, endX: range.endX * ratio + offset/to.duration,
     }));
   }
   if (!state.selections.length) return [];
@@ -99,8 +102,8 @@ function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistorySt
   const intervals = auditionSpans(state.selections, from.audioBuffer.length, timelineMode(state), true, !!state.audition && state.previewGainEdges);
   return intervals.map(({ start, end }, i) => ({
     id: 'loop-' + i, type: 'time', startY: 0, endY: 1,
-    startX: start / from.sampleRate / to.duration,
-    endX: end / from.sampleRate / to.duration,
+    startX: (start / from.sampleRate + offset) / to.duration,
+    endX: (end / from.sampleRate + offset) / to.duration,
   }));
 }
 
@@ -110,7 +113,8 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   const from = state.audioHistory[state.currentHistoryIndex];
   const doc = target.parked;
   const to = doc.audioHistory[doc.currentHistoryIndex];
-  const seconds = from.duration * state.playheadProgress / 100;
+  const offset = offsetBetween(state.alignmentPreview ?? state.alignment,state.activeRecording,id);
+  const seconds = Math.max(0,from.duration * state.playheadProgress / 100 + offset);
   const recordings = state.recordings.filter(r => !closing || r.id !== state.activeRecording).map(r => {
     if (r.id === state.activeRecording) return { ...r, parked: park(state) };
     if (r.id === id) return { ...r, parked: undefined };
@@ -118,12 +122,15 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   });
   const comparison = state.comparison.filter(value => !closing || value !== state.activeRecording);
   if (comparison.length && !comparison.includes(id)) comparison.push(id);
-  const loopOverride = state.isLooping ? mappedLoop(state, from, to) : null;
-  const isLooping = loopOverride !== null && (!loopOverride.length || loopOverride.some(r => r.startX < 1));
+  const loopOverride = state.isLooping ? mappedLoop(state, from, to,offset) : null;
+  const isLooping = loopOverride !== null && (!loopOverride.length || loopOverride.some(r => r.startX < 1 && r.endX>0));
   const pastEnd = seconds >= to.duration && !isLooping;
   return {
     ...(closing && (recordings.length < 2 || state.loudnessMatch?.reference === state.activeRecording)
       ? { loudnessMatch: null, matchDialogOpen: false } : {}),
+    ...(closing && state.alignment ? {alignment: recordings.length<2 || state.alignment.reference===state.activeRecording
+      ? null : {...state.alignment, offsets:Object.fromEntries(Object.entries(state.alignment.offsets)
+        .filter(([key])=>Number(key)!==state.activeRecording))}} : {}),
     ...doc, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
     monitor: null, gatePreview: false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),

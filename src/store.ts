@@ -1,4 +1,6 @@
-import { toolsFor, type Effect, type Monitor, type Tools } from './lib/processors/model';
+import type { Alignment } from './lib/processors/alignment';
+import { mapRegions, mapTime, type Point } from './lib/processors/warp';
+import { toolsFor, type Panel, type Effect, type Monitor, type Tools } from './lib/processors/model';
 import type { TargetReport } from './lib/processors/target';
 import { adjustGain, resetGain, type LoudnessMatch } from './lib/loudnessMatch';
 import { closeRecording, openRecordings, switchRecording, toggleComparison, type ImportedRecording, type Recording } from './lib/recordings';
@@ -72,6 +74,7 @@ export interface AudioHistoryState {
   sampleRate: number;
   channels: number;
   operation?: EditOperationMetadata;
+  timeMap?: Point[];
 }
 
 export interface FingerprintConfig {
@@ -95,11 +98,25 @@ export interface FingerprintDetectionResult {
   message: string;
 }
 
+function timeHistory(state: AppState, step:number) {
+  const before=state.audioHistory[state.currentHistoryIndex];
+  const after=state.audioHistory[state.currentHistoryIndex+step];
+  if (before.timeMap===after.timeMap) return {};
+  const seconds=mapTime(before.timeMap,before.duration*state.playheadProgress/100,true);
+  return { alignment:null, alignmentPreview:null, documentId:state.documentId+1,
+    playheadProgress:100*mapTime(after.timeMap,seconds)/after.duration,
+  };
+}
+
+function selectionMonitor(s: AppState) {
+  return s.processorPanel==='repair' || s.processorPanel==='stretch' ? null : s.monitor;
+}
+
 export interface AppState {
   trackTools: Tools;
   setEffect: (effect: Effect) => void;
-  processorPanel: 'gate' | 'loudness' | null;
-  setProcessorPanel: (panel: 'gate' | 'loudness' | null) => void;
+  processorPanel: Panel | null;
+  setProcessorPanel: (panel: Panel | null) => void;
   gatePreview: boolean;
   setGatePreview: (on: boolean) => void;
   monitor: Monitor | null;
@@ -157,7 +174,7 @@ export interface AppState {
   setVideoVisible: (visible: boolean) => void;
   loadAudioDocument: (state: AudioHistoryState, tracks?: AudioTracks, video?: VideoSource) => void;
   closeAudioDocument: () => void;
-  pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean }) => void;
+  pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean; warp?: Point[] }) => void;
   undo: () => void;
   redo: () => void;
   processingWarning: string | null;
@@ -192,6 +209,8 @@ export interface AppState {
   setKeepPitch: (value: boolean) => void;
   loudnessMatch: LoudnessMatch | null;
   setLoudnessMatch: (match: LoudnessMatch | null) => void;
+  alignment: Alignment | null;
+  alignmentPreview: Alignment | null;
   matchDialogOpen: boolean;
   setMatchDialogOpen: (open: boolean) => void;
   volumeDb: number;
@@ -219,7 +238,7 @@ export const useAppStore = create<AppState>((set) => ({
   setBlend: blend => set({ blend }),
   selectionInverted: false,
   invertSelection: () => set(state => !state.selections.length || state.isProcessing ? state : {
-    selectionInverted: !state.selectionInverted, loopOverride: null,
+    monitor: selectionMonitor(state), selectionInverted: !state.selectionInverted, loopOverride: null,
   }),
   setActiveTab: (tab) => set(s => tab === s.activeTab ? s : { activeTab: tab, monitor: null, processorPanel: null, gatePreview: false }),
   
@@ -253,9 +272,9 @@ export const useAppStore = create<AppState>((set) => ({
     activeTool: state.activeTool ?? 'time',
   })),
   selections: [],
-  addSelection: (sel) => set((state) => ({ selections: [...state.selections, sel], loopOverride: null })),
-  replaceSelections: (sel) => set({ selections: [sel], selectionInverted: false, loopOverride: null }),
-  clearSelections: () => set({ selections: [], selectionInverted: false, addingSelection: false, loopOverride: null, audition: null, previewGainEdges: false }),
+  addSelection: (sel) => set((state) => ({ monitor: selectionMonitor(state), selections: [...state.selections, sel], loopOverride: null })),
+  replaceSelections: (sel) => set(s=>({ monitor: selectionMonitor(s), selections: [sel], selectionInverted: false, loopOverride: null })),
+  clearSelections: () => set(s=>({ monitor: selectionMonitor(s), selections: [], selectionInverted: false, addingSelection: false, loopOverride: null, audition: null, previewGainEdges: false })),
   
   documentId: 0,
   recordings: [],
@@ -287,6 +306,9 @@ export const useAppStore = create<AppState>((set) => ({
 
   pushAudioHistory: (audioState: AudioHistoryState, options) => set((state) => {
     const newHistory = state.audioHistory.slice(0, state.currentHistoryIndex + 1);
+    const old=state.audioHistory[state.currentHistoryIndex];
+    if (old?.timeMap && !audioState.timeMap) audioState={...audioState,timeMap:old.timeMap};
+    const warp=options?.warp;
     newHistory.push(audioState);
     if (newHistory.length > 50) newHistory.shift(); // Keep bounded while leaving enough room for editing sessions.
     
@@ -298,20 +320,27 @@ export const useAppStore = create<AppState>((set) => ({
       audition: options?.preserveSelections ? state.audition : null,
       previewGainEdges: !!options?.preserveSelections && state.previewGainEdges,
       loopOverride: options?.preserveSelections ? state.loopOverride : null,
-      selections: options?.preserveSelections ? state.selections : []
+      selections: options?.preserveSelections ? state.selections : [],
+      ...(warp && {
+        alignment:null, alignmentPreview:null,
+        selections:mapRegions(state.selections,warp),
+        loopOverride:state.loopOverride && mapRegions(state.loopOverride,warp),
+        playheadProgress:100*mapTime(warp,old.duration*state.playheadProgress/100)/audioState.duration,
+        documentId:state.documentId+1,
+      })
     };
   }),
 
   undo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex > 0) {
-      return { monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
+      return { ...timeHistory(state,-1), monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
         audition: null, previewGainEdges: false };
     }
     return state;
   }),
   redo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
-      return { monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
+      return { ...timeHistory(state,1), monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
         audition: null, previewGainEdges: false };
     }
     return state;
@@ -386,8 +415,9 @@ export const useAppStore = create<AppState>((set) => ({
   resetVolumeDb: () => set(resetGain),
   loudnessMatch: null,
   setLoudnessMatch: loudnessMatch => set({ loudnessMatch }),
+  alignment: null, alignmentPreview: null,
   matchDialogOpen: false,
-  setMatchDialogOpen: matchDialogOpen => set({ matchDialogOpen }),
+  setMatchDialogOpen: matchDialogOpen => set({ matchDialogOpen, alignmentPreview: null }),
   
   isProcessing: false,
   setIsProcessing: (proc) => set(proc ? { isProcessing: proc, isPlaying: false } : { isProcessing: proc }),

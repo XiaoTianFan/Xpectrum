@@ -104,7 +104,7 @@ function PlaybackGain({ disabled }: { disabled: boolean }) {
           dialog.current.close();
           setMatchDialogOpen(true);
         }}>
-          <AudioLines size={16} /> Match loudness{match && (match.muted ? ' · Muted' : ' · ' + (match.target + match.trim).toFixed(1) + ' LUFS')}
+          <AudioLines size={16} /> Match recordings{match && (match.muted ? ' · Muted' : ' · ' + (match.target + match.trim).toFixed(1) + ' LUFS')}
         </button>}
       </div>
     </dialog>

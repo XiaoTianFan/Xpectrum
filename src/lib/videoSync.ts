@@ -1,3 +1,4 @@
+import { mapTime, segment } from './processors/warp';
 import type { VideoSource } from './importAudio';
 import { useAppStore, type AudioHistoryState, type SelectionArea } from '../store';
 import { auditionSpans } from './dsp/playbackLoop';
@@ -12,7 +13,7 @@ export function loopsToVideoEnd(
   if (!loop || !audio || source.jpeg) return false;
   const end = auditionSpans(loop, audio.audioBuffer.length, mode, true, previewGainEdges).at(-1)?.end ?? audio.audioBuffer.length;
   const duration = source.videoEnd ?? audio.duration + source.offset;
-  return end / audio.sampleRate + source.offset >= duration - .15;
+  return mapTime(audio.timeMap,end / audio.sampleRate,true) + source.offset >= duration - .15;
 }
 
 // Playback is always driven by the audio worklet, including when the editor
@@ -24,18 +25,25 @@ export function followCursor(update: (seconds: number, moving: boolean, jump: bo
     const state = useAppStore.getState();
     const file = state.audioHistory[state.currentHistoryIndex];
     if (!file) return;
-    const time = file.duration * state.playheadProgress / 100;
+    const cursor = file.duration * state.playheadProgress / 100;
+    const time = mapTime(file.timeMap,cursor,true);
+    const preview=state.monitor?.kind==='rendered' && state.monitor.listen ? state.monitor.map : undefined;
+    let speed=Number(state.speed);
+    for (const map of [file.timeMap,preview]) if (map) {
+      const k=map===preview ? segment(map,cursor) : segment(map,cursor,true);
+      speed*=(map[k+1].x-map[k].x)/(map[k+1].y-map[k].y);
+    }
     const moving = state.isPlaying && !document.hidden;
     const delta = time - last;
-    const jump = wake || (moving && !running) || delta < 0 || delta > 0.065 * state.speed;
+    const jump = wake || (moving && !running) || delta < 0 || delta > 0.065 * speed;
     // Wait for the first actual samples when Play needs to unlock a device.
     if (moving && !running && !delta && !wake) return;
     last = time;
     running = moving;
-    update(time, moving, jump, state.speed);
+    update(time, moving, jump, speed);
   };
   const unsubscribe = useAppStore.subscribe((state, previous) => {
-    if (state.speed !== previous.speed) refresh(true);
+    if (state.speed !== previous.speed || state.monitor !== previous.monitor || state.currentHistoryIndex!==previous.currentHistoryIndex) refresh(true);
     else if (state.playheadProgress !== previous.playheadProgress || state.isPlaying !== previous.isPlaying) refresh();
   });
   const visibility = () => refresh(true);

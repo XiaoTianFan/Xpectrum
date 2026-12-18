@@ -47,7 +47,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const selections = useAppStore(state => state.selections);
   const loopSelections = useAppStore(state => state.loopOverride ?? state.selections);
   const isProcessing = useAppStore(state => state.isProcessing);
-  const editMode = useAppStore(state => state.editMode);
+  const editMode = useAppStore(state => state.processorPanel ? 'manual' : state.editMode);
   const gain = useAppStore(state => state.gain);
   const spectrogramView = useAppStore(state => state.spectrogramView);
   const {

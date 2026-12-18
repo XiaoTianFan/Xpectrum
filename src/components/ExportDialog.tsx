@@ -78,7 +78,7 @@ export function ExportDialog({ audio, video, selections, close }: {
     try {
       const blob = movie
         ? await (await import('../lib/export/movie')).exportMovie(video, audio.audioBuffer, selections,
-          { ...options, rate, bitrate }, movieFormat, controller.signal, setProgress)
+          { ...options, rate, bitrate }, movieFormat, controller.signal, setProgress, audio.timeMap)
         : await exportRecording(audio.audioBuffer, selections, options, controller.signal, setProgress);
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);

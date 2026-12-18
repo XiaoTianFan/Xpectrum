@@ -278,9 +278,8 @@
   align-items:center;
   column-gap:12px;
   flex-shrink: 0;
-  min-height: 64px;
   border-top: 1px solid var(--color-surface-border);
-  padding: 6px clamp(12px, 1.6vw, 32px);
+  padding: 3px clamp(12px, 1.6vw, 32px);
 }
 .transport input { accent-color:var(--color-brand-blue); cursor:pointer; min-width:0; }
 /* Keep the range inside its own column so the right edge of Speed
@@ -298,7 +297,6 @@
 }
 .seek input { width:100%; height:38px; }
 @media (min-width: 1440px) and (min-height: 900px) {
-  .transport { min-height: 74px; }
   .transport button.rounded-full { width: 54px; height: 54px; }
 }
 @media (max-width: 900px) {
@@ -325,7 +323,7 @@
   .app-header { grid-template-columns: 1fr auto auto; }
 }
 @media (max-width: 639px) and (min-height: 501px), (max-width: 549px) {
-  .transport { grid-template-columns: auto 1fr; min-height:56px; column-gap:10px; }
+  .transport { grid-template-columns: auto 1fr; column-gap:10px; }
   .seek { display:none; }
   .with-seek .seek { display:flex; grid-column:1/-1; max-width:none; }
   .seek input { height:32px; }
@@ -423,7 +421,7 @@
   .transport.has-audition { grid-template-columns: auto auto minmax(0, 1fr); }
 }
 @media (max-width: 469px) {
-  .transport.has-audition { grid-template-columns: auto minmax(0, 1fr); padding-block: 2px 5px; }
+  .transport.has-audition { grid-template-columns: auto minmax(0, 1fr); padding-block: 2px; }
   .has-audition .transport-controls { grid-column: 1/-1; justify-content: space-around; }
   .audition { min-width: 46vw; }
   .audition button { flex: 1; }

@@ -3,6 +3,7 @@ import {
   MovOutputFormat, Mp4OutputFormat, Output, Quality, QUALITY_HIGH, StreamTarget, VideoSample,
   VideoSampleSink, VideoSampleSource, WebMOutputFormat, type InputVideoTrack, type StreamTargetChunk,
 } from 'mediabunny';
+import { mapTime, type Point } from '../processors/warp';
 import type { SelectionArea } from '../../store';
 import type { VideoSource } from '../importAudio';
 import type { PcmAudio } from '../dsp/pcm';
@@ -135,21 +136,21 @@ async function* jpegFrames(video: VideoSource, start: number, end: number) {
 }
 
 async function renderPicture(track: InputVideoTrack | undefined, video: VideoSource, destination: VideoSampleSource,
-  ranges: Range[], rate: number, tick: Tick) {
+  ranges: Range[], rate: number, tick: Tick, map?: Point[]) {
   const sink = track && new VideoSampleSink(track);
   const first = track ? await track.getFirstTimestamp() : 0;
   let elapsed = 0;
   let canvas: HTMLCanvasElement | undefined;
   for (const range of ranges) {
-    const start = video.audioStart + range.start / rate;
-    const end = video.audioStart + range.end / rate;
+    const start = video.audioStart + mapTime(map,range.start/rate,true);
+    const end = video.audioStart + mapTime(map,range.end/rate,true);
     const frames = sink ? pictureFrames(sink, start, end, first) : jpegFrames(video, start, end);
     let cursor = start;
     for await (const { sample, until } of frames) {
       if (until <= cursor) continue;
-      const time = elapsed / rate + (cursor - start);
+      const time = (elapsed-range.start)/rate + mapTime(map,cursor-video.audioStart);
       await tick(time);
-      const duration = until - cursor;
+      const duration = mapTime(map,until-video.audioStart)-mapTime(map,cursor-video.audioStart);
       const keyFrame = cursor === start;
       const w = sample.displayWidth, h = sample.displayHeight;
       if (sample.rotation || sample.flip || w % 2 || h % 2) {
@@ -174,7 +175,7 @@ async function renderPicture(track: InputVideoTrack | undefined, video: VideoSou
 }
 
 export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections: SelectionArea[], options: MovieOptions,
-  format: MovieFormat, signal: AbortSignal, progress: (percent: number) => void) {
+  format: MovieFormat, signal: AbortSignal, progress: (percent: number) => void, map?: Point[]) {
   const { ranges, source } = exportPlan(pcm, selections, options);
   const duration = ranges.reduce((n, r) => n + r.end - r.start, 0) / pcm.sampleRate;
   const container = format === 'mp4' ? new Mp4OutputFormat({ fastStart: false })
@@ -190,7 +191,7 @@ export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections:
     const codec = await track?.getCodec();
     const whole = ranges.length === 1 && !ranges[0].start && ranges[0].end === pcm.length;
     const compatible = format === 'webm' ? ['vp8','vp9','av1'].includes(codec) : ['avc','hevc'].includes(codec);
-    const copy = whole && compatible && Math.abs(await track.getFirstTimestamp() - video.audioStart) < .00001 &&
+    const copy = !map && whole && compatible && Math.abs(await track.getFirstTimestamp() - video.audioStart) < .00001 &&
       Math.abs(await track.computeDuration() - video.audioStart - duration) < .05;
     const picture = copy ? new EncodedVideoPacketSource(codec)
       : new VideoSampleSource({ codec: format === 'webm' ? 'vp9' : 'avc', quality: QUALITY_HIGH });
@@ -228,7 +229,7 @@ export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections:
       }
     };
     if (picture instanceof EncodedVideoPacketSource) await copyPicture(track, picture, video.audioStart, tick);
-    else await renderPicture(track, video, picture, ranges, pcm.sampleRate, tick);
+    else await renderPicture(track, video, picture, ranges, pcm.sampleRate, tick, map);
     picture.close();
     await tick(Infinity);
     audio.close();
