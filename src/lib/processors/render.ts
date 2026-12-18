@@ -5,7 +5,12 @@ import { selectionSpans } from '../dsp/playbackLoop';
 import { joinWarps } from './warp';
 import type { Effect, Rendered } from './model';
 
-async function process(audio: PcmAudio, effect: Effect, signal: AbortSignal, progress: (n: number) => void) {
+export async function processEffect(
+  audio: PcmAudio,
+  effect: Effect,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+) {
   const worker = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<Rendered>((resolve, reject) => {
@@ -24,6 +29,8 @@ async function process(audio: PcmAudio, effect: Effect, signal: AbortSignal, pro
           map: data.map,
           note: data.note,
           peak: data.peak,
+          overs: data.overs,
+          trace: data.trace,
           listen: false,
         });
       };
@@ -46,12 +53,7 @@ async function process(audio: PcmAudio, effect: Effect, signal: AbortSignal, pro
   }
 }
 
-export async function renderEffect(
-  effect: Effect,
-  apply: boolean,
-  signal: AbortSignal,
-  progress: (n: number) => void,
-) {
+export async function applyEffect(effect: Effect, signal: AbortSignal, progress: (n: number) => void) {
   const state = useAppStore.getState();
   const source = state.audioHistory[state.currentHistoryIndex];
   if (!source || state.isProcessing) return;
@@ -65,7 +67,7 @@ export async function renderEffect(
       now.audioHistory[now.currentHistoryIndex] !== source ||
       now.trackTools[effect.kind] !== effect ||
       now.processorPanel !== state.processorPanel ||
-      ((effect.kind === 'repair' || effect.kind === 'stretch') &&
+      ((effect.kind === 'repair' || effect.kind === 'stretch' || effect.kind === 'fade') &&
         (now.selections !== state.selections || now.selectionInverted !== state.selectionInverted))
     ) {
       throw Error('The active recording changed. Try again.');
@@ -73,19 +75,24 @@ export async function renderEffect(
   };
   try {
     const result =
-      state.monitor?.kind === 'rendered' && state.monitor.effect === effect
+      state.monitor?.kind === 'rendered' && !state.monitor.buffer.streaming && state.monitor.effect === effect
         ? state.monitor
-        : await process(source.audioBuffer, effect, signal, (n) => progress(n * (apply ? 0.75 : 1)));
+        : await processEffect(source.audioBuffer, effect, signal, (n) => progress(n * 0.75));
     check();
-    if (!apply) {
-      state.setMonitor(result);
-      return;
-    }
     progress(0.75);
-    const analysis = await processAudioToSpectrogram(result.buffer, {
-      signal,
-      update: (n) => progress(0.75 + 0.25 * n),
-    });
+    const { buffer, spectrum } = result;
+    const analysis = spectrum
+      ? {
+          audioBuffer: buffer,
+          duration: buffer.duration,
+          spectrogram: spectrum,
+          frames: spectrum.frames,
+          channels: buffer.numberOfChannels,
+        }
+      : await processAudioToSpectrogram(buffer, {
+          signal,
+          update: (n) => progress(0.75 + 0.25 * n),
+        });
     check();
     state.pushAudioHistory(
       {
@@ -98,14 +105,11 @@ export async function renderEffect(
           createdAt: Date.now(),
           effect,
           report: result.report,
+          clippedSamples: result.overs,
         },
       },
       { preserveSelections: true, warp: result.map },
     );
-    if (result.peak > 1)
-      state.setProcessingWarning(
-        'Peaks exceed 0 dBFS. Float samples are preserved. Lower the level before fixed-point export.',
-      );
   } finally {
     state.setIsProcessing(false);
   }

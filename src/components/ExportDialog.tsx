@@ -1,10 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useMemo, useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import type { AudioHistoryState, SelectionArea } from '../store';
 import { exportName, exportRecording } from '../lib/exportAudio';
 import type { MovieFormat } from '../lib/export/movie';
 import type { VideoSource } from '../lib/importAudio';
-import type { ExportOptions } from '../lib/export/pcm';
+import { ExportAudition } from './ExportAudition';
+import { useOvers } from './processors/PreviewGraph';
+import { exactPCM, type Dither, type ExportOptions } from '../lib/export/pcm';
 import { exportPlan } from '../lib/export/render';
 import { useAppStore } from '../store';
 import { monitorMode } from '../lib/dsp/audition';
@@ -35,7 +37,7 @@ export function ExportDialog({ audio, video, selections, close }: {
   });
   const [progress, setProgress] = useState<number | null>(null);
   const [error, setError] = useState('');
-  const [download, setDownload] = useState<{ url: string; filename: string }>(null);
+  const [download, setDownload] = useState<{ url: string; filename: string; saturated:number }>(null);
   const busy = progress !== null;
   const [includeVideo, setIncludeVideo] = useState(false);
   const [movieFormat, setMovieFormat] = useState<MovieFormat>('mp4');
@@ -61,6 +63,15 @@ export function ExportDialog({ audio, video, selections, close }: {
   // AAC-LC is limited to 6144 bits per 1024 samples for a mono stream.
   const bitrates = format === 'mp4' && channels === 1 ? [128, 160, 192, 256] : [128, 160, 192, 256, 320];
   const bitrate = Math.min(options.bitrate, bitrates.at(-1));
+  const [seed]=useState(()=>crypto.getRandomValues(new Uint32Array(1))[0]);
+  const [mode,setMode]=useState<Dither|'auto'>('auto');
+  const eligible=!compressed && depth!==32;
+  const exact=eligible && exactPCM(audio,{...options,rate});
+  const dither=!eligible?'off':mode==='auto'?(exact?'off':'triangular'):mode;
+  const render=useMemo<ExportOptions>(()=>({...options,rate,bitrate,seed,dither,format:movie?'wav':options.format}),
+    [options,rate,bitrate,seed,dither,movie]);
+  const overs=useOvers(audio);
+  const preview=useAppStore(s=>s.monitor?.kind==='live'||(s.monitor?.kind==='rendered'&&s.monitor.listen));
   const size = duration * (compressed ? bitrate * 1000 : rate * channels * depth) / 8;
   useEffect(() => {
     const el = dialog.current;
@@ -76,14 +87,15 @@ export function ExportDialog({ audio, video, selections, close }: {
     setError('');
     setProgress(0);
     try {
+      const stats={saturated:0};
       const blob = movie
         ? await (await import('../lib/export/movie')).exportMovie(video, audio.audioBuffer, selections,
-          { ...options, rate, bitrate }, movieFormat, controller.signal, setProgress, audio.timeMap)
-        : await exportRecording(audio.audioBuffer, selections, options, controller.signal, setProgress);
+          render, movieFormat, controller.signal, setProgress, audio.timeMap, stats)
+        : await exportRecording(audio.audioBuffer, selections, render, controller.signal, setProgress,stats);
       if (controller.signal.aborted) return;
       const url = URL.createObjectURL(blob);
       const filename = exportName(name, format);
-      setDownload({ url, filename });
+      setDownload({ url, filename, saturated:stats.saturated });
       // Retain a user-activated download link for mobile browsers that
       // block automatic downloads after asynchronous processing.
       const link = document.createElement('a');
@@ -110,10 +122,10 @@ export function ExportDialog({ audio, video, selections, close }: {
         <div className="export-scroll">
           <fieldset disabled={busy}>
             {video && <div className="export-type" role="group" aria-label="Export type">
-              <button type="button" aria-pressed={!movie} onClick={() => { setIncludeVideo(false); update({}); }}>
+              <button type="button" aria-pressed={!movie} onClick={() => { setMode("auto"); setIncludeVideo(false); update({}); }}>
                 Audio only
               </button>
-              <button type="button" aria-pressed={movie} onClick={() => { setIncludeVideo(true); update({}); }}>
+              <button type="button" aria-pressed={movie} onClick={() => { setMode("auto"); setIncludeVideo(true); update({}); }}>
                 Video + audio
               </button>
             </div>}
@@ -124,6 +136,7 @@ export function ExportDialog({ audio, video, selections, close }: {
             <div className="export-pair">
               <label>Format
                 <select value={format} onChange={e => {
+                  setMode("auto");
                   if (movie) {
                     setMovieFormat(e.target.value as MovieFormat);
                     update({});
@@ -152,6 +165,7 @@ export function ExportDialog({ audio, video, selections, close }: {
               </label>}
               <label>Sample rate
                 <select value={rate} disabled={rates.length === 1} onChange={e => {
+                  setMode("auto");
                   if (movie) { setMovieRate(+e.target.value); update({}); }
                   else update({ rate: +e.target.value });
                 }}>
@@ -168,6 +182,22 @@ export function ExportDialog({ audio, video, selections, close }: {
                 </select>
               </label>
             </div>
+            {preview && <p role="status">Export uses applied edits. Apply your tool preview first to include it.</p>}
+            {!!overs && <p role="alert">Track exceeds 0 dBFS. Lower gain or use 32-bit float to preserve peaks.</p>}
+            {eligible && <>
+              <label>Dither
+                <select value={mode} onChange={e=>{setMode(e.target.value as typeof mode);update({});}}>
+                  <option value="auto">Auto · {exact?'Off':'Triangular'}</option>
+                  <option value="off">Off</option>
+                  <option value="triangular">Triangular</option>
+                  <option value="highpass">High-pass triangular</option>
+                </select>
+              </label>
+              <p>{mode==='highpass'?'Moves noise toward high frequencies. Use care at low sample rates.':
+                exact ? dither==='off'?'Source samples already fit this bit depth.':'Source samples already fit. This adds noise even in silence.':
+                dither==='off'?'Round to the nearest integer without adding noise.':
+                'Triangular dither reduces rounding distortion in quiet passages at '+depth+' bits.'}</p>
+            </>}
             <label>Export range
               <select value={scope} onChange={e => update({ scope: e.target.value as ExportOptions['scope'] })}>
                 <option value="all">Entire recording</option>
@@ -185,6 +215,7 @@ export function ExportDialog({ audio, video, selections, close }: {
                 onChange={e => update({ gainEdges: e.target.checked ? edges : undefined })} />
               Use preview gain edges ({edges}% hardness)
             </label>}
+            {eligible && !busy && <ExportAudition audio={audio.audioBuffer} selections={selections} options={render}/>}
             <p>{scope === 'inverse' && timeOnly && options.gainEdges === undefined
               ? 'Join the unselected times in order. A fully selected recording gives silence.'
               : scope === 'inverse' && options.loopPass ? 'Hear everything outside the drawn mask for one pass through the loop.'
@@ -194,6 +225,9 @@ export function ExportDialog({ audio, video, selections, close }: {
           </fieldset>
           {error && <p role="alert">{error}</p>}
         </div>
+        {!!download?.saturated && <div className="shrink-0 bg-amber-100 text-amber-950 text-xs px-4 py-2" role="status">
+          {download.saturated.toLocaleString()} samples clipped in this export. Lower gain or use 32-bit float to preserve peaks.
+        </div>}
         <footer>
           {busy ? <progress max={100} value={progress} aria-label={movie ? 'Exporting video' : 'Exporting audio'} /> : download ?
             <a href={download.url} download={download.filename}>Download again</a> :

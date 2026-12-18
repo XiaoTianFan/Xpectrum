@@ -10,6 +10,7 @@ export interface Gain {
   gainDb: number;
   hardness?: number;
   inverted?: boolean;
+  floating?: boolean;
   channelStrategy: ChannelStrategy;
 }
 
@@ -33,7 +34,7 @@ export interface BlockResult {
   clippedSamples: number;
 }
 
-export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame: number, frames: number, owned: number, inverseGain?: number) {
+export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame: number, frames: number, owned: number, inverseGain?: number, floating = false) {
   let clipped = 0;
   for (let offset = 0; offset < samples.length; offset += HOP_SIZE) {
     const hop = firstFrame + offset / HOP_SIZE;
@@ -50,7 +51,7 @@ export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame:
       const change = inverseGain === undefined ? projection : inverseGain * (samples[index] - projection);
       const value = samples[index] + change;
       if (index < owned && (value > 1 || value < -1)) clipped++;
-      samples[index] = Math.min(1, Math.max(-1, value));
+      samples[index] = floating ? value : Math.min(1, Math.max(-1, value));
     }
   }
   return clipped;
@@ -110,12 +111,12 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
       const delta = 10 ** (gain.gainDb / 20) - 1;
       if (masked) kernel.gain(windows, gain.inverted ? 1 : delta, repeated);
       else kernel.output.fill(0, inputOffset, inputOffset + length);
-      if (!gain.inverted && kernel.mix && length % HOP_SIZE === 0) {
+      if (!gain.floating && !gain.inverted && kernel.mix && length % HOP_SIZE === 0) {
         result.clippedSamples += kernel.mix(inputOffset, length, start + OVERLAP, paddedEnd + OVERLAP, owned);
         audio.set(kernel.input.subarray(0, owned));
       } else {
         result.clippedSamples += addDelta(audio, kernel.output.subarray(inputOffset), start + OVERLAP, paddedEnd + OVERLAP, owned,
-          gain.inverted ? delta : undefined);
+          gain.inverted ? delta : undefined, gain.floating);
         kernel.input.set(audio);
       }
     } else {

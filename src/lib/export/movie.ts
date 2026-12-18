@@ -1,5 +1,5 @@
 import {
-  AudioSample, AudioSampleSource, canEncodeAudio, EncodedPacketSink, EncodedVideoPacketSource,
+  EncodedPacket, EncodedAudioPacketSource, AudioSample, AudioSampleSource, canEncodeAudio, EncodedPacketSink, EncodedVideoPacketSource,
   MovOutputFormat, Mp4OutputFormat, Output, Quality, QUALITY_HIGH, StreamTarget, VideoSample,
   VideoSampleSink, VideoSampleSource, WebMOutputFormat, type InputVideoTrack, type StreamTargetChunk,
 } from 'mediabunny';
@@ -10,7 +10,7 @@ import type { PcmAudio } from '../dsp/pcm';
 import { PlaybackLoop, type PlaybackSource } from '../dsp/playbackLoop';
 import { openVideoInput } from '../videoAudio';
 import { chunks, exportPlan, Resampler, sourceBlock } from './render';
-import type { ExportOptions } from './pcm';
+import { pcmBlock, type ExportOptions } from './pcm';
 
 export type MovieFormat = 'mp4' | 'mov' | 'webm';
 type MovieOptions = Omit<ExportOptions, 'format'>;
@@ -40,7 +40,7 @@ function movieTarget() {
 async function soundtrack(format: MovieFormat, options: MovieOptions, channels: number) {
   const codec = format === 'mp4' ? 'aac' : format === 'webm' ? 'opus'
     : options.depth === 32 ? 'pcm-f32' : options.depth === 24 ? 'pcm-s24' : 'pcm-s16';
-  if (format === 'mov') return new AudioSampleSource({ codec });
+  if (format === 'mov') return new EncodedAudioPacketSource(codec);
   const config = { numberOfChannels: channels, sampleRate: options.rate, bitrate: options.bitrate * 1000 };
   // Some native WebKit encoders stamp every packet from one input block
   // with the same time. The worker AAC encoder accounts for priming and
@@ -54,16 +54,23 @@ async function soundtrack(format: MovieFormat, options: MovieOptions, channels: 
   return new AudioSampleSource({ codec, quality: new Quality({ bitrate: config.bitrate }) });
 }
 
-function* audioBlocks(pcm: PlaybackSource, ranges: (Range & { offset: number })[], options: MovieOptions, format: MovieFormat) {
+function* audioBlocks(pcm: PlaybackSource, ranges: (Range & { offset: number })[], options: MovieOptions, format: MovieFormat, stats?:{saturated:number}) {
   const ratio = pcm.sampleRate / options.rate;
   const resample = new Resampler(ratio);
   // One 20 ms frame per WebCodecs input keeps native Opus timestamps
   // distinct on WebKit. Carry partial frames across cuts without padding.
-  const size = format === 'webm' ? 960 : 32768;
+  const size = format === 'webm' ? 960 : format==='mov' ? 2048 : 32768;
   const count = options.channel === 'source' ? pcm.planes.length : 1;
   const buffer = Array.from({ length: count }, () => new Float32Array(size));
   let samples = 0, used = 0;
   const flush = () => {
+    if(format==='mov'){
+      const data=pcmBlock(buffer.map(c=>c.subarray(0,used)),options.depth,false,options.dither,samples,options.seed,stats);
+      const packet={bytes:new Uint8Array(data),timestamp:samples/options.rate,duration:used/options.rate,close:()=>{}};
+      samples+=used;
+      used=0;
+      return packet;
+    }
     const data = new Float32Array(count * used);
     buffer.forEach((channel, i) => data.set(channel.subarray(0, used), i * used));
     const sample = new AudioSample({ data, format: 'f32-planar', numberOfChannels: count,
@@ -151,6 +158,7 @@ async function renderPicture(track: InputVideoTrack | undefined, video: VideoSou
       const time = (elapsed-range.start)/rate + mapTime(map,cursor-video.audioStart);
       await tick(time);
       const duration = mapTime(map,until-video.audioStart)-mapTime(map,cursor-video.audioStart);
+      if(duration<=0){cursor=until;continue;}
       const keyFrame = cursor === start;
       const w = sample.displayWidth, h = sample.displayHeight;
       if (sample.rotation || sample.flip || w % 2 || h % 2) {
@@ -175,7 +183,7 @@ async function renderPicture(track: InputVideoTrack | undefined, video: VideoSou
 }
 
 export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections: SelectionArea[], options: MovieOptions,
-  format: MovieFormat, signal: AbortSignal, progress: (percent: number) => void, map?: Point[]) {
+  format: MovieFormat, signal: AbortSignal, progress: (percent: number) => void, map?: Point[], stats?:{saturated:number}) {
   const { ranges, source } = exportPlan(pcm, selections, options);
   const duration = ranges.reduce((n, r) => n + r.end - r.start, 0) / pcm.sampleRate;
   const container = format === 'mp4' ? new Mp4OutputFormat({ fastStart: false })
@@ -207,7 +215,7 @@ export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections:
     await output.start();
 
     // Feed the two tracks in timestamp order to bound the muxer's queue.
-    const blocks = audioBlocks(source, ranges, options, format);
+    const blocks = audioBlocks(source, ranges, options, format, stats);
     let audioEnd = 0, last = performance.now();
     const tick: Tick = async time => {
       signal.throwIfAborted();
@@ -216,7 +224,13 @@ export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections:
         if (next.done === true) break;
         const sample = next.value;
         try {
-          await audio.add(sample);
+          if(audio instanceof EncodedAudioPacketSource && 'bytes' in sample) {
+            await audio.add(new EncodedPacket(sample.bytes,'key',sample.timestamp,sample.duration),{
+              decoderConfig:{codec:options.depth===32?'pcm-f32':options.depth===24?'pcm-s24':'pcm-s16',
+                sampleRate:options.rate,numberOfChannels:options.channel==='source'?pcm.numberOfChannels:1}
+            });
+          } else if(audio instanceof AudioSampleSource && sample instanceof AudioSample) await audio.add(sample);
+          else throw new Error('Unexpected movie audio format.');
           audioEnd = sample.timestamp + sample.duration;
         } finally { sample.close(); }
         signal.throwIfAborted();

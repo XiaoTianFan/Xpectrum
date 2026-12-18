@@ -32,7 +32,7 @@ export function encodePcmWav(buffer: PcmAudio, bits: 16 | 24 | 32) {
 const types = { wav: 'audio/wav', aiff: 'audio/aiff', mp3: 'audio/mpeg' };
 
 export async function exportRecording(audio: PcmAudio, selections: SelectionArea[], options: ExportOptions,
-  signal: AbortSignal, progress: (percent: number) => void) {
+  signal: AbortSignal, progress: (percent: number) => void, stats?:{saturated:number}) {
   const { format, channel, rate, depth } = options;
   const { ranges, source } = exportPlan(audio, selections, options);
   const ratio = audio.sampleRate / rate;
@@ -58,7 +58,11 @@ export async function exportRecording(audio: PcmAudio, selections: SelectionArea
     }
     return new Promise<ArrayBuffer[]>((resolve, reject) => {
       rejectJob = reject;
-      worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.blocks);
+      worker.onmessage = ({ data }) => {
+        if(data.error) return reject(new Error(data.error));
+        if(stats) stats.saturated=data.saturated;
+        resolve(data.blocks);
+      };
       worker.onerror = worker.onmessageerror = () => reject(new Error('Encoder unavailable. Reload and try again.'));
       worker.postMessage(job, job.planes.map(p => p.buffer));
     });
@@ -81,6 +85,7 @@ export async function exportRecording(audio: PcmAudio, selections: SelectionArea
       }
     }
     signal.throwIfAborted();
+    if(stats && fallback) stats.saturated=fallback.stats.saturated;
     if (pcm?.pad) parts.push(new Uint8Array(1));
     return new Blob(parts, { type: types[format] });
   } finally {

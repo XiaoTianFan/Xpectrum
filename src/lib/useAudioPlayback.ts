@@ -25,6 +25,7 @@ let playbackWindow: PlaybackWindow | RateWindow | null = null;
 let resident: PcmAudio | null = null;
 let clock: {
   session: number; recording: number; source: PlaybackSource;
+  warp?: ReturnType<typeof previewWarp>;
   position: number; start: number; speed: Speed; keepPitch: boolean;
 } | null = null;
 
@@ -242,8 +243,12 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number, all
   const loop = currentLoop;
   const source = loop ?? buffer;
   const previous = clock?.source;
-  const switching = allowSwitch && previous && previous !== source &&
-    (loop?.mode || (previous instanceof PlaybackLoop && previous.mode));
+  const warp=previewWarp(useAppStore.getState());
+  const prior=clock?.warp;
+  const sameMap=prior===warp || (prior && warp && prior.length===warp.length &&
+    prior.every((p,i)=>p.x===warp[i].x && p.y===warp[i].y));
+  const switching = allowSwitch && previous && previous !== source && sameMap &&
+    sharesTimeline(previous,source);
   // Loading resident PCM clamps the worklet clock to the file length. Keep
   // streaming on a monitor switch, even after many passes of a short loop.
   const stream = !!loop?.mode || !!switching || needsPlaybackWindow(buffer);
@@ -273,7 +278,7 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number, all
   const offsetSamples = loop?.offsetAt(sample) ?? sample;
   const { speed, keepPitch, activeRecording } = useAppStore.getState();
   const monitor = speed === 1 ? null : new RateWindow(source, offsetSamples, speed, keepPitch);
-  clock = { session: requested, recording: activeRecording, source, position: monitor ? 0 : offsetSamples,
+  clock = { session: requested, warp, recording: activeRecording, source, position: monitor ? 0 : offsetSamples,
     start: offsetSamples, speed, keepPitch };
   playbackWindow = monitor ?? (stream ? new PlaybackWindow(source, offsetSamples) : null);
   if (playbackWindow) resident = null;
@@ -328,7 +333,7 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
   loadedBuffer = buffer;
   resident = null;
   playbackWindow = stream;
-  clock = { ...clock, session, recording: activeRecording, source, position, start };
+  clock = { ...clock, session, warp:previewWarp(state), recording: activeRecording, source, position, start };
   return true;
 }
 

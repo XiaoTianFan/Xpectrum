@@ -109,7 +109,7 @@ function timeHistory(state: AppState, step:number) {
 }
 
 function selectionMonitor(s: AppState) {
-  return s.processorPanel==='repair' || s.processorPanel==='stretch' ? null : s.monitor;
+  return s.processorPanel==='repair' || s.processorPanel==='stretch' || s.processorPanel==='fade' ? null : s.monitor;
 }
 
 export interface AppState {
@@ -231,7 +231,9 @@ export const useAppStore = create<AppState>((set) => ({
   setGatePreview: gatePreview => set({ gatePreview }),
   setEffect: effect => set(s => ({
     trackTools: { ...s.trackTools, [effect.kind]: effect },
-    monitor: effect.kind === 'eq' && effect.phase === 'low' && s.monitor?.kind === 'live' ? s.monitor : null,
+    // Keep the current monitor sounding until the new settings are ready.
+    monitor: s.monitor?.kind === 'rendered' && s.monitor.effect.kind === effect.kind ? s.monitor :
+      effect.kind === 'eq' && effect.phase === 'low' && s.monitor?.kind === 'live' ? s.monitor : null,
   })),
   activeTab: 'edit',
   blend: -100,

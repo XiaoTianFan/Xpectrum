@@ -3,7 +3,7 @@ import { BINS as B, HOP_SIZE as H, WINDOW_SIZE as N, hann, normalization, OVERLA
 import { fillMask, melMap, editSpans } from '../dsp/mask';
 import { fft, inverseFft } from '../fft';
 
-export type Repair = { kind: 'repair'; direction: 'auto' | 'time' | 'frequency'; strength: number };
+export type Repair = { kind: 'repair'; direction: 'both' | 'time' | 'frequency'; strength: number };
 export type Region = { selections: SelectionArea[]; inverted: boolean };
 export type Progress = (n: number) => void;
 export const spectrum = () => ({ r: new Float32Array(N), i: new Float32Array(N) });
@@ -107,12 +107,9 @@ export function repair(x: Float32Array, rate: number, opt: Repair, region: Regio
             const left = a >= 1 && !masks[a * B + k] && !masks[(a - 1) * B + k];
             const right = b + 1 < total && !masks[b * B + k] && !masks[(b + 1) * B + k];
             const vertical = lo >= 0 || hi < B;
-            const temporal =
-              (left || right) &&
-              (!vertical ||
-                opt.direction === 'time' ||
-                (opt.direction === 'auto' && b - a < Math.min(64, (hi - lo) * 3 + 5)));
-            if (boundaries.length && (pre > 0 || post + 1 < count)) {
+            const temporal = (left || right) && (!vertical || opt.direction !== 'frequency');
+            const anchored = boundaries.length && (pre > 0 || post + 1 < count);
+            if (anchored) {
               const at = start + f;
               const mix = pre <= 0 ? 1 : post + 1 >= count ? 0 : (at - pre) / (post - pre);
               if (mix < 1) predict(boundaries, k, 1, at - pre, 1 - mix, diff);
@@ -121,15 +118,22 @@ export function repair(x: Float32Array, rate: number, opt: Repair, region: Regio
               const mix = left && right ? (f - a) / (b - a) : +right;
               if (left) predict(frames, k, a, f - a, 1 - mix, diff);
               if (right) predict(frames, k, b, f - b, mix, diff);
-            } else if (vertical) {
+            }
+            if (vertical && (!temporal || opt.direction === 'both')) {
               const low = Math.max(0, lo),
                 high = Math.min(B - 1, hi);
               const mix = lo < 0 ? 1 : hi === B ? 0 : (k - lo) / (hi - lo);
               const mag = (1 - mix) * Math.hypot(r[low], i[low]) + mix * Math.hypot(r[high], i[high]);
               const phase = Math.atan2(i[k], r[k]);
-              diff.r[k] = mag * Math.cos(phase);
-              diff.i[k] = mag * Math.sin(phase);
-            } else continue;
+              // Combine both estimates in 2D mode. Narrow gaps favor the
+              // shorter path, with a nonzero contribution from each axis.
+              const weight = temporal ? Math.max(.15,Math.min(.85,(b-a)/(b-a+3*(hi-lo)))) : 1;
+              const predicted = Math.hypot(diff.r[k],diff.i[k]);
+              const direction = predicted > 1e-12 ? Math.atan2(diff.i[k],diff.r[k]) : phase;
+              const magnitude = predicted*(1-weight)+mag*weight;
+              diff.r[k] = magnitude * Math.cos(direction);
+              diff.i[k] = magnitude * Math.sin(direction);
+            } else if (!temporal && !anchored) continue;
             const gain = (masks[f * B + k] * opt.strength) / 25500;
             diff.r[k] = (diff.r[k] - r[k]) * gain;
             diff.i[k] = (diff.i[k] - i[k]) * gain;

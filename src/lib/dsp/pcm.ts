@@ -20,9 +20,36 @@ export class PcmAudio {
     readonly planes: readonly (readonly Float32Array[])[],
     private readonly contiguous?: readonly Float32Array[],
     readonly sourcePeaks?: SourcePeaks,
+    private readonly generate?: (channel: number, start: number, length: number, out: Float32Array, offset: number) => void,
   ) {
     this.numberOfChannels = planes.length;
     this.duration = length / sampleRate;
+  }
+
+  get streaming() { return !!this.generate; }
+
+  // A preview can be arbitrarily long. Produce only the pages the transport
+  // asks for, caching all channels together for seeks, loops and rate changes.
+  static stream(rate: number, channels: number, length: number, block: number,
+    render: (offset: number, count: number) => Float32Array[]) {
+    const cache = new Map<number, Float32Array[]>();
+    return new PcmAudio(rate, length, Array.from({ length: channels }, () => []), undefined, undefined,
+      (channel, start, count, dst, offset) => {
+        while (count > 0) {
+          const base = start - start % block;
+          let frames = cache.get(base);
+          if (!frames) {
+            frames = render(base, Math.min(block, length - base));
+            if (cache.size >= 48) cache.delete(cache.keys().next().value);
+            cache.set(base, frames);
+          }
+          const skip = start - base, n = Math.min(count, block - skip);
+          dst.set(frames[channel].subarray(skip,skip+n), offset);
+          offset += n;
+          start += n;
+          count -= n;
+        }
+      });
   }
 
   static from(buffer: AudioBuffer) {
@@ -55,6 +82,7 @@ export class PcmAudio {
   // Read a section into an existing destination, including across page boundaries.
   copyTo(output: Float32Array, offset: number, channel: number, start: number, length: number) {
     const end = Math.min(this.length, start + length);
+    if (this.generate) return this.generate(channel,start,end-start,output,offset);
     for (let index = start; index < end;) {
       const page = this.planes[channel][Math.floor(index / PAGE_SIZE)];
       const inPage = index % PAGE_SIZE;

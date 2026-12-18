@@ -4,7 +4,7 @@ const encoder = new Encoder();
 self.onmessage = async ({ data }: MessageEvent<EncodeJob>) => {
   try {
     const blocks = await encoder.encode(data);
-    self.postMessage({ blocks }, { transfer: blocks });
+    self.postMessage({ blocks, saturated:encoder.stats.saturated }, { transfer: blocks });
   } catch (error) {
     self.postMessage({ error: String(error) });
   }

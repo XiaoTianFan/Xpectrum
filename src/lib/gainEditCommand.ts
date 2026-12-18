@@ -19,7 +19,7 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
   store.setProcessingWarning(null);
   try {
     const { hardness } = store;
-    const edit = await editAudio(current, { selections, gainDb, hardness, channelStrategy, inverted: options.inverted });
+    const edit = await editAudio(current, { floating:true, selections, gainDb, hardness, channelStrategy, inverted: options.inverted });
     if (!edit) {
       store.clearSelections();
       return false;
@@ -34,11 +34,6 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
       },
     }, { preserveSelections });
 
-    if (edit.clippedSamples > 0) {
-      store.setProcessingWarning(
-        `${edit.clippedSamples.toLocaleString()} samples clipped during gain apply. Output was clamped; no automatic normalization was applied.`,
-      );
-    }
     return true;
   } catch (error) {
     console.error('Failed to apply gain:', error);

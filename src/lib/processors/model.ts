@@ -1,3 +1,5 @@
+import type { DeEss, DeClip, Fade, Image, Trace } from './dynamics';
+import type { Spectrogram } from '../audioEngine';
 import type { PcmAudio } from '../dsp/pcm';
 import { defaultEQ, type EQ } from './eq';
 import { defaultGate, type NoiseGate } from './gate';
@@ -6,14 +8,31 @@ import type { Repair } from './repair';
 import type { Denoise, Declick, Dehum } from './restore';
 import { straight, flat, type Point, type Pitch, type Stretch } from './warp';
 
-export type Effect = EQ | NoiseGate | Target | Repair | Denoise | Declick | Dehum | Pitch | Stretch;
+export type Effect =
+  | EQ
+  | NoiseGate
+  | Target
+  | Repair
+  | Denoise
+  | Declick
+  | Dehum
+  | Pitch
+  | Stretch
+  | DeEss
+  | DeClip
+  | Fade
+  | Image;
 export type Tools = { [E in Effect as E['kind']]: E };
 export type Panel = Exclude<keyof Tools, 'eq'>;
 export const toolsFor = (rate: number): Tools => ({
   eq: defaultEQ(rate),
   gate: defaultGate,
+  deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
+  declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },
+  fade: { kind: 'fade', direction: 'in', curve: 'smooth' },
+  image: { kind: 'image', left: 0, right: 0, pan: 0, width: 100 },
   loudness: defaultTarget,
-  repair: { kind: 'repair', direction: 'auto', strength: 100 },
+  repair: { kind: 'repair', direction: 'both', strength: 100 },
   denoise: { kind: 'denoise', depth: 12, threshold: 3, smoothing: 65 },
   declick: { kind: 'declick', sensitivity: 55, width: 2, crackle: true },
   dehum: { kind: 'dehum', hz: 50, harmonics: 5, drift: 1, depth: 30 },
@@ -26,10 +45,14 @@ export type Rendered = {
   effect: Effect;
   report?: TargetReport;
   peak: number;
+  overs?: number;
+  trace?: Trace;
+  spectrum?: Spectrogram;
+  firstPage?: { from: number; part: Float32Array[] };
   listen: boolean;
   note?: string;
   map?: Point[];
   difference?: PcmAudio;
   removed?: boolean;
 };
-export type Monitor = { kind: 'live' } | Rendered;
+export type Monitor = { kind: 'live'; overs?: number; peak?: number } | Rendered;

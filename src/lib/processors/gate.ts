@@ -1,10 +1,10 @@
 import type { PcmAudio } from '../dsp/pcm';
 
 export type NoiseGate = {
-  kind: 'gate'; threshold: number; attack: number; release: number; hold: number; depth: number; mute: boolean;
+  kind: 'gate'; threshold: number; attack: number; release: number; hold: number; depth: number; mute: boolean; trim?: boolean; minGap?: number;
 };
 export const defaultGate: NoiseGate = {
-  kind: 'gate', threshold: -45, attack: 8, release: 160, hold: 50, depth: 24, mute: false,
+  kind: 'gate', threshold: -45, attack: 8, release: 160, hold: 50, depth: 24, mute: false, trim: false, minGap: 80,
 };
 export type GateTrace = { step: number; gain: Float32Array; seconds: number; floor: number };
 export type Detector = { peaks: Float32Array; step: number; rate: number; length: number };
@@ -51,7 +51,7 @@ export async function gateDetector(audio: PcmAudio, signal: AbortSignal) {
 // take the higher of the closing and opening ramps to avoid a hard retrigger.
 export function gateTrace({ peaks, step, rate, length }: Detector, gate: NoiseGate): GateTrace {
   const threshold = 10 ** (gate.threshold / 20);
-  const floor = gate.mute ? 0 : 10 ** (-gate.depth / 20);
+  const floor = gate.mute || gate.trim ? 0 : 10 ** (-gate.depth / 20);
   const bins = rate / (1000 * step);
   const hold = Math.round(gate.hold * bins);
   const attack = gate.attack * bins, release = gate.release * bins;
@@ -69,13 +69,31 @@ export function gateTrace({ peaks, step, rate, length }: Detector, gate: NoiseGa
     if (open - i < attack) gain[i] = Math.max(gain[i], ramp(open - i, attack));
     if (gain[i] < .99999) affected += Math.min(step, length - i*step);
   }
+  if(gate.trim){
+    // Only fade into real cuts. A short breath below the minimum gap
+    // should retain both its duration and its original audio.
+    affected=0;
+    for(let i=0;i<gain.length;){
+      if(gain[i]===1){i++;continue;}
+      const first=i;
+      while(i<gain.length && gain[i]<1)i++;
+      let a=first,b=i;
+      while(a<b && gain[a]>0)a++;
+      while(b>a && gain[b-1]>0)b--;
+      const end=Math.min(length,(b-(b<gain.length && gate.attack?1:0))*step);
+      const removed=end-a*step;
+      if(removed<Math.max(1,rate*(gate.minGap??80)/1000))gain.fill(1,first,i);
+      else affected+=removed;
+    }
+  }
   return { step, gain, floor, seconds: affected / rate };
 }
 
 export function applyGate(planes: Float32Array[], rate: number, gate: NoiseGate) {
   const levels = detector(rate, planes[0].length);
   for (const channel of planes) detect(levels, channel);
-  const { step, gain } = gateTrace(levels, gate);
+  const trace = gateTrace(levels, gate);
+  const { step, gain } = trace;
   for (let i = 0; i < gain.length; i++) {
     const start = i*step, end = Math.min(start + step, planes[0].length);
     const value = gain[i], delta = (gain[i+1] ?? value) - value;
@@ -85,4 +103,5 @@ export function applyGate(planes: Float32Array[], rate: number, gate: NoiseGate)
       for (let j = start; j < end; j++) data[j] *= value + slope * (j-start);
     }
   }
+  return trace;
 }

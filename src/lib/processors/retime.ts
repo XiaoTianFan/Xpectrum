@@ -4,9 +4,13 @@ import type { SampleSpan } from '../dsp/audition';
 import type { Progress } from './repair';
 import { makeWarp, mapTime, segment, type Pitch, type Stretch, type Point } from './warp';
 
+import { PcmAudio } from '../dsp/pcm';
+
+type StretchModule = Awaited<ReturnType<typeof initStretch>>;
 type Job = {
-  src: Float32Array[];
+  src: PcmAudio;
   out: Float32Array[];
+  offset: number;
   map: Point[];
   rate: number;
   start: number;
@@ -14,177 +18,226 @@ type Job = {
   progress: Progress;
 };
 
-async function spectral(job: Job, init: typeof initStretch, pitch?: Pitch) {
-  const { src, out, map, rate, start, end, progress } = job;
-  const wasm = await init();
+// Keep the synthesis state between adjacent requests. A seek only primes
+// the transform latency, regardless of the duration before the cursor.
+function spectralReader(src: PcmAudio, wasm: StretchModule, pitch?: Pitch) {
+  const rate = src.sampleRate,
+    channels = src.numberOfChannels;
   wasm._main();
-  wasm._presetDefault(src.length, rate);
+  wasm._presetDefault(channels, rate);
   const delay = wasm._outputLatency(),
     size = wasm._inputLatency() + delay;
-  const base = wasm._setBuffers(src.length, size);
+  const base = wasm._setBuffers(channels, size);
   const page = (c: number) => new Float32Array(wasm.HEAP8.buffer, base + 4 * c * size, size);
-  // Prime the synthesis window before the edit boundary. The read cursor
-  // includes both transform latencies, even with a nonuniform time map.
   const block = Math.min(256, Math.round(rate * 0.005));
-  for (let p = start - delay; p < end; p += block) {
-    const t = (p + delay) / rate;
-    const k = segment(map, t, true);
-    const speed = (map[k + 1].x - map[k].x) / (map[k + 1].y - map[k].y);
-    const at = Math.round(mapTime(map, t, true) * rate) - delay;
-    const shift = pitch
-      ? pitch.semitones +
-        pitch.cents / 100 +
-        (pitch.automate ? mapTime(pitch.line, Math.max(0, Math.min(1, (t * rate) / src[0].length))) : 0)
-      : 0;
-    wasm._setTransposeSemitones(shift, 0.5);
-    for (let c = 0; c < src.length; c++) {
-      const dst = page(c);
-      const a = Math.max(0, at),
-        b = Math.min(src[c].length, at + size);
-      if (b - a !== size) dst.fill(0);
-      if (a < b) dst.set(src[c].subarray(a, b), a - at);
-    }
-    const n = Math.min(block, end - p);
-    wasm._seek(size, speed);
-    wasm._process(0, n);
-    for (let c = 0; c < src.length; c++)
-      if (p + n > start) {
-        out[c].set(page(c + src.length).subarray(Math.max(0, start - p), n), Math.max(start, p));
+  let next = -1;
+  return ({ out, offset, map, start, end, progress }: Job) => {
+    const seek = next !== start;
+    if (seek) wasm._reset();
+    const first = seek ? start - delay : start;
+    for (let p = first; p < end; p += block) {
+      const t = (p + delay) / rate;
+      const k = segment(map, t, true);
+      const speed = (map[k + 1].x - map[k].x) / (map[k + 1].y - map[k].y);
+      const at = Math.round(mapTime(map, t, true) * rate) - delay;
+      const shift = pitch
+        ? pitch.semitones +
+          pitch.cents / 100 +
+          (pitch.automate ? mapTime(pitch.line, Math.max(0, Math.min(1, t / src.duration))) : 0)
+        : 0;
+      wasm._setTransposeSemitones(shift, 0.5);
+      for (let c = 0; c < channels; c++) {
+        const dst = page(c);
+        const a = Math.max(0, at),
+          b = Math.min(src.length, at + size);
+        if (b - a !== size) dst.fill(0);
+        if (a < b) src.copyTo(dst, a - at, c, a, b - a);
       }
-    if ((p - start + delay) % (64 * block) === 0) progress(Math.max(0, (p - start) / (end - start)));
-  }
+      const n = Math.min(block, end - p);
+      wasm._seek(size, speed);
+      wasm._process(0, n);
+      if (p + n > start)
+        for (let c = 0; c < channels; c++)
+          out[c].set(page(c + channels).subarray(Math.max(0, start - p), n), Math.max(start, p) - offset);
+      if ((p - first) % (64 * block) === 0) progress(Math.max(0, (p - start) / (end - start)));
+    }
+    next = end;
+  };
 }
 
 // Short linked waveform overlaps avoid smearing percussive hits over an FFT
 // window. Reuse the transport's normalized cross-correlation lag search.
-function rhythm({ src, out, map, rate, start, end, progress }: Job) {
-  const hop = Math.round(rate * 0.012);
-  const tail = src.map(() => new Float32Array(hop));
-  const work = src.map(() => new Float32Array(hop * 3));
+function rhythmReader(src: PcmAudio) {
+  const hop = Math.round(src.sampleRate * 0.012);
+  const tail = src.planes.map(() => new Float32Array(hop));
+  const work = src.planes.map(() => new Float32Array(hop * 3));
   const mix = Float32Array.from({ length: hop }, (_, j) => 0.5 - 0.5 * Math.cos((Math.PI * j) / hop));
-  for (let p = start; p < end; p += hop) {
-    const center = Math.round(mapTime(map, p / rate, true) * rate);
-    const first = Math.max(0, center - Math.floor(hop / 2));
-    const limit = Math.min(hop, Math.max(0, src[0].length - first - hop));
-    for (let c = 0; c < src.length; c++) {
-      work[c].fill(0);
-      work[c].set(src[c].subarray(first, first + 3 * hop));
-    }
-    const lag =
-      p === start
-        ? center - first
-        : bestLag(tail, work, Math.min(limit, center - first), limit, Math.max(1, Math.round(rate / 8000)));
-    for (let c = 0; c < src.length; c++) {
-      for (let j = 0; j < Math.min(hop, end - p); j++) {
-        const a = p === start ? 1 : mix[j];
-        out[c][p + j] = work[c][lag + j] * a + tail[c][j] * (1 - a);
+  let next = -1;
+  return ({ out, offset, map, rate, start, end, progress }: Job) => {
+    for (let p = start; p < end; p += hop) {
+      const center = Math.round(mapTime(map, p / rate, true) * rate);
+      const first = Math.max(0, center - Math.floor(hop / 2));
+      const limit = Math.min(hop, Math.max(0, src.length - first - hop));
+      for (let c = 0; c < out.length; c++) src.read(c, first, hop * 3, work[c]);
+      const lag =
+        p !== next
+          ? center - first
+          : bestLag(tail, work, Math.min(limit, center - first), limit, Math.max(1, Math.round(rate / 8000)));
+      const count = Math.min(hop, end - p);
+      for (let c = 0; c < out.length; c++) {
+        for (let j = 0; j < count; j++) {
+          const a = p !== next ? 1 : mix[j];
+          out[c][p - offset + j] = work[c][lag + j] * a + tail[c][j] * (1 - a);
+        }
+        tail[c].set(work[c].subarray(lag + count, lag + count + hop));
       }
-      tail[c].set(work[c].subarray(lag + hop, lag + 2 * hop));
+      next = p + count;
+      if ((p - start) % (hop * 32) === 0) progress((p - start) / (end - start));
     }
-    if ((p - start) % (hop * 32) === 0) progress((p - start) / (end - start));
-  }
+  };
 }
 
 // Varispeed uses bandlimited resampling. Cache fractional-delay filters for
 // the current segment only, reducing the cutoff for faster segments.
-function tape({ src, out, map, rate, start, end, progress }: Job) {
-  const radius = 40,
-    phases = 512;
-  const highCut = (k: number) =>
-    k < 0 || k >= map.length - 1 ? 1 : 0.94 / Math.max(1, (map[k + 1].x - map[k].x) / (map[k + 1].y - map[k].y));
-  for (let k = 0; k < map.length - 1; k++) {
-    const a = map[k],
-      b = map[k + 1],
-      speed = (b.x - a.x) / (b.y - a.y);
-    const left = Math.max(start, Math.round(a.y * rate)),
-      right = Math.min(end, Math.round(b.y * rate));
-    const cache: Float32Array[] = [];
-    const mid = highCut(k),
-      before = Math.min(mid, highCut(k - 1)),
-      after = Math.min(mid, highCut(k + 1));
-    for (let p = left; p < right; p++) {
-      const position = a.x * rate + (p - a.y * rate) * speed;
-      const center = Math.floor(position),
-        phase = Math.round((position - center) * phases);
-      // Transition the anti-alias filter on the slower side of each pin.
-      const cutoff = Math.min(
-        mid,
-        before + ((mid - before) * (p - left)) / radius,
-        after + ((mid - after) * (right - p)) / radius,
-      );
-      const key = cutoff === mid ? phase : phases + 1;
-      if (key !== phase || !cache[key]) {
-        let sum = 0;
-        const taps = Float32Array.from({ length: 2 * radius + 1 }, (_, j) => {
-          const x = Math.PI * (j - radius - phase / phases);
-          const value = (x ? Math.sin(cutoff * x) / x : cutoff) * (0.5 + 0.5 * Math.cos(x / radius));
-          sum += value;
-          return value;
-        });
-        cache[key] = taps.map((t) => t / sum);
+function tapeReader(src: PcmAudio) {
+  let last = -1;
+  let cache: Float32Array[] = [];
+  return ({ out, offset, map, rate, start, end, progress }: Job) => {
+    const radius = 40,
+      phases = 512;
+    const highCut = (k: number) =>
+      k < 0 || k >= map.length - 1 ? 1 : 0.94 / Math.max(1, (map[k + 1].x - map[k].x) / (map[k + 1].y - map[k].y));
+    for (let k = 0; k < map.length - 1; k++) {
+      const a = map[k],
+        b = map[k + 1],
+        speed = (b.x - a.x) / (b.y - a.y);
+      const left = Math.max(start, Math.round(a.y * rate)),
+        right = Math.min(end, Math.round(b.y * rate));
+      if (right <= left) continue;
+      if (k !== last) {
+        cache = [];
+        last = k;
       }
-      const taps = cache[key];
-      for (let c = 0; c < src.length; c++) {
-        let value = 0;
-        for (let j = 0; j < taps.length; j++) value += taps[j] * (src[c][center - radius + j] ?? 0);
-        out[c][p] = value;
+      const origin = Math.max(0, Math.floor(a.x * rate + (left - a.y * rate) * speed) - radius);
+      const count = Math.ceil(a.x * rate + (right - a.y * rate) * speed) + radius + 1 - origin;
+      const input = src.planes.map((_, c) => src.read(c, origin, count));
+      const mid = highCut(k),
+        before = Math.min(mid, highCut(k - 1)),
+        after = Math.min(mid, highCut(k + 1));
+      for (let p = left; p < right; p++) {
+        const position = a.x * rate + (p - a.y * rate) * speed;
+        const center = Math.floor(position),
+          phase = Math.round((position - center) * phases);
+        // Transition the anti-alias filter on the slower side of each pin.
+        const cutoff = Math.min(
+          mid,
+          before + ((mid - before) * (p - Math.round(a.y * rate))) / radius,
+          after + ((mid - after) * (Math.round(b.y * rate) - p)) / radius,
+        );
+        const key = cutoff === mid ? phase : phases + 1;
+        if (key !== phase || !cache[key]) {
+          let sum = 0;
+          const taps = Float32Array.from({ length: 2 * radius + 1 }, (_, j) => {
+            const x = Math.PI * (j - radius - phase / phases);
+            const value = (x ? Math.sin(cutoff * x) / x : cutoff) * (0.5 + 0.5 * Math.cos(x / radius));
+            sum += value;
+            return value;
+          });
+          cache[key] = taps.map((t) => t / sum);
+        }
+        const taps = cache[key];
+        for (let c = 0; c < out.length; c++) {
+          let value = 0;
+          for (let j = 0; j < taps.length; j++) value += taps[j] * (input[c][center - origin - radius + j] ?? 0);
+          out[c][p - offset] = value;
+        }
+        if (p % 32768 === 0) progress((p - start) / (end - start));
       }
-      if (p % 32768 === 0) progress((p - start) / (end - start));
     }
+  };
+}
+
+// Both live monitoring and the offline worker use this same renderer.
+// The preview only materializes a bounded ring of blocks that playback requests.
+export async function timeReader(src: PcmAudio, opt: Pitch | Stretch, span: SampleSpan, init: typeof initStretch) {
+  const { length, sampleRate: rate } = src;
+  const map =
+    opt.kind === 'stretch'
+      ? makeWarp(opt, span, rate, length)
+      : [
+          { x: 0, y: 0 },
+          { x: src.duration, y: src.duration },
+        ];
+  const size = Math.round(map.at(-1).y * rate);
+  if (size * src.numberOfChannels > 160_000_000)
+    throw Error('The result is too large. Shorten the range or reduce its duration.');
+  for (let i = 1; i < map.length; i++) {
+    const ratio = (map[i].y - map[i - 1].y) / (map[i].x - map[i - 1].x);
+    if (!(ratio >= 0.12499 && ratio <= 8.00001))
+      throw Error('Move pins farther apart. Each interval supports ⅛× to 8× duration.');
   }
+  const start = span.start,
+    end = size - (length - span.end);
+  const fade = Math.min(Math.round(rate * 0.005), Math.floor(Math.min(end - start, span.end - start) / 2));
+  const draw =
+    opt.kind === 'stretch' && !opt.preserve
+      ? tapeReader(src)
+      : opt.kind === 'stretch' && opt.algorithm === 'rhythm'
+        ? rhythmReader(src)
+        : spectralReader(src, await init(), opt.kind === 'pitch' ? opt : undefined);
+  const chunk =
+    opt.kind === 'stretch' && opt.preserve && opt.algorithm === 'rhythm' ? 8 * Math.round(rate * 0.012) : 4096;
+  function read(offset: number, count: number, progress: Progress = () => {}) {
+    const out = src.planes.map(() => new Float32Array(count));
+    const first = Math.max(offset, start),
+      last = Math.min(offset + count, end);
+    if (last > first) draw({ src, out, offset, map, rate, start: first, end: last, progress });
+    for (let c = 0; c < out.length; c++) {
+      if (offset < start) src.copyTo(out[c], 0, c, offset, Math.min(count, start - offset));
+      if (offset + count > end) {
+        const p = Math.max(offset, end);
+        src.copyTo(out[c], p - offset, c, span.end + p - end, offset + count - p);
+      }
+      const blend = (pos: number, source: number, reverse: boolean) => {
+        if (pos >= last || pos + fade <= first) return;
+        const original = src.read(c, source, fade);
+        for (let j = Math.max(first - pos, 0); j < Math.min(last - pos, fade); j++) {
+          const a = 0.5 + 0.5 * Math.cos((Math.PI * (reverse ? fade - j - 1 : j)) / fade);
+          const i = pos - offset + j;
+          out[c][i] += a * (original[j] - out[c][i]);
+        }
+      };
+      if (start > 0) blend(start, start, false);
+      if (end < size) blend(end - fade, span.end - fade, true);
+    }
+    return out;
+  }
+  return { read, size, chunk, map: opt.kind === 'stretch' ? map : undefined };
 }
 
 export async function retime(
-  src: Float32Array[],
+  planes: Float32Array[],
   rate: number,
   opt: Pitch | Stretch,
   span: SampleSpan,
   progress: Progress,
   init: typeof initStretch,
 ) {
-  const length = src[0].length;
-  const map =
-    opt.kind === 'stretch'
-      ? makeWarp(opt, span, rate, length)
-      : [
-          { x: 0, y: 0 },
-          { x: length / rate, y: length / rate },
-        ];
-  const size = Math.round(map.at(-1).y * rate);
-  if (size * src.length > 160_000_000)
-    throw Error('The result is too large. Shorten the range or reduce its duration.');
-  if (opt.kind === 'stretch' && map.every((p) => Math.abs(p.x - p.y) < 1e-9)) return { planes: src, map: undefined };
   if (
-    opt.kind === 'pitch' &&
-    opt.semitones + opt.cents / 100 === 0 &&
-    (!opt.automate || opt.line.every((p) => !p.y))
-  ) {
-    return { planes: src, map: undefined };
+    opt.kind === 'stretch'
+      ? opt.percent === 100 && opt.pins.every((p) => p.x === p.y)
+      : opt.semitones + opt.cents / 100 === 0 && (!opt.automate || opt.line.every((p) => !p.y))
+  )
+    return { planes, map: undefined };
+  const reader = await timeReader(PcmAudio.fromChannels(planes, rate), opt, span, init);
+  // Bound the resampling scratch space even for a multi-hour varispeed edit.
+  const output = planes.map(() => new Float32Array(reader.size));
+  // Keep synthesis boundaries identical to uninterrupted preview playback.
+  const stride = reader.chunk;
+  for (let i = 0; i < reader.size; i += stride) {
+    const part = reader.read(i, Math.min(stride, reader.size - i));
+    part.forEach((channel, c) => output[c].set(channel, i));
+    if (i + stride >= reader.size || !(i % (stride * 16))) progress(Math.min(1, (i + stride) / reader.size));
   }
-  const { start } = span,
-    end = size - (length - span.end);
-  for (let i = 1; i < map.length; i++) {
-    const ratio = (map[i].y - map[i - 1].y) / (map[i].x - map[i - 1].x);
-    if (!(ratio >= 0.12499 && ratio <= 8.00001))
-      throw Error('Move pins farther apart. Each interval supports ⅛× to 8× duration.');
-  }
-  const out = src.map((x) => {
-    const y = new Float32Array(size);
-    y.set(x.subarray(0, start));
-    y.set(x.subarray(span.end), end);
-    return y;
-  });
-  const job = { src, out, map, rate, start, end, progress };
-  if (opt.kind === 'stretch' && !opt.preserve) tape(job);
-  else if (opt.kind === 'stretch' && opt.algorithm === 'rhythm') rhythm(job);
-  else await spectral(job, init, opt.kind === 'pitch' ? opt : undefined);
-  const fade = Math.min(Math.round(rate * 0.005), Math.floor(Math.min(end - start, span.end - start) / 2));
-  // Match the unmodified samples at both splice points inside the edit.
-  for (let c = 0; c < out.length; c++)
-    for (let i = 0; i < fade; i++) {
-      const a = 0.5 + 0.5 * Math.cos((Math.PI * i) / fade);
-      if (start > 0) out[c][start + i] += a * (src[c][start + i] - out[c][start + i]);
-      if (end < size) out[c][end - i - 1] += a * (src[c][span.end - i - 1] - out[c][end - i - 1]);
-    }
-  return { planes: out, map: opt.kind === 'stretch' ? map : undefined };
+  return { planes: output, map: reader.map };
 }

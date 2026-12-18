@@ -1,4 +1,8 @@
+import type { AudioHistoryState } from '../../store';
+export type Dither = 'off' | 'triangular' | 'highpass';
 export type ExportOptions = {
+  seed?: number;
+  dither?: Dither;
   format: 'wav' | 'aiff' | 'mp3';
   scope: 'all' | 'time' | 'regions' | 'inverse';
   loopPass?: boolean;
@@ -58,7 +62,26 @@ export function pcmHeader(frames: number, channels: number, rate: number, depth:
 export const quantize = (x: number, scale: number) =>
   Math.max(-scale, Math.min(scale - 1, Math.round(x * scale)));
 
-export function pcmBlock(planes: Float32Array[], depth: number, aiff: boolean) {
+export function exactPCM(audio:AudioHistoryState, options:ExportOptions) {
+  return audio.operation?.type==='load' && audio.sourceDepth>0 && audio.sourceDepth<=options.depth &&
+    !audio.audioBuffer.sourcePeaks && options.rate===audio.sampleRate &&
+    (options.scope==='all'||options.scope==='time') && options.channel!=='mid' && options.channel!=='side';
+}
+
+// MurmurHash3 finalizer. Mix the frame and stream keys separately so that
+// two channels cannot be shifted copies of the same draw sequence. PCM
+// file limits cap integer exports below 2^32 frames per channel.
+function mix(x:number) {
+  x=Math.imul(x^(x>>>16),0x85ebca6b);
+  x=Math.imul(x^(x>>>13),0xc2b2ae35);
+  return (x^(x>>>16))>>>0;
+}
+const uniform=(n:number,key:number)=>mix(mix(n)^key)/4294967296;
+export function pcmBlock(planes: Float32Array[], depth: number, aiff: boolean,
+  dither:Dither='off', first=0, seed=0, stats?:{saturated:number}) {
+  const noise=depth!==32 && dither!=='off';
+  const keys=noise?planes.map((_,c)=>mix(seed+c*2)):null;
+  const second=noise?planes.map((_,c)=>mix(seed+c*2+1)):null;
   const stride = depth / 8;
   const scale = 2 ** (depth - 1);
   const result = new ArrayBuffer(planes[0].length * planes.length * stride);
@@ -69,7 +92,11 @@ export function pcmBlock(planes: Float32Array[], depth: number, aiff: boolean) {
       const x = planes[c][i];
       if (depth === 32 && !aiff) view.setFloat32(offset, x, true);
       else {
-        const sample = quantize(x, scale);
+        const n=first+i;
+        const add=noise ? uniform(n,keys[c])-(dither==='highpass'?uniform(n-1,keys[c]):uniform(n,second[c])) : 0;
+        const rounded=Math.round(x*scale+add);
+        const sample=Math.max(-scale,Math.min(scale-1,rounded));
+        if(stats && rounded!==sample)stats.saturated++;
         if (depth === 32) view.setInt32(offset, sample);
         else {
           view.setUint16(offset + Number(aiff && depth === 24), sample, !aiff);

@@ -38,7 +38,7 @@ export function LayerStrip() {
   </div>;
 }
 
-export function Waveform({ audio, size, view }: PlotProps) {
+export function Waveform({ audio, size, view, remap, page }: PlotProps & {remap?:(x:number)=>number;page?:{from:number;part:Float32Array[];length:number}}) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const blend = useAppStore(s => s.blend);
   const visible = blend > -100;
@@ -54,10 +54,10 @@ export function Waveform({ audio, size, view }: PlotProps) {
     ctx.strokeStyle = '#d64221';
     ctx.lineWidth = dpr;
     let frame = 0;
-    const columns = peakColumns(audio.audioBuffer, view, w);
+    const columns = peakColumns(audio.audioBuffer, view, w, remap, page);
     // At sample-level zoom connect successive samples instead of
     // drawing disconnected points. Wider views retain every peak.
-    if (audio.audioBuffer.length * (view.endX - view.startX) <= 2*w) {
+    if (!page && !remap && audio.audioBuffer.length * (view.endX - view.startX) <= 2*w) {
       const start = view.startX * audio.audioBuffer.length;
       const step = (view.endX - view.startX) * audio.audioBuffer.length / w;
       const first = Math.max(0, Math.floor(start)-1);
@@ -92,7 +92,7 @@ export function Waveform({ audio, size, view }: PlotProps) {
     };
     draw();
     return () => cancelAnimationFrame(frame);
-  }, [visible, audio, size, view]);
+  }, [visible, audio, size, view, remap, page]);
   return <canvas ref={canvas} aria-hidden="true" className="plot-layer waveform" style={{ opacity: layerOpacity(blend).wave }}/>;
 }
 

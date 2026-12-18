@@ -34,20 +34,23 @@ export function GateControls({ audio, gate, close }: { audio: PcmAudio; gate: No
   }, [audio, trace]);
   return <>
     <Slider name="Threshold" unit="dBFS" min={-96} max={0} step={.1} neutral={defaultGate.threshold} value={gate.threshold} change={threshold => update({threshold})}/>
-    <div className="fx-segment" {...parameterReset(() => update({mute:defaultGate.mute}))}>
-      <button aria-pressed={!gate.mute} onClick={() => update({mute:false})}>Reduce</button>
-      <button aria-pressed={gate.mute} onClick={() => update({mute:true})}>Mute (−∞)</button>
+    <div className="fx-segment" {...parameterReset(() => update({mute:false,trim:false}))}>
+      <button aria-pressed={!gate.mute && !gate.trim} onClick={() => update({mute:false,trim:false})}>Reduce</button>
+      <button aria-pressed={gate.mute} onClick={() => update({mute:true,trim:false})}>Mute (−∞)</button>
+      <button aria-pressed={!!gate.trim} onClick={() => update({mute:false,trim:true})}>Trim</button>
     </div>
-    {!gate.mute && <Slider name="Reduction" unit="dB" min={1} max={90} neutral={defaultGate.depth} value={gate.depth} change={depth => update({depth})}/>}
+    {gate.trim && <Slider name="Minimum gap" unit="ms" min={0} max={2000} step={5} value={gate.minGap}
+      neutral={defaultGate.minGap} change={minGap=>update({minGap})}/>}
+    {!gate.mute && !gate.trim && <Slider name="Reduction" unit="dB" min={1} max={90} neutral={defaultGate.depth} value={gate.depth} change={depth => update({depth})}/>}
     <Slider name="Fade in" unit="ms" min={0} max={500} neutral={defaultGate.attack} value={gate.attack} change={attack => update({attack})}/>
     <Slider name="Hold" unit="ms" min={0} max={1000} neutral={defaultGate.hold} value={gate.hold} change={hold => update({hold})}/>
     <Slider name="Fade out" unit="ms" min={0} max={3000} neutral={defaultGate.release} value={gate.release} change={release => update({release})}/>
     <label className="gate-check" {...parameterReset(() => setGatePreview(true))}><input type="checkbox" checked={show} onChange={e => setGatePreview(e.target.checked)}/>Show gate overlay</label>
     <div className="gate-stats">{trace ? <>
-      <span>{trace.seconds.toFixed(2)} s affected</span><span>Now <PlayheadReduction {...trace}/></span>
+      <span>{trace.seconds.toFixed(2)} s {gate.trim?'trimmed':'affected'}</span><span>Now <PlayheadReduction {...trace}/></span>
     </> : error ? 'Could not load the gate overlay.' : 'Detecting quiet passages…'}</div>
     <button className="fx-view" onClick={() => { setGatePreview(true); close(); }}>View on timeline</button>
-    <p>Both channels open together. Fade in starts before the sound. Mute keeps the timing intact.</p>
+    <p>Both channels open together. Fade in starts before the sound. {gate.trim ? 'Trim removes fully closed gaps and shortens the recording.' : 'Mute keeps the timing intact.'}</p>
   </>;
 }
 
@@ -69,7 +72,7 @@ export function GateLayer({ audio, size, view }: PlotProps) {
     ctx.fillStyle = '#007d67';
     // Average attenuation across the visible column. At high magnification
     // use the same linear interpolation as the PCM renderer.
-    const weight = gate.mute ? 1 : .22 + .72 * Math.min(1, gate.depth / 36);
+    const weight = gate.trim || gate.mute ? 1 : .22 + .72 * Math.min(1, gate.depth / 36);
     const reduction = new Float32Array(w);
     for (let x=0; x<w; x++) {
       const a = start + x*stride, i = Math.floor(a);
@@ -108,7 +111,7 @@ export function GateLayer({ audio, size, view }: PlotProps) {
     <canvas ref={ref} aria-hidden="true" className="plot-layer gate-envelope"/>
     <button className="gate-legend" aria-label="Hide gate overlay" onPointerDown={e => e.stopPropagation()}
       onClick={() => useAppStore.getState().setGatePreview(false)}>
-      <i/>{gate.mute ? 'Gate mute' : 'Gate −'+gate.depth+' dB'} · Now <PlayheadReduction {...trace}/><EyeOff size={13}/>
+      <i/>{gate.trim ? 'Trim' : gate.mute ? 'Gate mute' : 'Gate −'+gate.depth+' dB'} · Now <PlayheadReduction {...trace}/><EyeOff size={13}/>
     </button>
   </>;
 }

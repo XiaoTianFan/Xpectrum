@@ -157,20 +157,22 @@ Use **Open** to select multiple files at once. Choose **Open another** to add an
 
 Double-click or double-tap a parameter in **Edit** to restore its individual default. This works on sliders, values, EQ bands and the amount dial. A pitch point returns to zero offset and a stretch pin returns toward its original timing within the limits of adjacent pins. Playback speed resets to 1× and the layer blend resets to the center.
 
-In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. The tools process the current recording or the video's decoded audio mix. Spectral Repair targets drawn regions and Time stretch can use a selected time range. Selections still control looping and Solo. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Metering never commits audio. Each open recording keeps its own settings.
+In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. The tools process the current recording or the video's decoded audio mix. Spectral Repair targets drawn regions and Time stretch can use a selected time range. Selections still control looping and Solo. Changing a parameter automatically previews the effect in playback. Toggle **Preview** to compare with the original. Opening a tool never starts playback by itself. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Metering never commits audio. Each open recording keeps its own settings.
 
 ### Equalizer
 
 Drag a numbered point horizontally for frequency and vertically for gain. Select the band to change shape, frequency, gain or Q numerically. Low cut, high cut and notch use frequency and Q. Add up to eight bands and bypass individual ones with their checkboxes. Drag the **Amount** dial up or right, or focus it and use the arrow keys. At 0% the signal passes unchanged. At 100% each band has its configured response. The dial scales shelf and bell gains in dB and blends each cut or notch with unity.
 
-- **Low latency** uses a cascade of biquads. Turn on **Preview** and play while adjusting. The player crossfades filter changes. The real-time filter runs after playback speed and selection processing. Audition at 1× without Solo to hear the full-track response.
-- **Linear phase** uses a centered symmetric FIR. Choose **Prepare preview**, then **Preview** to hear the render. The finite kernel smooths very narrow features and can introduce pre-ringing, but keeps the original length and timing. Changing a parameter invalidates the prepared sound.
+- **Low latency** uses a cascade of biquads. Play while adjusting. The player crossfades filter changes. The real-time filter runs after playback speed and selection processing. Audition at 1× without Solo to hear the full-track response.
+- **Linear phase** uses a centered symmetric FIR. The finite kernel smooths very narrow features and can introduce pre-ringing, but keeps the original length and timing. Changing a parameter starts a new render.
+
+When multiple recordings are open, choose a **Reference** and click **Match EQ**. Xpectrum fits eight editable bands to the difference between the average spectra, compensating for overall level and reducing the influence of near-silent bands. Use **Amount** to moderate the result. Matching tone does not match loudness.
 
 Close the dialog to keep the small response graph and dial in Edit. Applying EQ again processes the last edit a second time. Boosts can exceed full scale. Xpectrum keeps floating-point peaks internally, so check headroom before integer export.
 
 ### Loudness
 
-Set integrated loudness in LUFS and the true peak ceiling in dBTP, then select **Calculate**. Review the measured before and after levels, toggle **Preview** to compare, and choose **Apply loudness** to keep the result. The separate **Match** control in the recording bar affects listening only.
+Set integrated loudness in LUFS and the true peak ceiling in dBTP. The calculation starts automatically. Review the measured before and after levels, toggle **Preview** to compare, and choose **Apply loudness** to keep the result. The separate **Match** control in the recording bar affects listening only.
 
 The processor uses the same gated BS.1770 loudness measurement as Analysis. It first tries a constant gain. If the peaks would exceed the ceiling, it searches different drive, lookahead and recovery settings using a K-weighted energy profile and 4× oversampled peak estimates. A single gain envelope keeps the channels linked. It remeasures the rendered samples and corrects residual error within the ceiling. If both goals cannot be met, the measured shortfall appears before applying. At least 400 ms of audio above the loudness gate is needed. True peak is an estimate at the source sample rate. Lossy encoding or resampling can change peaks.
 
@@ -178,24 +180,35 @@ The processor uses the same gated BS.1770 loudness measurement as Analysis. It f
 
 Set the threshold in dBFS. **Reduce** lowers quiet audio by the chosen depth. **Mute** silences it without cutting time. A peak on either channel opens both. Fade in begins ahead of the crossing, Hold keeps the gate open across brief gaps, and Fade out controls its return to the reduced level.
 
-The teal overlay covers affected time ranges on both the waveform and spectrogram. The line drops as the gate closes. The readout follows attenuation at the playhead. On mobile, **View on timeline** closes the panel and keeps the overlay visible. **Prepare preview** and **Preview** let you listen before applying.
+The teal overlay covers affected time ranges on both the waveform and spectrogram. The line drops as the gate closes. The readout follows attenuation at the playhead. On mobile, **View on timeline** closes the panel and keeps the overlay visible. **Trim** cuts fully closed gaps that meet **Minimum gap** and joins the remaining material with the opening and closing fades. This shortens the track and retimes linked video. Shorter gaps stay intact.
 
 ### Restoration
 
-Use **Prepare preview**, then toggle **Preview** during playback. **Listen to removed signal only** plays the difference to help you hear when a setting affects the music. **Apply edit** keeps the cleaned audio, even when listening to the difference.
+Toggle **Preview** during playback to compare the processed and original audio. **Listen to removed signal only** plays the difference to help you hear when a setting affects the music. **Apply edit** keeps the cleaned audio, even when listening to the difference.
 
-- **Spectral Repair** reconstructs sound inside a spectrogram selection. Paint over a defect with a small margin. Time mode predicts missing audio from surrounding frames. Frequency mode interpolates from nearby bins. Auto chooses based on the region. Strength blends the repair. Reconstruction is an estimate, particularly on long gaps or changing notes.
+- **Spectral Repair** reconstructs sound inside a spectrogram selection. Paint over a defect with a small margin. **Horizontal** predicts missing audio from nearby frames. **Vertical** interpolates between nearby frequencies. **2D · Both** blends both estimates according to the distance to clean audio. Strength blends the repair. Reconstruction is an estimate, particularly on long gaps or changing notes.
 - **De-noise** reduces background sound underneath music. Mark room tone and choose **Learn selection** to store a per-channel noise print from the selected time intervals. The print stays available when you change selections. **Automatic** estimates noise from low-energy frames at each frequency. Adjust reduction, threshold and smoothing while listening for lost detail.
 - **De-click** interpolates short impulsive defects. **De-crackle** adds a pass for smaller clicks. Start conservatively on percussion.
+- **De-esser** attenuates the sibilant band when it becomes pronounced. Adjust the center frequency, threshold, reduction limit and release. Teal shading shows reduction over time.
+- **De-clipper** estimates missing peaks using the slopes on either side of short flattened areas. Set the threshold just below the plateau and adjust restoration strength. Orange marks identify repairs. Long or badly damaged peaks may be unrecoverable.
 - **De-hum** follows a 50 Hz, 60 Hz or custom fundamental and its harmonics. Set drift to zero for fixed hum. The preview reports the frequency range it tracked.
 
+### Fade and stereo image
+
+- **Fade** applies a fade in or out independently to each selected time range. Without a selection it spans the entire recording. Choose a linear, smooth, equal-power or exponential curve.
+- **Stereo image** provides separate left and right gains, equal-power panning and stereo width. Set width to 0% to collapse to mono or 100% for the original width. Mono inputs produce a panned stereo output.
+
 ## Pitch and time
+
+The fast preview synthesizes blocks around the playhead on demand and retains up to 48 blocks. A worker renders the full track in the background after you finish adjusting a control. **Apply** reuses the finished audio and spectrogram when available. A seek primes the local synthesis window, so the first transient can differ slightly from continuous playback.
+
+Run `node --import tsx bench/time-preview.mjs 180` to compare preparation of 4,096 stereo frames near the middle of a three-minute recording with rendering the whole file. At 48 kHz on the development machine, the median of nine initial block reads was 13.2 ms for pitch and 11.3 ms for stretch. The full renders took 5.84 s and 5.88 s respectively. These figures measure synthesis only. Browser scheduling, drawing, device buffering and the output route add latency.
 
 - **Pitch shift** changes the whole track by semitones and cents without changing its duration. With **Pitch automation** on, tap directly on the main spectrogram or waveform to add points. Drag to change timing and pitch, or choose **Freehand** to draw a continuous offset. The center line is zero, with an octave above and below. Select a point for exact adjustment in the side panel. Uncheck automation to hear only the base shift.
 - **Time stretch** works on a whole track or selected interval. Use **Select range** to drag across the main display or choose a previous selection in **Range**. With multiple disjoint selections, choose the interval to edit. **Duration** controls the interval length. In **Move pins**, tap a sound directly in the editor and drag the numbered line horizontally. The dashed marker shows its source, and the label gives the original and resulting times. The overlay displays relative placement within the edited interval. Endpoints follow the chosen duration and pins stay in order. Each interval supports ⅛ to 8 times its original duration.
 - On a phone, use **Draw on timeline** or **Edit pins on timeline** to close the drawer. Reopen **Tools** to change values or prepare a preview. Pinch with two fingers to zoom, or tap the bottom ruler to seek. Delete a selected interior point or pin with the trash button or Delete key.
 - With **Preserve pitch** on, **Music** uses the [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) spectral engine ([MIT license](public/signalsmith-stretch-LICENSE.txt)). **Rhythm** uses short, correlated waveform overlaps. With preservation off, bandlimited varispeed links pitch to local speed. Extreme shifts and short intervals can introduce artifacts.
-- Use **Prepare preview**, then **Preview**. The editor cursor follows source time until you apply the edit. Footer speed runs independently and never changes exports. Applying updates the selection, playhead and waveform, and retimes video preview and picture export. Video retiming requires browser support for decoding and encoding the picture.
+- The player renders audio near the cursor first. While you drag, the graph projects the source spectrum and waveform onto the new timeline. The completed render replaces the estimate with measured samples and a new spectrogram. The cursor follows output time on the graph. The transport retains the original recording position until you apply the edit. Footer speed runs independently and never changes exports. Applying updates the selection, playhead and waveform, and retimes video preview and picture export. Video retiming requires browser support for decoding and encoding the picture.
 
 ## Matching time
 
@@ -233,7 +246,11 @@ In **Tools → Edit**, use **Frequency** to select a steady noise across the rec
 
 ## Exporting audio and video
 
-Integer PCM currently uses rounding. See [dither research and export audition proposal](docs/DITHER.md) for measurements and the proposed workflow.
+Apply the current tool to include it in the file. Xpectrum keeps samples above 0 dBFS in floating point during editing and flags them below the graph. Reduce gain or use Loudness before exporting to an integer format. A 32-bit float WAV or MOV can preserve the peaks for further processing. Playback gain does not change the export.
+
+**Dither** appears for 16- and 24-bit PCM in WAV, AIFF and MOV. **Auto** uses triangular dither unless the original integer samples already fit. **Off** rounds without dither. **High-pass triangular** moves noise toward the treble. Dither only affects the last conversion to integer samples.
+
+Use **Play audition** to loop six seconds from the playhead or the end of the export. **Source** plays the edited audio after range, channel and sample-rate conversion. **Export** plays the decoded PCM codes. **Difference** plays their difference. Hold **+40 dB** to monitor the error with a level limit and release to return to unity. Keep normal listening volume. See [Dither and audition](docs/DITHER.md) for measurements and limitations.
 
 In **Editor**, choose **Export**. On a phone, open **Tools** first. Give the file a name and select a format and sample rate. WAV offers 16- or 24-bit PCM and 32-bit float. AIFF offers 16-, 24- or 32-bit PCM. MP3 offers 128–320 kbps at 32, 44.1 or 48 kHz.
 

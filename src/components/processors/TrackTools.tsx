@@ -4,14 +4,27 @@ import { ArrowLeft, ArrowUpRight, AudioLines, Gauge, Headphones } from 'lucide-r
 import { useAppStore } from '../../store';
 import { coefficients } from '../../lib/processors/eq';
 import type { Effect } from '../../lib/processors/model';
-import { renderEffect } from '../../lib/processors/render';
+import { Additional } from './Additional';
+import { usePreview } from './usePreview';
+import { applyEffect } from '../../lib/processors/render';
 import { defaultTarget, type Target, type TargetReport } from '../../lib/processors/target';
 import { Amount, Slider } from './Controls';
 import { GateControls } from './Gate';
 import { EQCurve, Equalizer } from './Equalizer';
 import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
-import { Bandage, Wind, Activity, Waves, Music2, StretchHorizontal } from 'lucide-react';
+import {
+  Bandage,
+  Wind,
+  Activity,
+  Waves,
+  Music2,
+  StretchHorizontal,
+  AudioWaveform,
+  ScissorsLineDashed,
+  ChartSpline,
+  FoldHorizontal,
+} from 'lucide-react';
 import './tools.css';
 
 function TargetControls({ value }: { value: Target }) {
@@ -24,7 +37,8 @@ function TargetControls({ value }: { value: Target }) {
         min={-36}
         max={-5}
         step={0.1}
-        neutral={defaultTarget.lufs} value={value.lufs}
+        neutral={defaultTarget.lufs}
+        value={value.lufs}
         change={(lufs) => change({ lufs })}
       />
       <Slider
@@ -33,24 +47,20 @@ function TargetControls({ value }: { value: Target }) {
         min={-12}
         max={0}
         step={0.1}
-        neutral={defaultTarget.ceiling} value={value.ceiling}
+        neutral={defaultTarget.ceiling}
+        value={value.ceiling}
         change={(ceiling) => change({ ceiling })}
       />
       <div className="fx-presets" {...parameterReset(() => change({ lufs: defaultTarget.lufs }))}>
         {[-23, -16, -14, -12].map((n) => (
-          <button
-            key={n}
-            aria-label={n + ' LUFS'}
-            aria-pressed={value.lufs === n}
-            onClick={() => change({ lufs: n })}
-          >
+          <button key={n} aria-label={n + ' LUFS'} aria-pressed={value.lufs === n} onClick={() => change({ lufs: n })}>
             {n}
           </button>
         ))}
       </div>
       <p>
-        Set a loudness target and peak ceiling. Xpectrum searches for the closest fit and measures the result.
-        Playback gain is excluded.
+        Set a loudness target and peak ceiling. Xpectrum searches for the closest fit and measures the result. Playback
+        gain is excluded.
       </p>
     </>
   );
@@ -103,43 +113,52 @@ export function TrackTools({ close }: { close: () => void }) {
   const page = useAppStore((s) => s.processorPanel);
   const processing = useAppStore((s) => s.isProcessing);
   const monitor = useAppStore((s) => s.monitor);
-  const { setProcessorPanel, setEffect, setMonitor } = useAppStore.getState();
+  const { setProcessorPanel, setEffect } = useAppStore.getState();
   const [modal, setModal] = useState(false);
   const [error, setError] = useState('');
   const [progress, setProgress] = useState<number>(null);
   const task = useRef<AbortController>(null);
   useEffect(() => () => task.current?.abort(), []);
   useEffect(() => setError(''), [audio, page, tools]);
-  if (!audio) return null;
+  const [armedEQ, arm] = useState<Effect>(null);
+  useEffect(() => {
+    if (page) arm(null);
+  }, [page]);
+  useEffect(() => {
+    if (modal) arm(eq);
+  }, [eq, modal]);
 
-  const rate = audio.sampleRate;
+  const rate = audio?.sampleRate ?? 48000;
   const effect: Effect = tools[page ?? 'eq'];
-  const live = effect.kind === 'eq' && effect.phase === 'low';
   const prepared = monitor?.kind === 'rendered' && monitor.effect === effect ? monitor : null;
-  const listening = monitor?.kind === 'live' || prepared?.listen === true;
   const hasEQ = !!coefficients(eq, rate).length;
   const unchanged =
     effect.kind === 'pitch'
       ? effect.semitones + effect.cents / 100 === 0 && (!effect.automate || effect.line.every((p) => !p.y))
       : effect.kind === 'stretch' && effect.percent === 100 && effect.pins.every((p) => p.x === p.y);
   const disabled =
+    !audio ||
     processing ||
     unchanged ||
     (page === 'repair' && !selected) ||
     (page === 'stretch' && tools.stretch.range >= 0 && !selected) ||
     (effect.kind === 'eq' && !hasEQ);
+  const auto = usePreview(effect, audio, disabled, !!page || modal || armedEQ === eq);
+  const listening = auto.listen;
+  if (!audio) return null;
   const working = progress !== null;
   const report = prepared?.report;
   const title = page ? titles[page] : 'EQ';
   const action = page === 'gate' ? 'gate' : page === 'loudness' ? 'loudness' : page ? 'edit' : 'EQ';
-  const apply = async (commit: boolean) => {
+  const apply = async () => {
     if (task.current) return;
     const controller = (task.current = new AbortController());
     setProgress(0);
     setError('');
     try {
-      await renderEffect(effect, commit, controller.signal, (n) => setProgress(Math.round(n * 100)));
-      if (commit) {
+      await applyEffect(effect, controller.signal, (n) => setProgress(Math.round(n * 100)));
+      if (!controller.signal.aborted) {
+        arm(null);
         setModal(false);
         setProcessorPanel(null);
         close();
@@ -152,24 +171,22 @@ export function TrackTools({ close }: { close: () => void }) {
     }
   };
   function preview() {
-    if (live) setMonitor(listening ? null : { kind: 'live' });
-    else if (prepared) setMonitor({ ...prepared, removed: false, listen: !listening || prepared.removed === true });
-    else void apply(false);
+    if (!page && !modal && armedEQ !== eq) arm(eq);
+    auto.toggle();
   }
-  const showToggle = live || !!prepared;
   const actions = (
     <div className="fx-actions">
       {prepared?.note && <p className="fx-listening">{prepared.note}</p>}
-      {prepared && ['repair', 'denoise', 'declick', 'dehum'].includes(page) && (
+      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'declip'].includes(page) && (
         <Removed audio={audio} prepared={prepared} />
       )}
       {report && <Report report={report} target={loudness} />}
-      {error && (
+      {(error || auto.error) && (
         <p role="alert" className="fx-caution">
-          {error}
+          {error || auto.error}
         </p>
       )}
-      {prepared?.peak > 1 && <p className="fx-caution">Peaks exceed 0 dBFS. Lower the level to avoid clipping.</p>}
+      {modal && monitor?.peak > 1 && <p className="fx-caution">Above 0 dBFS · Lower the gain before export.</p>}
       {working ? (
         <div className="fx-buttons">
           <span role="status">Processing · {progress}%</span>
@@ -177,29 +194,23 @@ export function TrackTools({ close }: { close: () => void }) {
         </div>
       ) : (
         <div className="fx-buttons">
-          <button
-            disabled={processing || (disabled && !listening)}
-            aria-pressed={showToggle ? listening : undefined}
-            onClick={preview}
-            aria-label={
-              showToggle ? 'Preview ' + title : page === 'loudness' ? 'Calculate loudness' : 'Prepare preview'
-            }
-          >
-            {showToggle && <Headphones size={15} />}
-            {showToggle ? 'Preview' : page === 'loudness' ? 'Calculate' : 'Prepare preview'}
+          <button disabled={disabled} aria-pressed={listening} onClick={preview} aria-label={'Preview ' + title}>
+            <Headphones size={15} /> Preview
           </button>
-          {(page !== 'loudness' || prepared) && (
-            <button className="fx-apply" disabled={disabled} onClick={() => apply(true)}>
-              Apply {action}
-            </button>
-          )}
+          <button className="fx-apply" disabled={disabled} onClick={apply}>
+            Apply {action}
+          </button>
         </div>
       )}
-      {listening && (
+      {listening && !auto.error && (
         <p className="fx-listening">
           {prepared?.removed
             ? 'Removed signal only · Apply keeps the cleaned audio.'
-            : 'Preview on · Apply before exporting.'}
+            : auto.pending && !prepared
+              ? 'Updating preview…'
+              : prepared?.buffer.streaming
+                ? 'Preview on · Rendering full track…'
+                : 'Preview on · Apply before exporting.'}
         </p>
       )}
       {!listening && prepared && <p>Toggle Preview during playback to compare.</p>}
@@ -219,7 +230,9 @@ export function TrackTools({ close }: { close: () => void }) {
           </button>
           <h3>{title}</h3>
           <span>
-            {page === 'repair' || (page === 'stretch' && tools.stretch.range >= 0) ? 'Selection' : 'Whole track'}
+            {page === 'repair' || (page === 'fade' && selected) || (page === 'stretch' && tools.stretch.range >= 0)
+              ? 'Selection'
+              : 'Whole track'}
           </span>
         </header>
         {effect.kind === 'pitch' || effect.kind === 'stretch' ? (
@@ -227,7 +240,12 @@ export function TrackTools({ close }: { close: () => void }) {
         ) : (
           <>
             <fieldset disabled={processing}>
-              {effect.kind === 'gate' ? (
+              {effect.kind === 'deess' ||
+              effect.kind === 'declip' ||
+              effect.kind === 'image' ||
+              effect.kind === 'fade' ? (
+                <Additional effect={effect} mono={audio.numberOfChannels === 1} rate={rate} close={close} />
+              ) : effect.kind === 'gate' ? (
                 <GateControls audio={audio} gate={gate} close={close} />
               ) : effect.kind === 'loudness' ? (
                 <TargetControls value={loudness} />
@@ -244,7 +262,15 @@ export function TrackTools({ close }: { close: () => void }) {
     <section className="fx-tools">
       <div className="fx-label">Whole track</div>
       <div className="eq-strip">
-        <button aria-label="Equalizer" aria-haspopup="dialog" disabled={processing} onClick={() => setModal(true)}>
+        <button
+          aria-label="Equalizer"
+          aria-haspopup="dialog"
+          disabled={processing}
+          onClick={() => {
+            arm(eq);
+            setModal(true);
+          }}
+        >
           <span>
             Equalizer <ArrowUpRight size={14} />
           </span>
@@ -253,7 +279,11 @@ export function TrackTools({ close }: { close: () => void }) {
         <Amount
           value={eq.amount}
           change={(amount) => {
-            if (!processing) setEffect({ ...eq, amount });
+            if (!processing) {
+              const next = { ...eq, amount };
+              arm(next);
+              setEffect(next);
+            }
           }}
         />
       </div>
@@ -267,6 +297,10 @@ export function TrackTools({ close }: { close: () => void }) {
             ['denoise', Wind],
             ['declick', Activity],
             ['dehum', Waves],
+            ['deess', AudioWaveform],
+            ['declip', ScissorsLineDashed],
+            ['fade', ChartSpline],
+            ['image', FoldHorizontal],
             ['pitch', Music2],
             ['stretch', StretchHorizontal],
           ] as const

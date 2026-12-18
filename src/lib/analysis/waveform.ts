@@ -24,15 +24,31 @@ function index(page: Float32Array) {
   return peaks;
 }
 
-export function* peakColumns(audio: PcmAudio, view: SpectrogramTimeView, width: number) {
+export function* peakColumns(audio: PcmAudio, view: SpectrogramTimeView, width: number, remap?:(x:number)=>number,
+  preview?:{from:number;part:Float32Array[];length:number}) {
   const start = view.startX * audio.length;
   const step = (view.endX - view.startX) * audio.length / width;
+  const at=(x:number)=>remap?Math.max(0,remap((start+step*x)/audio.length)*audio.length):start+step*x;
   for (const [channel, pages] of audio.planes.entries()) {
     for (let x = 0; x < width; x += 128) {
       const lows = new Float32Array(Math.min(128, width - x)), highs = new Float32Array(lows.length);
       for (let i = 0; i < lows.length; i++) {
-        const a = Math.min(audio.length - 1, Math.floor(start + step * (x + i)));
-        const b = Math.min(audio.length, Math.max(a + 1, Math.floor(start + step * (x + i + 1))));
+        // For the fast preview the cursor block already has actual PCM.
+        // Elsewhere project cached source extrema until the worker finishes.
+        if(preview) {
+          const stride=preview.length*(view.endX-view.startX)/width;
+          const left=preview.length*view.startX+(x+i)*stride-preview.from;
+          const page=preview.part[channel];
+          if(left>=0 && left+stride<=page.length) {
+            let low=Infinity, high=-Infinity;
+            for(let n=Math.floor(left);n<left+stride;n++){
+              low=Math.min(low,page[n]);high=Math.max(high,page[n]);
+            }
+            lows[i]=low;highs[i]=high;continue;
+          }
+        }
+        const a = Math.min(audio.length - 1, Math.floor(at(x+i)));
+        const b = Math.min(audio.length, Math.max(a + 1, Math.floor(at(x+i+1))));
         let lo = Infinity, hi = -Infinity;
         for (let j = a; j < b;) {
           const page = pages[Math.floor(j / PAGE_SIZE)];

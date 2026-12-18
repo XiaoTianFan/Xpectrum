@@ -1,5 +1,7 @@
 import { TimeLayer, beginTimeEdit, cancelTimeEdit, commitTimeEdit, currentTool, deletePoint, moveTimeEdit, useTimeline } from './processors/TimeLayer';
 import { straight } from '../lib/processors/warp';
+import { OverloadWarning, usePreviewGraph } from './processors/PreviewGraph';
+import { RepairLayer } from './processors/Additional';
 import { GateLayer } from './processors/Gate';
 import { timelineMode } from '../lib/dsp/audition';
 import { PlaybackMeter } from './PlaybackMeter';
@@ -81,6 +83,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const [software, setSoftware] = useState(false);
 
   const currentAudioState = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
+  const graph=usePreviewGraph(currentAudioState);
   const spectralTraces = useAnalysis(currentAudioState?.audioBuffer, s => s.visible.some(id => id !== 'onsets' && id !== 'tempo'));
   const amplitudeScale = blend === 100 && !spectralTraces && !selections.some(s => s.type !== 'time') &&
     (!currentSelection || currentSelection.type === 'time');
@@ -97,8 +100,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const timeTickCount = canvasSize.width < 480 ? 3 : 5;
   const frequencyTickCount = Math.max(2, Math.min(6, Math.floor(canvasSize.height / channelCount / 36)));
   const timeTicks = useMemo(
-    () => getVisibleTimeTicks(currentAudioState?.duration ?? 20, spectrogramView, timeTickCount),
-    [currentAudioState?.duration, spectrogramView, timeTickCount],
+    () => getVisibleTimeTicks(graph.duration ?? 20, spectrogramView, timeTickCount),
+    [graph.duration, spectrogramView, timeTickCount],
   );
 
   const frequencyTicks = useMemo(
@@ -185,13 +188,13 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
     try {
       rendererRef.current ??= createSpectrogramRenderer(canvas, software);
-      if (currentAudioState) rendererRef.current.render(currentAudioState.spectrogram, spectrogramView);
+      if (currentAudioState) rendererRef.current.render(graph.spectrum, spectrogramView);
     } catch (error) {
       if (software) throw error;
       console.warn('Switching to Canvas 2D for the spectrogram', error);
       setSoftware(true);
     }
-  }, [canvasSize, currentAudioState, spectrogramView, software]);
+  }, [canvasSize, currentAudioState, graph.spectrum, spectrogramView, software]);
 
   const syncDraftSelection = (nextSelection: Partial<SelectionArea> | null) => {
     draftSelectionRef.current = nextSelection;
@@ -360,14 +363,15 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
     if (!gesture.dragged && (!draft || e.pointerType === 'touch')) {
       if (!draft && !analyzing && !editTimeline && !isLooping && !audition) clearSelections();
-      void seekPlaybackToProgress(displayXToWorldX(gesture.start.x, gesture.view) * 100);
+      void seekPlaybackToProgress(graph.sourceX(displayXToWorldX(gesture.start.x, gesture.view)) * 100);
       return;
     }
     if (draft && isValidSelection(draft, getViewSpan(gesture.view))) {
       const committedSelection = normalizeSelection(draft as SelectionArea);
       if (chooseRange) {
         const s=useAppStore.getState();
-        replaceSelections(committedSelection);
+        replaceSelections({...committedSelection,startX:graph.sourceX(committedSelection.startX),
+          endX:graph.sourceX(committedSelection.endX)});
         s.setEffect({...s.trackTools.stretch,range:0,pins:straight()});
         useTimeline.setState({selectRange:false,selected:0});
       } else if (editMode === 'instant') {
@@ -394,11 +398,13 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   };
 
   useEffect(() => {
+    // Warning lines can change the graph height while a point is held.
+    // Positions use the current rect, so a height change needs no reset.
     cancelTimeEdit();
     pointersRef.current.clear();
     gestureRef.current = null;
     syncDraftSelection(null);
-  }, [currentAudioState, isProcessing, activeTool, canvasSize, editTimeline]);
+  }, [currentAudioState, isProcessing, activeTool, canvasSize.width, editTimeline]);
 
   const props = { audio: currentAudioState, view: spectrogramView, size: canvasSize };
   const map = (gainPreview || inverted) && selections.length > 0;
@@ -419,7 +425,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       <canvas key={software ? '2d' : 'gpu'} hidden={!currentAudioState} ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: layerOpacity(blend).spectrum }} />
       {currentAudioState && <>
-        <Waveform {...props} />
+        <Waveform {...props} audio={graph.wave} remap={graph.remap} page={graph.page} />
+        <RepairLayer {...props}/>
         <GateLayer {...props} />
         {editTimeline && <TimeLayer {...props}/>}
         {map && <SelectionLayer {...props} />}
@@ -483,7 +490,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       </div>
 
       <div className={map ? "outline-selections" : ""}>
-      {selections
+      {graph.selections
         .flatMap((selection) => selectionToDisplaySelections(selection, channelCount))
         .map((selection) => selectionToVisibleDisplaySelection(selection, spectrogramView))
         .filter((selection): selection is SelectionArea => selection !== null)
@@ -500,27 +507,28 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       ) : null}
 
       {loopSpans.map(({ start, end }) => {
-        const left = worldXToDisplayX(start / length, spectrogramView);
-        const right = worldXToDisplayX(end / length, spectrogramView);
+        const left = worldXToDisplayX(graph.displayX(start / length), spectrogramView);
+        const right = worldXToDisplayX(graph.displayX(end / length), spectrogramView);
         if (right <= 0 || left >= 1) return null;
         return <div key={start} aria-hidden="true"
           className="loop-span absolute top-0 z-20 h-2 border-x-[3px] border-t-[3px] border-brand-blue pointer-events-none"
           style={{ left: left * 100 + '%', width: (right - left) * 100 + '%' }} />;
       })}
-      {currentAudioState && <Playhead view={spectrogramView} />}
+      {currentAudioState && <Playhead displayX={graph.displayX} view={spectrogramView} />}
     </main>
     {currentAudioState && <AnalysisLane {...props}/>}
     </div>
-    {currentAudioState && <PlaybackMeter audio={currentAudioState.audioBuffer}/>}
+    {currentAudioState && <PlaybackMeter audio={graph.output ?? currentAudioState.audioBuffer}/>}
     </div>
+    {currentAudioState && <OverloadWarning audio={currentAudioState}/>}
     {currentAudioState && <LayerStrip />}
     </div>
   );
 }
 
-function Playhead({ view }: { view: SpectrogramTimeView }) {
+function Playhead({ view, displayX }: { view: SpectrogramTimeView; displayX:(x:number)=>number }) {
   const progress = useAppStore(state => state.playheadProgress);
-  const x = worldXToDisplayX(progress / 100, view);
+  const x = worldXToDisplayX(displayX(progress / 100), view);
   if (x < 0 || x > 1) return null;
   return (
     <div

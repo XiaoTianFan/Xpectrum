@@ -7,13 +7,19 @@ export type EncodeJob = {
 };
 
 export class Encoder {
+  readonly stats={saturated:0};
+  private frames=0;
   private mp3?: Mp3Encoder;
   private resampler?: Resampler;
 
   async encode({ options, ratio, chunk, planes, last }: EncodeJob) {
     this.resampler ??= new Resampler(ratio);
     const data = this.resampler.convert(planes, chunk);
-    if (options.format !== 'mp3') return [pcmBlock(data, options.depth, options.format === 'aiff')];
+    if (options.format !== 'mp3') {
+      const packed=pcmBlock(data, options.depth, options.format==='aiff',options.dither,this.frames,options.seed,this.stats);
+      this.frames+=data[0].length;
+      return [packed];
+    }
     if (!this.mp3) {
       const { Mp3Encoder } = await import('@breezystack/lamejs');
       this.mp3 = new Mp3Encoder(data.length, options.rate, options.bitrate);

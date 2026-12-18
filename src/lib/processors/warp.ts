@@ -39,6 +39,7 @@ export function mapTime(points: Point[] | undefined, value: number, reverse = fa
   const k = segment(points, value, reverse),
     a = points[k],
     b = points[k + 1];
+  if (reverse && a.y === b.y) return a.x;
   return reverse
     ? a.x + ((b.x - a.x) * (value - a.y)) / (b.y - a.y)
     : a.y + ((b.y - a.y) * (value - a.x)) / (b.x - a.x);
@@ -57,10 +58,10 @@ export function makeWarp(opt: Stretch, span: SampleSpan, rate: number, length: n
 // Compose edits without losing a previous bend on a second stretch.
 export function joinWarps(previous: Point[] | undefined, warp: Point[]) {
   if (!previous) return warp;
-  const times = [...previous.map((p) => p.y), ...warp.map((p) => p.x)].sort((a, b) => a - b);
+  const times = [...previous.map((p) => p.x), ...warp.map((p) => mapTime(previous, p.x, true))].sort((a, b) => a - b);
   return times
     .filter((t, i) => !i || t - times[i - 1] > 1e-8)
-    .map((t) => ({ x: mapTime(previous, t, true), y: mapTime(warp, t) }));
+    .map((t) => ({ x: t, y: mapTime(warp, mapTime(previous, t)) }));
 }
 
 export function mapRegions(areas: SelectionArea[], map: Point[]) {

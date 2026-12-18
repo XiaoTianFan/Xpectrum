@@ -39,7 +39,11 @@ test('automation uses the visible time window and a pinch cancels the entire edi
   beginTimeEdit({ x: 0.5, y: 0.29 }, 800, 500);
   commitTimeEdit();
   assert.deepEqual(state().trackTools.pitch.line[1], { x: 0.5, y: 6 });
-  assert.equal(state().monitor, null);
+  // Keep the last playable version while the new revision primes. Its
+  // identity must never match the edit newly committed for Apply.
+  const previous=state().monitor;
+  assert.ok(previous?.kind==='rendered' && previous.listen && previous.effect===initial);
+  assert.notEqual(previous.effect,state().trackTools.pitch);
   beginTimeEdit({ x: 0.5, y: 0.29 }, 800, 500);
   moveTimeEdit({ x: 0.75, y: 0.71 });
   commitTimeEdit();

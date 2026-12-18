@@ -37,7 +37,12 @@ const timeline = (effect: Edit) => (effect.kind === 'pitch' ? effect.line : effe
 function bounds(effect: Edit, length: number, regions: AppState['selections']) {
   if (effect.kind === 'pitch' || effect.range < 0) return { start: 0, span: 1 };
   const s = regions.length && selectionSpans(regions, length)[effect.range];
-  return s ? { start: s.start / length, span: (s.end - s.start) / length } : null;
+  if (!s) return null;
+  const monitor = useAppStore.getState().monitor;
+  const size = s.end-s.start;
+  const output = monitor?.kind==='rendered' && monitor.listen && monitor.effect.kind==='stretch'
+    ? Math.round(size*effect.percent/100) : size;
+  return {start:s.start/(length+output-size),span:output/(length+output-size)};
 }
 export function editPoint(effect: Edit, index: number, x: number, y: number, points = timeline(effect)) {
   const prev = points[index - 1],
@@ -209,7 +214,8 @@ export function TimeLayer({ audio, view, size }: PlotProps) {
   const pitch = effect.kind === 'pitch';
   const stroke = '#007359';
   const focus = active ? x(pitch ? active.x : active.y) : -1;
-  const at = (fraction: number) => audio.duration * (start + span * fraction);
+  const original=effect.kind==='stretch' && effect.range>=0?selectionSpans(selections,audio.audioBuffer.length)[effect.range]:null;
+  const at = (fraction:number)=>original?(original.start+fraction*(original.end-original.start))/audio.sampleRate:audio.duration*fraction;
   const label = !active
     ? ''
     : pitch

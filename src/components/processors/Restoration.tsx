@@ -8,6 +8,7 @@ import { Slider } from './Controls';
 
 export const titles: Record<Panel, string> = {
   gate: 'Noise gate',
+  deess: 'De-esser', declip: 'De-clipper', fade: 'Fade', image: 'Stereo image',
   loudness: 'Loudness',
   repair: 'Spectral Repair',
   denoise: 'De-noise',
@@ -66,13 +67,13 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
           </button>
           <div className="fx-label">Use neighbors in</div>
           <div className="fx-segment" {...parameterReset(() => setEffect({ ...v, direction: defaults.repair.direction }))}>
-            {(['auto', 'time', 'frequency'] as const).map((direction) => (
+            {(['both', 'time', 'frequency'] as const).map((direction) => (
               <button
                 key={direction}
                 aria-pressed={v.direction === direction}
                 onClick={() => setEffect({ ...v, direction })}
               >
-                {direction === 'auto' ? 'Auto' : direction === 'time' ? 'Time' : 'Frequency'}
+                {direction === 'both' ? '2D · Both' : direction === 'time' ? 'Horizontal' : 'Vertical'}
               </button>
             ))}
           </div>
