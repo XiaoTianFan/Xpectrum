@@ -1,3 +1,5 @@
+import { TimeLayer, beginTimeEdit, cancelTimeEdit, commitTimeEdit, currentTool, deletePoint, moveTimeEdit, useTimeline } from './processors/TimeLayer';
+import { straight } from '../lib/processors/warp';
 import { GateLayer } from './processors/Gate';
 import { timelineMode } from '../lib/dsp/audition';
 import { PlaybackMeter } from './PlaybackMeter';
@@ -42,7 +44,9 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const blend = useAppStore(s => s.blend);
   const inverted = useAppStore(s => s.selectionInverted);
   const analyzing = useAppStore(s => s.activeTab === 'analysis');
-  const activeTool = useAppStore(state => state.activeTab === 'analysis' ? null : state.activeTool);
+  const editTimeline=useAppStore(currentTool);
+  const chooseRange=useTimeline(s=>s.selectRange) && editTimeline==='stretch';
+  const activeTool = useAppStore(state => chooseRange ? 'time' : editTimeline || state.activeTab === 'analysis' ? null : state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
   const loopSelections = useAppStore(state => state.loopOverride ?? state.selections);
@@ -66,7 +70,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const draftSelectionRef = useRef<Partial<SelectionArea> | null>(null);
   const pointersRef = useRef(new Map<number, NormalizedPoint>());
   const gestureRef = useRef<
-    | { kind: 'single'; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
+    | { kind: 'single' | 'timeline'; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
     | { kind: 'pinch'; start: Pinch; view: SpectrogramTimeView }
     | null
   >(null);
@@ -115,6 +119,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]') ||
           (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]'))) return;
+      if (currentTool(useAppStore.getState())) {
+        if (e.key==='Delete' || e.key==='Backspace') { e.preventDefault();deletePoint();return; }
+        if (e.key==='Escape') { useAppStore.getState().setProcessorPanel(null);return; }
+      }
       if (e.key === 'Escape') {
         clearSelections();
       }
@@ -247,6 +255,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       // Discard the draft, including in instant mode. Never turn the remaining
       // finger back into a drawing or seek gesture when the other one lifts.
       syncDraftSelection(null);
+      cancelTimeEdit();
       const [a, b] = pointers.values();
       gestureRef.current = pointers.size === 2
         ? { kind: 'pinch', start: measurePinch(a, b, rect.width, rect.height), view: spectrogramView }
@@ -254,6 +263,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       return;
     }
 
+    if (editTimeline && !e.altKey && beginTimeEdit(displayPoint,rect.width,rect.height)) {
+      gestureRef.current={kind:'timeline',start:displayPoint,view:spectrogramView,dragged:false};
+      return;
+    }
     gestureRef.current = { kind: 'single', start: displayPoint, view: spectrogramView, dragged: false };
     if (!activeTool) return;
 
@@ -310,6 +323,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     const dy = displayPoint.y - gesture.start.y;
     if (!gesture.dragged && e.pointerType === 'touch' && Math.hypot(dx * rect.width, dy * rect.height) < 5) return;
     gesture.dragged = gesture.dragged || dx !== 0 || dy !== 0;
+    if (gesture.kind==='timeline') {
+      moveTimeEdit(displayPoint);
+      return;
+    }
 
     const draft = draftSelectionRef.current;
     if (!draft) {
@@ -335,19 +352,25 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const finishGesture = (e: PointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current;
     if (!pointersRef.current.has(e.pointerId)) return;
-    if (gesture?.kind === 'single' && !isProcessing) updateGesture(e);
+    if (gesture && gesture.kind !== 'pinch' && !isProcessing) updateGesture(e);
+    if (gesture?.kind==='timeline') commitTimeEdit();
     const draft = draftSelectionRef.current;
     cancelGesture(e);
     if (!gesture || gesture.kind !== 'single' || isProcessing) return;
 
     if (!gesture.dragged && (!draft || e.pointerType === 'touch')) {
-      if (!draft && !analyzing && !isLooping && !audition) clearSelections();
+      if (!draft && !analyzing && !editTimeline && !isLooping && !audition) clearSelections();
       void seekPlaybackToProgress(displayXToWorldX(gesture.start.x, gesture.view) * 100);
       return;
     }
     if (draft && isValidSelection(draft, getViewSpan(gesture.view))) {
       const committedSelection = normalizeSelection(draft as SelectionArea);
-      if (editMode === 'instant') {
+      if (chooseRange) {
+        const s=useAppStore.getState();
+        replaceSelections(committedSelection);
+        s.setEffect({...s.trackTools.stretch,range:0,pins:straight()});
+        useTimeline.setState({selectRange:false,selected:0});
+      } else if (editMode === 'instant') {
         void applyGainEdit({
           selections: [committedSelection],
           gainDb: gain,
@@ -365,15 +388,17 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
   const cancelGesture = (e: PointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.delete(e.pointerId)) return;
+    cancelTimeEdit();
     gestureRef.current = null;
     syncDraftSelection(null);
   };
 
   useEffect(() => {
+    cancelTimeEdit();
     pointersRef.current.clear();
     gestureRef.current = null;
     syncDraftSelection(null);
-  }, [currentAudioState, isProcessing, activeTool, canvasSize]);
+  }, [currentAudioState, isProcessing, activeTool, canvasSize, editTimeline]);
 
   const props = { audio: currentAudioState, view: spectrogramView, size: canvasSize };
   const map = (gainPreview || inverted) && selections.length > 0;
@@ -396,6 +421,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       {currentAudioState && <>
         <Waveform {...props} />
         <GateLayer {...props} />
+        {editTimeline && <TimeLayer {...props}/>}
         {map && <SelectionLayer {...props} />}
         <AnalysisPlot {...props} />
       </>}

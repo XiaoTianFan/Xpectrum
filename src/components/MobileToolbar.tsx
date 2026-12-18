@@ -1,4 +1,5 @@
-import { Brush, Lasso, MoveHorizontal, MoveVertical, SlidersHorizontal, SquareDashed, SquarePlus } from 'lucide-react';
+import { currentTool, deletePoint, useTimeline } from './processors/TimeLayer';
+import { Trash2, Brush, Lasso, MoveHorizontal, MoveVertical, SlidersHorizontal, SquareDashed, SquarePlus } from 'lucide-react';
 import { useAppStore } from '../store';
 import { getViewSpan, isSpectrogramViewZoomed } from '../lib/spectrogramView';
 import { cn } from '../lib/utils';
@@ -14,6 +15,8 @@ export const tools = [
 export function MobileToolbar({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
   const activeTool = useAppStore(state => state.activeTab === 'analysis' ? null : state.activeTool);
   const setActiveTool = useAppStore(state => state.setActiveTool);
+  const tool=useAppStore(currentTool);
+  if (tool && !open) return <MobileTimeline tool={tool} parameters={()=>setOpen(true)}/>;
   const style = 'flex flex-col items-center justify-center gap-1 h-12 rounded-sm text-[11px] font-semibold';
 
   return (
@@ -40,6 +43,30 @@ export function MobileToolbar({ open, setOpen }: { open: boolean; setOpen: (open
       <GestureHelp />
     </div>
   );
+}
+
+function MobileTimeline({tool,parameters}:{tool:'pitch'|'stretch';parameters:()=>void}) {
+  const effect=useAppStore(s=>s.trackTools[tool]);
+  const {draw,selectRange,selected}=useTimeline();
+  const busy=useAppStore(s=>s.isProcessing);
+  const zoomed=useAppStore(s=>isSpectrogramViewZoomed(s.spectrogramView));
+  const {resetSpectrogramView,setProcessorPanel,setEffect}=useAppStore.getState();
+  const pitch=effect.kind==='pitch';
+  const points=pitch?effect.line:effect.pins;
+  return <div className="time-mobile shrink-0 lg:hidden">
+    <button disabled={busy} onClick={()=>setProcessorPanel(null)}>Done</button>
+    {zoomed && <button onClick={resetSpectrogramView}>Fit</button>}
+    {!zoomed && <strong>{pitch?'Pitch':'Stretch'}</strong>}
+    {pitch?<button disabled={busy} aria-pressed={draw && effect.automate} onClick={()=>{
+      if(!effect.automate) setEffect({...effect,automate:true});
+      else useTimeline.setState({draw:!draw});
+    }}>{!effect.automate?'Automate':draw?'Freehand':'Points'}</button>:
+      <button disabled={busy} aria-pressed={selectRange} onClick={()=>useTimeline.setState({selectRange:!selectRange})}>
+        {selectRange?'Range':'Pins'}</button>}
+    <button disabled={busy || !selected || selected>=points.length-1} aria-label={pitch?'Delete point':'Delete pin'} onClick={deletePoint}>
+      <Trash2 size={16}/></button>
+    <button className="parameters" onClick={parameters} aria-label="Tools">Tools</button>
+  </div>;
 }
 
 function GestureHelp() {

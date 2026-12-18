@@ -136,29 +136,35 @@
 .fx-grid button svg { color:var(--ink); flex:none; }
 .fx-tools .fx-grid button:hover { color:var(--ink); }
 .time-range { display:grid; gap:5px; }
-.time-range select, .curve-open {
+.time-range select {
   min-height:40px; min-width:0; border:1px solid var(--line); border-radius:6px;
   color:var(--ink); padding:6px 8px; background:#fff;
 }
-.curve-open, .curve-meta { display:flex; align-items:center; justify-content:space-between; }
-.curve-meta { font-size:12px; color:var(--ink); }
-.time-plot { width:100%; height:clamp(148px,27vh,236px); touch-action:none; user-select:none;
-  overflow:visible; border:1px solid var(--line); border-radius:5px; background:#fffdfa; cursor:crosshair; }
-.time-fields { display:grid; grid-template-columns:1fr 1fr; gap:18px; align-items:start; }
-.time-fields > div { min-width:0; }
-.time-fields .fx-segment { width:100%; }
-.time-fields .fx-control label { flex-wrap:wrap; }
-.time-dialog fieldset { padding-bottom:12px; }
-.time-dialog header { gap:0; }
+.time-point, .time-mobile { display:flex; align-items:center; justify-content:space-between; }
+.time-point { color:var(--ink); background:#fbfaf8; border:1px solid var(--line); border-radius:6px; }
+.time-point button { width:40px; height:38px; font-size:20px; }
+.time-layer {
+  position:absolute; inset:0; z-index:32; overflow:hidden; pointer-events:none;
+  font:700 11px/1.35 var(--font-manrope); font-variant-numeric:tabular-nums;
+}
+.time-layer text { fill:#005844; }
+.time-layer span {
+  position:absolute; transform:translateX(-50%); padding:5px 9px; white-space:nowrap;
+  border-radius:5px; background:#172e86; color:white; box-shadow:0 1px 5px #1235;
+}
+.time-mobile {
+  font-size:12px; font-weight:700; min-height:46px; background:var(--color-surface-panel); border-bottom:1px solid var(--color-surface-border);
+  padding:3px 6px; color:var(--color-brand-blue); gap:3px;
+}
+.time-mobile button { min-height:41px; min-width:39px; padding:4px 6px; display:grid; place-content:center; border-radius:5px; }
+.time-mobile button[aria-pressed=true] { background:white; }
+.time-mobile button:disabled { opacity:.42; }
+.time-mobile .parameters { background:var(--color-brand-blue); color:white; padding-inline:10px; }
+.time-mobile strong { margin-right:auto; font-size:12px; color:#30302c; }
 @media (max-width:1023px) {
   .fx-grid button { min-height:42px; }
   .time-range select { font-size:16px; }
 }
-@media (max-width:540px) {
-  .time-fields { grid-template-columns:1fr; gap:3px; }
-  .time-dialog header h2 { font-size:16px; }
-  .time-dialog .fx-control input[type=range] { min-height:32px; }
-  .time-dialog .fx-buttons button { font-size:12px; }
-  .time-dialog .fx-control input[type=number] { flex:0 0 78px; text-align:right; }
-  .time-dialog .fx-control label > span { flex:auto; }
+@media (min-width:1024px) {
+  .time-mobile { display:none; }
 }

@@ -6,7 +6,7 @@ export function Slider({ name, value, min, max, unit, step = 1, change, log = fa
   change: (n: number) => void; log?: boolean; disabled?: boolean;
 }) {
   const [draft, setDraft] = useState<string>(null);
-  const digits = step < .1 ? 2 : step < 1 ? 1 : 0;
+  const digits = step < .01 ? 3 : step < .1 ? 2 : step < 1 ? 1 : 0;
   const update = (n: number) => change(Number(Math.min(max, Math.max(min, n)).toFixed(digits)));
   return <div className="fx-control" data-disabled={disabled}>
     <label>

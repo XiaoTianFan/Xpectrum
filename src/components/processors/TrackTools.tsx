@@ -222,7 +222,7 @@ export function TrackTools({ close }: { close: () => void }) {
           </span>
         </header>
         {effect.kind === 'pitch' || effect.kind === 'stretch' ? (
-          <TimeTools value={effect} audio={audio} actions={actions} busy={processing} />
+          <TimeTools value={effect} audio={audio} actions={actions} busy={processing} close={close} />
         ) : (
           <>
             <fieldset disabled={processing}>
