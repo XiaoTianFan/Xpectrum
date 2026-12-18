@@ -128,9 +128,9 @@ docs/
 
 ## How It Works
 
-Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Fourier transform data, renders a spectrogram, and lets users create visual selections over the time/frequency plane. Gain edits update the selected time spans and their overlapping windows. Undo history shares the unaffected audio pages and spectrogram tiles.
+Xpectrum decodes local audio in the browser, analyzes it into short-time Fourier transform data, renders a spectrogram, and lets users create visual selections over the time/frequency plane. Gain edits update the selected time spans and their overlapping windows. Undo history shares the unaffected audio pages and spectrogram tiles.
 
-The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the uploaded audio and detector token.
+The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the opened audio and detector token.
 
 ## Editor and analysis
 
@@ -146,7 +146,7 @@ In **Tools → Analysis**, choose **Run analysis** to calculate all available me
 
 ## Comparing recordings
 
-Use **Upload** to select multiple files at once. Upload again to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection, zoom and playback gain. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
+Use **Open** to select multiple files at once. Choose **Open another** to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection, zoom and playback gain. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
 
 - Choose **Listen** A, B or C, or use the number keys **1–9**. Open the headphones menu to check full filenames, durations, sample rates and channel counts. Switching keeps the current time in seconds and continues playback if it was running. Only one recording is audible. A shorter take stops at its end.
 - In **Metering**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
@@ -154,6 +154,8 @@ Use **Upload** to select multiple files at once. Upload again to add another tak
 - Use **×** to close the current take. In **Editor**, the list with an × closes all recordings. Save any edits first.
 
 ## Whole-track processing
+
+Double-click or double-tap a parameter in **Edit** to restore its individual default. This works on sliders, values, EQ bands and the amount dial. A pitch point returns to zero offset and a stretch pin returns toward its original timing within the limits of adjacent pins. Playback speed resets to 1× and the layer blend resets to the center.
 
 In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. The tools process the current recording or the video's decoded audio mix. Spectral Repair targets drawn regions and Time stretch can use a selected time range. Selections still control looping and Solo. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Metering never commits audio. Each open recording keeps its own settings.
 
@@ -231,6 +233,8 @@ In **Tools → Edit**, use **Frequency** to select a steady noise across the rec
 
 ## Exporting audio and video
 
+Integer PCM currently uses rounding. See [dither research and export audition proposal](docs/DITHER.md) for measurements and the proposed workflow.
+
 In **Editor**, choose **Export**. On a phone, open **Tools** first. Give the file a name and select a format and sample rate. WAV offers 16- or 24-bit PCM and 32-bit float. AIFF offers 16-, 24- or 32-bit PCM. MP3 offers 128–320 kbps at 32, 44.1 or 48 kHz.
 
 If you opened a movie, choose **Audio only** for a separate soundtrack or **Video + audio** for a single video file. The latter replaces the original soundtracks with the current edited track. Choose MP4 with AAC, MOV with 16- or 24-bit PCM or 32-bit float, or WebM with Opus. The sample rate, bit rate, bit depth and channel choices control the soundtrack.
@@ -254,9 +258,9 @@ Choose **Export** to download a copy. If the browser blocks the automatic downlo
 
 ## Opening videos
 
-Choose **Upload** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Export your edits before switching. The original video stays on your device and is unchanged.
+Choose **Open** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Export your edits before switching. The original video stays on your device and is unchanged.
 
-A floating picture follows the audio in **Editor** and **Metering**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Upload** to hide or restore the picture. Hiding it releases the video decoder.
+A floating picture follows the audio in **Editor** and **Metering**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Open another** to hide or restore the picture. Hiding it releases the video decoder.
 
 Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
 
@@ -282,7 +286,7 @@ Use **Add to selection** (**Add** on phones) or hold Ctrl or Command while drawi
 
 ## Touch controls
 
-Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet. Choose **Upload**, then use the playback controls at the bottom.
+Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet. Choose **Open**, then use the playback controls at the bottom.
 
 - Tap the spectrogram to seek. Drag with one finger to draw with the selected tool. **Box** selects a rectangle and **Freq** selects a frequency band.
 - Pinch to zoom the time axis. Slide two fingers together to pan. Adding a second finger cancels the current stroke without applying gain or removing a previous selection.
@@ -291,7 +295,7 @@ Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet
 
 ## Metering
 
-Choose **Metering** to see the signal before the playback volume control. Drag the title of a meter to move it and the lower-right corner to resize it. Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
+Choose **Metering** to see the signal before the playback volume control. Drag a meter’s title to preview its placement. Drag the lower-right corner to resize continuously. Green guides show alignment with neighboring cards. See [arranging meters](docs/METERING.md#arranging-meters). Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
 
 The **Pitch** meter shows the current notes in blue and recent changes in gray. Choose **Single note** in its settings for a tuner or **Chords** to estimate up to six simultaneous pitches. Pause to inspect a chord, change the A4 reference or switch between sharps and flats.
 
