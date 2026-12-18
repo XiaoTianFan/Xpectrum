@@ -97,8 +97,9 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !document.querySelector('dialog[open]') &&
-          !(e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]'))) {
+      if (document.querySelector('dialog[open]') ||
+          (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]'))) return;
+      if (e.key === 'Escape') {
         clearSelections();
       }
 
@@ -376,7 +377,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         <div className="open-audio">
           <AudioLines size={44} strokeWidth={1.5} className="text-brand-blue" />
           <h2>Analyze audio</h2>
-          <p>Open an audio or video file. Xpectrum extracts the sound from videos on this device.</p>
+          <p>Open audio or video, or select several files to compare. Processing stays on this device.</p>
           <div>
             <button className="utility-button primary" onClick={chooseFile}><FolderOpen size={18} />Choose file</button>
             <button className="utility-button" onClick={openMeters}><SlidersVertical size={17} />Live meters</button>

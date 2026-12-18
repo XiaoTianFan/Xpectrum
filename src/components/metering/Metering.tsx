@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Mic, MonitorSpeaker, RotateCcw, SlidersHorizontal, Square, X } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { observePlayback } from '../../lib/useAudioPlayback';
+import { PlaybackLoop } from '../../lib/dsp/playbackLoop';
 import { meterSources } from '../../lib/metering/comparison';
 import { MeterEngine } from '../../lib/metering/engine';
 import { canShareAudio, canUseMicrophone, CaptureStatus, LiveKind, startCapture } from '../../lib/metering/live';
@@ -73,6 +74,9 @@ export default function Metering({ active }: { active: boolean }) {
   const [layout, setLayout] = useState(readLayout);
   const [stored, setStored] = useState(true);
   const [reset, setReset] = useState(false);
+  const [preview, setPreview] = useState(0);
+  const previewTimer = useRef<number>(undefined);
+  const pausedAt = useAppStore(state => !state.isPlaying && active && sources ? state.playheadProgress : null);
   // Keep the small circular image across view switches while paused. The
   // large display canvases are released whenever the grid is unmounted.
   const keepWaterfall = !layout.hidden.includes('waterfall') && (active || !!file);
@@ -101,6 +105,22 @@ export default function Metering({ active }: { active: boolean }) {
       if (pcm === file.audioBuffer) engine.play(source, from, to);
     });
   }, [engine, file, sources]);
+  useEffect(() => {
+    if (pausedAt === null) {
+      setPreview(0);
+      return;
+    }
+    // Debounce scrubbing and rapid multi-selects. Only the settled position
+    // needs analysis, and active playback supplies its own clock.
+    previewTimer.current = window.setTimeout(() => {
+      const state = useAppStore.getState();
+      if (state.isPlaying || state.audioHistory[state.currentHistoryIndex] !== file) return;
+      const pcm = file.audioBuffer;
+      const source = state.isLooping ? new PlaybackLoop(pcm, state.loopOverride ?? state.selections) : pcm;
+      setPreview(engine.previewComparison(source, Math.round(pcm.length * pausedAt / 100)));
+    }, 130);
+    return () => window.clearTimeout(previewTimer.current);
+  }, [engine, file, sources, pausedAt]);
   useEffect(() => {
     if (!reset) return;
     const timer = window.setTimeout(() => setReset(false), 900);
@@ -132,15 +152,22 @@ export default function Metering({ active }: { active: boolean }) {
             <AudioLines size={21} />
             <div className="meter-file">
               <strong title={file.sourceFileName}>{file.sourceFileName}</strong>
-              <span>{file.channels === 1 ? 'Mono' : 'Stereo'} · {file.sampleRate / 1000} kHz</span>
+              {preview ? <span title="Preview up to the paused cursor. Play starts a fresh measurement.">
+                Preview · {preview < .1 ? '<0.1' : preview.toFixed(1)} s
+              </span> : <span>{file.channels === 1 ? 'Mono' : 'Stereo'} · {file.sampleRate / 1000} kHz</span>}
             </div>
-            <button className="meter-icon" aria-label="Close audio" title="Close audio to switch to a live input"
+            <button className="meter-icon" aria-label="Close audio" title={recordings.length > 1 ? "Close current recording" : "Close audio to switch to a live input"}
               onClick={closeFile} disabled={processing}><X size={16} /></button>
           </div>
         ) : processing ? <span>Reading file…</span> : <LiveSource engine={engine} setRate={setLiveRate} />}
         <div className="meter-actions">
           <button className="utility-button" aria-label="Reset meters" title="Clear meter readings and history"
-            onClick={() => { engine.reset(); setReset(true); }}>
+            onClick={() => {
+              window.clearTimeout(previewTimer.current);
+              engine.reset();
+              setPreview(0);
+              setReset(true);
+            }}>
             <RotateCcw size={16} /><span>{reset ? 'Cleared' : 'Reset'}</span>
           </button>
           <button className="utility-button" aria-label="Configure meters" title="Configure meters"

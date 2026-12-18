@@ -294,6 +294,9 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
   gradient.addColorStop(1, '#768df51a');
 
   const scale = frequencyScale(a.rate, id === 'spectrum' ? settings.spectrum : undefined);
+  // Collapse subpixel waveform columns into their full min/max extent.
+  // Keep both transients even when displaying many takes on a narrow phone.
+  const columns = Math.max(1, Math.min(WAVE_COLUMNS, Math.ceil(width * c.canvas.width / w)));
   const layer = (frame: Readings, color?: string) => {
     c.save();
     c.beginPath();
@@ -301,6 +304,11 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
     c.clip();
     const source = frequencyScale(frame.rate, id === 'spectrum' ? settings.spectrum : undefined);
     const span = width * scale.position(source.high);
+    // This layer may end below the treble range selected for comparison.
+    if (id === 'spectrum' && span <= 0) {
+      c.restore();
+      return;
+    }
     if (color) c.globalAlpha = .9;
     if (id === 'spectrum' && frame.spectrum) {
       const trace = (data: Float32Array, hold: boolean) => {
@@ -390,36 +398,42 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
       const { gain, mode } = settings.waveform;
       const overlay = !a.mono && mode === 'overlay';
       const count = a.mono || overlay ? 1 : 2;
-      const dx = width / WAVE_COLUMNS;
+      const dx = width / columns;
       const multiplier = 10 ** (Number(gain) / 20);
       const radius = waveRadius(height, count);
       for (let channel = 0; channel < (frame.mono ? 1 : 2); channel++) {
         const cy = y + ((overlay ? 0 : channel) + 0.5) * height / count;
         if (color) c.globalAlpha = mode === 'envelope' ? .13 : overlay ? .29 : .48;
         c.fillStyle = color ?? (mode === 'envelope' ? '#002fa74d' : overlay ? (channel ? '#c6411f9a' : '#002fa7ad') : blue);
-        c.beginPath();
-        for (let i = 0; i < WAVE_COLUMNS; i++) {
-          const j = 4 * ((head + i) % WAVE_COLUMNS) + 2 * channel;
-          const min = Math.max(-1, Math.min(1, values[j] * multiplier));
-          const max = Math.max(-1, Math.min(1, values[j + 1] * multiplier));
-          if (mode === 'envelope') {
-            const peak = Math.max(Math.abs(min), Math.abs(max));
-            c.lineTo(x + dx * i, cy - radius * peak);
-            c.fillRect(x + dx * i, cy - radius * peak, Math.max(dx, 1), Math.max(0.8, 2 * radius * peak));
-          } else c.fillRect(x + dx * i, cy - radius * max, Math.max(dx, 1), Math.max(0.8, radius * (max - min)));
+        const bars = new Path2D();
+        const top = mode === 'envelope' ? new Path2D() : undefined;
+        const bottom = top && new Path2D();
+        let index = 0;
+        for (let i = 0; i < columns; i++) {
+          const end = Math.floor((i + 1) * WAVE_COLUMNS / columns);
+          let lo = Infinity, hi = -Infinity;
+          for (; index < end; index++) {
+            const j = 4 * ((head + index) % WAVE_COLUMNS) + 2 * channel;
+            lo = Math.min(lo, values[j]);
+            hi = Math.max(hi, values[j + 1]);
+          }
+          const min = Math.max(-1, Math.min(1, lo * multiplier));
+          const max = Math.max(-1, Math.min(1, hi * multiplier));
+          const left = x + dx * i;
+          if (top) {
+            const peak = radius * Math.max(Math.abs(min), Math.abs(max));
+            top.lineTo(left, cy - peak);
+            bottom.lineTo(left, cy + peak);
+            bars.rect(left, cy - peak, dx, Math.max(.8, 2 * peak));
+          } else bars.rect(left, cy - radius * max, dx, Math.max(.8, radius * (max - min)));
         }
-        if (mode === 'envelope') {
+        c.fill(bars);
+        if (top) {
           if (color) c.globalAlpha = .84;
           c.strokeStyle = color ?? blue;
           c.lineWidth = 1.4;
-          c.stroke();
-          c.beginPath();
-          for (let i = 0; i < WAVE_COLUMNS; i++) {
-            const j = 4 * ((head + i) % WAVE_COLUMNS) + 2 * channel;
-            const peak = Math.min(1, multiplier * Math.max(Math.abs(values[j]), Math.abs(values[j + 1])));
-            c.lineTo(x + dx * i, cy + radius * peak);
-          }
-          c.stroke();
+          c.stroke(top);
+          c.stroke(bottom);
         }
       }
     } else if (id === 'waterfall') waterfall.draw(c, x, y, width, height, a.rate);

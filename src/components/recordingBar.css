@@ -82,6 +82,81 @@
   .recording-bar:not(.with-comparison) .recording-choices button { flex: 1 0 42px; }
   .recording-bar:not(.with-comparison) .recording-choices span { max-width: 12vw; }
 }
+@media (max-height: 500px) and (min-width: 480px) and (max-width: 780px) {
+  .recording-bar:not(.with-comparison) .recording-choices button { flex: 1 1 0; }
+  .recording-bar:not(.with-comparison) .recording-choices span { min-width: 0; }
+}
 @media (max-width: 359px) {
   .recording-bar:not(.with-comparison) .recording-choices span { display: none; }
+}
+
+.recording-list-button {
+  flex: none;
+  min-height: 36px;
+  justify-content: center;
+  border-radius: 5px;
+}
+.recording-list-button:hover, .recording-dialog li button:hover { background: #e9e6e0; }
+.recording-dialog {
+  width: min(92vw, 500px);
+  max-height: 92dvh;
+  overscroll-behavior: contain;
+  margin: auto;
+  border-radius: 10px;
+  border: 1px solid var(--color-surface-border);
+  background: var(--color-surface-main);
+  box-shadow: 0 12px 40px #15193736;
+  color: #272523;
+}
+.recording-dialog::backdrop { background: #11182757; }
+.recording-dialog > div { padding: 8px 15px 15px; }
+.recording-dialog header, .recording-dialog li, .recording-dialog li button, .recording-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.recording-dialog h2 { font-size: 17px; font-weight: 800; }
+.recording-dialog header button, .recording-dialog label {
+  display: grid;
+  place-items: center;
+  min-width: 42px;
+  min-height: 44px;
+}
+.recording-dialog p { font-weight: 500; color: #544f4b; }
+.recording-dialog ul { margin-block: 12px; }
+.recording-dialog li + li { margin-top: 5px; }
+.recording-dialog li button {
+  flex: 1;
+  justify-content: flex-start;
+  padding: 9px;
+  border-radius: 6px;
+  background: #fff;
+  border: 1px solid var(--color-surface-border);
+  text-align: left;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+.recording-dialog li button[aria-pressed=true] { border-color: var(--track); }
+.recording-dialog b {
+  flex: none;
+  padding: 5px;
+  min-width: 30px;
+  text-align: center;
+  color: #fff;
+  background: var(--track);
+  border-radius: 5px;
+}
+.recording-dialog small { display: block; color: #605c57; font-size: 12px; font-weight: 500; }
+.recording-dialog input { width: 20px; height: 20px; accent-color: var(--track); }
+@media (max-width: 780px) {
+  .recording-list-button { position: relative; padding-right: 6px; gap: 1px; }
+  .recording-list-button svg:last-child { position: absolute; right: 0; top: calc(50% - 5px); }
+}
+@media (min-width: 370px) and (max-width: 780px) {
+  .with-comparison .recording-list-button svg:last-child { top: calc(50% - 13px); }
+}
+@media (max-width: 359px) {
+  .with-comparison .recording-choices button, .comparison-choices button { min-width: 36px; }
+  .recording-bar .recording-list-button { min-width: 34px; }
 }

@@ -15,6 +15,7 @@ export class MeterEngine {
   private fallback?: AnalysisGroup;
   private comparison?: Comparison;
   private switching = false;
+  private previewSeconds = 0;
   private onPage = false;
   private generation = 0;
   private sequence = 0;
@@ -44,16 +45,19 @@ export class MeterEngine {
     const fresh = needsFreshSamples(id, this.settings, settings);
     this.settings = settings;
     this.settingsChanged = true;
-    if (fresh) this.resetMeter(id);
+    if (this.previewSeconds) this.refreshPreview(id);
+    else if (fresh) this.resetMeter(id);
   }
 
   configure(enabled: MeterId[]) {
+    const added = this.previewSeconds && enabled.some(id => !this.enabled.includes(id));
     this.enabled = enabled;
     if (!enabled.length) {
       this.backlog = undefined;
       this.finishDeferred(Infinity);
     }
     if (enabled.length && !this.worker && !this.onPage) this.start();
+    if (added) this.refreshPreview();
   }
 
   private publish(readings: Readings | null, sequence = this.sequence) {
@@ -99,7 +103,7 @@ export class MeterEngine {
   setComparison(comparison?: Comparison) {
     const previous = this.comparison;
     this.comparison = comparison;
-    if (previous && comparison && !this.backlog) {
+    if (previous && comparison && !this.backlog && !this.previewSeconds) {
       const before = [previous.primary, ...previous.references];
       const after = [comparison.primary, ...comparison.references];
       if (before.length === after.length && after.every(track =>
@@ -116,6 +120,7 @@ export class MeterEngine {
 
   reset() {
     this.generation++;
+    this.previewSeconds = 0;
     this.switching = false;
     this.settingsChanged = true;
     this.resets.clear();
@@ -157,8 +162,44 @@ export class MeterEngine {
     this.reset();
   }
 
+  // Recompute the same paused window when an instrument is added or its
+  // settings change. This is a disposable preview, never a playback session.
+  private refreshPreview(changed?: MeterId) {
+    const { source, nextSample, previewSeconds } = this;
+    if (!source || nextSample === undefined || !previewSeconds || !this.enabled.length) return;
+    const cleared = [...this.invalidThrough.keys()].filter(id => id !== changed);
+    this.reset();
+    // Explicitly cleared neighbors stay blank until a new seek or playback.
+    for (const id of cleared) this.invalidThrough.set(id, Infinity);
+    this.play(source, nextSample - Math.round(previewSeconds * source.sampleRate), nextSample);
+    this.previewSeconds = previewSeconds;
+  }
+
+  // A new overlay set has no readings yet. Let a paused listener inspect
+  // the short-term window up to the cursor without playing the recording.
+  // A normal pause keeps the actual readings, including integrated loudness.
+  previewComparison(pcm: PlaybackSource, sample: number) {
+    if (!this.comparison || !this.enabled.length) return 0;
+    if (this.source && this.nextSample !== undefined) {
+      const at = this.source instanceof PlaybackLoop ? this.source.sampleAt(this.nextSample) : this.nextSample;
+      const tolerance = 1 / Math.min(pcm.sampleRate, this.source.sampleRate);
+      if (Math.abs(sample / pcm.sampleRate - at / this.source.sampleRate) <= tolerance) return this.previewSeconds;
+    }
+    this.reset();
+    // Follow the selected intervals backwards for at most one pass.
+    const loop = pcm instanceof PlaybackLoop;
+    const end = loop ? pcm.period + pcm.offsetAt(sample) : sample;
+    const frames = Math.min(loop ? pcm.period : end, pcm.sampleRate * 3);
+    if (frames <= 0) return 0;
+    this.play(pcm, end - frames, end);
+    this.previewSeconds = frames / pcm.sampleRate;
+    return this.previewSeconds;
+  }
+
   play(pcm: PlaybackSource, start: number, end: number) {
     if (!this.enabled.length || start >= end) return;
+    // Never count the paused preview toward measurements during playback.
+    if (this.previewSeconds) this.reset();
     // A resumed worklet starts in the current cycle. Preserve cumulative
     // readings if it restarts on precisely the sample that follows Pause.
     if (pcm === this.source && pcm instanceof PlaybackLoop && this.nextSample > start &&
@@ -187,7 +228,10 @@ export class MeterEngine {
   private drain() {
     while (this.backlog && this.pending.size < MAX_PENDING) {
       const { pcm, start, end } = this.backlog;
-      const block = 128 * Math.ceil(Math.round(pcm.sampleRate / 25) / 128);
+      // At 2× a single worklet tick carries ~80 ms of source audio. Send all
+      // layers in one request rather than queuing two FFTs and two complete
+      // chart snapshots for the same paint. A normal 1× tick is still 40 ms.
+      const block = 128 * Math.ceil(Math.round(pcm.sampleRate / 25) / 128) * (this.comparison ? 2 : 1);
       let to = Math.min(start + block, end);
       for (const boundary of this.deferred.values()) to = Math.min(to, boundary);
       if (to === end) this.backlog = undefined;

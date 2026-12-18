@@ -65,8 +65,11 @@ export const controls = {
   },
   spectrum: {
     axis: field('Frequency axis', 'log', [['log', 'Log'], ['linear', 'Linear'], ['mel', 'Mel']], true),
-    low: units('Low frequency', 20, [20, 40, 80, 100, 200, 500, 1000], 'Hz'),
-    high: units('High frequency', 20000, [2000, 4000, 8000, 10000, 16000, 20000], 'Hz'),
+    low: units('Low frequency', 20, [20, 40, 80, 100, 200, 500, 1000, 2000, 4000, 8000, 12000, 15000, 16000], 'Hz'),
+    high: field<number>('High frequency', 20000, [
+      [2000, '2000 Hz'], [4000, '4000 Hz'], [8000, '8000 Hz'], [10000, '10000 Hz'],
+      [16000, '16000 Hz'], [20000, '20000 Hz'], [0, 'Full · Nyquist'],
+    ]),
     response: timeAveraging,
     smoothing: field('Smoothing', 0, [
       [0, 'Off'], [24, '1/24 octave'], [12, '1/12 octave'], [6, '1/6 octave'], [3, '1/3 octave'], [1, '1 octave'],
@@ -144,6 +147,9 @@ function validate(data: unknown): Settings {
       values[key] = option.choices.some(([v]) => v === value) ? value : option.initial;
     }
     Object.assign(result, { [id]: values });
+  }
+  if (result.spectrum.high && result.spectrum.low >= result.spectrum.high) {
+    result.spectrum.low = controls.spectrum.low.initial;
   }
   return result;
 }

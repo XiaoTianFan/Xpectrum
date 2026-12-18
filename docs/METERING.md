@@ -17,13 +17,13 @@ Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** to bro
 
 Xpectrum reads local video containers on demand and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Save your edits as a WAV before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
 
-The floating picture uses a muted, inline player. Only the selected, edited audio reaches the output and meters. The player follows audio sample positions, including when a loop skips gaps. The browser can take a few frames to seek, particularly in high-resolution clips with widely separated key frames. If native playback fails, Xpectrum tries local frame decoding with WebCodecs, or reads individual Motion JPEG frames in AVI. Some devices can still analyze the audio without displaying the picture. For wider picture compatibility, use H.264 in MP4. **Save Audio** exports a WAV and leaves the movie intact.
+The floating picture uses a muted, inline player. The active recording supplies the sound. Additional meter layers read the other files silently. The player follows audio sample positions, including when a loop skips gaps. The browser can take a few frames to seek, particularly in high-resolution clips with widely separated key frames. If native playback fails, Xpectrum tries local frame decoding with WebCodecs, or reads individual Motion JPEG frames in AVI. Some devices can still analyze the audio without displaying the picture. For wider picture compatibility, use H.264 in MP4. **Save Audio** exports a WAV and leaves the movie intact.
 
 The direct path keeps the decoded sample rate from 8 to 96 kHz and reads samples into pages. When the browser lacks a direct decoder, Xpectrum tries to repackage the selected audio for the browser’s offline decoder. It can also try the original file with the system decoder for a single track. No microphone or screen capture is needed.
 
 There is **no fixed app-level file-size or duration limit**. The device has to hold the decoded audio, the spectrogram, edits and display buffers. A stereo 48 kHz track needs about 22 MiB of float PCM per minute before the spectrogram, even if the compressed file is small. WAV reads use chunks of at most 1 MiB. Browser-decoded files may require a complete encoded copy and a complete decoded buffer. If the browser runs short of memory, try a shorter excerpt or a lower sample rate.
 
-**Cancel** stops further reads or scheduled analysis. An in-flight platform decoder may have to finish before cancellation takes effect. A failed or cancelled import leaves the previous recording in place.
+**Cancel** stops further reads or scheduled analysis. An in-flight platform decoder may have to finish before cancellation takes effect. Cancelling a group keeps the previously open recordings. If only some files fail, Xpectrum opens the successful ones and reports the skipped files.
 
 ## Choosing an input
 
@@ -31,13 +31,23 @@ There is **no fixed app-level file-size or duration limit**. The device has to h
 - **Shared audio.** With no recording open, choose **Share audio**, select a tab or a screen and enable audio sharing in the browser prompt. If the browser shares only video, Xpectrum releases the stream and explains how to try again. A website cannot grant itself access to system playback. Browser, OS and selected source determine whether an audio track is offered. Desktop Chromium with a shared audio tab is a good starting point. iOS Safari cannot listen to audio from other apps.
 - **Microphone.** Choose **Microphone** explicitly to analyze a connected input. The browser asks for permission. The app requests unprocessed audio when supported. Device processing, channel count and sample rate can still vary.
 
-Use HTTPS or localhost. Click the **×** next to a file in Metering to return to live inputs. Save any edits first. The screen-sharing API requires a video track. Xpectrum disables that track and passes only audio into Web Audio. Live input is never routed back to the speakers, recorded in the editor, or uploaded. **Stop**, ending a share, leaving Metering, selecting a file or leaving the page releases the capture.
+Use HTTPS or localhost. Click **×** next to a file in Metering to close it. Live inputs become available when you close the last recording. Save any edits first. The screen-sharing API requires a video track. Xpectrum disables that track and passes only audio into Web Audio. Live input is never routed back to the speakers, recorded in the editor, or uploaded. **Stop**, ending a share, leaving Metering, selecting a file or leaving the page releases the capture.
 
 ### Playback on phones and tablets
 
 The first tap on **Play** in either view requests the browser’s [media playback category](https://developer.mozilla.org/en-US/docs/Web/API/AudioSession/type) before opening the output. File playback uses one output and needs no microphone permission. Switching views keeps that output and the same listening volume. Pause and the end of the recording suspend it and release the category. Pressing **Play** requests it again.
 
 During live input the system may use a separate communications volume. Selecting a file stops capture, even if the permission prompt is still open. The browser and OS decide which speaker or headphones to use. Browsers without the Audio Session API use their default routing. If you turned the volume up to compensate for quiet output, lower the device volume before pressing **Play** again.
+
+## Comparing meters
+
+[Open two or more recordings](../README.md#comparing-recordings). Under **Listen**, select the recording to hear. Under **Overlay**, add or remove other takes to measure alongside it. Each letter uses the same color across all meters. The audible file is always included. Overlapping plots use transparency, and numeric readings use separate labels. The frequency probe gives the values at the same frequency on each layer. A track that has ended stops contributing readings.
+
+Xpectrum aligns the files by elapsed seconds. Each layer reads the corresponding samples at its own rate and keeps independent filter state. Changing which files are in the group starts a new comparison. Switching the audible file within that group at the same point preserves accumulated measurements. Resetting one meter clears its layers together.
+
+Pause holds the current readings. Change the overlay group or scrub while paused to preview up to three seconds ending at the cursor. With a loop, the preview follows at most one pass through the selected intervals. **Preview** shows the window length. Playback starts a fresh measurement after a preview.
+
+At **1×**, the worklet plays the edited samples directly. Other speeds use waveform similarity overlap-add with a shared timing adjustment across channels for **Preserve pitch**, or band-limited resampling for a corresponding pitch change. Time stretching can affect transients. Use **1×** for critical listening. Measurements always describe the source at the cursor, independent of listening speed and volume.
 
 ## Arranging meters
 
@@ -76,7 +86,7 @@ Measurements begin when Metering first receives audio. To measure a whole record
 | Loudness history | Show momentary (light), short-term (dark) or both. Choose a fixed time window up to 60 seconds and a level floor, or let the axes expand automatically. Resetting this graph leaves the loudness meter's integrated measurement intact. |
 | Live spectrogram | Display the last 5, 10, 20 or 30 seconds. Choose a level floor and blue, heat or grayscale colors. It always uses a full-range logarithmic scale independent of the spectrum meter. |
 
-For stereo files, mid = (L + R) / 2 and side = (L − R) / 2. A centered mono signal therefore keeps its amplitude on the mid channel. Mono files show a single channel. The frequency displays stop at 20 kHz or half the sample rate, whichever is lower. All gain and calibration settings here affect the meters only.
+For stereo files, mid = (L + R) / 2 and side = (L − R) / 2. A centered mono signal therefore keeps its amplitude on the mid channel. Mono files show a single channel. The default frequency displays stop at 20 kHz or half the sample rate, whichever is lower. For a closer look at high-frequency noise, open **Frequency spectrum** settings and try **Linear**, **12000 Hz** low, **Full · Nyquist** high, **−120 dBFS** floor and **Smoothing → Off**. Each trace stops at its own Nyquist frequency. A source with no data in the chosen range shows no trace there. Opening it alone restores the available range. All gain and calibration settings here affect the meters only.
 
 ### Pitch and staff notation
 

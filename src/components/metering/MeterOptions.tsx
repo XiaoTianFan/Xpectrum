@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronDown, RotateCcw, X } from 'lucide-react';
-import { maxHz, meters, type MeterId } from '../../lib/metering/catalog';
+import { meters, type MeterId } from '../../lib/metering/catalog';
 import type { MeterEngine } from '../../lib/metering/engine';
 import {
   controls, defaults, loudnessReference, maxGateDb, minGateDb, type Field, type Settings,
@@ -47,7 +47,9 @@ function explanation(id: MeterId, s: Settings, rate: number, mono: boolean) {
       ? 'Blue bars show positive correlation and orange bars show negative correlation. Bands with insufficient signal in either channel stay blank.'
       : 'Identical channels read +1. Opposite polarity reads −1. Use Multi-band to find phase issues by frequency.';
     case 'spectrum': return 'Response averages power over time. Smoothing averages neighboring frequencies.' +
-      (maxHz(rate) < s.spectrum.high ? ' This source is limited to ' + maxHz(rate) / 1000 + ' kHz.' : '');
+      (!s.spectrum.high || s.spectrum.high > rate / 2
+        ? ' Nyquist is half the sample rate, ' + rate / 2000 + ' kHz for this source.' : '') +
+      (s.spectrum.low >= rate / 2 ? ' This source ends below the chosen range. It displays from 20 Hz when viewed alone.' : '');
     case 'pitch': return (s.pitch.mode === 'poly'
       ? 'Chord mode estimates simultaneous notes. Overlapping harmonics can hide a voice or suggest an extra one.'
       : 'Single note follows the strongest pitch. The tuner shows how sharp or flat it is in cents.') +
@@ -170,7 +172,14 @@ export function MeterOptions({ id, engine, settings, rate, mono, apply, close }:
                 <NoiseGate engine={engine} options={draft.pitch} change={update} />
               </div>;
             }
-            return renderControl(key, field, draft[id][key], value => update({ [key]: value }));
+            return renderControl(key, field, draft[id][key], value => {
+              if (id === 'spectrum' && typeof value === 'number') {
+                const { high, low } = draft.spectrum;
+                if (key === 'low' && high && value >= high) return update({ low: value, high: defaults.spectrum.high });
+                if (key === 'high' && value && value <= low) return update({ high: value, low: defaults.spectrum.low });
+              }
+              update({ [key]: value });
+            });
           })}
           <p>{explanation(id, draft, rate, mono)}</p>
         </div>

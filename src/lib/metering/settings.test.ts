@@ -242,3 +242,27 @@ test('every local reset preserves other filters, windows, traces, histories and 
     }
   }
 });
+
+test('full spectrum shows signal above 20 kHz without changing the standard waterfall or lower-rate limits', () => {
+  const settings = structuredClone(defaults);
+  Object.assign(settings.spectrum, { low: 12000, high: 0, axis: 'linear' });
+  for (const sr of [44100, 48000, 96000]) {
+    const range = frequencyScale(sr, settings.spectrum);
+    assert.equal(range.high, sr / 2);
+    assert.equal(range.low, 12000);
+    const samples = Float32Array.from({ length: sr * .25 }, (_, i) => .25 * Math.sin(i * Math.PI * .9375));
+    const flags: MeterId[] = ['spectrum', 'waterfall'];
+    const normal = new Analyzer(sr).process([samples], flags);
+    const full = new Analyzer(sr, settings).process([samples], flags);
+    assert.ok(Math.max(...normal.spectrum) < -85);
+    const peak = Math.max(...full.spectrum);
+    close(peak, 20 * Math.log10(.25), .01);
+    const frequency = range.frequency((full.spectrum.indexOf(peak) + .5) / full.spectrum.length);
+    close(frequency, sr * .9375 / 2, (range.high - range.low) / full.spectrum.length);
+    assert.deepEqual(full.waterfall, normal.waterfall);
+  }
+  const lower = frequencyScale(16000, settings.spectrum);
+  assert.equal(lower.low, 20);
+  assert.equal(lower.high, 8000);
+  close(lower.frequency(lower.position(1500)), 1500);
+});

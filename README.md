@@ -10,7 +10,9 @@ The project is built as a client-side React application. Users can open an audio
 
 - Spectrogram-centered audio workspace
 - Paged PCM and floating-point WAV import plus browser decoding for other formats
-- [Local video audio extraction](#opening-videos) with a choice of soundtracks for multi-track recordings
+- [Floating video preview and local audio extraction](#opening-videos) with a choice of soundtracks
+- [A/B/C listening and meter overlays](#comparing-recordings) for multiple recordings
+- [Playback speeds from 0.5× to 2×](#changing-speed) with optional pitch preservation
 - Fourteen [individually configurable meters](docs/METERING.md#customizing-one-meter) with independent resets and saved settings
 - [Live pitch and staff notation](docs/METERING.md#pitch-and-staff-notation) with note names, tuning in cents, chord recognition and a configurable noise gate
 - Mid/side levels, multi-band correlation, loudness standards and targets, adjustable spectrum, stereo imaging, waveform and live spectrogram
@@ -20,7 +22,7 @@ The project is built as a client-side React application. Users can open an audio
 - Manual and instant gain editing modes
 - Undo and redo history for audio operations
 - Playback transport with playhead tracking, [selection looping](#looping-a-selection) and volume control
-- WAV export of the current edited audio
+- [Frequency band reduction](#reducing-a-steady-noise) with an A/B copy option and 16-bit or 24-bit WAV export
 - Embedded fingerprint/watermark controls with payload, key generation, embed, and detect flows
 - Tiled WebGL2 spectrogram with a Canvas 2D fallback
 - Worker-based WebAssembly SIMD analysis and incremental gain edits
@@ -127,6 +129,25 @@ Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Four
 
 The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the uploaded audio and detector token.
 
+## Comparing recordings
+
+Use **Upload** to select multiple files at once. Upload again to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection and zoom. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
+
+- Choose **Listen** A, B or C, or use the number keys **1–9**. Open the headphones menu to check full filenames, durations, sample rates and channel counts. Switching keeps the current time in seconds and continues playback if it was running. Only one recording is audible. A shorter take stops at its end.
+- In **Metering**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
+- For a repeated comparison, select a phrase in **Spectrogram** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Align files to the same start time before importing if they have different lead-ins.
+- Use **×** to close the current take. In **Spectrogram**, the list with an × closes all recordings. Save any edits first.
+
+## Changing speed
+
+Press **1×** beside **Loop** to choose 0.5×, 0.75×, 1×, 1.25×, 1.5× or 2×. **Preserve pitch** starts enabled. Turn it off to let the pitch follow the speed. The picture follows the same playback clock. Speed only affects what you hear and see during playback. Meters and WAV exports use the edited source at its original rate.
+
+## Reducing a steady noise
+
+Use **Tools → Edit → Reduce frequency band**. Enter the band edges in Hz and a reduction in dB. A **Frequency** selection can prefill the edges. The edit affects the entire recording and both channels, including musical content inside the band. Try the smallest reduction that helps.
+
+Choose **Compare copy** to keep the original open and audition the result as a second take with both meter layers selected. **Apply** edits the current take and supports **Undo**. Choose **16-bit** or **24-bit** beside **Save Audio** to export just the active take. The original file stays untouched.
+
 ## Opening videos
 
 Choose **Upload** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Save any edits as a WAV before switching. The original video stays on your device and is unchanged.
@@ -139,7 +160,7 @@ Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and 
 
 Draw a region on the spectrogram, turn on **Loop** beside the playback controls, then press **Play**. The blue brackets show the repeating intervals. The player follows time only, so a narrow frequency selection still plays the full sound at those times.
 
-Use **Add to selection** (**Add** on phones) or hold Ctrl or Command while drawing another region. Separate intervals play from left to right, skipping gaps. Overlaps play once. You can change the selection while listening. **Clear** returns to a whole-file loop. Turn **Loop** off to continue past the selection. Opening another recording turns it off automatically.
+Use **Add to selection** (**Add** on phones) or hold Ctrl or Command while drawing another region. Separate intervals play from left to right, skipping gaps. Overlaps play once. You can change the selection while listening. **Clear** returns to a whole-file loop. Turn **Loop** off to continue past the selection. Importing new files turns it off. Switching between open recordings carries the loop across in seconds.
 
 ## Touch controls
 

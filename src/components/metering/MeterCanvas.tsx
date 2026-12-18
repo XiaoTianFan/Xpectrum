@@ -23,8 +23,15 @@ const format = (n: number, unit = '') => Number.isFinite(n) ?
 
 function describe(id: MeterId, f: Readings | null, settings: Settings) {
   if (!f) return 'Waiting for audio';
-  if (f.comparison) return f.comparison.map(({ label, reading }) =>
-    label + ' ' + (reading ? describe(id, reading, settings) : 'Ended')).join(' · ');
+  if (f.comparison) {
+    const low = id === 'spectrum' ? frequencyScale(Math.max(f.rate,
+      ...f.comparison.map(l => l.reading?.rate ?? 0)), settings.spectrum).low : 0;
+    return f.comparison.map(({ label, reading }) => {
+      if (!reading) return label + ' Ended';
+      if (reading.rate / 2 <= low) return label + ' Outside frequency range';
+      return label + ' ' + describe(id, reading, settings);
+    }).join(' · ');
+  }
   if (id === 'pitch' && f.pitch) return belowGate(f.pitch, settings.pitch)
     ? 'Below noise gate at ' + settings.pitch.gateDb + ' dBFS'
     : describePitch(f.pitch.frequencies, settings.pitch);
@@ -151,12 +158,24 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
     });
     document.fonts?.addEventListener('loadingdone', refreshLabels);
     document.addEventListener('visibilitychange', schedule);
+    // LUFS snapshots change every 100 ms and many pitch frames are
+    // identical. Skip a paint only when every visible layer is unchanged.
+    const unchanged = (last: Readings | null, next: Readings | null) => {
+      if (!last || !next) return last === next;
+      if (id === 'pitch') return last.pitch && next.pitch &&
+        samePitchDisplay(last.pitch, next.pitch, settings.pitch);
+      if (id === 'loudness' || id === 'history' || id === 'dynamics') {
+        return next[id] && last[id]?.blocks === next[id].blocks;
+      }
+      return false;
+    };
     const remove = engine.observe(data => {
-      // LUFS values and their ring buffer only change every 100 ms.
-      if (!data?.comparison && (id === 'loudness' || id === 'history' || id === 'dynamics') && data?.[id] &&
-          frame?.[id]?.blocks === data[id].blocks) return;
-      if (!data?.comparison && id === 'pitch' && data?.pitch && frame?.pitch &&
-          samePitchDisplay(frame.pitch, data.pitch, settings.pitch)) return;
+      if (frame && data && (id === 'loudness' || id === 'history' || id === 'dynamics' || id === 'pitch')) {
+        const before = frame.comparison, after = data.comparison;
+        if (!before && !after && unchanged(frame, data)) return;
+        if (before && after && before.length === after.length && after.every((layer, i) =>
+          layer.label === before[i].label && unchanged(before[i].reading, layer.reading))) return;
+      }
       frame = data;
       if (id === 'history') {
         const next = historyScale(frame, settings.history);

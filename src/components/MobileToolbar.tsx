@@ -45,6 +45,7 @@ function GestureHelp() {
   const view = useAppStore(state => state.spectrogramView);
   const reset = useAppStore(state => state.resetSpectrogramView);
   const hasSelection = useAppStore(state => state.selections.length > 0);
+  const sharedLoop = useAppStore(state => !!state.loopOverride?.length);
   const clear = useAppStore(state => state.clearSelections);
   const adding = useAppStore(state => state.addingSelection);
   const toggleAddSelection = useAppStore(state => state.toggleAddSelection);
@@ -71,7 +72,7 @@ function GestureHelp() {
         </button>
       )}
       <button aria-label="Clear selection" className="h-11 min-w-11 px-1 text-brand-blue font-bold disabled:text-stone-400"
-        disabled={!hasSelection} onClick={clear}>Clear</button>
+        disabled={!hasSelection && !sharedLoop} onClick={clear}>Clear</button>
     </div>
   );
 }

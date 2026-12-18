@@ -16,6 +16,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
   const activeTool = useAppStore(state => state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
+  const sharedLoop = useAppStore(state => !!state.loopOverride?.length);
   const adding = useAppStore(state => state.addingSelection);
   const audioHistory = useAppStore(state => state.audioHistory);
   const currentHistoryIndex = useAppStore(state => state.currentHistoryIndex);
@@ -131,7 +132,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
           <div className="hidden lg:flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
-              <button aria-label="Clear selection" onClick={clearSelections} disabled={!selections.length || isProcessing}
+              <button aria-label="Clear selection" onClick={clearSelections} disabled={(!selections.length && !sharedLoop) || isProcessing}
                 className="h-11 min-w-11 -my-2 text-right text-xs text-brand-blue font-semibold disabled:text-stone-400">Clear</button>
             </div>
             <div className="grid grid-cols-2 gap-2">

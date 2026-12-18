@@ -84,6 +84,7 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
     const analysis = await processAudioToSpectrogram(pcm);
     pushAudioHistory({
       sourceFileName: currentState.sourceFileName,
+      sourceDepth: currentState.sourceDepth,
       ...analysis,
       operation: {
         id: crypto.randomUUID(),

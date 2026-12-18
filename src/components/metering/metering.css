@@ -56,6 +56,11 @@
 .stop-input { color:#a43318; border-color:#bd9688; }
 .meter-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-anchor:none; }
 .meter-grid { display:grid; padding: 6px calc(var(--gutter) - 5px); }
+/* Switch to the phone column immediately on rotation, before the resize
+   observer has computed new tile heights and saved-size preferences. */
+@media (max-width: 579px) {
+  .meter-grid { display:block; }
+}
 [data-meter] { position:relative; min-width:0; min-height:0; padding:5px; }
 .meter-tile {
   display:flex;

@@ -59,7 +59,7 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
   if (mode === 'track' && state.activeRecording >= 0) {
     const recordings = state.recordings.map(r => r.id === state.activeRecording
       ? { ...r, name: inputs[0].audio.sourceFileName } : r);
-    return { ...fresh, ...doc, recordings };
+    return { ...fresh, ...doc, recordings, activeRecording: state.activeRecording, comparison: state.comparison };
   }
   const recordings = mode === 'append' ? state.recordings.map(r =>
     r.id === state.activeRecording ? { ...r, parked: park(state) } : r) : [];
@@ -78,12 +78,20 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
 // Share loop boundaries in seconds while A/B switching, independent of each
 // file's edit selection and zoom level. Never copy a spectral mask to a mix.
 function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistoryState): SelectionArea[] {
-  const ranges = selectionSpans(state.loopOverride ?? state.selections, from.audioBuffer.length);
-  return ranges.flatMap(({ start, end }, i) => {
-    const startX = start / from.sampleRate / to.duration;
-    const endX = Math.min(1, end / from.sampleRate / to.duration);
-    return startX < endX ? [{ id: 'loop-' + i, type: 'time', startX, endX, startY: 0, endY: 1 }] : [];
-  });
+  if (state.loopOverride) {
+    const ratio = from.duration / to.duration;
+    return state.loopOverride.map(range => ({
+      ...range, startX: range.startX * ratio, endX: range.endX * ratio,
+    }));
+  }
+  if (!state.selections.length) return [];
+  // Keep endpoints beyond the next file's length. The playback loop clips
+  // them for this pass, and a switch back restores the full selection.
+  return selectionSpans(state.selections, from.audioBuffer.length).map(({ start, end }, i) => ({
+    id: 'loop-' + i, type: 'time', startY: 0, endY: 1,
+    startX: start / from.sampleRate / to.duration,
+    endX: end / from.sampleRate / to.duration,
+  }));
 }
 
 export function switchRecording(state: AppState, id: number, closing = false): Partial<AppState> {
@@ -101,7 +109,7 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   const comparison = state.comparison.filter(value => !closing || value !== state.activeRecording);
   if (comparison.length && !comparison.includes(id)) comparison.push(id);
   const loopOverride = state.isLooping ? mappedLoop(state, from, to) : null;
-  const isLooping = !!loopOverride?.length;
+  const isLooping = loopOverride !== null && (!loopOverride.length || loopOverride.some(r => r.startX < 1));
   const pastEnd = seconds >= to.duration && !isLooping;
   return {
     ...doc, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],

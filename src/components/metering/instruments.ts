@@ -386,13 +386,17 @@ const stereoImage: MakeInstrument = ({ ctx: c, w, h, settings }, bg) => {
     else c.arc(x, y, r, 0, 2 * Math.PI);
     c.clip();
     c.fillStyle = color ?? '#002fa7af';
+    // One translucent fill per layer avoids thousands of individual
+    // composites and keeps dense points from obscuring the other tracks.
+    const points = trace === 'line' ? null : new Path2D();
     c.beginPath();
     for (let i = 0; i < p.length; i += 2) {
       const px = x + (xy ? p[i + 1] - p[i] : p[i]) * scale;
       const py = y - (xy ? p[i + 1] + p[i] : p[i + 1]) * scale;
       if (trace !== 'dots') c.lineTo(px, py);
-      if (trace !== 'line') c.fillRect(px - 0.8, py - 0.8, 1.6, 1.6);
+      points?.rect(px - .8, py - .8, 1.6, 1.6);
     }
+    if (points) c.fill(points);
     if (trace !== 'dots') {
       c.lineWidth = trace === 'line' ? 1 : 0.65;
       c.strokeStyle = color ?? (trace === 'line' ? '#002fa78a' : '#002fa729');

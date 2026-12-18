@@ -1,7 +1,8 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
-import { Headphones, Layers, X, ListX } from 'lucide-react';
+import { ChevronDown, Headphones, Layers, X, ListX } from 'lucide-react';
 import { useAppStore } from '../store';
 import { selectRecording } from '../lib/useAudioPlayback';
+import { formatTime } from '../lib/spectrogramView';
 import './recordingBar.css';
 
 export function RecordingBar({ metering }: { metering: boolean }) {
@@ -10,6 +11,8 @@ export function RecordingBar({ metering }: { metering: boolean }) {
   const comparison = useAppStore(s => s.comparison);
   const processing = useAppStore(s => s.isProcessing);
   const group = useRef<HTMLDivElement>(null);
+  const list = useRef<HTMLDialogElement>(null);
+  const current = useAppStore(s => s.audioHistory[s.currentHistoryIndex]);
   const { toggleComparison, clearComparison } = useAppStore.getState();
   useEffect(() => {
     if (files.length < 2) return;
@@ -38,9 +41,47 @@ export function RecordingBar({ metering }: { metering: boolean }) {
   };
   return (
     <div className={'recording-bar' + (metering ? ' with-comparison' : '')}>
-      <span title="Listen" className="recording-label">
-        <Headphones size={16} aria-hidden="true" /><span>Listen</span>
-      </span>
+      <button type="button" title="View recordings and full filenames" aria-label="View recordings"
+        aria-haspopup="dialog" className="recording-label recording-list-button" disabled={processing}
+        onClick={() => list.current.showModal()}>
+        <Headphones size={16} aria-hidden="true" /><span>Listen</span><ChevronDown size={12} />
+      </button>
+      <dialog className="recording-dialog" ref={list} aria-label="Open recordings"
+        onClick={e => { if (e.target === list.current) list.current.close(); }}>
+        <div>
+          <header>
+            <h2>Open recordings</h2>
+            <button aria-label="Close recording list" onClick={() => list.current.close()}><X size={18} /></button>
+          </header>
+          <p>Choose a take to hear it at the same time.{metering && ' Check other takes to overlay their meters.'}</p>
+          <ul>
+            {files.map(file => {
+              const doc = file.parked;
+              const audio = doc ? doc.audioHistory[doc.currentHistoryIndex] : current;
+              const listening = active === file.id;
+              return <li key={file.id} style={{ '--track': file.color } as CSSProperties}>
+                <button aria-pressed={listening} onClick={() => {
+                  list.current.close();
+                  selectRecording(file.id);
+                }}>
+                  <b>{file.label}</b>
+                  <span>{file.name}
+                    <small>{formatTime(audio.duration)} · {audio.sampleRate / 1000} kHz · {audio.channels === 1 ? 'Mono' : 'Stereo'}</small>
+                  </span>
+                </button>
+                {metering && <label>
+                  <input type="checkbox" checked={listening || comparison.includes(file.id)}
+                    aria-label={'Overlay ' + file.label} disabled={listening} onChange={() => toggleComparison(file.id)} />
+                </label>}
+              </li>;
+            })}
+          </ul>
+          <div className="recording-actions">
+            <button className="utility-button" onClick={closeAll}>Close all</button>
+            <button className="utility-button primary" onClick={() => list.current.close()}>Done</button>
+          </div>
+        </div>
+      </dialog>
       <div className="recording-choices" ref={group} role="group" aria-label="Listen to a recording">
         {files.map((file, i) => (
           <button key={file.id} style={{ '--track': file.color } as CSSProperties}

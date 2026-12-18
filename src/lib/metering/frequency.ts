@@ -8,7 +8,10 @@ type Plot = 'spectrum' | 'waterfall' | 'spread' | 'correlation' | 'pitch';
 
 // Use the same transform for analysis, axis tick placement and screen readers.
 export function frequencyScale(rate: number, options: Spectrum = defaults.spectrum) {
-  const low = options.low, high = Math.min(options.high, maxHz(rate));
+  const high = Math.min(options.high || rate / 2, rate / 2);
+  // A saved treble range can be above a newly opened file's Nyquist
+  // frequency. The single-track view then shows its available bandwidth.
+  const low = options.low < high ? options.low : MIN_HZ;
   const shift = options.axis === 'mel' ? 700 : 0;
   if (options.axis === 'linear') {
     return {
@@ -177,7 +180,8 @@ export class Frequency {
     const scale = 2 / (n * n);
     const options = settings.spectrum;
     const sums = spectrum && options.smoothing ? this.sums ??= new Float64Array(n / 2 + 1) : undefined;
-    const last = sums ? n / 2 - 1 : bin(maxHz(this.rate), n, this.rate);
+    const fullRange = spectrum && !options.high;
+    const last = sums || fullRange ? n / 2 - 1 : bin(maxHz(this.rate), n, this.rate);
     for (let i = sums ? 1 : bin(MIN_HZ, n, this.rate); i <= last; i++) {
       const lr = real[i] + real[n - i], li = imag[i] - imag[n - i];
       const rr = imag[i] + imag[n - i], ri = real[n - i] - real[i];
