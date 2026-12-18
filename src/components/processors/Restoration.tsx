@@ -8,7 +8,11 @@ import { Slider } from './Controls';
 
 export const titles: Record<Panel, string> = {
   gate: 'Noise gate',
-  deess: 'De-esser', declip: 'De-clipper', fade: 'Fade', image: 'Stereo image',
+  deess: 'De-esser',
+  clipper: 'Clipper',
+  declip: 'De-clipper',
+  fade: 'Fade',
+  image: 'Stereo image',
   loudness: 'Loudness',
   repair: 'Spectral Repair',
   denoise: 'De-noise',
@@ -26,7 +30,10 @@ export function Removed({ prepared, audio }: { prepared: Rendered; audio: PcmAud
       const planes = audio.planes.map((_, c) => {
         const dry = audio.read(c);
         let j = 0;
-        for (const page of prepared.buffer.planes[c]) for (let i = 0; i < page.length; i++) dry[j++] -= page[i];
+        for (const page of prepared.buffer.planes[c]) for (let i = 0; i < page.length; i++) {
+          dry[j] = prepared.effect.kind === 'declip' ? page[i] - dry[j] : dry[j] - page[i];
+          j++;
+        }
         return dry;
       });
       difference = PcmAudio.fromChannels(planes, audio.sampleRate);
@@ -36,7 +43,7 @@ export function Removed({ prepared, audio }: { prepared: Rendered; audio: PcmAud
   return (
     <label className="gate-check">
       <input type="checkbox" checked={pressed} onChange={toggle} />
-      Listen to removed signal only
+      {prepared.effect.kind === 'declip' ? 'Listen to restored signal only' : 'Listen to removed signal only'}
     </label>
   );
 }

@@ -9,12 +9,20 @@ export type Image = {
   kind: 'image';
   left: number;
   right: number;
+  invertLeft: boolean;
+  invertRight: boolean;
   pan: number;
   width: number;
   monoLows: boolean;
   crossover: number;
 };
-export type Trace = { values: Float32Array; step: number; scale: number };
+// Linked effects share one trace. Peak edits track each channel separately.
+export type Trace = { values: Float32Array; right?: Float32Array; step: number; scale: number };
+export function peakTrace(planes: Float32Array[], rate: number): Trace {
+  const step = Math.max(1, Math.round(rate / 1000));
+  const values = new Float32Array(Math.ceil(planes[0].length / step));
+  return { step, values, right: planes[1] && new Float32Array(values.length), scale: 6 };
+}
 const db = (value: number) => 10 ** (value / 20);
 
 // Forward and reverse bandpasses form a zero-phase sibilance band. Subtract
@@ -84,11 +92,11 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss): Trace {
 export function declip(planes: Float32Array[], rate: number, opt: DeClip) {
   const threshold = db(opt.threshold),
     limit = Math.max(2, Math.round((rate * opt.maxMs) / 1000));
-  const step = Math.max(1, Math.round(rate / 1000)),
-    values = new Float32Array(Math.ceil(planes[0].length / step));
+  const trace = peakTrace(planes, rate);
   let count = 0,
     skipped = 0;
-  for (const x of planes) {
+  for (const [channel, x] of planes.entries()) {
+    const values = channel === 0 ? trace.values : trace.right;
     for (let j = 0; j < x.length; ) {
       if (Math.abs(x[j]) < threshold) {
         j++;
@@ -129,8 +137,11 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip) {
         const fit = (1 + 2 * t) * u * u * l + (1 + 2 * u) * t * t * r + t * u * (width + 1) * (rise * u + fall * t);
         const delta = (Math.max(0, Math.min(fit, threshold * 2) - sign * x[i]) * opt.strength) / 100;
         if (delta) {
+          const original = x[i];
           x[i] += sign * delta;
-          values[Math.floor(i / step)] = 1;
+          if (x[i] === original) continue;
+          const bin = Math.floor(i / trace.step);
+          values[bin] = Math.max(values[bin], 20 * Math.log10(x[i] / original));
           fixed = true;
         }
       }
@@ -138,7 +149,7 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip) {
     }
   }
   return {
-    trace: { values, step, scale: 1 },
+    trace,
     note: count + ' peaks restored' + (skipped ? ' · ' + skipped + ' left unchanged' : ''),
   };
 }
@@ -166,13 +177,15 @@ function centerBass(left: Float32Array, right: Float32Array, rate: number, hz: n
   const n = left.length;
   if (!n) return;
   for (let i = 0; i < n; i++) {
-    const l = left[i], r = right[i];
+    const l = left[i],
+      r = right[i];
     left[i] = (l + r) * 0.5;
     right[i] = (l - r) * 0.5;
   }
 
-  const pad = Math.min(n - 1, Math.ceil(4 * rate / hz));
-  const before = new Float32Array(pad), after = new Float32Array(pad);
+  const pad = Math.min(n - 1, Math.ceil((4 * rate) / hz));
+  const before = new Float32Array(pad),
+    after = new Float32Array(pad);
   for (let i = 0; i < pad; i++) {
     before[pad - i - 1] = 2 * right[0] - right[i + 1];
     after[i] = 2 * right[n - 1] - right[n - 2 - i];
@@ -180,20 +193,23 @@ function centerBass(left: Float32Array, right: Float32Array, rate: number, hz: n
 
   // Fourth-order Butterworth high-pass on Side, forward and backward.
   // The zero-phase response is -6 dB at the crossover and falls 48 dB/octave.
-  const w = 2 * Math.PI * hz / rate;
+  const w = (2 * Math.PI * hz) / rate;
   const c = Math.cos(w);
   for (const direction of [1, -1]) {
     const blocks = direction === 1 ? [before, right, after] : [after, right, before];
-    for (const angle of [Math.PI / 8, 3 * Math.PI / 8]) {
+    for (const angle of [Math.PI / 8, (3 * Math.PI) / 8]) {
       const alpha = Math.sin(w) * Math.cos(angle);
       const b = (1 + c) / (2 * (1 + alpha));
-      const a1 = -2 * c / (1 + alpha), a2 = (1 - alpha) / (1 + alpha);
-      const initial = direction === 1 ? before[0] ?? right[0] : after[pad - 1] ?? right[n - 1];
-      let z1 = -b * initial, z2 = b * initial;
+      const a1 = (-2 * c) / (1 + alpha),
+        a2 = (1 - alpha) / (1 + alpha);
+      const initial = direction === 1 ? (before[0] ?? right[0]) : (after[pad - 1] ?? right[n - 1]);
+      let z1 = -b * initial,
+        z2 = b * initial;
       for (const block of blocks) {
         const end = direction === 1 ? block.length : -1;
         for (let i = direction === 1 ? 0 : block.length - 1; i !== end; i += direction) {
-          const x = b * block[i], y = x + z1;
+          const x = b * block[i],
+            y = x + z1;
           z1 = z2 - 2 * x - a1 * y;
           z2 = x - a2 * y;
           block[i] = y;
@@ -202,7 +218,8 @@ function centerBass(left: Float32Array, right: Float32Array, rate: number, hz: n
     }
   }
   for (let i = 0; i < n; i++) {
-    const mid = left[i], side = right[i];
+    const mid = left[i],
+      side = right[i];
     left[i] = mid + side;
     right[i] = mid - side;
   }
@@ -213,8 +230,9 @@ function centerBass(left: Float32Array, right: Float32Array, rate: number, hz: n
 export function image(planes: Float32Array[], rate: number, opt: Image) {
   const mono = planes.length === 1;
   const [l, r] = mono ? [planes[0], new Float32Array(planes[0].length)] : planes;
-  const gl = db(opt.left),
-    gr = db(opt.right),
+  // Correct polarity before summing channels for width, panning or mono bass.
+  const gl = db(opt.left) * (opt.invertLeft ? -1 : 1),
+    gr = db(opt.right) * (opt.invertRight ? -1 : 1),
     side = opt.width / 200,
     pan = opt.pan / 90;
   if (mono) {
@@ -223,6 +241,10 @@ export function image(planes: Float32Array[], rate: number, opt: Image) {
       r[i] = l[i] * Math.sin(angle) * gr;
       l[i] *= Math.cos(angle) * gl;
     }
+  } else if (opt.width === 100 && pan === 0) {
+    // Preserve every sample exactly for a polarity-only edit.
+    if (gl !== 1) for (let i = 0; i < l.length; i++) l[i] *= gl;
+    if (gr !== 1) for (let i = 0; i < r.length; i++) r[i] *= gr;
   } else {
     const a = (Math.max(0, pan) * Math.PI) / 2,
       b = (Math.min(0, pan) * Math.PI) / 2;

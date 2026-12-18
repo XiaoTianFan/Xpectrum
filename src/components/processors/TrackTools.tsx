@@ -23,6 +23,7 @@ import {
   AudioWaveform,
   ScissorsLineDashed,
   ChartSpline,
+  Scissors,
   FoldHorizontal,
 } from 'lucide-react';
 import './tools.css';
@@ -177,7 +178,7 @@ export function TrackTools({ close }: { close: () => void }) {
   const actions = (
     <div className="fx-actions">
       {prepared?.note && <p className="fx-listening">{prepared.note}</p>}
-      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'declip'].includes(page) && (
+      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'clipper', 'declip'].includes(page) && (
         <Removed audio={audio} prepared={prepared} />
       )}
       {report && <Report report={report} target={loudness} />}
@@ -205,7 +206,7 @@ export function TrackTools({ close }: { close: () => void }) {
       {listening && !auto.error && (
         <p className="fx-listening">
           {prepared?.removed
-            ? 'Removed signal only · Apply keeps the cleaned audio.'
+            ? 'Difference only · Apply keeps the processed audio.'
             : auto.pending && !prepared
               ? 'Updating preview…'
               : prepared?.buffer.streaming
@@ -241,6 +242,7 @@ export function TrackTools({ close }: { close: () => void }) {
           <>
             <fieldset disabled={processing}>
               {effect.kind === 'deess' ||
+              effect.kind === 'clipper' ||
               effect.kind === 'declip' ||
               effect.kind === 'image' ||
               effect.kind === 'fade' ? (
@@ -297,12 +299,13 @@ export function TrackTools({ close }: { close: () => void }) {
             ['denoise', Wind],
             ['declick', Activity],
             ['dehum', Waves],
-            ['deess', AudioWaveform],
+            ['clipper', Scissors],
             ['declip', ScissorsLineDashed],
             ['fade', ChartSpline],
             ['image', FoldHorizontal],
             ['pitch', Music2],
             ['stretch', StretchHorizontal],
+            ['deess', AudioWaveform],
           ] as const
         ).map(([kind, Icon]) => (
           <button key={kind} disabled={processing} onClick={() => setProcessorPanel(kind)}>

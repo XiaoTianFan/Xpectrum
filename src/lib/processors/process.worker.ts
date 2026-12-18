@@ -1,3 +1,4 @@
+import { clip } from './clipper';
 import { deess, declip, fade, image, trimGate, type Trace } from './dynamics';
 import { selectionSpans } from '../dsp/playbackLoop';
 import { equalize } from './eq';
@@ -30,6 +31,9 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       }
       case 'deess':
         trace = deess(planes, rate, effect);
+        break;
+      case 'clipper':
+        ({ trace, note } = clip(planes, rate, effect));
         break;
       case 'declip':
         ({ trace, note } = declip(planes, rate, effect));

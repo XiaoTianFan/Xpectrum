@@ -1,3 +1,4 @@
+import type { Clipper } from './clipper';
 import type { DeEss, DeClip, Fade, Image, Trace } from './dynamics';
 import type { Spectrogram } from '../audioEngine';
 import type { PcmAudio } from '../dsp/pcm';
@@ -20,6 +21,7 @@ export type Effect =
   | Stretch
   | DeEss
   | DeClip
+  | Clipper
   | Fade
   | Image;
 export type Tools = { [E in Effect as E['kind']]: E };
@@ -28,9 +30,20 @@ export const toolsFor = (rate: number): Tools => ({
   eq: defaultEQ(rate),
   gate: defaultGate,
   deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
+  clipper: { kind: 'clipper', ceiling: -1, soft: false, knee: 3, oversample: true },
   declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },
   fade: { kind: 'fade', direction: 'in', curve: 'smooth' },
-  image: { kind: 'image', left: 0, right: 0, pan: 0, width: 100, monoLows: false, crossover: 120 },
+  image: {
+    kind: 'image',
+    left: 0,
+    right: 0,
+    invertLeft: false,
+    invertRight: false,
+    pan: 0,
+    width: 100,
+    monoLows: false,
+    crossover: 120,
+  },
   loudness: defaultTarget,
   repair: { kind: 'repair', direction: 'both', strength: 100 },
   denoise: { kind: 'denoise', depth: 12, threshold: 3, smoothing: 65 },

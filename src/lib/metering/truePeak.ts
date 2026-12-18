@@ -15,6 +15,7 @@ function kernel(fraction: number) {
 
 const quarter = kernel(0.25);
 const middle = kernel(0.5);
+export const interpolation4x = { quarter, middle };
 
 export class TruePeak {
   private ring = new Float32Array(2 * taps);
