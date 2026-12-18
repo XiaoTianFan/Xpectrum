@@ -1,5 +1,17 @@
 import type { VideoSource } from './importAudio';
-import { useAppStore } from '../store';
+import { useAppStore, type AudioHistoryState, type SelectionArea } from '../store';
+import { selectionSpans } from './dsp/playbackLoop';
+
+// A native decoder can enter its ended state before the next audio tick.
+// Use the source clock directly for loops reaching the end of the movie.
+export function loopsToVideoEnd(
+  source: VideoSource, audio: AudioHistoryState | undefined, loop: SelectionArea[] | null,
+) {
+  if (!loop || !audio || source.jpeg) return false;
+  const end = selectionSpans(loop, audio.audioBuffer.length).at(-1)?.end ?? 0;
+  const duration = source.videoEnd ?? audio.duration + source.offset;
+  return end / audio.sampleRate + source.offset >= duration - .15;
+}
 
 // Playback is always driven by the audio worklet, including when the editor
 // isn't mounted. Avoid routing video ticks back through React or into audio.
@@ -79,9 +91,20 @@ export function followNativeVideo(
     const target = mediaTime(time, source.offset, duration);
     const run = playing && !stepping && target + .001 < duration;
     if (!run && !video.paused) video.pause();
+    const error = target - video.currentTime;
+    // Native-only fallback. After end-of-stream WebKit may acknowledge a
+    // seek and advance currentTime without ever presenting another frame.
+    // Reopen just the muted blob on a backward cut out of the final frames.
+    if (run && pendingJump && error < -.25 && video.currentTime >= duration - .25 * Math.max(1, rate)) {
+      video.pause();
+      lastSeek = -1;
+      clearTimeout(timer);
+      timer = window.setTimeout(unavailable, 8000);
+      video.load();
+      return;
+    }
     // Collapse seeks if decoding a key frame takes longer than an audio tick.
     if (video.seeking) return;
-    const error = target - video.currentTime;
     // Some decoders quantize a seek to a frame. Do not seek back to
     // the same unreachable timestamp on each subsequent seeked event.
     if (Math.abs(error) > (!run || pendingJump ? .001 : .065 * Math.max(1, rate)) && target !== lastSeek) {
@@ -111,6 +134,11 @@ export function followNativeVideo(
   const seeked = () => {
     if (pendingJump || !playing || stepping || video.paused) sync();
   };
+  const onPlaying = () => {
+    silence();
+    // A long seek can complete play() after an intervening Pause.
+    if (!playing || stepping) sync();
+  };
   const unavailable = () => { if (!disposed) fallback(); };
   const loaded = () => {
     if (!video.videoWidth || !video.videoHeight) return unavailable();
@@ -118,10 +146,10 @@ export function followNativeVideo(
     ready(video.videoWidth / video.videoHeight);
     sync();
   };
-  const timer = window.setTimeout(unavailable, 8000);
+  let timer = window.setTimeout(unavailable, 8000);
   video.addEventListener('loadedmetadata', silence);
   video.addEventListener('volumechange', silence);
-  video.addEventListener('playing', silence);
+  video.addEventListener('playing', onPlaying);
   video.addEventListener('error', unavailable);
   video.addEventListener('loadeddata', loaded);
   video.addEventListener('seeked', seeked);
@@ -149,7 +177,7 @@ export function followNativeVideo(
     clearTimeout(timer);
     video.removeEventListener('loadedmetadata', silence);
     video.removeEventListener('volumechange', silence);
-    video.removeEventListener('playing', silence);
+    video.removeEventListener('playing', onPlaying);
     video.removeEventListener('error', unavailable);
     video.removeEventListener('loadeddata', loaded);
     video.removeEventListener('seeked', seeked);

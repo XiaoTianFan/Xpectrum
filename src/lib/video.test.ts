@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { useAppStore, type AudioHistoryState } from '../store';
 import { PcmAudio } from './dsp/pcm';
-import { mediaTime, followNativeVideo } from './videoSync';
+import { mediaTime, followNativeVideo, loopsToVideoEnd } from './videoSync';
 import { initialPlacement, placeVideo, videoRect } from './videoLayout';
 
 const pcm = PcmAudio.fromChannels([new Float32Array(80000)], 8000);
@@ -53,6 +53,17 @@ test('movie time respects delayed audio, missing duration and the last frame', (
   assert.equal(mediaTime(2, .25, NaN), 2.25);
   assert.equal(mediaTime(2, .25, 2), 1.999);
   assert.equal(mediaTime(0, -.1, 4), 0);
+});
+
+test('only loops reaching the last movie frames prefer direct decoding', () => {
+  const start = { id: '1', type: 'time' as const, startX: .1, endX: .33, startY: 0, endY: 1 };
+  const tail = { ...start, id: '2', startX: .77, endX: .4 };
+  assert.ok(!loopsToVideoEnd(source, file, null));
+  assert.ok(!loopsToVideoEnd(source, file, [start]));
+  assert.ok(loopsToVideoEnd(source, file, [tail, start]));
+  assert.ok(loopsToVideoEnd(source, file, []));
+  assert.ok(!loopsToVideoEnd({ ...source, videoEnd: 12 }, file, []));
+  assert.ok(loopsToVideoEnd({ ...source, videoEnd: undefined }, file, []));
 });
 
 class Video extends EventTarget {
@@ -129,6 +140,53 @@ test('a silent inline picture follows real audio progress, loop gaps, wraps, scr
     store.setPlayheadProgress(0);
     assert.equal(video.currentTime, 2.55);
     assert.ok(video.paused && !video.src);
+  } finally {
+    stop();
+    store.closeAudioDocument();
+    Reflect.deleteProperty(globalThis, 'window');
+    Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+test('a native-only end-of-stream wrap reopens only the picture at the latest audio time', async () => {
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  Object.assign(globalThis, { window: globalThis, document: page });
+  const store = useAppStore.getState();
+  store.loadAudioDocument(file, undefined, source);
+  const video = new Video();
+  let reloads = 0;
+  video.load = () => {
+    reloads++;
+    video.readyState = video.currentTime = 0;
+    video.seeking = false;
+  };
+  const stop = followNativeVideo(video as unknown as HTMLVideoElement, source, () => {}, () => assert.fail());
+  const ready = () => {
+    video.readyState = 4;
+    video.dispatchEvent(new Event('loadeddata'));
+  };
+  try {
+    ready();
+    store.setIsPlaying(true);
+    store.setPlayheadProgress(55);
+    store.setPlayheadProgress(15);
+    assert.equal(reloads, 0, 'an ordinary selection wrap needs only a seek');
+    await Promise.resolve();
+    await Promise.resolve();
+    store.setPlayheadProgress(77);
+    video.seeking = true;
+    store.setPlayheadProgress(1);
+    assert.ok(video.paused && video.src.startsWith('blob:'));
+    store.setPlayheadProgress(3);
+    assert.equal(reloads, 1);
+    ready();
+    assert.equal(video.currentTime, .55);
+    assert.ok(!video.paused && video.muted);
+    assert.ok(useAppStore.getState().isPlaying);
+    store.setIsPlaying(false);
+    video.paused = false;
+    video.dispatchEvent(new Event('playing'));
+    assert.ok(video.paused, 'ignore a late play event after pause');
   } finally {
     stop();
     store.closeAudioDocument();

@@ -1,8 +1,8 @@
-import { type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GripHorizontal, VideoOff, X } from 'lucide-react';
 import { useAppStore } from '../store';
 import type { VideoSource } from '../lib/importAudio';
-import { followMotionJpeg, followNativeVideo } from '../lib/videoSync';
+import { followMotionJpeg, followNativeVideo, loopsToVideoEnd } from '../lib/videoSync';
 import { initialPlacement, placeVideo, videoRect, type VideoArea, type VideoPlacement } from '../lib/videoLayout';
 import './videoPreview.css';
 
@@ -10,11 +10,14 @@ type Handle = 'move' | 'left' | 'right';
 type Gesture = { handle: Handle; x: number; y: number; distance: number; box: ReturnType<typeof videoRect> };
 type Point = { x: number; y: number };
 
-function Picture({ source, onRatio }: { source: VideoSource; onRatio: (ratio: number) => void }) {
+function Picture({ source, onRatio, framesFirst }: {
+  source: VideoSource; onRatio: (ratio: number) => void; framesFirst: boolean;
+}) {
   const media = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [status, setStatus] = useState<'loading' | 'native' | 'frames' | 'error'>('loading');
   useEffect(() => {
+    setStatus('loading');
     const controller = new AbortController();
     const { signal } = controller;
     const failed = () => { if (!signal.aborted) setStatus('error'); };
@@ -25,22 +28,35 @@ function Picture({ source, onRatio }: { source: VideoSource; onRatio: (ratio: nu
     if (source.jpeg && typeof createImageBitmap === 'function') {
       return followMotionJpeg(canvas.current, source, frameReady, failed);
     }
-    const stop = followNativeVideo(media.current, source, ratio => {
-      onRatio(ratio);
-      setStatus('native');
-    }, () => {
-      stop();
-      setStatus('loading');
+    let stop: (() => void) | undefined;
+    // Try each decoder at most once. Some Safari versions support a
+    // track in a native element but cannot expose its individual frames.
+    const native = () => {
+      if (signal.aborted) return;
+      stop = followNativeVideo(media.current, source, ratio => {
+        onRatio(ratio);
+        setStatus('native');
+      }, () => {
+        stop?.();
+        if (framesFirst) return failed();
+        setStatus('loading');
+        frames();
+      });
+    };
+    const frames = () => {
+      const fallback = framesFirst ? native : failed;
       void import('../lib/videoFrames').then(module => {
         if (signal.aborted) return;
-        return module.followVideoFrames(canvas.current, source, signal, frameReady, failed);
-      }).catch(failed);
-    });
+        return module.followVideoFrames(canvas.current, source, signal, frameReady, fallback);
+      }).catch(fallback);
+    };
+    if (framesFirst) frames();
+    else native();
     return () => {
       controller.abort();
-      stop();
+      stop?.();
     };
-  }, [source, onRatio]);
+  }, [source, onRatio, framesFirst]);
 
   return <>
     <video ref={media} muted playsInline disablePictureInPicture disableRemotePlayback preload="auto"
@@ -58,6 +74,10 @@ function Picture({ source, onRatio }: { source: VideoSource; onRatio: (ratio: nu
 export default function VideoPreview({ source, metering }: { source: VideoSource; metering: boolean }) {
   const visible = useAppStore(s => s.videoVisible);
   const id = useAppStore(s => s.documentId);
+  const audio = useAppStore(s => s.audioHistory[s.currentHistoryIndex]);
+  const loop = useAppStore(s => s.isLooping ? s.loopOverride ?? s.selections : null);
+  const framesFirst = useMemo(() => typeof VideoDecoder !== 'undefined' && loopsToVideoEnd(source, audio, loop),
+    [source, audio, loop]);
   const backdrop = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture | null>(null);
@@ -140,7 +160,7 @@ export default function VideoPreview({ source, metering }: { source: VideoSource
         style={{ width: box.width, height: box.height, transform: `translate3d(${box.left}px,${box.top}px,0)` }}
         onPointerDown={start} onPointerMove={move} onPointerUp={finish}
         onPointerCancel={finish} onLostPointerCapture={finish}>
-        <Picture source={source} onRatio={setRatio} />
+        <Picture source={source} onRatio={setRatio} framesFirst={framesFirst} />
         <button className="picture-drag" aria-label="Move video" onKeyDown={e => key(e, 'move')}
           title="Drag to move · Double-click to reset" onDoubleClick={reset}>
           <GripHorizontal size={19} />
