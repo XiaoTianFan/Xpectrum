@@ -30,7 +30,7 @@ export const toolsFor = (rate: number): Tools => ({
   deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
   declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },
   fade: { kind: 'fade', direction: 'in', curve: 'smooth' },
-  image: { kind: 'image', left: 0, right: 0, pan: 0, width: 100 },
+  image: { kind: 'image', left: 0, right: 0, pan: 0, width: 100, monoLows: false, crossover: 120 },
   loudness: defaultTarget,
   repair: { kind: 'repair', direction: 'both', strength: 100 },
   denoise: { kind: 'denoise', depth: 12, threshold: 3, smoothing: 65 },

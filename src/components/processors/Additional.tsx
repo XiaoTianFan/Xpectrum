@@ -111,6 +111,29 @@ export function Additional({
           />
         )}
         {!mono && <p>0% folds to mono. Widths over 100% boost the side signal.</p>}
+        <label className="gate-check" {...parameterReset(() => set({ ...v, monoLows: defaults.image.monoLows }))}>
+          <input
+            type="checkbox"
+            checked={v.monoLows}
+            onChange={(event) => set({ ...v, monoLows: event.target.checked })}
+          />
+          Mono lows
+        </label>
+        {v.monoLows && (
+          <>
+            <Slider
+              name="Crossover"
+              unit="Hz"
+              min={20}
+              max={1000}
+              log
+              value={v.crossover}
+              neutral={defaults.image.crossover}
+              change={(crossover) => set({ ...v, crossover })}
+            />
+            <p>Bass below the crossover blends to mono after panning. Higher frequencies keep their stereo placement.</p>
+          </>
+        )}
       </>
     );
   if (v.kind === 'deess') {

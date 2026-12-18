@@ -35,7 +35,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ trace, note } = declip(planes, rate, effect));
         break;
       case 'image':
-        planes = image(planes, effect);
+        planes = image(planes, rate, effect);
         break;
       case 'fade':
         fade(planes, selectionSpans(region.selections, planes[0].length), effect);

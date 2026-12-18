@@ -197,6 +197,7 @@ Toggle **Preview** during playback to compare the processed and original audio. 
 
 - **Fade** applies a fade in or out independently to each selected time range. Without a selection it spans the entire recording. Choose a linear, smooth, equal-power or exponential curve.
 - **Stereo image** provides separate left and right gains, equal-power panning and stereo width. Set width to 0% to collapse to mono or 100% for the original width. Mono inputs produce a panned stereo output.
+- Enable **Mono lows** in Stereo image to center bass after panning and width adjustments. Set **Crossover** from 20 to 1,000 Hz with the slider or type a frequency. Double-click or double-tap to reset it to 120 Hz. The transition rolls off the side signal at 48 dB per octave while keeping the mid signal intact. Bass that is out of phase between channels may get quieter when summed to mono.
 
 ## Pitch and time
 
