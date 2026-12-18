@@ -62,10 +62,15 @@ class Video extends EventTarget {
   paused = true;
   seeking = false;
   muted = false;
+  volume = 1;
+  audioTracks = [{ enabled: true }, { enabled: true }];
   readyState = 0;
   videoWidth = 640;
   videoHeight = 360;
-  async play() { this.paused = false; }
+  async play() {
+    this.paused = false;
+    this.muted = false; // Simulate WebKit unmuting on a new video.
+  }
   pause() { this.paused = true; }
   removeAttribute() { this.src = ''; }
   load() {}
@@ -89,6 +94,12 @@ test('a silent inline picture follows real audio progress, loop gaps, wraps, scr
     assert.ok(video.paused, 'wait for the audio device');
     store.setPlayheadProgress(1);
     assert.equal(video.paused, false);
+    assert.ok(video.muted);
+    assert.equal(video.volume, 0);
+    assert.ok(video.audioTracks.every(track => !track.enabled));
+    video.muted = false;
+    video.dispatchEvent(new Event('volumechange'));
+    assert.ok(video.muted);
     await Promise.resolve();
     await Promise.resolve();
     store.setPlayheadProgress(55);

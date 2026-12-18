@@ -53,8 +53,22 @@ export function followNativeVideo(
   let pendingJump = true;
   let watchdog: number;
   let lastSeek = -1;
-  video.defaultMuted = video.muted = true;
+  // WebKit can unmute a newly mounted <video> on its first play() after
+  // a user gesture. The audio worklet must remain the only audible source,
+  // even for alternate tracks, gain edits or a muted transport.
+  const silence = () => {
+    if (!video.muted) video.muted = true;
+    // iOS can ignore programmatic volume changes. Disable the original
+    // soundtrack as well wherever the browser exposes its track list.
+    try { if (video.volume !== 0) video.volume = 0; } catch { /* Device volume only. */ }
+    const { audioTracks } = video as HTMLVideoElement & { audioTracks?: ArrayLike<{ enabled: boolean }> };
+    for (let i = 0; i < (audioTracks?.length ?? 0); i++) {
+      if (audioTracks[i].enabled) audioTracks[i].enabled = false;
+    }
+  };
+  video.defaultMuted = true;
   video.playsInline = true;
+  silence();
   const url = URL.createObjectURL(source.file);
   const sync = () => {
     if (disposed || video.readyState < 1) return;
@@ -79,7 +93,10 @@ export function followNativeVideo(
     pendingJump = false;
     if (run && video.paused && !starting) {
       starting = true;
-      video.play().catch(error => {
+      silence();
+      const started = video.play();
+      silence();
+      started.catch(error => {
         if (disposed || error.name === 'AbortError') return;
         // Safari may require a gesture for a second media element. The
         // audio clock can still present individual muted frames via seek.
@@ -87,6 +104,12 @@ export function followNativeVideo(
         sync();
       }).finally(() => { starting = false; });
     }
+  };
+  // On a busy device a seek can complete between two batches of audio
+  // ticks. Let the next tick check running drift against a fresh target.
+  // Always flush subsequent cuts and paused scrubs immediately.
+  const seeked = () => {
+    if (pendingJump || !playing || stepping || video.paused) sync();
   };
   const unavailable = () => { if (!disposed) fallback(); };
   const loaded = () => {
@@ -96,9 +119,12 @@ export function followNativeVideo(
     sync();
   };
   const timer = window.setTimeout(unavailable, 8000);
+  video.addEventListener('loadedmetadata', silence);
+  video.addEventListener('volumechange', silence);
+  video.addEventListener('playing', silence);
   video.addEventListener('error', unavailable);
   video.addEventListener('loadeddata', loaded);
-  video.addEventListener('seeked', sync);
+  video.addEventListener('seeked', seeked);
   video.src = url;
   const stop = followCursor((seconds, moving, jump, speed) => {
     rate = speed;
@@ -113,7 +139,7 @@ export function followNativeVideo(
       playing = false;
       lastSeek = -1;
       sync();
-    }, 120);
+    }, 250);
   });
   return () => {
     if (disposed) return;
@@ -121,9 +147,12 @@ export function followNativeVideo(
     stop();
     clearTimeout(watchdog);
     clearTimeout(timer);
+    video.removeEventListener('loadedmetadata', silence);
+    video.removeEventListener('volumechange', silence);
+    video.removeEventListener('playing', silence);
     video.removeEventListener('error', unavailable);
     video.removeEventListener('loadeddata', loaded);
-    video.removeEventListener('seeked', sync);
+    video.removeEventListener('seeked', seeked);
     video.pause();
     video.removeAttribute('src');
     video.load();
