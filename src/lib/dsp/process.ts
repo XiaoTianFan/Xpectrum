@@ -1,12 +1,14 @@
 import type { ChannelStrategy, SelectionArea } from '../../store';
 import { BINS, normalization, HOP_SIZE, Kernel, OVERLAP, WINDOW_SIZE } from './kernel';
-import { fillMask, FrameSpan, melMap } from './mask';
+import { extendMask, fillMask, FrameSpan, melMap } from './mask';
+import { gainMask } from './feather';
 import { bandRadius, filterBand, type BandCut } from './bandCut';
 import type { AudioPatch } from './pcm';
 
 export interface Gain {
   selections: SelectionArea[];
   gainDb: number;
+  hardness?: number;
   channelStrategy: ChannelStrategy;
 }
 
@@ -63,9 +65,17 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   const first = gain ? alignedStart(start) : start;
   const last = gain ? Math.min(frames, end + OVERLAP) : end;
   const offset = (start - first) * HOP_SIZE;
+  // Each sample needs four Hann windows, even at the file boundaries.
+  // Without padding, dividing a filtered delta by the vanishing edge of
+  // one window amplifies tiny spectral changes into full-scale clicks.
+  // Keep groups of four aligned for the SIMD and adjacent-tile paths.
+  const left = gain && start < OVERLAP ? 4 : 0;
+  const paddedEnd = end === frames ? Math.ceil(job.sampleCount / HOP_SIZE) : end + OVERLAP;
+  const windows = paddedEnd - first + left;
+  const inputOffset = offset + left * HOP_SIZE;
   const remaining = job.sampleCount - start * HOP_SIZE;
   // Include any trailing samples after the last full STFT window.
-  const length = band && end === frames ? remaining : Math.min(remaining, (count + OVERLAP) * HOP_SIZE);
+  const length = (band || gain) && end === frames ? remaining : Math.min(remaining, (count + OVERLAP) * HOP_SIZE);
   const owned = end === frames ? length : count * HOP_SIZE;
   const samples = band ? filterBand(job.samples, Math.min(start * HOP_SIZE, bandRadius(sampleRate)),
     length, band, sampleRate) : job.samples;
@@ -73,9 +83,11 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   // One frequency selection is constant along the entire time axis.
   const repeated = gain?.selections.length === 1 && gain.selections[0].type === 'frequency';
   if (gain) {
-    result.dirty = fillMask(gain.selections, first, repeated ? 1 : last - first, frames, map.rows, kernel.weights);
+    const weights = repeated ? kernel.weights : kernel.weights.subarray(left * BINS);
+    result.dirty = gainMask(gain.selections, first, repeated ? 1 : last - first, frames, map.rows, weights, sampleRate, gain.hardness);
     if (!result.dirty) return null;
     if (repeated) result.dirty.dirtyFrameRange.end = last - 1;
+    else extendMask(kernel.weights, left, left + last - first, windows);
     result.patch = { start: start * HOP_SIZE, samples: [] };
   }
 
@@ -83,13 +95,14 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
     const audio = samples[c].subarray(offset, offset + length);
     const selected = gain && (gain.channelStrategy === 'all' || c === (gain.channelStrategy === 'left' ? 0 : 1));
     if (selected) {
-      kernel.input.set(samples[c]);
-      kernel.gain(last - first, 10 ** (gain.gainDb / 20) - 1, repeated);
+      if (left || paddedEnd > last || job.sampleCount < WINDOW_SIZE) kernel.input.fill(0);
+      kernel.input.set(samples[c], left * HOP_SIZE);
+      kernel.gain(windows, 10 ** (gain.gainDb / 20) - 1, repeated);
       if (kernel.mix && length % HOP_SIZE === 0) {
-        result.clippedSamples += kernel.mix(offset, length, start, frames, owned);
+        result.clippedSamples += kernel.mix(inputOffset, length, start + OVERLAP, paddedEnd + OVERLAP, owned);
         audio.set(kernel.input.subarray(0, owned));
       } else {
-        result.clippedSamples += addDelta(audio, kernel.output.subarray(offset), start, frames, owned);
+        result.clippedSamples += addDelta(audio, kernel.output.subarray(inputOffset), start + OVERLAP, paddedEnd + OVERLAP, owned);
         kernel.input.set(audio);
       }
     } else {

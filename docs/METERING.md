@@ -15,11 +15,11 @@ Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** to bro
 | Other rates, encodings and compressed audio | Use the browser decoder at 48 kHz. MP3, M4A, FLAC and Ogg support can differ across devices. |
 | More than two channels | Supported surround video tracks are mixed to stereo. For a multichannel WAV, export a mono or stereo mix first. |
 
-Xpectrum reads local video containers on demand and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Save your edits as a WAV before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
+Xpectrum reads local video containers on demand and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Export your edits before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
 
 Only the active recording supplies sound. The floating picture and the other meter layers follow the same cursor silently, including when a loop skips gaps. The picture may take a few frames to catch up after a jump, especially with high-resolution video or widely spaced keyframes.
 
-Xpectrum usually uses a muted inline player. For loops that reach the end of a movie, it prefers to decode frames directly with WebCodecs so the browser's end-of-playback handling cannot interrupt the loop. It keeps up to eight small previews of loop entry points to show while the decoder seeks. If one method fails, it tries the other. It can also read Motion JPEG frames from AVI. Some devices can analyze the audio without displaying the picture. For wider picture compatibility, use H.264 in MP4. **Save Audio** exports a WAV and leaves the movie intact.
+Xpectrum usually uses a muted inline player. For loops that reach the end of a movie, it prefers to decode frames directly with WebCodecs so the browser's end-of-playback handling cannot interrupt the loop. It keeps up to eight small previews of loop entry points to show while the decoder seeks. If one method fails, it tries the other. It can also read Motion JPEG frames from AVI. Some devices can analyze the audio without displaying the picture. For wider picture compatibility, use H.264 in MP4. [**Save Audio**](../README.md#exporting-audio) exports the edited soundtrack as WAV, AIFF or MP3 and leaves the movie intact.
 
 The direct path keeps the decoded sample rate from 8 to 96 kHz and reads samples into pages. When the browser lacks a direct decoder, Xpectrum tries to repackage the selected audio for the browser’s offline decoder. It can also try the original file with the system decoder for a single track. No microphone or screen capture is needed.
 
@@ -53,9 +53,23 @@ Pause holds the current readings. Change the overlay group or scrub while paused
 
 At **1×**, the worklet plays the edited samples directly. Other speeds use waveform similarity overlap-add with a shared timing adjustment across channels for **Preserve pitch**, or band-limited resampling for a corresponding pitch change. Time stretching can affect transients. Use **1×** for critical listening. Measurements always describe the source at the cursor, independent of listening speed and volume.
 
+## Freezing and comparing readings
+
+Press **Freeze** between **Reset** and **Configure** to hold the displays while audio and measurement continue. You can inspect a plot, scroll the grid or resize a card. Press **Frozen** to catch up to the current readings. Resetting a frozen card clears that card until you resume. The toolbar’s **Reset** clears all measurements and releases the freeze. Switching views or sources also releases it.
+
+Open a meter’s sliders and enable **Cumulative mode** to compare its current reading with the session value marked **Avg**. A dashed line or marker shows the accumulated measurement. Each overlaid recording keeps its own history. Reset a meter to start measuring a new passage.
+
+- **Frequency spectrum** averages power over time before conversion to dB. **Peak trace** remains independent. Both traces can be shown together.
+- **Stereo spread**, **Correlation** and **Stereo balance** use accumulated channel energy and cross-power. The frequency probe includes the session value for spread, spectrum and multi-band correlation.
+- **Stereo image** shows the RMS distance from the center for each direction. **Levels** shows session RMS and **VU** shows the average rectified signal at the chosen calibration.
+
+True peak already holds a maximum. Loudness and dynamics have program measurements. The waveform, pitch, live spectrogram and loudness history retain their time-based displays.
+
 ## Arranging meters
 
 Drag a meter's title over another meter to reorder. Drag the bottom-right corner to resize. On a narrow phone, meters fill the width and resize vertically. Drag near the top or bottom to scroll. To use the keyboard, focus a title or resize handle and press an arrow key. Escape cancels an active drag.
+
+Tall cards stack the VU dials and turn Levels and True peak into vertical bars. Stereo spread places low frequencies at the bottom and mirrors the same side-energy value on both sides of the center line. A wider card restores the horizontal layout.
 
 Open **Configure** to toggle individual meters or show or hide all. **Restore defaults** resets visibility, order and sizes. The browser saves layout preferences locally, including separate sizes for phone, tablet and desktop widths. When browser storage is blocked, the layout still works for the current session. Audio and readings are never saved with it.
 
@@ -70,11 +84,11 @@ Choose **Defaults** and **Apply** inside a meter's settings to restore only its 
 
 Changing the channel matrix, waveform duration, frequency bands or spectrum analysis range, scale or smoothing starts fresh data for that plot. Changes to presentation, such as the loudness target, stereo image mode or spectrogram palette, can redraw a paused reading.
 
-Tap or hover over the frequency spectrum, stereo spread or multi-band correlation to inspect a reading. With a keyboard, focus a plot and use Left or Right. Hold Shift to move ten points. Home and End move to the extremes. Escape hides the readout.
+Tap or hover over the frequency spectrum, stereo spread or multi-band correlation to inspect a reading. With a keyboard, focus a plot and use Left or Right, or Up and Down on a vertical plot. Hold Shift to move ten points. Home and End move to the extremes. Escape hides the readout.
 
 ## Reading the instruments
 
-Measurements begin when Metering first receives audio. To measure a whole recording, enable the desired meters, start at the beginning and choose the toolbar's **Reset**. A new file, edit, live source or noncontiguous playback range starts a fresh measurement. Once opened, cumulative loudness and enabled peak measurements continue during playback in the editor. Scrolling graphs fill as new audio arrives.
+Measurements begin when Metering first receives audio. To measure a whole recording, enable the desired meters, start at the beginning and choose the toolbar's **Reset**. A new file, edit, live source or noncontiguous playback range starts a fresh measurement. Once opened, enabled loudness, dynamics, true peak and cumulative measurements continue during playback in the editor. Scrolling graphs fill as new audio arrives.
 
 | Meter | Settings and interpretation |
 | --- | --- |

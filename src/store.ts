@@ -39,6 +39,7 @@ export interface EditOperationMetadata {
   bandCut?: import('./lib/dsp/bandCut').BandCut;
   createdAt: number;
   gainDb?: number;
+  hardness?: number;
   selectionCount?: number;
   channelStrategy?: ChannelStrategy;
   dirtyFrameRange?: { start: number; end: number };
@@ -95,6 +96,8 @@ export interface AppState {
   editMode: 'manual' | 'instant';
   setEditMode: (mode: 'manual' | 'instant') => void;
   
+  hardness: number;
+  setHardness: (hardness: number) => void;
   gain: number;
   setGain: (gain: number) => void;
   
@@ -179,6 +182,8 @@ export const useAppStore = create<AppState>((set) => ({
   editMode: 'manual',
   setEditMode: (mode) => set({ editMode: mode, addingSelection: false }),
   
+  hardness: 100,
+  setHardness: hardness => set({ hardness }),
   gain: 0,
   setGain: (gain) => set({ gain }),
   

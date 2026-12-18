@@ -4,7 +4,7 @@ import { frequencyScale } from '../../lib/metering/frequency';
 import { defaults, type Settings } from '../../lib/metering/settings';
 import { drawProbe, plotWidth } from './frequencyProbe';
 import { pitchPlot } from './staff';
-import { Area, blue, channels, grid, hot, ink, instruments, label, line, soft } from './instruments';
+import { Area, blue, channels, grid, hot, ink, instruments, label, line, portrait, sessionColor, soft } from './instruments';
 
 const palettes = {
   blue: [[12, 22, 66], [4, 41, 162], [48, 88, 233], [147, 174, 255], [250, 252, 255]],
@@ -73,6 +73,18 @@ export class Waterfall {
     rgba[start + 1] = this.colors[offset + 1];
     rgba[start + 2] = this.colors[offset + 2];
     rgba[start + 3] = this.colors[offset + 3];
+  }
+
+  snapshot() {
+    const copy = new Waterfall();
+    copy.rgb = this.rgb;
+    copy.column = this.column;
+    copy.rate = this.rate;
+    copy.values.set(this.values);
+    copy.options = undefined;
+    copy.configure(this.options);
+    if (this.layers) copy.layers = new Map([...this.layers].map(([k, layer]) => [k, layer.snapshot()]));
+    return copy;
   }
 
   add(frame: Readings | null) {
@@ -210,6 +222,14 @@ function axis(area: Area, id: MeterId, range: HistoryScale) {
     }
     draw(1, labelHz(high));
   };
+  if (id === 'spread' && portrait(w, h)) {
+    freqTicks(height, 18, yTick);
+    for (let i = 0; i <= 4; i++) xTick(i / 4, String(Math.abs(1 - i / 2)));
+    line(c, x + width / 2, y, x + width / 2, y + height, '#96928b');
+    label(c, 'Hz', 15, h - 16, 10);
+    label(c, 'Side energy', x + width / 2, h - 6, 10);
+    return { x, y, width, height };
+  }
   if (time) {
     const divisions = time === 1 ? (width < 280 ? 2 : 4) : time === 3 ? 3 :
       time >= 30 ? (width < 255 ? 3 : 6) : time === 20 ? 4 : 5;
@@ -273,6 +293,7 @@ function axis(area: Area, id: MeterId, range: HistoryScale) {
 // by fresh analysis data and resize/visibility events, never by React ticks.
 export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: HistoryScale, waterfall?: Waterfall) {
   const { ctx: c, w, h, settings } = a;
+  const vertical = id === 'spread' && portrait(w, h);
   const multiband = id === 'correlation' && settings.correlation.mode === 'bands';
   const instrument = id === 'pitch' ? pitchPlot : multiband ? undefined : instruments[id];
   if (id === 'waterfall') waterfall.configure(settings.waterfall);
@@ -311,16 +332,19 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
     }
     if (color) c.globalAlpha = .9;
     if (id === 'spectrum' && frame.spectrum) {
-      const trace = (data: Float32Array, hold: boolean) => {
+      const trace = (data: Float32Array, kind: 'live' | 'hold' | 'average') => {
         c.beginPath();
         for (let i = 0; i < data.length; i++) {
           c.lineTo(x + i * span / (data.length - 1), y + Math.min(1, Math.max(0, data[i] / settings.spectrum.floor)) * height);
         }
-        c.strokeStyle = color ?? (hold ? '#7189dc' : blue);
+        const hold = kind === 'hold';
+        const average = kind === 'average';
+        c.globalAlpha = color ? .9 : 1;
+        c.strokeStyle = color ?? (average ? sessionColor : hold ? '#7189dc' : blue);
         c.lineWidth = hold ? 1 : 1.6;
-        if (hold) c.setLineDash([2, 3]);
+        if (hold || average) c.setLineDash(hold ? [2, 3] : [7, 4]);
         c.stroke();
-        if (hold) c.setLineDash([]);
+        if (hold || average) c.setLineDash([]);
         else {
           c.lineTo(x + span, y + height);
           c.lineTo(x, y + height);
@@ -329,13 +353,20 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
           c.fill();
         }
       };
-      if (frame.hold && settings.spectrum.hold !== 'off') trace(frame.hold, true);
-      trace(frame.spectrum, false);
+      if (frame.hold && settings.spectrum.hold !== 'off') trace(frame.hold, 'hold');
+      trace(frame.spectrum, 'live');
+      if (settings.spectrum.cumulative === 'on' && frame.meanSpectrum) trace(frame.meanSpectrum, 'average');
     } else if (multiband && frame.bandCorrelation) {
       const values = frame.bandCorrelation;
       const dx = span / values.length;
       const zero = y + height / 2;
       for (let i = 0; i < values.length; i++) {
+        const avg = frame.meanBands?.[i];
+        if (settings.correlation.cumulative === 'on' && Number.isFinite(avg)) {
+          const px = x + dx * (i + .5), py = zero - avg * (height / 2 - 1);
+          c.globalAlpha = 1;
+          line(c, px - dx * .48, py, px + dx * .48, py, color ?? sessionColor, 2.5);
+        }
         const v = values[i];
         if (!Number.isFinite(v)) continue;
         const cx = x + dx * (i + 0.5), extent = v * height / 2;
@@ -351,27 +382,50 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
         }
       }
     } else if (id === 'spread' && frame.spread) {
-      const dx = span / frame.spread.length;
-      c.fillStyle = color ?? blue;
-      c.beginPath();
-      for (let i = 0; i < frame.spread.length; i++) {
-        const level = height * frame.spread[i];
-        if (settings.spread.style === 'bars') {
-          if (color) c.globalAlpha = .28;
-          const left = x + (i + .15) * dx;
-          c.fillRect(left, y + height, dx * .7, -level);
-          if (color) {
-            c.globalAlpha = .88;
-            line(c, left, y + height - level, left + .7 * dx, y + height - level, color, 2.4);
+      const dx = (vertical ? height * scale.position(source.high) : span) / frame.spread.length;
+      const center = x + width / 2;
+      const spread = (values: Float32Array, avg: boolean) => {
+        const bars = settings.spread.style === 'bars' && !avg;
+        const tint = color ?? (avg ? sessionColor : blue);
+        c.fillStyle = tint;
+        c.strokeStyle = tint;
+        c.lineWidth = avg ? 1.8 : 2;
+        if (avg) c.setLineDash([6, 3]);
+        c.globalAlpha = color ? (bars ? .3 : .9) : 1;
+        const path = new Path2D();
+        for (let i = 0; i < values.length; i++) {
+          const d = dx * (i + .5);
+          if (vertical) {
+            const cy = y + height - d;
+            const level = width / 2 * values[i];
+            if (bars) c.fillRect(center - level, cy - dx * .35, level * 2, dx * .7);
+            else path.lineTo(center + level, cy);
+            if (bars && color) {
+              path.moveTo(center + level, cy - dx * .35);
+              path.lineTo(center + level, cy + dx * .35);
+            }
+          } else {
+            const level = height * values[i];
+            if (bars) c.fillRect(x + d - dx * .35, y + height, dx * .7, -level);
+            else path.lineTo(x + d, y + height - level);
+            if (bars && color) {
+              path.moveTo(x + d - dx * .35, y + height - level);
+              path.lineTo(x + d + dx * .35, y + height - level);
+            }
           }
         }
-        else c.lineTo(x + (i + 0.5) * dx, y + height - level);
-      }
-      if (settings.spread.style === 'line') {
-        c.strokeStyle = color ?? blue;
-        c.lineWidth = 2;
-        c.stroke();
-      }
+        c.globalAlpha = color ? .9 : 1;
+        c.stroke(path);
+        if (vertical) {
+          c.save();
+          c.translate(2 * center, 0);
+          c.scale(-1, 1);
+          c.stroke(path);
+          c.restore();
+        }
+      };
+      spread(frame.spread, false);
+      if (settings.spread.cumulative === 'on' && frame.meanSpread) spread(frame.meanSpread, true);
     } else if (id === 'history' && frame.history) {
       const { history, blocks } = frame.history;
       const count = range.seconds * 10;
@@ -445,6 +499,6 @@ export function makePlot(a: Area, id: MeterId, base: HTMLCanvasElement, range: H
     if (frame.comparison && id !== 'waterfall') {
       for (const { reading, color } of frame.comparison) if (reading) layer(reading, color);
     } else layer(frame);
-    if (probe !== undefined) return drawProbe(c, id, probe, frame, settings, x, y, width, height, a.rate);
+    if (probe !== undefined) return drawProbe(c, id, probe, frame, settings, x, y, width, height, a.rate, vertical);
   };
 }

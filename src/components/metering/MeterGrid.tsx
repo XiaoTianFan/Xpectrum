@@ -228,6 +228,8 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
         {enabled.map(id => {
           const { w, h } = sizes.get(id);
           const meter = meters[id];
+          const options = settings[id];
+          const average = 'cumulative' in options && options.cumulative === 'on';
           return (
             <section key={id} data-meter={id} aria-label={meter.name}
               style={{ gridColumnEnd: 'span ' + w, height: h * grid.step }}>
@@ -237,6 +239,10 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
                     title={meter.description + '. Drag or use arrow keys to move.'} {...events(id, 'move')}>
                     <GripVertical size={17} /><span>{meter.name}</span>
                   </button>
+                  {average && <span className="meter-average" title="Cumulative since reset"
+                    data-point={['levels', 'vu', 'balance'].includes(id) || (id === 'correlation' && settings.correlation.mode === 'wide')}>
+                    Avg
+                  </span>}
                   <MeterButtons id={id}
                     custom={Object.keys(settings[id]).some(key => settings[id][key] !== defaults[id][key])}
                     reset={() => { engine.resetMeter(id); announce(meter.name + ' readings cleared'); }}

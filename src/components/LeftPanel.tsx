@@ -1,7 +1,6 @@
 import { useAppStore } from '../store';
 import { cn } from '../lib/utils';
-import { BandReduction } from './BandReduction';
-import { saveAudioToWav, type WavDepth } from '../lib/exportAudio';
+import { ExportDialog } from './ExportDialog';
 import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
@@ -12,11 +11,12 @@ import { tools } from './MobileToolbar';
 export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const activeTab = useAppStore(state => state.activeTab);
   const editMode = useAppStore(state => state.editMode);
+  const hardness = useAppStore(state => state.hardness);
   const gain = useAppStore(state => state.gain);
   const activeTool = useAppStore(state => state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
-  const sharedLoop = useAppStore(state => !!state.loopOverride?.length);
+  const sharedLoop = useAppStore(state => state.loopOverride);
   const adding = useAppStore(state => state.addingSelection);
   const audioHistory = useAppStore(state => state.audioHistory);
   const currentHistoryIndex = useAppStore(state => state.currentHistoryIndex);
@@ -27,6 +27,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
     setActiveTab,
     setEditMode,
     setGain,
+    setHardness,
     setActiveTool,
     toggleAddSelection,
     clearSelections,
@@ -40,34 +41,10 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
     setFingerprintStrength,
     setFingerprintRedundancy,
   } = useAppStore.getState();
-  const [isSaving, setIsSaving] = useState(false);
-  const [saveDepth, setSaveDepth] = useState<WavDepth | null>(null);
-  const bits = saveDepth ?? (audioHistory[currentHistoryIndex]?.sourceDepth > 16 ? 24 : 16);
+  const [exporting, setExporting] = useState(false);
 
   const handleApply = async () => {
     await applyGainEdit({ selections: [...selections], gainDb: gain, channelStrategy: 'all', preserveSelections: true });
-  };
-
-  const handleSave = async () => {
-    if (currentHistoryIndex < 0) {
-      setProcessingWarning('No audio loaded to save.');
-      return;
-    }
-
-    if (isProcessing || isSaving) return;
-
-    setIsSaving(true);
-    try {
-      const result = await saveAudioToWav(audioHistory[currentHistoryIndex], bits);
-      if (!result.ok) {
-        setProcessingWarning(result.error || 'Failed to save audio. Please try again.');
-        return;
-      }
-
-      setProcessingWarning(null);
-    } finally {
-      setIsSaving(false);
-    }
   };
 
   const handleEmbedWatermark = async () => {
@@ -132,7 +109,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
           <div className="hidden lg:flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
-              <button aria-label="Clear selection" onClick={clearSelections} disabled={(!selections.length && !sharedLoop) || isProcessing}
+              <button aria-label="Clear selection" onClick={clearSelections} disabled={(!selections.length && !sharedLoop?.length) || isProcessing}
                 className="h-11 min-w-11 -my-2 text-right text-xs text-brand-blue font-semibold disabled:text-stone-400">Clear</button>
             </div>
             <div className="grid grid-cols-2 gap-2">
@@ -210,8 +187,6 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
             </div>
           </div>
 
-          <BandReduction finish={onClose} />
-
           {/* Gain Slider */}
           <div className="flex flex-col gap-2">
             <div className="flex justify-between items-center">
@@ -229,6 +204,16 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
               onChange={setGain}
               fillMode="center"
             />
+            <div className="flex justify-between items-center mt-2">
+              <label htmlFor="edge-hardness" className="text-[10px] uppercase font-bold tracking-widest text-stone-500">
+                Edge hardness
+              </label>
+              <span className="text-xs font-mono text-stone-600">{hardness}%</span>
+            </div>
+            <PanelSlider id="edge-hardness" min={0} max={100} value={hardness} onChange={setHardness} />
+            <div className="flex justify-between text-[11px] text-stone-500 -mt-1">
+              <span>Soft</span><span>Hard</span>
+            </div>
             {editMode === 'manual' && (
               <button 
                 onClick={handleApply}
@@ -364,18 +349,13 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
         </div>
       )}
 
-      <div className="wav-save">
-        <select aria-label="WAV bit depth" value={bits} disabled={isProcessing || isSaving}
-          onChange={event => setSaveDepth(Number(event.target.value) as WavDepth)}>
-          <option value={16}>16-bit</option>
-          <option value={24}>24-bit</option>
-        </select>
-        <button onClick={handleSave}
-          className="flex-1 bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover transition-colors active:scale-95 duration-150 cursor-pointer disabled:opacity-50"
-          disabled={currentHistoryIndex < 0 || isProcessing || isSaving}>
-          {isProcessing ? 'Processing' : isSaving ? 'Saving' : 'Save Audio'}
-        </button>
-      </div>
+      <button onClick={() => setExporting(true)} aria-haspopup="dialog"
+        className="shrink-0 bg-brand-blue text-white py-3 font-bold tracking-widest text-xs uppercase hover:bg-brand-blue-hover disabled:opacity-50 rounded-sm"
+        disabled={!hasAudio || isProcessing}>
+        {isProcessing ? 'Processing' : 'Save Audio'}
+      </button>
+      {exporting && hasAudio && <ExportDialog audio={audioHistory[currentHistoryIndex]}
+        selections={selections.length ? selections : sharedLoop ?? selections} close={() => setExporting(false)} />}
     </aside>
   );
 }

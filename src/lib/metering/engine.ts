@@ -23,6 +23,7 @@ export class MeterEngine {
   private recycled: Float32Array[][] = [];
   private listeners = new Map<Listener, MeterId | undefined>();
   private last: Readings | null = null;
+  private frozen?: { frame: Readings | null; cleared: Set<MeterId> };
   private lastSequence = 0;
   private invalidThrough = new Map<MeterId, number>();
   private deferred = new Map<MeterId, number>();
@@ -35,9 +36,24 @@ export class MeterEngine {
 
   constructor(private settings: Settings = defaults) {}
 
+  // Freeze only presentation. Keep consuming the worker queue, including
+  // live capture and session statistics. The fallback reuses typed arrays.
+  setFrozen(enabled: boolean) {
+    if (!!this.frozen === enabled) return;
+    this.frozen = enabled ? {
+      frame: structuredClone(this.last), cleared: new Set(this.invalidThrough.keys()),
+    } : undefined;
+    for (const [listener, id] of this.listeners) if (id) listener(this.visible(id));
+  }
+
+  private visible(id?: MeterId) {
+    if (this.frozen && id) return this.frozen.cleared.has(id) ? null : this.frozen.frame;
+    return this.invalidThrough.has(id) ? null : this.last;
+  }
+
   observe(callback: Listener, id?: MeterId) {
     this.listeners.set(callback, id);
-    callback(this.invalidThrough.has(id) ? null : this.last);
+    callback(this.visible(id));
     return () => { this.listeners.delete(callback); };
   }
 
@@ -68,7 +84,7 @@ export class MeterEngine {
       if (sequence > cutoff) this.invalidThrough.delete(id);
     }
     for (const [listener, id] of this.listeners) {
-      if (!this.invalidThrough.has(id)) listener(readings);
+      if ((!id || !this.frozen) && !this.invalidThrough.has(id)) listener(readings);
     }
   }
 
@@ -137,6 +153,7 @@ export class MeterEngine {
   // still receive every in-flight reply. Apply the DSP reset at the next
   // audio boundary, after any queued, already-played file samples.
   resetMeter(id: MeterId) {
+    this.frozen?.cleared.add(id);
     this.invalidThrough.set(id, this.backlog ? Infinity : this.sequence);
     if (this.backlog) this.deferred.set(id, this.backlog.end);
     else this.resets.add(id);
@@ -153,6 +170,7 @@ export class MeterEngine {
   }
 
   dispose() {
+    this.frozen = undefined;
     this.comparison = undefined;
     this.worker?.terminate();
     this.worker = undefined;

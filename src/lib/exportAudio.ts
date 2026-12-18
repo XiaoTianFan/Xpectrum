@@ -1,135 +1,89 @@
+import type { SelectionArea } from '../store';
+import { loadKernel } from './dsp/kernel';
 import type { PcmAudio } from './dsp/pcm';
-import { AudioHistoryState } from '../store';
+import type { Encoder, EncodeJob } from './export/encode';
+import { pcmBlock, pcmHeader, type ExportOptions } from './export/pcm';
+import { chunks, exportRanges, sourceBlock } from './export/render';
 
-export interface SaveAudioResult {
-  ok: boolean;
-  fileName?: string;
-  error?: string;
-}
-
-const WAV_FORMAT_PCM = 1;
-export type WavDepth = 16 | 24;
-const WAV_HEADER_BYTES = 44;
-const MAX_WAV_CHUNK_SIZE = 0xffffffff;
-
-export async function saveAudioToWav(audioState: AudioHistoryState | null, bits: WavDepth = 16): Promise<SaveAudioResult> {
-  if (!audioState?.audioBuffer) {
-    return { ok: false, error: 'No audio loaded to save.' };
-  }
-
-  const buffer = audioState.audioBuffer;
-  const numChannels = buffer.numberOfChannels;
-
-  if (numChannels !== 1 && numChannels !== 2) {
-    return { ok: false, error: 'Xpectrum v1 can export mono and stereo WAV files only.' };
-  }
-
-  try {
-    const wavBuffer = encodePcmWav(buffer, bits);
-    const fileName = getExportFileName(audioState.sourceFileName);
-    const blob = new Blob([wavBuffer], { type: 'audio/wav' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-
-    link.href = url;
-    link.download = fileName;
-    link.style.display = 'none';
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-
-    window.setTimeout(() => URL.revokeObjectURL(url), 10000);
-    return { ok: true, fileName };
-  } catch (error) {
-    console.error('Failed to export WAV:', error);
-    return {
-      ok: false,
-      error: error instanceof Error ? error.message : 'Failed to save audio. Please try again.',
-    };
-  }
-}
-
-export function getExportFileName(sourceFileName: string | null | undefined) {
-  const baseName = getBaseName(sourceFileName || 'audio');
-  return `${sanitizeFileBaseName(baseName)}-xpectrum.wav`;
+export function exportName(name: string, format: ExportOptions['format']) {
+  const base = name.trim().replace(/\.(wav|aiff?|mp3)$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
+    .replace(/\s+/g, ' ').replace(/\.+$/g, '').slice(0, 120);
+  return (base || 'audio') + '.' + format;
 }
 
 export function encodePcm16Wav(buffer: PcmAudio) {
   return encodePcmWav(buffer, 16);
 }
 
-export function encodePcmWav(buffer: PcmAudio, bits: WavDepth) {
-  const bytesPerSample = bits / 8;
-  const scale = 2 ** (bits - 1);
-  const numChannels = buffer.numberOfChannels;
-  const sampleRate = buffer.sampleRate;
-  const blockAlign = numChannels * bytesPerSample;
-  const byteRate = sampleRate * blockAlign;
-  const dataSize = buffer.length * blockAlign;
-
-  const fileSize = WAV_HEADER_BYTES + dataSize + (dataSize & 1);
-  if (fileSize > MAX_WAV_CHUNK_SIZE) {
-    throw new Error('This audio file is too large for a standard PCM WAV export.');
-  }
-
-  const arrayBuffer = new ArrayBuffer(fileSize);
-  const view = new DataView(arrayBuffer);
-
-  writeString(view, 0, 'RIFF');
-  view.setUint32(4, fileSize - 8, true);
-  writeString(view, 8, 'WAVE');
-
-  writeString(view, 12, 'fmt ');
-  view.setUint32(16, 16, true);
-  view.setUint16(20, WAV_FORMAT_PCM, true);
-  view.setUint16(22, numChannels, true);
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, byteRate, true);
-  view.setUint16(32, blockAlign, true);
-  view.setUint16(34, bits, true);
-
-  writeString(view, 36, 'data');
-  view.setUint32(40, dataSize, true);
-
-  let offset = WAV_HEADER_BYTES;
+export function encodePcmWav(buffer: PcmAudio, bits: 16 | 24 | 32) {
+  const { header, size } = pcmHeader(buffer.length, buffer.numberOfChannels, buffer.sampleRate, bits, false);
+  const bytes = new Uint8Array(size);
+  bytes.set(new Uint8Array(header));
+  let offset = header.byteLength;
   for (let page = 0; page < buffer.planes[0].length; page++) {
-    const channels = buffer.planes.map(plane => plane[page]);
-    for (let i = 0; i < channels[0].length; i++) {
-      for (let c = 0; c < numChannels; c++) {
-        // Invert the signed PCM decoder with the same scale on both
-        // half cycles. +1 is one step above the largest positive code.
-        const sample = Math.max(-scale, Math.min(scale - 1, Math.round(channels[c][i] * scale)));
-        view.setUint16(offset, sample, true);
-        if (bits === 24) view.setInt8(offset + 2, sample >> 16);
-        offset += bytesPerSample;
+    const block = pcmBlock(buffer.planes.map(p => p[page]), bits, false);
+    bytes.set(new Uint8Array(block), offset);
+    offset += block.byteLength;
+  }
+  return bytes.buffer;
+}
+
+const types = { wav: 'audio/wav', aiff: 'audio/aiff', mp3: 'audio/mpeg' };
+
+export async function exportRecording(audio: PcmAudio, selections: SelectionArea[], options: ExportOptions,
+  signal: AbortSignal, progress: (percent: number) => void) {
+  const { scope, format, channel, rate, depth } = options;
+  const ranges = exportRanges(audio, selections, scope);
+  const ratio = audio.sampleRate / rate;
+  const frames = ranges.reduce((sum, r) => sum + Math.max(1, Math.round((r.end - r.start) / ratio)), 0);
+  const channels = channel === 'source' ? audio.numberOfChannels : 1;
+  const pcm = format === 'mp3' ? null : pcmHeader(frames, channels, rate, depth, format === 'aiff');
+  const parts: BlobPart[] = pcm ? [pcm.header] : [];
+  const kernel = scope === 'regions' && selections.some(s => s.type !== 'time') ? await loadKernel() : null;
+  let worker: Worker | undefined;
+  let fallback: Encoder;
+  let rejectJob: ((reason: unknown) => void) | undefined;
+  const cancel = () => {
+    worker?.terminate();
+    rejectJob?.(signal.reason);
+  };
+  let done = 0;
+  const encode = async (job: EncodeJob) => {
+    if (!worker) {
+      fallback ??= new (await import('./export/encode')).Encoder();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      signal.throwIfAborted();
+      return fallback.encode(job);
+    }
+    return new Promise<ArrayBuffer[]>((resolve, reject) => {
+      rejectJob = reject;
+      worker.onmessage = ({ data }) => data.error ? reject(new Error(data.error)) : resolve(data.blocks);
+      worker.onerror = worker.onmessageerror = () => reject(new Error('Encoder unavailable. Reload and try again.'));
+      worker.postMessage(job, job.planes.map(p => p.buffer));
+    });
+  };
+  try {
+    signal.throwIfAborted();
+    try { worker = new Worker(new URL('./export/encode.worker.ts', import.meta.url), { type: 'module' }); }
+    catch { /* Use the same encoder in small chunks on the page. */ }
+    signal.addEventListener('abort', cancel);
+    for (const { start, end } of ranges) {
+      for (const chunk of chunks(end - start, ratio)) {
+        signal.throwIfAborted();
+        const planes = sourceBlock(audio, start + chunk.start, chunk.length, channel, selections, kernel);
+        done += chunk.count;
+        const blocks = await encode({ options, ratio, planes, chunk, last: done === frames });
+        rejectJob = undefined;
+        signal.throwIfAborted();
+        parts.push(...blocks);
+        progress(Math.round(done * 100 / frames));
       }
     }
+    signal.throwIfAborted();
+    if (pcm?.pad) parts.push(new Uint8Array(1));
+    return new Blob(parts, { type: types[format] });
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    worker?.terminate();
   }
-
-  return arrayBuffer;
-}
-
-function writeString(view: DataView, offset: number, value: string) {
-  for (let index = 0; index < value.length; index++) {
-    view.setUint8(offset + index, value.charCodeAt(index));
-  }
-}
-
-function getBaseName(fileName: string) {
-  const lastSeparator = Math.max(fileName.lastIndexOf('/'), fileName.lastIndexOf('\\'));
-  const leafName = lastSeparator >= 0 ? fileName.slice(lastSeparator + 1) : fileName;
-  const extensionIndex = leafName.lastIndexOf('.');
-
-  return extensionIndex > 0 ? leafName.slice(0, extensionIndex) : leafName;
-}
-
-function sanitizeFileBaseName(baseName: string) {
-  const safeName = baseName
-    .trim()
-    .replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
-    .replace(/\s+/g, ' ')
-    .replace(/\.+$/g, '')
-    .slice(0, 120);
-
-  return safeName || 'audio';
 }

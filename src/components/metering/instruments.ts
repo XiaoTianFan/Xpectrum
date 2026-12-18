@@ -9,6 +9,8 @@ export const ink = '#242322';
 export const soft = '#55514e';
 export const grid = '#d3d0cb';
 export const hot = '#c6411f';
+export const sessionColor = '#087861';
+export const portrait = (w: number, h: number) => h + 32 > w;
 
 export function line(c: Brush, x: number, y: number, x2: number, y2: number, color = grid, width = 1) {
   c.beginPath();
@@ -20,12 +22,13 @@ export function line(c: Brush, x: number, y: number, x2: number, y2: number, col
 }
 
 export function label(c: Brush, value: string, x: number, y: number, size = 11, color = soft,
-  align: CanvasTextAlign = 'center', weight = 500) {
+  align: CanvasTextAlign = 'center', weight = 500, maxWidth?: number) {
   c.font = `${weight} ${size}px ${weight >= 600 ? 'Manrope, Arial, sans-serif' : 'ui-monospace, Menlo, monospace'}`;
   c.fillStyle = color;
   c.textAlign = align;
   c.textBaseline = 'middle';
-  c.fillText(value, x, y);
+  if (maxWidth === undefined) c.fillText(value, x, y);
+  else c.fillText(value, x, y, maxWidth);
 }
 
 function dot(c: Brush, x: number, y: number, r: number, color: string) {
@@ -56,7 +59,84 @@ export function rmsValue(value: number, s: Settings['levels']) {
   return value + (s.rmsReference === 'sine' ? 10 * Math.log10(2) : 0);
 }
 
-const bars = (truePeak: boolean): MakeInstrument => ({ ctx: c, w, h, mono, settings }, bg) => {
+function marker(c: Brush, x: number, y: number, color = sessionColor) {
+  c.save();
+  c.translate(x, y);
+  c.rotate(Math.PI / 4);
+  c.fillStyle = color;
+  c.fillRect(-4, -4, 8, 8);
+  c.strokeStyle = 'white';
+  c.lineWidth = 1;
+  c.strokeRect(-4, -4, 8, 8);
+  c.restore();
+}
+
+const verticalBars = (truePeak: boolean): MakeInstrument => ({ ctx: c, w, h, mono, settings, comparing }, bg) => {
+  const { levels, truePeak: tp } = settings;
+  const floor = truePeak ? -60 : levels.floor;
+  const threshold = truePeak ? tp.threshold : -1;
+  const max = truePeak && tp.readout === 'max';
+  const rmsOnly = !truePeak && levels.display === 'rms';
+  const unit = truePeak ? (max ? 'Max' : 'Current') + ' dBTP' : (rmsOnly ? 'RMS ' : '') + 'dBFS';
+  const top = comparing ? Math.min(96, h * .28) : 37;
+  const bottom = h - 40;
+  const y = (db: number) => bottom - clamp((db - floor) / -floor) * (bottom - top);
+  const names = mono ? ['Mono'] : channels(truePeak ? 'lr' : levels.channels);
+  const center = (i: number) => mono ? w / 2 : w * (.27 + .46 * i);
+  const width = Math.min(58, w * .19);
+  for (let db = 0; db >= floor; db -= floor === -90 ? 15 : bottom - top >= 300 || floor === -36 ? 6 : 12) {
+    line(bg, 25, y(db), w - 25, y(db), grid, .8);
+    label(bg, String(db), mono ? 15 : w / 2, y(db), 11);
+  }
+  names.forEach((name, i) => {
+    const x = center(i);
+    bg.fillStyle = '#e5e3df';
+    bg.fillRect(x - width / 2, top, width, bottom - top);
+    if (truePeak) line(bg, x - width / 2 - 4, y(threshold), x + width / 2 + 4, y(threshold), hot);
+    label(bg, name, x, bottom + 14, 13, ink, 'center', 700);
+  });
+  label(bg, unit, w / 2, h - 10);
+  return frame => {
+    const layers = frame?.comparison ?? [{ reading: frame, label: '', color: undefined }];
+    const row = Math.min(17, (top - 6) / layers.length);
+    layers.forEach(({ reading, label: tag, color }, j) => {
+      names.forEach((_, i) => {
+        const ch = i ? 'right' : 'left';
+        const v = truePeak ? reading?.truePeak?.[ch] : reading?.[ch];
+        const rms = !truePeak && v ? rmsValue(reading[ch].rms, levels) : -Infinity;
+        const shown = max ? v?.hold : rmsOnly ? rms : v?.peak;
+        const x = center(i);
+        if (row >= 9 || !j) label(c, (tag ? tag + '  ' : '') + (v ? number(shown) : '—'), x,
+          top / 2 + (row < 9 ? 0 : (j - (layers.length - 1) / 2) * row), Math.max(9, Math.min(color ? 13 : 18, row)),
+          color ?? (shown >= threshold ? hot : ink), 'center', 750);
+        if (!v) return;
+        const a = x - width / 2, b = a + width;
+        const end = y(rmsOnly ? rms : v.peak);
+        const lane = a + width * (j + .5) / layers.length;
+        c.globalAlpha = color ? .23 : 1;
+        c.fillStyle = color ?? (!truePeak && levels.display === 'both' ? '#8b9bea' : blue);
+        c.fillRect(a, end, width, bottom - end);
+        if (!truePeak && levels.display === 'both') {
+          c.fillStyle = color ?? blue;
+          c.fillRect(a, y(rms), width, bottom - y(rms));
+        }
+        c.globalAlpha = 1;
+        if (color) line(c, lane, bottom, lane, end, color, width / layers.length * .5);
+        if (end < bottom) line(c, a, end, b, end, color ?? blue, 2);
+        if (!rmsOnly && (truePeak || levels.hold !== 0) && v.hold > floor) {
+          if (color) c.setLineDash([2, 2]);
+          line(c, a - 2, y(v.hold), b + 2, y(v.hold), color ?? (v.hold >= threshold ? hot : ink), 2);
+          c.setLineDash([]);
+        }
+        if (!truePeak && levels.cumulative === 'on') marker(c, lane, y(rmsValue(reading[ch].meanRms, levels)), color);
+      });
+    });
+  };
+};
+
+const bars = (truePeak: boolean): MakeInstrument => (area, bg) => {
+  const { ctx: c, w, h, mono, settings } = area;
+  if (portrait(w, h)) return verticalBars(truePeak)(area, bg);
   const { levels, truePeak: tp } = settings;
   const x = w >= 340 ? 35 : 28;
   const unit = w >= 340 ? truePeak ? ' dBTP' : ' dBFS' : '';
@@ -117,6 +197,9 @@ const bars = (truePeak: boolean): MakeInstrument => ({ ctx: c, w, h, mono, setti
           if (color) c.setLineDash([]);
         }
       }
+      if (value && !truePeak && levels.cumulative === 'on') {
+        marker(c, pos(rmsValue(frame[channel].meanRms, levels)), y + height * ((row + .5) / count - .5), color);
+      }
       const shown = maximum ? value?.hold : rmsOnly ? rms : value?.peak;
       c.globalAlpha = 1;
       if (color) {
@@ -135,15 +218,22 @@ const bars = (truePeak: boolean): MakeInstrument => ({ ctx: c, w, h, mono, setti
 
 const vu: MakeInstrument = ({ ctx: c, w, h, mono, settings }, bg) => {
   const count = mono ? 1 : 2;
-  const width = (w - 8) / count;
-  const r = Math.max(14, Math.min(width * 0.47, h - 50));
+  const stacked = !mono && portrait(w, h);
+  const width = (w - 8) / (stacked ? 1 : count);
+  const height = stacked ? h / 2 : h;
+  const r = Math.max(14, Math.min(width * 0.47, height - 50));
   const angle = (v: number) => -Math.PI / 2 + (clamp(10 ** ((v - 3) / 20)) - 0.5) * 1.69;
   const marked = r >= 118 ? [-20, -10, -7, -5, -3, -1, 0, 1, 3] :
     r >= 78 ? [-20, -10, -5, -3, 0, 1, 3] : [-20, -10, -5, 0, 3];
-  const y = (h + r) / 2 - 2;
-  const center = (i: number) => 4 + width * (i + 0.5);
+  const origin = (i: number) => (height + r) / 2 - 2 + (stacked ? i * height : 0);
+  const center = (i: number) => stacked ? w / 2 : 4 + width * (i + 0.5);
+  const mean = (value: number, x: number, y: number, color?: string) => {
+    if (settings.vu.cumulative !== 'on' || value === undefined) return;
+    const a = angle(vuValue(value, settings.vu));
+    marker(c, x + Math.cos(a) * r, y + Math.sin(a) * r, color);
+  };
   for (let i = 0; i < count; i++) {
-    const x = center(i);
+    const x = center(i), y = origin(i);
     const px = (v: number, d: number) => x + Math.cos(angle(v)) * d;
     const py = (v: number, d: number) => y + Math.sin(angle(v)) * d;
     const arc = (a: number, b: number, color: string, size: number) => {
@@ -167,7 +257,7 @@ const vu: MakeInstrument = ({ ctx: c, w, h, mono, settings }, bg) => {
   const names = mono ? ['Mono'] : channels(settings.vu.channels);
   return frame => {
     for (let i = 0; i < count; i++) {
-      const x = center(i);
+      const x = center(i), y = origin(i);
       if (frame?.comparison) {
         const layers = frame.comparison;
         layers.forEach(({ reading, color, label: tag }, k) => {
@@ -179,6 +269,7 @@ const vu: MakeInstrument = ({ ctx: c, w, h, mono, settings }, bg) => {
             line(c, x, y, x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4), color, 2.4);
             c.globalAlpha = 1;
           }
+          mean(ch?.meanVu, x, y, color);
           const span = (width - 4) / layers.length;
           if (span >= 34) {
             label(c, (span >= 49 ? tag + ' ' : '') + (ch ? number(value) : '—'),
@@ -192,6 +283,7 @@ const vu: MakeInstrument = ({ ctx: c, w, h, mono, settings }, bg) => {
       const value = vuValue((i ? frame?.right : frame?.left)?.vu, settings.vu);
       const a = angle(value);
       line(c, x, y, x + Math.cos(a) * (r + 4), y + Math.sin(a) * (r + 4), blue, 2);
+      mean((i ? frame?.right : frame?.left)?.meanVu, x, y);
       dot(c, x, y, 5, blue);
       // The analog scale stops at +3 VU. Keep over-range values legible.
       const text = names[i] + '   ' + (value >= 0.05 ? '+' : '') + number(value) + ' VU';
@@ -278,6 +370,14 @@ const metrics = (dynamics: boolean): MakeInstrument => ({ ctx: c, w, h, settings
 const scale = (balance: boolean): MakeInstrument => ({ ctx: c, w, h, settings }, bg) => {
   const x = w * 0.1;
   const y = h * 0.68;
+  const session = (f: Readings, color?: string) => {
+    if (settings[balance ? 'balance' : 'correlation'].cumulative !== 'on') return;
+    const value = balance ? f?.meanBalance : f?.meanCorrelation;
+    if (value === undefined) return;
+    marker(c, w / 2 + value * (w / 2 - x), y + 4, color);
+    if (!color && h >= 106) label(c, 'Avg  ' + (balance ? balanceText(value, settings.balance.readout) :
+      value.toFixed(2)), w / 2, h * .535, 11, sessionColor, 'center', 700);
+  };
   line(bg, x, y, w - x, y, '#8c8884', 1.5);
   for (const v of [-1, 0, 1]) {
     const px = w / 2 + v * (w / 2 - x);
@@ -289,6 +389,7 @@ const scale = (balance: boolean): MakeInstrument => ({ ctx: c, w, h, settings },
       const layers = frame.comparison;
       const span = (w - 8) / layers.length;
       layers.forEach(({ reading, color, label: tag }, i) => {
+        session(reading, color);
         const n = balance ? reading?.balance : reading?.correlation;
         const text = n === undefined ? '—' : balance ? balanceText(n, settings.balance.readout) : n.toFixed(2);
         const cx = 4 + (i + .5) * span;
@@ -304,9 +405,10 @@ const scale = (balance: boolean): MakeInstrument => ({ ctx: c, w, h, settings },
       });
       return;
     }
+    session(frame);
     const value = balance ? frame?.balance : frame?.correlation;
     const text = value === undefined ? '—' : balance ? balanceText(value, settings.balance.readout) : (value > 0 ? '+' : '') + value.toFixed(2);
-    label(c, text, w / 2, h * 0.31, Math.min(60, balance && settings.balance.readout === 'db' ? w * 0.14 : w * 0.18, h * 0.42), blue, 'center', 800);
+    label(c, text, w / 2, h * 0.28, Math.min(60, balance && settings.balance.readout === 'db' ? w * 0.14 : w * 0.18, h * 0.42), blue, 'center', 800);
     if (value !== undefined) dot(c, w / 2 + value * (w / 2 - x), y, 6, !balance && value < 0 ? hot : blue);
   };
 };
@@ -405,16 +507,41 @@ const stereoImage: MakeInstrument = ({ ctx: c, w, h, settings }, bg) => {
     }
     c.restore();
   };
+  const session = settings.image.cumulative === 'on';
+  const envelope = (rays: Float32Array, max: number, color?: string) => {
+    const scale = r * (gain === 'auto' ? .95 / Math.sqrt(max) : 10 ** (Number(gain) / 20));
+    c.save();
+    c.strokeStyle = color ?? sessionColor;
+    c.lineWidth = 1.8;
+    c.setLineDash([6, 3]);
+    c.beginPath();
+    const n = rays.length;
+    for (let i = polar ? -n / 4 : 0; i <= (polar ? n / 4 : n); i++) {
+      const theta = i * 2 * Math.PI / n;
+      const length = Math.min(r, scale * Math.max(rays[(n + i) % n], polar ? rays[i + n / 2] : 0));
+      const a = length * Math.sin(theta), b = length * Math.cos(theta);
+      c.lineTo(x + (xy ? Math.min(r, Math.max(-r, b - a)) : a), y - (xy ? Math.min(r, Math.max(-r, b + a)) : b));
+    }
+    c.stroke();
+    c.restore();
+  };
   return frame => {
-    if (frame?.comparison) {
-      const max = Math.max(...frame.comparison.map(layer => peak(layer.reading?.scope)));
-      c.save();
-      for (const { reading, color } of frame.comparison) {
-        c.globalAlpha = .48;
-        if (reading?.scope) draw(reading.scope, max, color);
+    const layers = frame?.comparison ?? [{ reading: frame, color: undefined }];
+    let max = .001;
+    for (const { reading } of layers) {
+      max = Math.max(max, peak(reading?.scope));
+      if (session && reading?.meanRays) {
+        const radius = Math.max(...reading.meanRays);
+        max = Math.max(max, radius * radius * (xy ? 2 : 1));
       }
+    }
+    for (const { reading, color } of layers) {
+      c.save();
+      if (color) c.globalAlpha = .48;
+      if (reading?.scope) draw(reading.scope, max, color);
       c.restore();
-    } else if (frame?.scope) draw(frame.scope, peak(frame.scope));
+      if (session && reading?.meanRays) envelope(reading.meanRays, max, color);
+    }
   };
 };
 

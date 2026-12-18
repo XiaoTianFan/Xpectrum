@@ -17,7 +17,8 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
   store.setIsProcessing(true);
   store.setProcessingWarning(null);
   try {
-    const edit = await editAudio(current, { selections, gainDb, channelStrategy });
+    const { hardness } = store;
+    const edit = await editAudio(current, { selections, gainDb, hardness, channelStrategy });
     if (!edit) {
       store.clearSelections();
       return false;
@@ -28,7 +29,7 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
       ...current, audioBuffer, spectrogram,
       operation: {
         id: crypto.randomUUID(), type: 'gain', createdAt: Date.now(),
-        gainDb, channelStrategy, selectionCount: selections.length, ...metadata,
+        gainDb, hardness, channelStrategy, selectionCount: selections.length, ...metadata,
       },
     }, { preserveSelections });
 

@@ -80,7 +80,7 @@ function SpeedControl({ disabled }: { disabled: boolean }) {
             className="size-4" />
           Preserve pitch
         </label>
-        <p className="text-xs text-stone-600">Speed changes playback only. Meters and WAV exports use the original timing and pitch.</p>
+        <p className="text-xs text-stone-600">Speed changes playback only. Meters and exports use the original timing and pitch.</p>
       </div>
     </dialog>
   </>;

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AudioLines, Mic, MonitorSpeaker, RotateCcw, SlidersHorizontal, Square, X } from 'lucide-react';
+import { AudioLines, Mic, MonitorSpeaker, RotateCcw, Snowflake, SlidersHorizontal, Square, X } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { observePlayback } from '../../lib/useAudioPlayback';
 import { PlaybackLoop } from '../../lib/dsp/playbackLoop';
@@ -14,13 +14,14 @@ import { Configure } from './Configure';
 import { Waterfall } from './charts';
 import './metering.css';
 
-function LiveSource({ engine, setRate }: { engine: MeterEngine; setRate: (rate: number) => void }) {
+function LiveSource({ engine, setRate, thaw }: { engine: MeterEngine; setRate: (rate: number) => void; thaw: () => void }) {
   const [live, setLive] = useState<CaptureStatus>(null);
   const stop = useRef<() => void>(null);
   const share = canShareAudio();
   const mic = canUseMicrophone();
   const begin = (kind: LiveKind) => {
     stop.current?.();
+    thaw();
     stop.current = startCapture(kind, engine, status => {
       setLive(status);
       if (status?.rate) setRate(status.rate);
@@ -74,6 +75,7 @@ export default function Metering({ active }: { active: boolean }) {
   const [layout, setLayout] = useState(readLayout);
   const [stored, setStored] = useState(true);
   const [reset, setReset] = useState(false);
+  const [frozen, setFrozen] = useState<{ waterfall?: Waterfall }>(null);
   const [preview, setPreview] = useState(0);
   const previewTimer = useRef<number>(undefined);
   const pausedAt = useAppStore(state => !state.isPlaying && active && sources ? state.playheadProgress : null);
@@ -81,6 +83,20 @@ export default function Metering({ active }: { active: boolean }) {
   // large display canvases are released whenever the grid is unmounted.
   const keepWaterfall = !layout.hidden.includes('waterfall') && (active || !!file);
   const waterfall = useMemo(() => keepWaterfall ? new Waterfall() : undefined, [keepWaterfall]);
+
+  const freeze = (enabled: boolean) => {
+    engine.setFrozen(enabled);
+    setFrozen(enabled ? { waterfall: waterfall?.snapshot() } : null);
+  };
+  useEffect(() => {
+    engine.setFrozen(false);
+    setFrozen(null);
+  }, [file, sources, engine, active]);
+  // During inspection the displayed waterfall is a copy. Feed the live
+  // ring so resuming never paints one column over the entire frozen time.
+  useEffect(() => {
+    if (frozen && waterfall) return engine.observe(frame => waterfall.add(frame));
+  }, [frozen, waterfall, engine]);
 
   useEffect(() => () => engine.dispose(), [engine]);
   useEffect(() => {
@@ -92,12 +108,16 @@ export default function Metering({ active }: { active: boolean }) {
   }, [layout]);
   useEffect(() => {
     const ids = layout.order.filter(id => !layout.hidden.includes(id));
-    // Keep the loudness session continuous during playback in the editor.
-    // All canvas work and frequency analysis stop when leaving this view.
-    engine.configure(active ? ids : file ? ids.filter(id => ['loudness', 'history', 'truePeak', 'dynamics'].includes(id)) : []);
+    // Continue requested session measurements during playback in the
+    // editor, while dropping canvas work and instantaneous-only meters.
+    engine.configure(active ? ids : file ? ids.filter(id => {
+      const option = preferences[id];
+      return ['loudness', 'history', 'truePeak', 'dynamics'].includes(id) ||
+        ('cumulative' in option && option.cumulative === 'on');
+    }) : []);
     if (!file && !active) engine.reset();
     if (!active) setConfiguring(false);
-  }, [layout, engine, active, file]);
+  }, [layout, engine, active, file, preferences]);
   useEffect(() => {
     engine.setComparison(sources);
     if (!file) return;
@@ -159,16 +179,22 @@ export default function Metering({ active }: { active: boolean }) {
             <button className="meter-icon" aria-label="Close audio" title={recordings.length > 1 ? "Close current recording" : "Close audio to switch to a live input"}
               onClick={closeFile} disabled={processing}><X size={16} /></button>
           </div>
-        ) : processing ? <span>Reading file…</span> : <LiveSource engine={engine} setRate={setLiveRate} />}
+        ) : processing ? <span>Reading file…</span> : <LiveSource engine={engine} setRate={setLiveRate} thaw={() => freeze(false)} />}
         <div className="meter-actions">
           <button className="utility-button" aria-label="Reset meters" title="Clear meter readings and history"
             onClick={() => {
               window.clearTimeout(previewTimer.current);
+              freeze(false);
               engine.reset();
               setPreview(0);
               setReset(true);
             }}>
             <RotateCcw size={16} /><span>{reset ? 'Cleared' : 'Reset'}</span>
+          </button>
+          <button className={frozen ? "utility-button primary" : "utility-button"} aria-label="Freeze meters" aria-pressed={!!frozen}
+            title={frozen ? 'Resume live readings' : 'Freeze readings while playback continues'}
+            onClick={() => freeze(!frozen)}>
+            <Snowflake size={17} /><span>{frozen ? 'Frozen' : 'Freeze'}</span>
           </button>
           <button className="utility-button" aria-label="Configure meters" title="Configure meters"
             aria-haspopup="dialog" onClick={() => setConfiguring(true)}>
@@ -177,7 +203,7 @@ export default function Metering({ active }: { active: boolean }) {
         </div>
       </div>
       {!stored && <p className="meter-notice">Meter preferences will last until this tab closes. Browser storage is unavailable.</p>}
-      <MeterGrid layout={layout} change={setLayout} engine={engine} waterfall={waterfall} rate={file?.sampleRate ?? liveRate}
+      <MeterGrid layout={layout} change={setLayout} engine={engine} waterfall={frozen?.waterfall ?? waterfall} rate={file?.sampleRate ?? liveRate}
         mono={file?.channels === 1} settings={preferences} apply={apply} openSettings={() => setConfiguring(true)} />
       {configuring && <Configure layout={layout} change={setLayout} close={() => setConfiguring(false)} />}
     </main>

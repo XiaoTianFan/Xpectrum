@@ -14,14 +14,18 @@ class Channel {
   private hold = -Infinity;
   private rmsPower = 0;
   private volume = 0;
+  private energy = 0;
+  private levelSamples = 0;
+  private rectified = 0;
+  private vuSamples = 0;
 
   clearLevels() {
-    this.holdTime = this.rmsPower = 0;
+    this.levelSamples = this.energy = this.holdTime = this.rmsPower = 0;
     this.peak = this.hold = -Infinity;
   }
 
   clearVU() {
-    this.volume = 0;
+    this.vuSamples = this.rectified = this.volume = 0;
   }
 
   update(samples: Float32Array, vuSamples: Float32Array, power: number, seconds: number,
@@ -33,6 +37,8 @@ class Channel {
       if (vu) rectified += Math.abs(vuSamples[i]);
     }
     if (levels) {
+      this.levelSamples += samples.length;
+      this.energy += power * samples.length;
       this.peak = Math.max(db(peak), this.peak - decay * seconds);
       if (!hold || this.peak >= this.hold) {
         this.hold = this.peak;
@@ -44,11 +50,15 @@ class Channel {
     }
     if (vu) {
       // Average responding, 99% deflection in the selected response time.
+      this.vuSamples += samples.length;
+      this.rectified += rectified;
       const target = rectified * (Math.PI / 2) / samples.length;
       this.volume += (target - this.volume) * (1 - Math.exp(-seconds * 1000 * Math.log(100) / settings.vu.response));
     }
     // Keep reference offsets in the display so calibration also works on pause.
-    return { peak: this.peak, hold: this.hold, rms: db(Math.sqrt(this.rmsPower)), vu: db(this.volume) + 18 };
+    return { peak: this.peak, hold: this.hold,
+      meanRms: db(Math.sqrt(this.energy / this.levelSamples)),
+      meanVu: db(this.rectified * (Math.PI / 2) / this.vuSamples) + 18, rms: db(Math.sqrt(this.rmsPower)), vu: db(this.volume) + 18 };
   }
 }
 
@@ -56,8 +66,14 @@ class StereoPower {
   l = 0;
   r = 0;
   cross = 0;
+  sumL = 0;
+  sumR = 0;
+  sumCross = 0;
 
   update(l: number, r: number, cross: number, seconds: number, response: number) {
+    this.sumL += l * seconds;
+    this.sumR += r * seconds;
+    this.sumCross += cross * seconds;
     const a = 1 - Math.exp(-seconds * 1000 / response);
     this.l += (l - this.l) * a;
     this.r += (r - this.r) * a;
@@ -120,6 +136,12 @@ export interface Readings {
   seconds: number;
   left?: ReturnType<Channel['update']>;
   right?: ReturnType<Channel['update']>;
+  meanRays?: Float32Array;
+  meanCorrelation?: number;
+  meanBalance?: number;
+  meanSpectrum?: Float32Array;
+  meanSpread?: Float32Array;
+  meanBands?: Float32Array;
   correlation?: number;
   bandCorrelation?: Float32Array;
   balance?: number;
@@ -149,6 +171,10 @@ export class Analyzer {
   private dynamicsPeaks?: PeakPair;
   private frequency?: Frequency;
   private wave?: Waveform;
+  // RMS radius for each angle, independent of the chosen scope projection.
+  private rays = new Float64Array(144);
+  private hits = new Float64Array(144);
+  private meanRays = new Float32Array(144);
   private scope = new Float32Array(1536);
   private mid = new Float32Array(0);
   private side = new Float32Array(0);
@@ -180,8 +206,7 @@ export class Analyzer {
         break;
       case 'spread': case 'spectrum': case 'waterfall': case 'pitch': this.frequency?.reset(id); break;
       case 'waveform': this.wave = undefined; break;
-      // A vectorscope frame contains only the latest block of samples.
-      case 'image': break;
+      case 'image': this.rays.fill(0); this.hits.fill(0); this.meanRays.fill(0); break;
     }
   }
 
@@ -231,12 +256,16 @@ export class Analyzer {
     if (correlate) {
       this.correlation.update(l2 / n, r2 / n, lr / n, dt, s.correlation.response);
       const { l, r, cross } = this.correlation;
+      const { sumL, sumR, sumCross } = this.correlation;
+      const total = Math.sqrt(sumL * sumR);
+      if (total > 1e-12) frame.meanCorrelation = Math.max(-1, Math.min(1, sumCross / total));
       const denom = Math.sqrt(l * r);
       if (denom > 1e-12) frame.correlation = Math.max(-1, Math.min(1, cross / denom));
     }
     if (balance) {
       this.balance.update(l2 / n, r2 / n, 0, dt, s.balance.response);
-      const { r, l } = this.balance;
+      const { r, l, sumL, sumR } = this.balance;
+      if (sumR + sumL > 1e-12) frame.meanBalance = (sumR - sumL) / (sumR + sumL);
       if (r + l > 1e-12) frame.balance = (r - l) / (r + l);
     }
     if (enabled.includes('image')) {
@@ -247,6 +276,17 @@ export class Analyzer {
         this.scope[2 * i + 1] = (left[k] + right[k]) * 0.5;
       }
       frame.scope = this.scope.subarray(0, count * 2);
+      const bins = this.rays.length;
+      for (let i = 0; i < frame.scope.length; i += 2) {
+        const a = this.scope[i], b = this.scope[i + 1];
+        const power = a * a + b * b;
+        if (power < 1e-12) continue;
+        const ray = Math.round(bins * (1 + Math.atan2(a, b) / (2 * Math.PI))) % bins;
+        this.rays[ray] += power * n / count;
+        this.hits[ray] += n / count;
+      }
+      for (let i = 0; i < bins; i++) this.meanRays[i] = Math.sqrt(this.rays[i] / (this.hits[i] || 1));
+      frame.meanRays = this.meanRays;
     }
     if (wave) {
       this.wave ??= new Waveform(this.rate, s.waveform.seconds);

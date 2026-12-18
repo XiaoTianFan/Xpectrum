@@ -154,6 +154,15 @@ export function MeterOptions({ id, engine, settings, rate, mono, apply, close }:
   }, []);
 
   const fields = Object.entries<Field>(controls[id]);
+  const cumulative = {
+    levels: 'Diamonds show RMS since reset.',
+    vu: 'Diamonds show the average rectified level since reset.',
+    spectrum: 'Long dashes show average power since reset. The dotted peak trace is independent.',
+    spread: 'Long dashes show the ratio of side to total energy since reset. Tall cards mirror the same value on both sides.',
+    image: 'A dashed envelope shows the RMS radius in each direction since reset.',
+    correlation: 'A diamond or short bars show correlation since reset.',
+    balance: 'A diamond shows the balance of total channel energy since reset.',
+  };
   const isDefault = fields.every(([key, option]) => draft[id][key] === option.initial);
   return (
     <dialog ref={dialog} aria-labelledby="meter-options-title" className="meter-settings meter-options"
@@ -181,7 +190,7 @@ export function MeterOptions({ id, engine, settings, rate, mono, apply, close }:
               update({ [key]: value });
             });
           })}
-          <p>{explanation(id, draft, rate, mono)}</p>
+          <p>{explanation(id, draft, rate, mono)} {cumulative[id]}</p>
         </div>
         <div className="settings-actions">
           <button type="button" disabled={isDefault} className="option-defaults"

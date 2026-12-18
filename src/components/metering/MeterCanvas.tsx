@@ -38,10 +38,12 @@ function describe(id: MeterId, f: Readings | null, settings: Settings) {
   if (id === 'levels' || id === 'vu') {
     const { levels, vu } = settings;
     const show = (data: Readings['left']) => {
-      if (id === 'vu') return format(vuValue(data.vu, vu), ' VU');
+      if (id === 'vu') return format(vuValue(data.vu, vu), ' VU') +
+        (vu.cumulative === 'on' ? ', average ' + format(vuValue(data.meanVu, vu), ' VU') : '');
       const peak = format(data.peak, ' dBFS peak');
       const rms = format(rmsValue(data.rms, levels), ' dBFS RMS');
-      return levels.display === 'both' ? peak + ', ' + rms : levels.display === 'peak' ? peak : rms;
+      return (levels.display === 'both' ? peak + ', ' + rms : levels.display === 'peak' ? peak : rms) +
+        (levels.cumulative === 'on' ? ', cumulative ' + format(rmsValue(data.meanRms, levels), ' dBFS RMS') : '');
     };
     if (!f.left) return 'Waiting for audio';
     if (!f.right) return 'Mono ' + show(f.left);
@@ -60,7 +62,8 @@ function describe(id: MeterId, f: Readings | null, settings: Settings) {
     return settings.history.series === 'both' ? m + ', ' + short : settings.history.series === 'momentary' ? m : short;
   }
   if (id === 'correlation') {
-    if (settings.correlation.mode === 'wide') return f.correlation?.toFixed(2) ?? 'No signal';
+    if (settings.correlation.mode === 'wide') return (f.correlation?.toFixed(2) ?? 'No signal') +
+      (settings.correlation.cumulative === 'on' && f.meanCorrelation !== undefined ? ', average ' + f.meanCorrelation.toFixed(2) : '');
     const bands = f.bandCorrelation;
     if (!bands) return 'Waiting for audio';
     const { frequency } = frequencyScale(f.rate);
@@ -68,7 +71,8 @@ function describe(id: MeterId, f: Readings | null, settings: Settings) {
       ' Hz ' + (Number.isFinite(v) ? v.toFixed(2) : 'silent'));
     return 'Multi-band · ' + values.join(', ');
   }
-  if (id === 'balance') return f.balance === undefined ? 'No signal' : balanceText(f.balance, settings.balance.readout);
+  if (id === 'balance') return (f.balance === undefined ? 'No signal' : balanceText(f.balance, settings.balance.readout)) +
+    (settings.balance.cumulative === 'on' && f.meanBalance !== undefined ? ', average ' + balanceText(f.meanBalance, settings.balance.readout) : '');
   if (id === 'truePeak' && f.truePeak) {
     const { left, right } = f.truePeak;
     const maximum = settings.truePeak.readout === 'max';
@@ -211,6 +215,6 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
   }, [engine, id, rate, mono, waterfall, settings, points]);
   return <canvas role="img" ref={ref} aria-label={meters[id].name}
     tabIndex={points ? 0 : undefined}
-    aria-description={points ? 'Tap, hover or use the left and right arrows to inspect frequencies.' : undefined} />;
+    aria-description={points ? 'Tap, hover or use the arrow keys to inspect frequencies.' : undefined} />;
 }, (a, b) => a.engine === b.engine && a.id === b.id && a.rate === b.rate && a.mono === b.mono &&
   a.waterfall === b.waterfall && a.settings[a.id] === b.settings[b.id]);

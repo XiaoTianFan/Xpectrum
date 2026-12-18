@@ -1,0 +1,81 @@
+export type ExportOptions = {
+  format: 'wav' | 'aiff' | 'mp3';
+  scope: 'all' | 'time' | 'regions';
+  channel: 'source' | 'left' | 'right' | 'mid' | 'side';
+  rate: number;
+  depth: 16 | 24 | 32;
+  bitrate: number;
+};
+
+export function pcmHeader(frames: number, channels: number, rate: number, depth: number, aiff: boolean) {
+  const stride = channels * depth / 8;
+  const bytes = frames * stride;
+  const header = new ArrayBuffer(aiff ? 54 : depth === 32 ? 56 : 44);
+  const view = new DataView(header);
+  const size = bytes + (bytes % 2) + header.byteLength;
+  if (size > 0xffffffff) throw new RangeError('This file exceeds 4 GB. Select a shorter range or a compressed format.');
+  const text = (offset: number, value: string) => {
+    for (let i = 0; i < value.length; i++) view.setUint8(offset + i, value.charCodeAt(i));
+  };
+  if (aiff) {
+    text(0, 'FORM');
+    view.setUint32(4, size - 8);
+    text(8, 'AIFFCOMM');
+    view.setUint32(16, 18);
+    view.setUint16(20, channels);
+    view.setUint32(22, frames);
+    view.setUint16(26, depth);
+    // AIFF stores the sample rate in an 80-bit extended float.
+    const exponent = Math.floor(Math.log2(rate));
+    view.setUint16(28, 16383 + exponent);
+    view.setUint32(30, rate * 2 ** (31 - exponent));
+    text(38, 'SSND');
+    view.setUint32(42, bytes + 8);
+  } else {
+    text(0, 'RIFF');
+    view.setUint32(4, size - 8, true);
+    text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true);
+    view.setUint16(20, depth === 32 ? 3 : 1, true);
+    view.setUint16(22, channels, true);
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate * stride, true);
+    view.setUint16(32, stride, true);
+    view.setUint16(34, depth, true);
+    if (depth === 32) {
+      text(36, 'fact');
+      view.setUint32(40, 4, true);
+      view.setUint32(44, frames, true);
+    }
+    text(header.byteLength - 8, 'data');
+    view.setUint32(header.byteLength - 4, bytes, true);
+  }
+  return { header, size, pad: bytes % 2 };
+}
+
+export const quantize = (x: number, scale: number) =>
+  Math.max(-scale, Math.min(scale - 1, Math.round(x * scale)));
+
+export function pcmBlock(planes: Float32Array[], depth: number, aiff: boolean) {
+  const stride = depth / 8;
+  const scale = 2 ** (depth - 1);
+  const result = new ArrayBuffer(planes[0].length * planes.length * stride);
+  const view = new DataView(result);
+  let offset = 0;
+  for (let i = 0; i < planes[0].length; i++) {
+    for (let c = 0; c < planes.length; c++) {
+      const x = planes[c][i];
+      if (depth === 32 && !aiff) view.setFloat32(offset, x, true);
+      else {
+        const sample = quantize(x, scale);
+        if (depth === 32) view.setInt32(offset, sample);
+        else {
+          view.setUint16(offset + Number(aiff && depth === 24), sample, !aiff);
+          if (depth === 24) view.setInt8(offset + (aiff ? 0 : 2), sample >> 16);
+        }
+      }
+      offset += stride;
+    }
+  }
+  return result;
+}

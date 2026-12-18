@@ -17,6 +17,7 @@ function units(label: string, initial: number, values: number[], unit: string) {
 }
 
 const response = (initial: number) => units('Response', initial, [50, 100, 160, 250, 500, 1000], 'ms');
+const cumulative = field('Cumulative mode', 'off', [['off', 'Off'], ['on', 'On']], true);
 const channels = field('Channels', 'lr', [['lr', 'Left / Right'], ['ms', 'Mid / Side']], true);
 const decay = units('Peak decay', 30, [12, 24, 30, 48, 60], 'dB/s');
 const timeAveraging = field('Response', 0, [[0, 'Instant'], [100, '100 ms'], [250, '250 ms'], [500, '500 ms'], [1000, '1 s']]);
@@ -40,11 +41,13 @@ export const controls = {
     hold: field('Peak hold', 1.5, [[0, 'Off'], [0.5, '0.5 s'], [1.5, '1.5 s'], [3, '3 s'], [-1, 'Until reset']]),
     decay,
     floor: units('Display floor', -60, [-36, -48, -60, -90], 'dBFS'),
+    cumulative,
   },
   vu: {
     channels,
     reference: units('0 VU reference', -18, [-24, -20, -18, -16, -14, -12], 'dBFS'),
     response: units('Response', 300, [100, 150, 300, 600, 1000], 'ms'),
+    cumulative,
   },
   loudness: {
     primary: field('Main window', 'integrated', [
@@ -62,6 +65,7 @@ export const controls = {
     mode: field('Mode', 'wide', [['wide', 'Full band'], ['bands', 'Multi-band']], true),
     bands: bandCount(10),
     response: response(250),
+    cumulative,
   },
   spectrum: {
     axis: field('Frequency axis', 'log', [['log', 'Log'], ['linear', 'Linear'], ['mel', 'Mel']], true),
@@ -76,6 +80,7 @@ export const controls = {
     ]),
     floor: scaleFloor,
     hold: field('Peak trace', 'decay', [['off', 'Off'], ['decay', 'Decay'], ['max', 'Hold']], true),
+    cumulative,
   },
   pitch: {
     mode: field('Detection', 'poly', [['poly', 'Chords'], ['solo', 'Single note']], true),
@@ -93,11 +98,13 @@ export const controls = {
     mode: field('Rendering', 'vector', [['vector', 'Vectorscope'], ['xy', 'L/R Lissajous'], ['polar', 'Polar envelope']]),
     gain: gain(true),
     trace: field('Trace', 'both', [['dots', 'Points'], ['line', 'Line'], ['both', 'Both']], true),
+    cumulative,
   },
   spread: {
     style: field('Rendering', 'bars', [['bars', 'Bars'], ['line', 'Line']], true),
     bands: bandCount(30),
     response: response(160),
+    cumulative,
   },
   waveform: {
     mode: field('Rendering', 'split', [['split', 'Stacked'], ['overlay', 'Overlay'], ['envelope', 'Peak envelope']]),
@@ -123,6 +130,7 @@ export const controls = {
   balance: {
     readout: field('Readout', 'percent', [['percent', 'Power %'], ['db', 'Difference in dB']], true),
     response: response(250),
+    cumulative,
   },
   dynamics: {
     primary: field('Main readout', 'range', [

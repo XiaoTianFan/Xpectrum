@@ -319,3 +319,30 @@
 @media (max-height:430px) {
   .meter-options .settings-heading, .meter-options .settings-actions { padding-block:4px; }
 }
+@media (max-width: 410px) {
+  .meter-tools:has(.live-choice) { grid-template-columns: auto 1fr; }
+  .meter-tools:has(.live-choice) .meter-actions { grid-area: 2/1/3/3; justify-self:stretch; }
+  .meter-tools:has(.live-choice) .meter-actions button { flex:1; }
+  .meter-tools:has(.live-choice) .meter-actions span { display:inline; font-size:12px; }
+  .source-hint { grid-row:3; }
+  .meter-source:has(.stop-input) > svg { display:none; }
+}
+
+.meter-average {
+  display:flex; align-items:center; flex:none; gap:4px;
+  margin-inline:2px 8px; color:#087861; font-size:11px; font-weight:700;
+}
+.meter-average::before { content:""; width:16px; border-top:2px dashed currentColor; }
+.meter-average[data-point=true]::before {
+  width:7px; height:7px; background:currentColor; transform:rotate(45deg); border:0;
+}
+@container (max-width:335px) {
+  .meter-average { margin-inline:0 3px; }
+  .meter-average::before { width:11px; }
+}
+@container (max-width:282px) {
+  .meter-average { display:none; }
+}
+@media (pointer:coarse) {
+  @container (max-width:325px) { .meter-average { display:none; } }
+}

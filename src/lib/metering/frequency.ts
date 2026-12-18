@@ -35,6 +35,9 @@ class Trace {
   private levels = new Float32Array(SPECTRUM_BINS);
   private holds = new Float32Array(SPECTRUM_BINS).fill(-120);
   private initialized = false;
+  private elapsed = 0;
+  private energy = new Float64Array(SPECTRUM_BINS);
+  readonly cumulative = new Float32Array(SPECTRUM_BINS);
 
   constructor(rate: number, n: number, options: Spectrum) {
     const { frequency } = frequencyScale(rate, options);
@@ -50,6 +53,7 @@ class Trace {
 
   push(power: Float32Array, sums: Float64Array | undefined, seconds: number, options: Spectrum, peak: boolean) {
     const retain = this.initialized && options.response > 0 ? Math.exp(-seconds * 1000 / options.response) : 0;
+    this.elapsed += seconds;
     const fall = options.hold === 'max' ? 0 : 8 * seconds;
     for (let i = 0; i < SPECTRUM_BINS; i++) {
       const a = this.start[i], b = this.end[i];
@@ -59,7 +63,11 @@ class Trace {
       this.mean[i] = retain * this.mean[i] + (1 - retain) * energy;
       const level = 10 * Math.log10(Math.max(1e-12, this.mean[i]));
       this.levels[i] = level;
-      if (peak) this.holds[i] = options.hold === 'off' ? level : Math.max(level, this.holds[i] - fall);
+      if (peak) {
+        this.energy[i] += energy * seconds;
+        this.cumulative[i] = 10 * Math.log10(Math.max(1e-12, this.energy[i] / this.elapsed));
+        this.holds[i] = options.hold === 'off' ? level : Math.max(level, this.holds[i] - fall);
+      }
     }
     this.initialized = true;
     return this.levels;
@@ -74,6 +82,9 @@ class Bands {
   private r: Float64Array;
   private lr: Float64Array;
   private result: Float32Array;
+  private sums: Float64Array;
+  private elapsed = 0;
+  readonly cumulative: Float32Array;
 
   constructor(rate: number, n: number, count: number) {
     const scale = frequencyScale(rate);
@@ -82,10 +93,13 @@ class Bands {
     this.r = new Float64Array(count);
     this.lr = new Float64Array(count);
     this.result = new Float32Array(count);
+    this.sums = new Float64Array(3 * count);
+    this.cumulative = new Float32Array(count);
   }
 
-  push(left: Float32Array, right: Float32Array, cross: Float32Array, retain: number, correlation: boolean) {
-    let top = 0;
+  push(left: Float32Array, right: Float32Array, cross: Float32Array, retain: number, correlation: boolean, seconds: number) {
+    this.elapsed += seconds;
+    let top = 0, sessionTop = 0;
     for (let i = 0; i < this.result.length; i++) {
       const start = this.edges[i], end = Math.max(start + 1, this.edges[i + 1]);
       let l = 0, r = 0, lr = 0;
@@ -98,17 +112,24 @@ class Bands {
       this.r[i] = retain * this.r[i] + (1 - retain) * r;
       this.lr[i] = retain * this.lr[i] + (1 - retain) * lr;
       top = Math.max(top, this.l[i], this.r[i]);
+      const j = i * 3;
+      this.sums[j] += l * seconds;
+      this.sums[j + 1] += r * seconds;
+      this.sums[j + 2] += lr * seconds;
+      sessionTop = Math.max(sessionTop, this.sums[j], this.sums[j + 1]);
     }
     // Leave quiet and one-sided correlation bands blank. Numerical leakage
     // from a loud neighbor should not appear as perfectly correlated audio.
     const floor = Math.max(1e-10, top * 1e-8);
+    const sessionFloor = Math.max(1e-10 * this.elapsed, sessionTop * 1e-8);
+    const measure = (l: number, r: number, lr: number, noise: number) => {
+      if (correlation) return l <= noise || r <= noise ? NaN : Math.max(-1, Math.min(1, lr / Math.sqrt(l * r)));
+      return l + r > noise ? Math.max(0, Math.min(1, 0.5 - lr / (l + r))) : 0;
+    };
     for (let i = 0; i < this.result.length; i++) {
-      const l = this.l[i], r = this.r[i], lr = this.lr[i];
-      if (correlation) {
-        this.result[i] = l <= floor || r <= floor ? NaN : Math.max(-1, Math.min(1, lr / Math.sqrt(l * r)));
-      } else {
-        this.result[i] = l + r > floor ? Math.max(0, Math.min(1, 0.5 - lr / (l + r))) : 0;
-      }
+      const j = i * 3;
+      this.result[i] = measure(this.l[i], this.r[i], this.lr[i], floor);
+      this.cumulative[i] = measure(this.sums[j], this.sums[j + 1], this.sums[j + 2], sessionFloor);
     }
     return this.result;
   }
@@ -150,7 +171,13 @@ export class Frequency {
   }
 
   reset(id: Plot) {
-    this[id] = undefined;
+    switch (id) {
+      case 'pitch': this.pitch = undefined; break;
+      case 'spectrum': this.spectrum = undefined; break;
+      case 'waterfall': this.waterfall = undefined; break;
+      case 'correlation': this.correlation = undefined; break;
+      case 'spread': this.spread = undefined; break;
+    }
     // Do not clear the shared FFT ring. Wait for a fresh window for this
     // instrument only, so its new peak trace has no pre-reset samples.
     this.remaining[id] = this.size;
@@ -215,12 +242,12 @@ export class Frequency {
     if (spread && this.ready('spread', left.length)) {
       this.spread ??= new Bands(this.rate, n, settings.spread.bands);
       width = this.spread.push(this.leftPower, this.rightPower, this.cross,
-        Math.exp(-1000 * seconds / settings.spread.response), false);
+        Math.exp(-1000 * seconds / settings.spread.response), false, seconds);
     }
     if (correlation && this.ready('correlation', left.length)) {
       this.correlation ??= new Bands(this.rate, n, settings.correlation.bands);
       bandCorrelation = this.correlation.push(this.leftPower, this.rightPower, this.cross,
-        Math.exp(-1000 * seconds / settings.correlation.response), true);
+        Math.exp(-1000 * seconds / settings.correlation.response), true, seconds);
     }
     // Use the original FFT bins, independent of the spectrum's zoom and smoothing.
     // The FFT may stay active for other meters while Pitch is hidden.
@@ -228,6 +255,10 @@ export class Frequency {
     if (!pitch) this.reset('pitch');
     else if (this.ready('pitch', left.length)) this.pitch ??= new PitchTracker(this.rate / n);
     const notes = this.pitch?.push(this.power, seconds, settings.pitch, this.leftPower);
-    return { spectrum: levels, hold, waterfall: columns, spread: width, bandCorrelation, pitch: notes };
+    return { spectrum: levels, hold, waterfall: columns, spread: width, bandCorrelation, pitch: notes,
+      meanSpectrum: levels && this.spectrum.cumulative,
+      meanSpread: width && this.spread.cumulative,
+      meanBands: bandCorrelation && this.correlation.cumulative,
+    };
   }
 }

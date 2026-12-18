@@ -164,7 +164,8 @@ test('very short clips, silence, the final partial hop and clipped sample report
     const data = edit.audioBuffer.read(0);
     assert.ok(data.every(x => Math.abs(x) <= 1));
     const tail = (frameCount(length) + 3) * H;
-    assert.deepEqual(data.slice(tail), source.read(0).slice(tail));
+    // The last partial hop must receive the edit too.
+    if (length > tail) assert.notDeepEqual(data.slice(tail), source.read(0).slice(tail));
     assert.equal(data.filter(x => Math.abs(x) === 1).length, edit.clippedSamples);
     const check = await processAudioToSpectrogram(edit.audioBuffer);
     assert.deepEqual(edit.spectrogram, check.spectrogram);
@@ -240,4 +241,19 @@ test('shared pages survive multiple edits, a branched history and eviction of th
   assert.equal(useAppStore.getState().documentId, id);
   store.loadAudioDocument(original);
   assert.notEqual(useAppStore.getState().documentId, id);
+});
+
+test('a frequency cut cannot amplify the first or last window through near-zero normalization', async () => {
+  for (const length of [79, 5001, H * 259 + 1, H * 261 + 333, 4 * rate]) {
+    const sine = Float32Array.from({ length }, (_, i) => .4 * Math.sin(2 * Math.PI * i * 500 / rate));
+    const pcm = PcmAudio.fromChannels([sine], rate);
+    const original = { ...await processAudioToSpectrogram(pcm), sourceFileName: 'test.wav' };
+    for (const hardness of [0, 100]) {
+      const band = { ...box(0, 1), startY: .7, endY: .97, type: 'frequency' as const };
+      const result = await editAudio(original, { selections: [band], channelStrategy: 'all', gainDb: -18, hardness });
+      assert.equal(result.clippedSamples, 0);
+      assert.ok(result.audioBuffer.read(0).every(x => Math.abs(x) < .48));
+      assert.deepEqual(result.spectrogram, (await processAudioToSpectrogram(result.audioBuffer)).spectrogram);
+    }
+  }
 });

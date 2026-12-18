@@ -1,0 +1,26 @@
+import { pcmBlock, quantize, type ExportOptions } from './pcm';
+import { Resampler, type Chunk } from './render';
+import type { Mp3Encoder } from '@breezystack/lamejs';
+
+export type EncodeJob = {
+  options: ExportOptions; ratio: number; chunk: Chunk; planes: Float32Array[]; last: boolean;
+};
+
+export class Encoder {
+  private mp3?: Mp3Encoder;
+  private resampler?: Resampler;
+
+  async encode({ options, ratio, chunk, planes, last }: EncodeJob) {
+    this.resampler ??= new Resampler(ratio);
+    const data = this.resampler.convert(planes, chunk);
+    if (options.format !== 'mp3') return [pcmBlock(data, options.depth, options.format === 'aiff')];
+    if (!this.mp3) {
+      const { Mp3Encoder } = await import('@breezystack/lamejs');
+      this.mp3 = new Mp3Encoder(data.length, options.rate, options.bitrate);
+    }
+    const [l, r] = data.map(plane => Int16Array.from(plane, x => quantize(x, 32768)));
+    const bytes = [this.mp3.encodeBuffer(l, r).slice().buffer as ArrayBuffer];
+    if (last) bytes.push(this.mp3.flush().slice().buffer as ArrayBuffer);
+    return bytes;
+  }
+}

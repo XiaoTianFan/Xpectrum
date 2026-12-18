@@ -36,6 +36,10 @@ function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progres
       const end = span.end - start <= BLOCK ? span.end : start + BLOCK - start % BLOCK;
       const first = start;
       const input = inputSpan({ start, end }, frames, !!gain);
+      if (gain && input.start + input.length >= frames * HOP_SIZE + WINDOW_SIZE - HOP_SIZE) {
+        // Partial final hops also contribute to the padded inverse windows.
+        input.length = buffer.length - input.start;
+      }
       if (band) {
         const radius = bandRadius(buffer.sampleRate);
         const left = Math.min(input.start, radius);

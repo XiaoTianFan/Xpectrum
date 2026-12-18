@@ -85,20 +85,28 @@ function rectangleMask(selection: SelectionArea, start: number, count: number, f
   }
 }
 
+// Reuse one bounded scratch canvas per worker. On mobile a long freehand
+// export can otherwise exceed the canvas budget before garbage collection.
+let scratch: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
+
 function rasterize(selections: SelectionArea[], start: number, count: number, frames: number, x: number, length: number) {
   // Always rasterize in document coordinates, clipped to a small time slice.
   // A worker without OffscreenCanvas retries this job on the page. Use
   // the native DOM canvas there even if OffscreenCanvas has partial support.
-  let ctx: CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D | null;
-  if (typeof document === 'undefined') {
-    ctx = new OffscreenCanvas(count, BINS).getContext('2d', { willReadFrequently: true });
-  } else {
-    const canvas = document.createElement('canvas');
-    canvas.width = count;
-    canvas.height = BINS;
-    ctx = canvas.getContext('2d', { willReadFrequently: true });
+  if (!scratch) {
+    if (typeof document === 'undefined') {
+      scratch = new OffscreenCanvas(count, BINS).getContext('2d', { willReadFrequently: true });
+    } else {
+      const canvas = document.createElement('canvas');
+      canvas.width = count;
+      canvas.height = BINS;
+      scratch = canvas.getContext('2d', { willReadFrequently: true });
+    }
   }
+  const ctx = scratch;
   if (!ctx) throw new Error('A 2D canvas is required to draw a selection mask.');
+  if (ctx.canvas.width !== count) ctx.canvas.width = count;
+  ctx.resetTransform();
   ctx.fillStyle = 'black';
   ctx.fillRect(0, 0, count, BINS);
   ctx.translate(-start, 0);
@@ -158,6 +166,10 @@ export function fillMask(selections: SelectionArea[], start: number, count: numb
     }
   }
 
+  return maskBounds(start, count, weights);
+}
+
+export function maskBounds(start: number, count: number, weights: Uint8Array) {
   let minX = count, maxX = -1, minBin = BINS, maxBin = -1;
   for (let f = 0; f < count; f++) {
     let lo = 0, hi = BINS - 1;
@@ -174,4 +186,11 @@ export function fillMask(selections: SelectionArea[], start: number, count: numb
     dirtyFrameRange: { start: start + minX, end: start + maxX },
     dirtyBinRange: { start: minBin, end: maxBin },
   };
+}
+
+// Extend the nearest mask column into analysis windows centered beyond
+// the file. The PCM itself is zero-padded, never repeated.
+export function extendMask(weights: Uint8Array, left: number, end: number, count: number) {
+  for (let i = 0; i < left; i++) weights.copyWithin(i * BINS, left * BINS, (left + 1) * BINS);
+  for (let i = end; i < count; i++) weights.copyWithin(i * BINS, (end - 1) * BINS, end * BINS);
 }

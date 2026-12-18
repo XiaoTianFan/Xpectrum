@@ -1,0 +1,55 @@
+.export-dialog {
+  margin: auto;
+  width: min(94vw, 460px);
+  max-height: 94dvh;
+  border-radius: 12px;
+  border: 1px solid var(--color-surface-border);
+  background: var(--color-surface-main);
+  font-family: var(--font-manrope);
+  letter-spacing: normal;
+  color: #242120;
+  box-shadow: 0 12px 40px #15193736;
+}
+.export-dialog::backdrop { background: #11182757; }
+.export-dialog form { display: flex; flex-direction: column; max-height: calc(94dvh - 2px); }
+.export-dialog header, .export-dialog footer {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 18px; flex: none;
+}
+.export-dialog header { border-bottom: 1px solid var(--color-surface-border); }
+.export-dialog header button { width: 44px; height: 44px; display: grid; place-content: center; margin-right: -10px; }
+.export-dialog h2 { font-size: 18px; font-weight: 800; }
+.export-scroll { overflow-y: auto; overscroll-behavior: contain; padding: 16px 18px; }
+.export-dialog fieldset { min-width: 0; display: grid; gap: 14px; }
+.export-pair { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 14px 12px; }
+.export-dialog label { font-weight: 700; font-size: 13px; min-width: 0; }
+.export-name, .export-dialog select {
+  display: flex; align-items: center; width: 100%; background: white; min-height: 44px;
+  border-radius: 5px; border: 1px solid #aaa39d; padding-inline: 9px;
+  margin-top: 5px; font-size: 16px; font-weight: 550;
+}
+.export-name input { min-width: 0; flex: 1; height: 42px; }
+.export-dialog .export-name input:focus { outline: none; }
+.export-name:focus-within { outline: 2px solid var(--color-brand-blue); }
+.export-name span { color: #625d57; padding-left: 4px; }
+.export-dialog p { color: #55504b; font-size: 13px; font-weight: 500; line-height: 1.5; margin-top: -6px; }
+.export-dialog p[role=alert] { color: #a92b13; margin-top: 10px; }
+.export-dialog footer {
+  border-top: 1px solid var(--color-surface-border); font-size: 12px; font-weight: 650;
+  font-variant-numeric: tabular-nums; padding-block: 12px;
+}
+.export-dialog footer button {
+  display: flex; align-items: center; justify-content: center; gap: 7px; color: white;
+  background: var(--color-brand-blue); border-radius: 5px; height: 44px; min-width: 110px;
+}
+.export-dialog footer button:hover { background: var(--color-brand-blue-hover); }
+.export-dialog button:disabled { opacity: .5; }
+.export-dialog footer a { color: var(--color-brand-blue); text-decoration: underline; padding-block: 10px; }
+.export-dialog progress { accent-color: var(--color-brand-blue); max-width: 50%; }
+@media (max-width: 360px) {
+  .export-pair { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-height: 460px) {
+  .export-dialog header { padding-block: 0; }
+  .export-dialog footer { padding-block: 5px; }
+}
