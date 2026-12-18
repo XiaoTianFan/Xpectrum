@@ -80,3 +80,18 @@ test('lookahead is bounded and deals with the smallest selections', () => {
   assert.equal(window.next(), undefined);
   assert.ok(window.next(block.channels));
 });
+
+test('a running rate window keeps its frame phase when another take replaces it', () => {
+  const pcm = tone(440);
+  const at = 6097;
+  for (const speed of speeds) {
+    if (speed === 1) continue;
+    const reference = render(pcm, speed, false, 321);
+    const resampled = new RateWindow(pcm, 321, speed, false, at).next();
+    assert.equal(resampled.start, at);
+    assert.deepEqual(resampled.channels[0], reference.slice(at, at + resampled.channels[0].length));
+    const steady = new RateWindow(pcm, 321, speed, true, at).next();
+    assert.equal(steady.start, at);
+    assert.deepEqual(steady.channels[0].slice(0, 960), pcm.read(0, sourceSample(at, 321, speed, pcm.length), 960));
+  }
+});

@@ -3,6 +3,15 @@ import { PcmAudio, sampleBuffer } from './pcm';
 
 export type PlaybackSource = PcmAudio | PlaybackLoop;
 
+// An output-frame counter can carry across recordings only when every
+// frame points to the same source time, including the order of loop cuts.
+export function sharesTimeline(before: PlaybackSource, after: PlaybackSource) {
+  if (before.sampleRate !== after.sampleRate) return false;
+  if (!(before instanceof PlaybackLoop)) return !(after instanceof PlaybackLoop);
+  return after instanceof PlaybackLoop && before.ranges.length === after.ranges.length &&
+    before.ranges.every(({ start, end }, i) => start === after.ranges[i].start && end === after.ranges[i].end);
+}
+
 // Half-open sample intervals. Only the horizontal extent matters, even when
 // the edit is confined to one channel or a narrow range of frequencies.
 export function selectionSpans(selections: SelectionArea[], length: number) {

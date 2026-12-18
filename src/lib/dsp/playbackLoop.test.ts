@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import type { SelectionArea } from '../../store';
 import { PAGE_SIZE, PcmAudio } from './pcm';
-import { PlaybackLoop, selectionSpans } from './playbackLoop';
+import { PlaybackLoop, selectionSpans, sharesTimeline } from './playbackLoop';
 import { PlaybackWindow } from './playbackWindow';
 
 function region(startX: number, endX: number, options: Partial<SelectionArea> = {}): SelectionArea {
@@ -133,4 +133,70 @@ test('a one-sample loop reuses its output storage and sends no per-wrap messages
   send({ type: 'play', session: 7, ranges: loop.ranges, offsetSamples: 0 });
   for (let i = 0; i < 15; i++) assert.ok(render()[0].every(s => s === -.125));
   assert.equal(replies.filter(r => r.type === 'position').length, 1);
+});
+
+test('a continuous switch requires the same source times and sample rate, even across different file lengths', () => {
+  const a = PcmAudio.fromChannels([new Float32Array(1000)], 48000);
+  const b = PcmAudio.fromChannels([new Float32Array(500)], 48000);
+  const c = PcmAudio.fromChannels([new Float32Array(1000)], 44100);
+  const loop = new PlaybackLoop(a, [region(.1, .2), region(.3, .4)]);
+  assert.ok(sharesTimeline(a, b));
+  assert.ok(!sharesTimeline(a, c));
+  assert.ok(!sharesTimeline(a, loop));
+  assert.ok(!sharesTimeline(loop, b));
+  assert.ok(!sharesTimeline(loop, new PlaybackLoop(a, [region(.1, .2), region(.3, .41)])));
+  assert.ok(sharesTimeline(loop, new PlaybackLoop(b, [region(.2, .4), region(.6, .8)])));
+});
+
+test('an A/B handoff uses the next audio sample and measures the unreported interval exactly once across loop cuts', async () => {
+  const { replies, send, render } = await worklet();
+  const a = Float32Array.from({ length: 2000 }, (_, i) => (i + 1) / 2048);
+  const b = a.map(s => -s);
+  const loop = (samples: Float32Array) => new PlaybackLoop(PcmAudio.fromChannels([samples], 48000),
+    [region(.01, .023), region(.2, .25)]);
+  const first = loop(a), second = loop(b);
+  send({ type: 'load', length: a.length, channels: [a] });
+  send({ type: 'play', ranges: first.ranges, session: 1, offsetSamples: 0 });
+  // No position report has gone to the UI yet, but the audio is several
+  // wraps ahead. Replacing a resident file must not rewind to zero.
+  const [before] = render(913);
+  assert.deepEqual(before, first.read(0, 0, 913));
+  assert.equal(replies.filter(m => m.type === 'position').length, 0);
+  const next = new PlaybackWindow(second, 0);
+  send({ type: 'play', session: 2, continueSession: 1, compare: true, offsetSamples: 0,
+    streamLength: Infinity, blocks: [next.next()] });
+  assert.deepEqual(replies.filter(m => m.session === 2).map(m => [m.playedFrom, m.samples]), [[0, 913]]);
+  const [left, right] = render(429);
+  assert.deepEqual(left, second.read(0, 913, 429));
+  assert.deepEqual(left, right);
+  // The stream can be replaced again before the next regular position event.
+  const again = new PlaybackWindow(first, 913);
+  send({ type: 'play', session: 3, continueSession: 2, compare: true, offsetSamples: 913,
+    streamLength: Infinity, blocks: [again.next()] });
+  assert.deepEqual(render(140)[0], first.read(0, 1342, 140));
+  send({ type: 'pause' });
+  assert.deepEqual(replies.filter(m => m.type === 'position').map(m => [m.session, m.playedFrom, m.samples]),
+    [[2, 0, 913], [3, 913, 1342], [3, 1342, 1482]]);
+});
+
+test('late switches recycle expired blocks, omit unheard samples from solo measurements and stop at a shorter end', async () => {
+  const { replies, send, render } = await worklet();
+  const samples = Float32Array.from({ length: 1024 }, (_, i) => (i + 1) / 2048);
+  send({ type: 'load', length: 1024, channels: [samples] });
+  send({ type: 'play', session: 11, offsetSamples: 0 });
+  render(384);
+  const block = (start: number, size: number) => ({ start, channels: [samples.slice(start, start + size)] });
+  send({ type: 'play', continueSession: 11, session: 12, offsetSamples: 0, streamLength: 1024,
+    blocks: [block(0, 128), block(128, 128)] });
+  send({ type: 'block', session: 12, ...block(256, 128) });
+  send({ type: 'block', session: 12, ...block(384, 512) });
+  assert.deepEqual(render()[0], samples.slice(384, 512));
+  assert.equal(replies.filter(r => r.session === 12 && r.type === 'consumed').length, 3);
+  assert.deepEqual(replies.filter(r => r.session === 12 && r.type === 'position').map(r => [r.playedFrom, r.samples]),
+    [[384, 384]]);
+  send({ type: 'play', session: 13, continueSession: 12, offsetSamples: 384, streamLength: 456,
+    blocks: [block(384, 72)] });
+  assert.ok(render()[0].every(value => value === 0));
+  assert.equal(replies.at(-1).type, 'ended');
+  assert.equal(replies.at(-1).samples, 456);
 });

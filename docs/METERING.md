@@ -45,6 +45,8 @@ During live input the system may use a separate communications volume. Selecting
 
 Xpectrum aligns the files by elapsed seconds. Each layer reads the corresponding samples at its own rate and keeps independent filter state. Changing which files are in the group starts a new comparison. Switching the audible file within that group at the same point preserves accumulated measurements. Resetting one meter clears its layers together.
 
+When the sample rates and loop boundaries match, the playback worklet takes the next frame from the newly selected file. This prevents a switch from repeating the time between screen updates. At different rates the browser may pause briefly while it reopens the audio output at the new file’s native rate. Files with different lead-ins still need to be aligned before comparison.
+
 Pause holds the current readings. Change the overlay group or scrub while paused to preview up to three seconds ending at the cursor. With a loop, the preview follows at most one pass through the selected intervals. **Preview** shows the window length. Playback starts a fresh measurement after a preview.
 
 At **1×**, the worklet plays the edited samples directly. Other speeds use waveform similarity overlap-add with a shared timing adjustment across channels for **Preserve pitch**, or band-limited resampling for a corresponding pitch change. Time stretching can affect transients. Use **1×** for critical listening. Measurements always describe the source at the cursor, independent of listening speed and volume.

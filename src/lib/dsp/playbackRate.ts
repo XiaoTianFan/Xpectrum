@@ -74,9 +74,10 @@ export class RateWindow {
   private readonly scratch: Float32Array[];
   private readonly kernels?: Float64Array[];
   private pending = 0;
-  private cursor = 0;
+  private hasTail = false;
 
-  constructor(private source: PlaybackSource, private start: number, private speed: Speed, keepPitch: boolean) {
+  constructor(private source: PlaybackSource, private start: number, private speed: Speed, keepPitch: boolean,
+    private cursor = 0) {
     this.length = Math.ceil((source.length - start) / speed);
     this.hop = Math.round(source.sampleRate * .02);
     this.mix = Float32Array.from({ length: this.hop }, (_, i) => .5 - .5 * Math.cos(Math.PI * i / this.hop));
@@ -129,14 +130,17 @@ export class RateWindow {
     const first = Math.max(this.start, center - search);
     const limit = Math.max(0, Math.min(center + search, this.source.length - count) - first);
     const input = this.scratch.map((samples, c) => this.source.read(c, first, limit + 2 * hop, samples));
-    const lag = this.cursor ? bestLag(this.tail, input, center - first, limit,
-      Math.max(1, Math.round(this.source.sampleRate / 8000))) : 0;
+    // A replacement recording can start well into the output timeline.
+    // Its first grain has no predecessor to overlap with.
+    const lag = this.hasTail ? bestLag(this.tail, input, center - first, limit,
+      Math.max(1, Math.round(this.source.sampleRate / 8000))) : center - first;
     for (let c = 0; c < out.length; c++) {
       for (let j = 0; j < count; j++) {
-        const mix = this.cursor ? this.mix[j] : 1;
+        const mix = this.hasTail ? this.mix[j] : 1;
         out[c][offset + j] = (1 - mix) * this.tail[c][j] + mix * input[c][lag + j];
       }
       this.tail[c].set(input[c].subarray(lag + hop, lag + 2 * hop));
     }
+    this.hasTail = true;
   }
 }

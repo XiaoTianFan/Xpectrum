@@ -43,17 +43,24 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       }
 
       if (message.type === 'play' || message.type === 'seek') {
+        // During A/B switching the UI may be several audio quanta behind.
+        // Adopt the new PCM at the next unplayed frame in one message.
+        // A normal seek, resume or change of speed still uses its own offset.
+        const follow = message.continueSession !== undefined && message.continueSession === this.session;
+        const offset = message.offsetSamples || 0;
         if (message.streamLength) {
           this.length = message.streamLength;
           this.channels = [];
-          this.queue = [];
+          this.queue = message.blocks || [];
         } else if (this.queue) {
           this.queue.length = 0;
           this.isPlaying = false;
         }
         this.session = message.session;
-        this.position = clampSample(message.offsetSamples || 0, this.length);
-        this.reportStart = this.position;
+        this.position = clampSample(follow ? this.position : offset, this.length);
+        // Visible reference tracks were measured on the same timeline. Pass
+        // their unreported tail along once, including across a loop boundary.
+        this.reportStart = follow && message.compare ? Math.min(offset, this.position) : this.position;
         // Resident files are read directly from the original planes. Streamed
         // blocks already contain the selected audio in playback order.
         this.ranges = message.ranges || null;
@@ -61,6 +68,13 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         this.cycleStart = 0;
         while (this.ranges && this.ranges[this.rangeIndex + 1]?.offset <= this.position) this.rangeIndex++;
         this.isPlaying = message.type === 'play';
+        if (follow) {
+          // Even a very late switch must never replay an expired block.
+          while (this.queue?.length && this.queue[0].start + this.queue[0].channels[0].length <= this.position) {
+            this.recycle();
+          }
+          if (this.position !== offset) this.report('position');
+        }
         return;
       }
 
@@ -82,6 +96,11 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
   report(type) {
     this.port.postMessage({ type, session: this.session, samples: this.position, playedFrom: this.reportStart });
     this.reportStart = this.position;
+  }
+
+  recycle() {
+    const { channels } = this.queue.shift();
+    this.port.postMessage({ type: 'consumed', session: this.session, channels }, channels.map(s => s.buffer));
   }
 
   process(_, outputs) {
@@ -109,6 +128,10 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         : this.position - (block ? block.start : 0);
       const limit = range ? range.end : channels[0].length;
       const count = Math.min(frames - written, limit - offset);
+      if (block && offset >= limit) {
+        this.recycle();
+        continue;
+      }
       if (offset < 0 || count <= 0) break;
       for (let channel = 0; channel < output.length; channel++) {
         const source = channels[Math.min(channel, channels.length - 1)];
@@ -126,10 +149,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
           this.cycleStart = this.position;
         }
       }
-      if (block && offset + count === channels[0].length) {
-        this.queue.shift();
-        this.port.postMessage({ type: 'consumed', session: this.session, channels }, channels.map(s => s.buffer));
-      }
+      if (block && offset + count === channels[0].length) this.recycle();
     }
     if (written < frames) for (const channel of output) channel.fill(0, written);
     if (this.position === end) {

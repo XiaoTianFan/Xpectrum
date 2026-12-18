@@ -2,8 +2,8 @@ import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './a
 import { PcmAudio, playbackUpdate } from './dsp/pcm';
 import { RateWindow, sourceSample, type Speed } from './dsp/playbackRate';
 import { needsPlaybackWindow, PlaybackWindow } from './dsp/playbackWindow';
-import { PlaybackLoop, selectionSpans, type PlaybackSource } from './dsp/playbackLoop';
-import { useEffect, useMemo } from 'react';
+import { PlaybackLoop, selectionSpans, sharesTimeline, type PlaybackSource } from './dsp/playbackLoop';
+import { useEffect, useMemo, useRef } from 'react';
 import { useAppStore } from '../store';
 
 let audioCtx: AudioContext | null = null;
@@ -18,7 +18,10 @@ let endedPlayback = false;
 let session = 0;
 let playbackWindow: PlaybackWindow | RateWindow | null = null;
 let resident: PcmAudio | null = null;
-let rateClock: { start: number; speed: Speed; length: number } | null = null;
+let clock: {
+  session: number; recording: number; source: PlaybackSource;
+  position: number; start: number; speed: Speed; keepPitch: boolean;
+} | null = null;
 
 let currentLoop: PlaybackLoop | null = null;
 
@@ -79,6 +82,7 @@ export function useAudioPlayback() {
   const stretch = useAppStore(state => state.speed !== 1 && state.keepPitch);
   const loopSelections = useAppStore(state => state.isLooping ? state.loopOverride ?? state.selections : null);
   const documentId = useAppStore(state => state.documentId);
+  const continued = useRef(false);
   const { setIsPlaying, setPlayheadProgress } = useAppStore.getState();
 
   const currentBuffer = useAppStore(state => state.audioHistory[state.currentHistoryIndex]?.audioBuffer);
@@ -96,16 +100,18 @@ export function useAudioPlayback() {
   }, []);
 
   useEffect(() => {
-    session++;
-    playbackWindow = null;
     const state = useAppStore.getState();
     const duration = state.audioHistory[state.currentHistoryIndex]?.duration ?? 0;
     pauseOffsetSeconds = duration * state.playheadProgress / 100;
     latestWorkletPositionSeconds = pauseOffsetSeconds;
     endedPlayback = false;
+    continued.current = !!currentBuffer && state.isPlaying && continueRecording(currentBuffer, loop);
+    if (continued.current) return;
+    session++;
+    playbackWindow = null;
     if (loadedBuffer) workletNode?.port.postMessage({ type: 'unload' });
     loadedBuffer = resident = null;
-    rateClock = null;
+    clock = null;
   }, [documentId]);
 
   useEffect(() => {
@@ -137,6 +143,10 @@ export function useAudioPlayback() {
   useEffect(() => {
     if (!currentBuffer) return;
 
+    if (continued.current) {
+      continued.current = false;
+      return;
+    }
     if (isPlaying) {
       const restart = endedPlayback || pauseOffsetSeconds >= currentBuffer.duration;
       pauseOffsetSeconds = playbackPosition(restart ? 0 : pauseOffsetSeconds, currentBuffer);
@@ -221,9 +231,10 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number) {
   const sample = secondsToSamples(clampedOffset, buffer.sampleRate);
   const offsetSamples = currentLoop?.offsetAt(sample) ?? sample;
   const source = currentLoop ?? buffer;
-  const { speed, keepPitch } = useAppStore.getState();
+  const { speed, keepPitch, activeRecording } = useAppStore.getState();
   const monitor = speed === 1 ? null : new RateWindow(source, offsetSamples, speed, keepPitch);
-  rateClock = monitor ? { start: offsetSamples, speed, length: source.length } : null;
+  clock = { session: requested, recording: activeRecording, source, position: monitor ? 0 : offsetSamples,
+    start: offsetSamples, speed, keepPitch };
   playbackWindow = monitor ?? (needsPlaybackWindow(buffer) ? new PlaybackWindow(source, offsetSamples) : null);
   if (playbackWindow) resident = null;
   workletNode.port.postMessage({
@@ -239,6 +250,40 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number) {
   }
 }
 
+// Send the first blocks and the change of recording atomically. The worklet
+// is still playing A while the page prepares B. Only the worklet knows the
+// exact next frame, which can be well past the last 25 Hz cursor update.
+function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null) {
+  const { activeRecording, comparison, speed, keepPitch } = useAppStore.getState();
+  const source = loop ?? buffer;
+  if (!clock || clock.session !== session || !workletNode || audioCtx?.state !== 'running' ||
+      clock.recording === activeRecording || !sharesTimeline(clock.source, source) ||
+      workletNode.channelCount !== outputChannels(buffer) || speed !== clock.speed ||
+      (speed !== 1 && keepPitch !== clock.keepPitch)) return false;
+
+  const { position, start } = clock;
+  const monitor = speed === 1 ? null : new RateWindow(source, start, speed, keepPitch, position);
+  const stream = monitor ?? new PlaybackWindow(source, position);
+  const blocks: { start: number; channels: Float32Array[] }[] = [];
+  for (let i = 0; i < (monitor ? 3 : 2); i++) {
+    const block = stream.next();
+    if (!block) break;
+    blocks.push(block);
+  }
+  if (!blocks.length) return false;
+  const next = session + 1;
+  workletNode.port.postMessage({
+    type: 'play', session: next, continueSession: session, compare: comparison.includes(clock.recording),
+    offsetSamples: position, streamLength: monitor?.length ?? source.length, blocks,
+  }, blocks.flatMap(block => block.channels.map(s => s.buffer as ArrayBuffer)));
+  session = next;
+  loadedBuffer = buffer;
+  resident = null;
+  playbackWindow = stream;
+  clock = { ...clock, session, recording: activeRecording, source };
+  return true;
+}
+
 function enqueue(recycled?: Float32Array[]) {
   const block = playbackWindow?.next(recycled);
   if (block) {
@@ -249,11 +294,11 @@ function enqueue(recycled?: Float32Array[]) {
 
 async function ensurePlaybackGraph(buffer: PcmAudio) {
   const context = getPlaybackContext(buffer);
-  if (workletNode && workletNode.channelCount !== buffer.numberOfChannels) stopPlaybackGraph();
+  if (workletNode && workletNode.channelCount !== outputChannels(buffer)) stopPlaybackGraph();
   if (!workletNode) {
     // Cache the module per context. Pausing during download must not connect
     // the output until the next Play, or register the processor twice.
-    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=3`);
+    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=4`);
     try {
       await playbackModule;
     } catch (error) {
@@ -319,6 +364,12 @@ function getPlaybackContext(buffer: PcmAudio) {
   return audioCtx;
 }
 
+// Keep one stereo device stream across mono/stereo comparisons. The worklet
+// duplicates a mono channel at unity, just as a stereo speaker output does.
+function outputChannels(buffer: PcmAudio) {
+  return Math.max(2, buffer.numberOfChannels);
+}
+
 function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
   gainNode = context.createGain();
   gainNode.gain.value = useAppStore.getState().volume / 100;
@@ -327,8 +378,8 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
   workletNode = new AudioWorkletNode(context, 'xpectrum-playback-processor', {
     numberOfInputs: 0,
     numberOfOutputs: 1,
-    outputChannelCount: [buffer.numberOfChannels],
-    channelCount: buffer.numberOfChannels,
+    outputChannelCount: [outputChannels(buffer)],
+    channelCount: outputChannels(buffer),
     channelCountMode: 'explicit',
     channelInterpretation: 'speakers',
   });
@@ -345,8 +396,11 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
     const { duration, sampleRate } = buffer;
     // Meter the corresponding original samples, including the final partial
     // block on pause. Time stretching never changes the source measurements.
-    const at = (frame: number) => rateClock
-      ? sourceSample(frame, rateClock.start, rateClock.speed, rateClock.length) : frame;
+    const active = clock;
+    if (!active || active.session !== session) return;
+    active.position = message.samples;
+    const at = (frame: number) => active.speed !== 1
+      ? sourceSample(frame, active.start, active.speed, active.source.length) : frame;
     const from = at(message.playedFrom), to = at(message.samples);
     if (from < to) {
       for (const listener of rangeListeners) listener(buffer, from, to, currentLoop ?? buffer);
@@ -386,7 +440,7 @@ function stopPlaybackGraph() {
   workletNode = null;
   gainNode = null;
   loadedBuffer = resident = null;
-  rateClock = null;
+  clock = null;
 }
 
 function seekToSeconds(seconds: number, duration: number, sampleRate: number) {
