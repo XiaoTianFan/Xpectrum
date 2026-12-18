@@ -3,7 +3,7 @@ import { useAppStore } from '../store';
 
 // Playback is always driven by the audio worklet, including when the editor
 // isn't mounted. Avoid routing video ticks back through React or into audio.
-export function followCursor(update: (seconds: number, moving: boolean, jump: boolean) => void) {
+export function followCursor(update: (seconds: number, moving: boolean, jump: boolean, speed: number) => void) {
   let last = -1;
   let running = false;
   const refresh = (wake = false) => {
@@ -13,15 +13,16 @@ export function followCursor(update: (seconds: number, moving: boolean, jump: bo
     const time = file.duration * state.playheadProgress / 100;
     const moving = state.isPlaying && !document.hidden;
     const delta = time - last;
-    const jump = wake || (moving && !running) || delta < 0 || delta > 0.065;
+    const jump = wake || (moving && !running) || delta < 0 || delta > 0.065 * state.speed;
     // Wait for the first actual samples when Play needs to unlock a device.
     if (moving && !running && !delta && !wake) return;
     last = time;
     running = moving;
-    update(time, moving, jump);
+    update(time, moving, jump, state.speed);
   };
   const unsubscribe = useAppStore.subscribe((state, previous) => {
-    if (state.playheadProgress !== previous.playheadProgress || state.isPlaying !== previous.isPlaying) refresh();
+    if (state.speed !== previous.speed) refresh(true);
+    else if (state.playheadProgress !== previous.playheadProgress || state.isPlaying !== previous.isPlaying) refresh();
   });
   const visibility = () => refresh(true);
   document.addEventListener('visibilitychange', visibility);
@@ -48,6 +49,7 @@ export function followNativeVideo(
   let starting = false;
   let playing = false;
   let time = 0;
+  let rate = 1;
   let pendingJump = true;
   let watchdog: number;
   let lastSeek = -1;
@@ -56,6 +58,9 @@ export function followNativeVideo(
   const url = URL.createObjectURL(source.file);
   const sync = () => {
     if (disposed || video.readyState < 1) return;
+    if (video.playbackRate !== rate && !stepping) {
+      try { video.playbackRate = rate; } catch { stepping = true; }
+    }
     const duration = Math.min(source.videoEnd ?? Infinity, video.duration || Infinity);
     const target = mediaTime(time, source.offset, duration);
     const run = playing && !stepping && target + .001 < duration;
@@ -65,7 +70,7 @@ export function followNativeVideo(
     const error = target - video.currentTime;
     // Some decoders quantize a seek to a frame. Do not seek back to
     // the same unreachable timestamp on each subsequent seeked event.
-    if (Math.abs(error) > (!run || pendingJump ? .001 : .065) && target !== lastSeek) {
+    if (Math.abs(error) > (!run || pendingJump ? .001 : .065 * Math.max(1, rate)) && target !== lastSeek) {
       lastSeek = target;
       video.currentTime = target;
     } else if (run && Math.abs(error) < .065) {
@@ -95,7 +100,8 @@ export function followNativeVideo(
   video.addEventListener('loadeddata', loaded);
   video.addEventListener('seeked', sync);
   video.src = url;
-  const stop = followCursor((seconds, moving, jump) => {
+  const stop = followCursor((seconds, moving, jump, speed) => {
+    rate = speed;
     pendingJump ||= jump || moving !== playing;
     if (moving !== playing) lastSeek = -1;
     playing = moving;

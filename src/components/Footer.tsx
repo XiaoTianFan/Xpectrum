@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react';
-import { Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX } from 'lucide-react';
+import { Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { speeds } from '../lib/dsp/playbackRate';
 import { formatTime } from '../lib/spectrogramView';
 import { useAppStore } from '../store';
 import { useAudioPlayback, toggleAudioPlayback } from '../lib/useAudioPlayback';
@@ -22,7 +23,7 @@ export function Footer({ metering }: { metering: boolean }) {
   return (
     <footer aria-label="Playback" className={'transport' + (metering ? ' with-seek' : '')}>
       <Seek disabled={disabled} onSeek={jumpToProgress} />
-      <div className="flex items-center gap-1 sm:gap-4 sm:pl-[60px]">
+      <div className="transport-controls flex items-center gap-1 sm:gap-3">
         <button aria-label="Jump to start" onClick={jumpToStart} disabled={disabled} className={skipStyle}>
           <SkipBack size={20} fill="currentColor" />
         </button>
@@ -38,8 +39,9 @@ export function Footer({ metering }: { metering: boolean }) {
           className="grid size-11 place-items-center rounded-lg text-stone-600 enabled:hover:bg-stone-200 aria-pressed:bg-brand-blue aria-pressed:text-white aria-pressed:enabled:hover:bg-brand-blue-hover disabled:opacity-40">
           <Repeat size={21} aria-hidden="true" />
         </button>
+        <SpeedControl disabled={disabled} />
       </div>
-      <div className="flex items-center gap-2 min-w-0 justify-self-end text-stone-600">
+      <div className="volume-control flex items-center gap-2 min-w-0 justify-self-end text-stone-600">
         <VolumeIcon size={18} className="shrink-0" />
         <input type="range" min="0" max="100" value={volume} aria-label="Volume"
           onChange={e => setVolume(e.target.valueAsNumber)}
@@ -47,6 +49,41 @@ export function Footer({ metering }: { metering: boolean }) {
       </div>
     </footer>
   );
+}
+
+function SpeedControl({ disabled }: { disabled: boolean }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const speed = useAppStore(state => state.speed);
+  const keepPitch = useAppStore(state => state.keepPitch);
+  const { setSpeed, setKeepPitch } = useAppStore.getState();
+  return <>
+    <button className="speed-trigger" disabled={disabled} onClick={() => dialog.current?.showModal()}
+      aria-label="Playback speed" aria-haspopup="dialog" title="Playback speed"
+      aria-description={speed + '× · ' + (keepPitch ? 'Preserve pitch' : 'Pitch follows speed')}
+      data-adjusted={speed !== 1}>{speed}×</button>
+    <dialog ref={dialog} className="speed-dialog" aria-label="Playback speed"
+      onClick={event => { if (event.target === dialog.current) dialog.current.close(); }}>
+      <div>
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold">Playback speed</h2>
+          <button className="grid size-11 place-items-center" aria-label="Close playback speed"
+            onClick={() => dialog.current.close()}><X size={18} /></button>
+        </div>
+        <div className="speed-options">
+          {speeds.map(value => (
+            <button key={value} aria-pressed={speed === value}
+              onClick={() => { setSpeed(value); dialog.current.close(); }}>{value}×</button>
+          ))}
+        </div>
+        <label className="flex gap-2 items-center text-sm font-semibold min-h-11">
+          <input type="checkbox" checked={keepPitch} onChange={event => setKeepPitch(event.target.checked)}
+            className="size-4" />
+          Preserve pitch
+        </label>
+        <p className="text-xs text-stone-600">Speed changes playback only. Meters and WAV exports use the original timing and pitch.</p>
+      </div>
+    </dialog>
+  </>;
 }
 
 function Seek({ onSeek, disabled }: { onSeek: (progress: number) => void; disabled: boolean }) {

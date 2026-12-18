@@ -1,3 +1,4 @@
+import type { Speed } from './lib/dsp/playbackRate';
 import type { PcmAudio } from './lib/dsp/pcm';
 import type { AudioTracks, VideoSource } from './lib/importAudio';
 import type { Spectrogram } from './lib/audioEngine';
@@ -147,6 +148,10 @@ interface AppState {
   playheadProgress: number; // 0..100
   setPlayheadProgress: (progress: number) => void;
   
+  speed: Speed;
+  keepPitch: boolean;
+  setSpeed: (speed: Speed) => void;
+  setKeepPitch: (value: boolean) => void;
   volume: number;
   setVolume: (vol: number) => void;
   
@@ -308,6 +313,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   playheadProgress: 0,
   setPlayheadProgress: (progress) => set({ playheadProgress: progress }),
   
+  speed: 1,
+  keepPitch: true,
+  setSpeed: speed => set({ speed }),
+  setKeepPitch: keepPitch => set({ keepPitch }),
   volume: 80,
   setVolume: (volume) => set({ volume }),
   
