@@ -19,6 +19,7 @@ The project is built as a client-side React application. Users can open an audio
 - Permission-based tab or system audio capture where supported, with a separate microphone option
 - Mono and stereo file support for v1 workflows
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools
+- [Whole-track EQ, loudness targeting and noise gate](#whole-track-processing) with playback previews
 - [Manual and instant gain edits with adjustable edge hardness](#adjusting-gain)
 - Undo and redo history for audio operations
 - Playback transport with [Solo and Invert](#listening-to-a-selection), [selection looping](#looping-a-selection) and volume control
@@ -149,6 +150,31 @@ Use **Upload** to select multiple files at once. Upload again to add another tak
 - In **Metering**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
 - For a repeated comparison, select a phrase in **Editor** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Align files to the same start time before importing if they have different lead-ins.
 - Use **×** to close the current take. In **Editor**, the list with an × closes all recordings. Save any edits first.
+
+## Whole-track processing
+
+In **Editor → Edit**, open **Equalizer**, **Loudness** or **Noise gate**. On a phone, first tap **Tools**. Each tool processes the full current recording or the video's decoded audio mix. Selections still control looping and Solo. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Metering never commits audio. Each open recording keeps its own settings.
+
+### Equalizer
+
+Drag a numbered point horizontally for frequency and vertically for gain. Select the band to change shape, frequency, gain or Q numerically. Low cut, high cut and notch use frequency and Q. Add up to eight bands and bypass individual ones with their checkboxes. Drag the **Amount** dial up or right, or focus it and use the arrow keys. At 0% the signal passes unchanged. At 100% each band has its configured response. The dial scales shelf and bell gains in dB and blends each cut or notch with unity.
+
+- **Low latency** uses a cascade of biquads. Turn on **Preview** and play while adjusting. The player crossfades filter changes. The real-time filter runs after playback speed and selection processing. Audition at 1× without Solo to hear the full-track response.
+- **Linear phase** uses a centered symmetric FIR. Choose **Prepare preview**, then **Preview** to hear the render. The finite kernel smooths very narrow features and can introduce pre-ringing, but keeps the original length and timing. Changing a parameter invalidates the prepared sound.
+
+Close the dialog to keep the small response graph and dial in Edit. Applying EQ again processes the last edit a second time. Boosts can exceed full scale. Xpectrum keeps floating-point peaks internally, so check headroom before integer export.
+
+### Loudness
+
+Set integrated loudness in LUFS and the true peak ceiling in dBTP, then select **Calculate**. Review the measured before and after levels, toggle **Preview** to compare, and choose **Apply loudness** to keep the result. The separate **Match** control in the recording bar affects listening only.
+
+The processor uses the same gated BS.1770 loudness measurement as Analysis. It first tries a constant gain. If the peaks would exceed the ceiling, it searches different drive, lookahead and recovery settings using a K-weighted energy profile and 4× oversampled peak estimates. A single gain envelope keeps the channels linked. It remeasures the rendered samples and corrects residual error within the ceiling. If both goals cannot be met, the measured shortfall appears before applying. At least 400 ms of audio above the loudness gate is needed. True peak is an estimate at the source sample rate. Lossy encoding or resampling can change peaks.
+
+### Noise gate
+
+Set the threshold in dBFS. **Reduce** lowers quiet audio by the chosen depth. **Mute** silences it without cutting time. A peak on either channel opens both. Fade in begins ahead of the crossing, Hold keeps the gate open across brief gaps, and Fade out controls its return to the reduced level.
+
+The teal overlay covers affected time ranges on both the waveform and spectrogram. The line drops as the gate closes. The readout follows attenuation at the playhead. On mobile, **View on timeline** closes the panel and keeps the overlay visible. **Prepare preview** and **Preview** let you listen before applying.
 
 ## Matching playback levels
 

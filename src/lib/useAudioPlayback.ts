@@ -7,7 +7,8 @@ import { RateWindow, sourceSample, type Speed } from './dsp/playbackRate';
 import { needsPlaybackWindow, PlaybackWindow } from './dsp/playbackWindow';
 import { PlaybackLoop, selectionSpans, sharesTimeline, type PlaybackSource } from './dsp/playbackLoop';
 import { useEffect, useMemo, useRef } from 'react';
-import { useAppStore } from '../store';
+import { useAppStore, type AppState } from '../store';
+import { coefficients } from './processors/eq';
 
 let audioCtx: AudioContext | null = null;
 let workletNode: AudioWorkletNode | null = null;
@@ -90,7 +91,8 @@ export function useAudioPlayback() {
   const continued = useRef(false);
   const { setIsPlaying, setPlayheadProgress } = useAppStore.getState();
 
-  const currentBuffer = useAppStore(state => state.audioHistory[state.currentHistoryIndex]?.audioBuffer);
+  const currentBuffer = useAppStore(monitorBuffer);
+  const liveEQ = useAppStore(s => s.monitor?.kind === 'live' ? s.trackTools.eq : null);
   const loop = useMemo(() => currentBuffer?.length && loopSelections
     ? new PlaybackLoop(currentBuffer, loopSelections, audition, repeat, gainEdges) : null,
     [currentBuffer, loopSelections, audition, repeat, gainEdges]);
@@ -139,6 +141,12 @@ export function useAudioPlayback() {
         offsetSamples: secondsToSamples(pauseOffsetSeconds, currentBuffer.sampleRate) });
     }
   }, [documentId, currentBuffer, loop, setPlayheadProgress]);
+
+  useEffect(() => {
+    if (clock?.session === session && clock.recording === useAppStore.getState().activeRecording) {
+      workletNode?.port.postMessage({ type: 'eq', session, eq: liveFilters() });
+    }
+  }, [liveEQ]);
 
   useEffect(() => {
     // Playback starts and A/B handoffs already carry their own gain.
@@ -207,8 +215,7 @@ function playbackPosition(seconds: number, buffer: PcmAudio) {
 
 export async function seekPlaybackToProgress(progressPercent: number) {
   const state = useAppStore.getState();
-  const currentAudioState = state.currentHistoryIndex >= 0 ? state.audioHistory[state.currentHistoryIndex] : null;
-  const currentBuffer = currentAudioState?.audioBuffer ?? null;
+  const currentBuffer = monitorBuffer(state);
 
   if (!currentBuffer) return;
 
@@ -262,7 +269,7 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number, all
   if (playbackWindow) resident = null;
   workletNode.port.postMessage({
     type: 'play',
-    session: requested, gain: amplitude(playbackDb(useAppStore.getState())),
+    session: requested, gain: amplitude(playbackDb(useAppStore.getState())), eq: liveFilters(),
     offsetSamples: monitor ? 0 : offsetSamples,
     ranges: playbackWindow ? undefined : loop?.ranges,
     streamLength: playbackWindow ? monitor?.length ?? source.length : undefined,
@@ -298,7 +305,7 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
   const next = previous + 1;
   workletNode.port.postMessage({
     type: 'play', session: next, continueSession: previous, compare: !monitorChange && comparison.includes(clock.recording),
-    gain: amplitude(playbackDb(useAppStore.getState())),
+    gain: amplitude(playbackDb(useAppStore.getState())), eq: liveFilters(),
     offsetSamples: position, streamLength: monitor?.length ?? source.length, blocks,
   }, blocks.flatMap(block => block.channels.map(s => s.buffer as ArrayBuffer)));
   session = next;
@@ -323,7 +330,7 @@ async function ensurePlaybackGraph(buffer: PcmAudio, stream: boolean) {
   if (!workletNode) {
     // Cache the module per context. Pausing during download must not connect
     // the output until the next Play, or register the processor twice.
-    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=5`);
+    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=6`);
     try {
       await playbackModule;
     } catch (error) {
@@ -424,7 +431,8 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
       ? sourceSample(frame, active.start, active.speed, active.source.length) : frame;
     const from = at(message.playedFrom), to = at(message.samples);
     if (from < to) {
-      for (const listener of rangeListeners) listener(buffer, from, to, active.source, message.peaks);
+      const original = state.audioHistory[state.currentHistoryIndex].audioBuffer;
+      for (const listener of rangeListeners) listener(original, from, to, active.source, message.peaks);
     }
 
     if (message.type === 'position') {
@@ -475,10 +483,19 @@ function seekToSeconds(seconds: number, duration: number, sampleRate: number) {
   });
 }
 
+function monitorBuffer(state: AppState) {
+  const monitor = state.monitor;
+  if (monitor?.kind === 'rendered' && monitor.listen) return monitor.buffer;
+  return state.audioHistory[state.currentHistoryIndex]?.audioBuffer ?? null;
+}
+
 function getCurrentBuffer() {
+  return monitorBuffer(useAppStore.getState());
+}
+
+function liveFilters() {
   const state = useAppStore.getState();
-  const currentState = state.currentHistoryIndex >= 0 ? state.audioHistory[state.currentHistoryIndex] : null;
-  return currentState?.audioBuffer ?? null;
+  if (state.monitor?.kind === 'live') return coefficients(state.trackTools.eq, getCurrentBuffer().sampleRate);
 }
 
 function secondsToSamples(seconds: number, sampleRate: number) {

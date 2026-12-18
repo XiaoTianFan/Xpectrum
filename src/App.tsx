@@ -22,7 +22,10 @@ export default function App() {
   const warning = useAppStore(state => state.processingWarning);
   const clearWarning = useAppStore(state => state.setProcessingWarning);
   function switchView(next: View) {
-    if (next === 'metering') setVisitedMeters(true);
+    if (next === 'metering') {
+      setVisitedMeters(true);
+      useAppStore.getState().setMonitor(null);
+    }
     setView(next);
     setToolsOpen(false);
   }
@@ -61,13 +64,13 @@ export default function App() {
             <VideoPreview source={video} metering={metering} />
           </Suspense>
         )}
-        {warning && (
-          <div role="alert" className="absolute inset-x-0 bottom-0 z-50 flex items-center justify-between gap-3 bg-amber-50 px-3 text-sm text-amber-900">
-            {warning}
-            <button aria-label="Dismiss warning" className="p-3" onClick={() => clearWarning(null)}><X size={18} /></button>
-          </div>
-        )}
       </div>
+      {warning && (
+        <div role="alert" className="shrink-0 flex items-center justify-between gap-3 bg-amber-50 px-3 text-sm text-amber-900">
+          {warning}
+          <button aria-label="Dismiss warning" className="p-3" onClick={() => clearWarning(null)}><X size={18} /></button>
+        </div>
+      )}
       <Footer metering={metering} />
     </div>
   );

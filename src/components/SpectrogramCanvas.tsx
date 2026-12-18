@@ -1,3 +1,4 @@
+import { GateLayer } from './processors/Gate';
 import { timelineMode } from '../lib/dsp/audition';
 import { PlaybackMeter } from './PlaybackMeter';
 import { LayerStrip, Waveform, layerOpacity, SelectionLayer } from './EditorLayers';
@@ -394,6 +395,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: layerOpacity(blend).spectrum }} />
       {currentAudioState && <>
         <Waveform {...props} />
+        <GateLayer {...props} />
         {map && <SelectionLayer {...props} />}
         <AnalysisPlot {...props} />
       </>}

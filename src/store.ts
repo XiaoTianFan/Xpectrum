@@ -1,3 +1,5 @@
+import { toolsFor, type Effect, type Monitor, type Tools } from './lib/processors/model';
+import type { TargetReport } from './lib/processors/target';
 import { adjustGain, resetGain, type LoudnessMatch } from './lib/loudnessMatch';
 import { closeRecording, openRecordings, switchRecording, toggleComparison, type ImportedRecording, type Recording } from './lib/recordings';
 import type { Speed } from './lib/dsp/playbackRate';
@@ -37,7 +39,9 @@ export interface SelectionArea {
 
 export interface EditOperationMetadata {
   id: string;
-  type: 'load' | 'gain' | 'watermark-embed' | 'band-cut';
+  type: 'load' | 'gain' | 'watermark-embed' | 'band-cut' | Effect['kind'];
+  effect?: Effect;
+  report?: TargetReport;
   bandCut?: import('./lib/dsp/bandCut').BandCut;
   createdAt: number;
   gainDb?: number;
@@ -92,6 +96,14 @@ export interface FingerprintDetectionResult {
 }
 
 export interface AppState {
+  trackTools: Tools;
+  setEffect: (effect: Effect) => void;
+  processorPanel: 'gate' | 'loudness' | null;
+  setProcessorPanel: (panel: 'gate' | 'loudness' | null) => void;
+  gatePreview: boolean;
+  setGatePreview: (on: boolean) => void;
+  monitor: Monitor | null;
+  setMonitor: (monitor: Monitor | null) => void;
   activeTab: 'edit' | 'analysis' | 'fingerprint';
   blend: number;
   setBlend: (value: number) => void;
@@ -191,6 +203,17 @@ export interface AppState {
 }
 
 export const useAppStore = create<AppState>((set) => ({
+  trackTools: toolsFor(48000),
+  processorPanel: null,
+  gatePreview: false,
+  monitor: null,
+  setMonitor: monitor => set({ monitor }),
+  setProcessorPanel: processorPanel => set({ processorPanel, gatePreview: processorPanel === 'gate', monitor: null }),
+  setGatePreview: gatePreview => set({ gatePreview }),
+  setEffect: effect => set(s => ({
+    trackTools: { ...s.trackTools, [effect.kind]: effect },
+    monitor: effect.kind === 'eq' && effect.phase === 'low' && s.monitor?.kind === 'live' ? s.monitor : null,
+  })),
   activeTab: 'edit',
   blend: -100,
   setBlend: blend => set({ blend }),
@@ -198,7 +221,7 @@ export const useAppStore = create<AppState>((set) => ({
   invertSelection: () => set(state => !state.selections.length || state.isProcessing ? state : {
     selectionInverted: !state.selectionInverted, loopOverride: null,
   }),
-  setActiveTab: (tab) => set({ activeTab: tab }),
+  setActiveTab: (tab) => set(s => tab === s.activeTab ? s : { activeTab: tab, monitor: null, processorPanel: null, gatePreview: false }),
   
   editMode: 'manual',
   setEditMode: (mode) => set({ editMode: mode, addingSelection: false }),
@@ -268,7 +291,7 @@ export const useAppStore = create<AppState>((set) => ({
     if (newHistory.length > 50) newHistory.shift(); // Keep bounded while leaving enough room for editing sessions.
     
     return {
-      audioHistory: newHistory,
+      audioHistory: newHistory, monitor: null, gatePreview: false,
       currentHistoryIndex: newHistory.length - 1,
       addingSelection: !!options?.preserveSelections && state.addingSelection,
       selectionInverted: !!options?.preserveSelections && state.selectionInverted,
@@ -281,14 +304,14 @@ export const useAppStore = create<AppState>((set) => ({
 
   undo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex > 0) {
-      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
+      return { monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
         audition: null, previewGainEdges: false };
     }
     return state;
   }),
   redo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
-      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
+      return { monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
         audition: null, previewGainEdges: false };
     }
     return state;

@@ -1,3 +1,4 @@
+import { toolsFor } from './processors/model';
 import type { AppState, AudioHistoryState, SelectionArea } from '../store';
 import type { AudioTracks, VideoSource } from './importAudio';
 import { timelineMode } from './dsp/audition';
@@ -10,7 +11,7 @@ export interface ImportedRecording {
 }
 
 type Document = Pick<AppState, 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
-  'volumeDb' | 'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'>;
+  'trackTools' | 'volumeDb' | 'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'>;
 
 export interface Recording {
   id: number;
@@ -34,9 +35,9 @@ function label(index: number) {
 }
 
 function park(s: Document): Document {
-  const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, volumeDb, addingSelection,
+  const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, trackTools, volumeDb, addingSelection,
     selections, selectionInverted, spectrogramView, detectionResult } = s;
-  return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, volumeDb, addingSelection,
+  return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, trackTools, volumeDb, addingSelection,
     selections, selectionInverted, spectrogramView, detectionResult };
 }
 
@@ -44,13 +45,14 @@ function documentFor(input?: ImportedRecording): Document {
   return {
     audioHistory: input ? [input.audio] : [], currentHistoryIndex: input ? 0 : -1,
     audioTracks: input?.tracks ?? null, video: input?.video ?? null, videoVisible: !!input?.video,
-    volumeDb: 0, addingSelection: false, selectionInverted: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
+    trackTools: toolsFor(input?.audio.sampleRate ?? 48000), volumeDb: 0, addingSelection: false, selectionInverted: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
   };
 }
 
 export function openRecordings(state: AppState, inputs: ImportedRecording[], mode: 'open' | 'append' | 'track') {
   const fresh = {
     ...(!inputs.length || mode === 'open' ? { loudnessMatch: null, matchDialogOpen: false } : {}),
+    monitor: null, gatePreview: false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: 0, isLooping: false,
     isPlaying: false, loopOverride: null, processingWarning: null, audition: null, previewGainEdges: false,
   };
@@ -123,6 +125,7 @@ export function switchRecording(state: AppState, id: number, closing = false): P
     ...(closing && (recordings.length < 2 || state.loudnessMatch?.reference === state.activeRecording)
       ? { loudnessMatch: null, matchDialogOpen: false } : {}),
     ...doc, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
+    monitor: null, gatePreview: false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),
     isPlaying: state.isPlaying && !pastEnd, isLooping, loopOverride: isLooping ? loopOverride : null,
     audition: null, previewGainEdges: false,

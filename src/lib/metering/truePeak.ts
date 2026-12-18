@@ -22,7 +22,7 @@ export class TruePeak {
   private maximum = -Infinity;
   private display = -Infinity;
 
-  push(samples: Float32Array, seconds: number, end: boolean, decay = 30) {
+  push(samples: Float32Array, seconds: number, end: boolean, decay = 30, profile?: { step: number; peaks: Float32Array }) {
     const ring = this.ring;
     let head = this.head, peak = 0;
     const total = samples.length + (end ? half : 0);
@@ -37,7 +37,15 @@ export class TruePeak {
         b += (lo + hi) * middle[j];
         c += hi * quarter[j] + lo * quarter[taps - j - 1];
       }
-      peak = Math.max(peak, Math.abs(sample), Math.abs(a), Math.abs(b), Math.abs(c));
+      const between = Math.max(Math.abs(a), Math.abs(b), Math.abs(c));
+      peak = Math.max(peak, Math.abs(sample), between);
+      // Offline processing collects full-track constraints. Compensate
+      // for the interpolation kernel's half-window delay at block edges.
+      if (profile) {
+        const { peaks, step } = profile;
+        const bin = Math.floor(Math.max(0, i - half) / step);
+        peaks[bin] = Math.max(peaks[bin], between, Math.abs(ring[head + half - 1]));
+      }
     }
     this.head = head;
     const db = 20 * Math.log10(peak);

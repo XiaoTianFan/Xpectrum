@@ -1,3 +1,23 @@
+// State is allocated on parameter messages only. Crossfade between
+// complete cascades so moving EQ handles cannot destabilize an IIR pole.
+function makeEQ(filters, channels) {
+  return filters?.length ? Array.from({ length: channels }, () =>
+    filters.map(values => [...values, 0, 0])) : null;
+}
+
+function filterSample(filters, input) {
+  if (!filters) return input;
+  let x = input;
+  for (let j = 0; j < filters.length; j++) {
+    const f = filters[j];
+    const y = f[0]*x + f[5];
+    f[5] = f[1]*x - f[3]*y + f[6];
+    f[6] = f[2]*x - f[4]*y;
+    x = Math.fround(y);
+  }
+  return x;
+}
+
 class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
   constructor(options) {
     super();
@@ -18,6 +38,16 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
 
     this.port.onmessage = (event) => {
       const message = event.data;
+
+      if (message.type === 'eq') {
+        if (message.session !== this.session) return;
+        const next = makeEQ(message.eq, this.peaks.length);
+        if (!this.eq && !next) return;
+        this.oldEQ = this.eq;
+        this.eq = next;
+        this.fade = this.rampSize;
+        return;
+      }
 
       if (message.type === 'gain') {
         if (message.session === this.session && Number.isFinite(message.gain) && message.gain !== this.target) {
@@ -71,6 +101,9 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         this.session = message.session;
         // Change clips and their trims in one render quantum. A boosted
         // quiet take must never lend its gain to the next loud take.
+        this.eq = makeEQ(message.eq, this.peaks.length);
+        this.oldEQ = null;
+        this.fade = 0;
         this.gain = this.target = message.gain ?? 1;
         this.ramp = 0;
         this.peaks.fill(0);
@@ -161,11 +194,21 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         let peak = this.peaks[channel];
         for (let i = 0; i < count; i++) {
           const gain = i < ramp ? this.gain + step * (i + 1) : this.target;
-          const value = source[offset + i] * gain;
+          const raw = source[offset + i];
+          let filtered = this.eq ? filterSample(this.eq[channel], raw) : raw;
+          if (i < this.fade) {
+            const old = filterSample(this.oldEQ?.[channel], raw);
+            filtered += (old - filtered) * (this.fade - i - 1) / this.rampSize;
+          }
+          const value = filtered * gain;
           dest[written + i] = value;
           peak = Math.max(peak, Math.abs(value));
         }
         this.peaks[channel] = peak;
+      }
+      if (this.fade) {
+        this.fade = Math.max(0, this.fade - count);
+        if (!this.fade) this.oldEQ = null;
       }
       this.ramp -= ramp;
       this.gain = this.ramp ? this.gain + step * ramp : this.target;

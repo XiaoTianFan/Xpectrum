@@ -30,11 +30,11 @@ export class PcmAudio {
     return PcmAudio.fromChannels(channels, buffer.sampleRate);
   }
 
-  static fromChannels(channels: Float32Array[], sampleRate: number) {
+  static fromChannels(channels: Float32Array[], sampleRate: number, sourcePeaks?: SourcePeaks) {
     const length = channels[0].length;
     const planes = channels.map(samples => Array.from({ length: Math.ceil(length / PAGE_SIZE) },
       (_, i) => samples.subarray(i * PAGE_SIZE, (i + 1) * PAGE_SIZE)));
-    return new PcmAudio(sampleRate, length, planes, channels);
+    return new PcmAudio(sampleRate, length, planes, channels, sourcePeaks);
   }
 
   static fromPages(planes: Float32Array[][], sampleRate: number, length: number, sourcePeaks?: SourcePeaks) {

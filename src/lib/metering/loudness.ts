@@ -48,7 +48,7 @@ class KWeight {
 
 // Bound memory for unbounded live sessions. Each bin keeps its exact energy
 // sum and count, quantizing only the relative gate to within 0.01 LU.
-class Gate {
+export class LoudnessGate {
   private sums = new Float64Array(10001);
   private counts = new Uint32Array(this.sums.length);
   private energy = 0;
@@ -97,7 +97,7 @@ export class Loudness {
   private smoothM?: number;
   private smoothS?: number;
   private blocks = 0;
-  private gate = new Gate();
+  private gate = new LoudnessGate();
   dynamics?: Dynamics;
   private history = new Float32Array(2 * HISTORY).fill(-Infinity);
   momentary = -Infinity;
@@ -109,14 +109,17 @@ export class Loudness {
     this.hop = Math.round(rate / 10);
   }
 
-  push(left: Float32Array, right: Float32Array | undefined, dynamics: boolean, crestMs: number, response: number) {
+  push(left: Float32Array, right: Float32Array | undefined, dynamics: boolean, crestMs: number, response: number,
+    profile?: { step: number; energy: Float64Array }) {
     if (dynamics) this.dynamics ??= new Dynamics();
     else this.dynamics = undefined;
     for (let i = 0; i < left.length; i++) {
       this.dynamics?.sample(left[i], right ? right[i] : left[i]);
       const l = this.left.sample(left[i]);
       const r = right ? this.right.sample(right[i]) : 0;
-      this.energy += l * l + r * r;
+      const power = l * l + r * r;
+      this.energy += power;
+      if (profile) profile.energy[Math.floor(i / profile.step)] += power;
       if (++this.samples === this.hop) {
         this.finishBlock(crestMs, response);
         this.energy = this.samples = 0;

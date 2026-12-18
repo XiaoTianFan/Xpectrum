@@ -1,3 +1,4 @@
+import { TrackTools } from './processors/TrackTools';
 import { useAppStore } from '../store';
 import { cn } from '../lib/utils';
 import { ExportDialog } from './ExportDialog';
@@ -12,6 +13,7 @@ import { tools } from './MobileToolbar';
 
 export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const activeTab = useAppStore(state => state.activeTab);
+  const processor = useAppStore(s => s.processorPanel);
   const editMode = useAppStore(state => state.editMode);
   const hardness = useAppStore(state => state.hardness);
   const inverted = useAppStore(state => state.selectionInverted);
@@ -115,6 +117,8 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
         <div className="edit-tools flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
+          <TrackTools close={onClose} />
+          {!processor && <>
           <div className="hidden lg:flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
@@ -245,6 +249,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
               </button>
             )}
           </div>
+          </>}
         </div>
       )}
 
