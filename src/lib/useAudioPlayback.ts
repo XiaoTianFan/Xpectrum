@@ -1,3 +1,4 @@
+import { timelineMode } from './dsp/audition';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './audioSession';
 import { PcmAudio, playbackUpdate } from './dsp/pcm';
 import { RateWindow, sourceSample, type Speed } from './dsp/playbackRate';
@@ -81,8 +82,8 @@ export function useAudioPlayback() {
   const speed = useAppStore(state => state.speed);
   const stretch = useAppStore(state => state.speed !== 1 && state.keepPitch);
   const repeat = useAppStore(state => state.isLooping);
-  const audition = useAppStore(state => state.audition);
-  const gainEdges = useAppStore(state => state.previewGainEdges ? state.hardness : undefined);
+  const audition = useAppStore(timelineMode);
+  const gainEdges = useAppStore(state => state.audition && state.previewGainEdges ? state.hardness : undefined);
   const loopSelections = useAppStore(state => state.isLooping || state.audition ? state.loopOverride ?? state.selections : null);
   const documentId = useAppStore(state => state.documentId);
   const continued = useRef(false);

@@ -102,7 +102,7 @@ export function Header({ view, switchView, onUpload, fileInputRef }: HeaderProps
         <div className="wordmark">Xpectrum</div>
         <nav aria-label="Workspace view" className="view-switch">
           <button aria-pressed={view === 'spectrogram'} onClick={() => switchView('spectrogram')}>
-            <Activity size={19} />Spectrogram
+            <Activity size={19} />Editor
           </button>
           <button aria-pressed={view === 'metering'} onClick={() => switchView('metering')}>
             <SlidersVertical size={17} />Metering

@@ -1,10 +1,10 @@
 import type { MovieFormat } from './export/movie';
 import type { SelectionArea } from '../store';
-import { loadKernel } from './dsp/kernel';
+import { PlaybackLoop } from './dsp/playbackLoop';
 import type { PcmAudio } from './dsp/pcm';
 import type { Encoder, EncodeJob } from './export/encode';
 import { pcmBlock, pcmHeader, type ExportOptions } from './export/pcm';
-import { chunks, exportRanges, sourceBlock } from './export/render';
+import { chunks, exportPlan, sourceBlock } from './export/render';
 
 export function exportName(name: string, format: ExportOptions['format'] | MovieFormat) {
   const base = name.trim().replace(/\.(wav|aiff?|mp3|mp4|mov|webm)$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
@@ -33,14 +33,14 @@ const types = { wav: 'audio/wav', aiff: 'audio/aiff', mp3: 'audio/mpeg' };
 
 export async function exportRecording(audio: PcmAudio, selections: SelectionArea[], options: ExportOptions,
   signal: AbortSignal, progress: (percent: number) => void) {
-  const { scope, format, channel, rate, depth } = options;
-  const ranges = exportRanges(audio, selections, scope);
+  const { format, channel, rate, depth } = options;
+  const { ranges, source } = exportPlan(audio, selections, options);
   const ratio = audio.sampleRate / rate;
   const frames = ranges.reduce((sum, r) => sum + Math.max(1, Math.round((r.end - r.start) / ratio)), 0);
   const channels = channel === 'source' ? audio.numberOfChannels : 1;
   const pcm = format === 'mp3' ? null : pcmHeader(frames, channels, rate, depth, format === 'aiff');
   const parts: BlobPart[] = pcm ? [pcm.header] : [];
-  const kernel = scope === 'regions' && selections.some(s => s.type !== 'time') ? await loadKernel() : null;
+  if (source instanceof PlaybackLoop) await source.prepare();
   let worker: Worker | undefined;
   let fallback: Encoder;
   let rejectJob: ((reason: unknown) => void) | undefined;
@@ -68,10 +68,10 @@ export async function exportRecording(audio: PcmAudio, selections: SelectionArea
     try { worker = new Worker(new URL('./export/encode.worker.ts', import.meta.url), { type: 'module' }); }
     catch { /* Use the same encoder in small chunks on the page. */ }
     signal.addEventListener('abort', cancel);
-    for (const { start, end } of ranges) {
+    for (const { start, end, offset } of ranges) {
       for (const chunk of chunks(end - start, ratio)) {
         signal.throwIfAborted();
-        const planes = sourceBlock(audio, start + chunk.start, chunk.length, channel, selections, kernel);
+        const planes = sourceBlock(source, offset + chunk.start, chunk.length, channel);
         done += chunk.count;
         const blocks = await encode({ options, ratio, planes, chunk, last: done === frames });
         rejectJob = undefined;

@@ -1,13 +1,28 @@
-import type { SelectionArea } from '../../store';
+import type { AppState, SelectionArea } from '../../store';
 import { isolate } from './isolate';
 import { loadKernel, type Kernel } from './kernel';
 import { PAGE_SIZE, type PcmAudio } from './pcm';
 
 export type Audition = 'solo' | 'invert';
+// Playback Invert is relative to the current edit target. The reader
+// and export scopes are always relative to the original drawn outlines.
+export function monitorMode({ audition, selectionInverted }: Pick<AppState, 'audition' | 'selectionInverted'>) {
+  if (!selectionInverted || !audition) return audition;
+  return audition === 'solo' ? 'invert' : 'solo';
+}
+
+// With the monitor off, Loop still follows the selected time. A spectral
+// cut keeps the same A/B boundaries. A time-only complement skips the cut.
+export function timelineMode(state: AppState) {
+  if (!state.audition && state.isLooping && !state.loopOverride && state.selectionInverted &&
+    state.selections.every(s => s.type === 'time')) return 'invert';
+  return monitorMode(state);
+}
+
 export type SampleSpan = { start: number; end: number };
 
 // A single scratch workspace is safe because each projection is synchronous.
-// It is separate from edit workers and the export dialog's kernel.
+// The export and playback readers both use this same projection.
 let workspace: Promise<Kernel> | undefined;
 
 // The worklet receives ordinary PCM. Cache only a few seconds of projected

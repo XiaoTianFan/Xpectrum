@@ -91,8 +91,12 @@ export interface FingerprintDetectionResult {
 }
 
 export interface AppState {
-  activeTab: 'edit' | 'fingerprint';
-  setActiveTab: (tab: 'edit' | 'fingerprint') => void;
+  activeTab: 'edit' | 'analysis' | 'fingerprint';
+  blend: number;
+  setBlend: (value: number) => void;
+  selectionInverted: boolean;
+  invertSelection: () => void;
+  setActiveTab: (tab: 'edit' | 'analysis' | 'fingerprint') => void;
   
   editMode: 'manual' | 'instant';
   setEditMode: (mode: 'manual' | 'instant') => void;
@@ -182,6 +186,12 @@ export interface AppState {
 
 export const useAppStore = create<AppState>((set) => ({
   activeTab: 'edit',
+  blend: -100,
+  setBlend: blend => set({ blend }),
+  selectionInverted: false,
+  invertSelection: () => set(state => !state.selections.length || state.isProcessing ? state : {
+    selectionInverted: !state.selectionInverted, loopOverride: null,
+  }),
   setActiveTab: (tab) => set({ activeTab: tab }),
   
   editMode: 'manual',
@@ -215,8 +225,8 @@ export const useAppStore = create<AppState>((set) => ({
   })),
   selections: [],
   addSelection: (sel) => set((state) => ({ selections: [...state.selections, sel], loopOverride: null })),
-  replaceSelections: (sel) => set({ selections: [sel], loopOverride: null }),
-  clearSelections: () => set({ selections: [], addingSelection: false, loopOverride: null, audition: null, previewGainEdges: false }),
+  replaceSelections: (sel) => set({ selections: [sel], selectionInverted: false, loopOverride: null }),
+  clearSelections: () => set({ selections: [], selectionInverted: false, addingSelection: false, loopOverride: null, audition: null, previewGainEdges: false }),
   
   documentId: 0,
   recordings: [],
@@ -228,7 +238,7 @@ export const useAppStore = create<AppState>((set) => ({
     const next = openRecordings(state, [{ audio, tracks: state.audioTracks, video: state.video }], 'append');
     return {
       ...next, comparison: [state.activeRecording, next.activeRecording],
-      selections: state.selections, spectrogramView: state.spectrogramView,
+      selections: state.selections, selectionInverted: state.selectionInverted, spectrogramView: state.spectrogramView,
       isLooping: state.isLooping, loopOverride: state.loopOverride, playheadProgress: state.playheadProgress,
     };
   }),
@@ -255,6 +265,7 @@ export const useAppStore = create<AppState>((set) => ({
       audioHistory: newHistory,
       currentHistoryIndex: newHistory.length - 1,
       addingSelection: !!options?.preserveSelections && state.addingSelection,
+      selectionInverted: !!options?.preserveSelections && state.selectionInverted,
       audition: options?.preserveSelections ? state.audition : null,
       previewGainEdges: !!options?.preserveSelections && state.previewGainEdges,
       loopOverride: options?.preserveSelections ? state.loopOverride : null,
@@ -264,14 +275,14 @@ export const useAppStore = create<AppState>((set) => ({
 
   undo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex > 0) {
-      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], addingSelection: false, loopOverride: null,
+      return { currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
         audition: null, previewGainEdges: false };
     }
     return state;
   }),
   redo: () => set((state) => {
     if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
-      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], addingSelection: false, loopOverride: null,
+      return { currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
         audition: null, previewGainEdges: false };
     }
     return state;
@@ -318,11 +329,11 @@ export const useAppStore = create<AppState>((set) => ({
   audition: null,
   toggleAudition: mode => set(state => {
     if (state.isProcessing || !state.selections.length || state.currentHistoryIndex < 0) return state;
-    if (state.audition === mode) return { audition: null, previewGainEdges: false };
+    if (state.audition === mode) return { audition: null };
     return { audition: mode, loopOverride: null };
   }),
   previewGainEdges: false,
-  setPreviewGainEdges: value => set(state => ({ previewGainEdges: !!state.audition && value })),
+  setPreviewGainEdges: value => set(state => ({ previewGainEdges: !!state.selections.length && value })),
   isLooping: false,
   toggleLoop: () => set(state => state.currentHistoryIndex < 0 || state.isProcessing
     ? state : { isLooping: !state.isLooping, loopOverride: null }),

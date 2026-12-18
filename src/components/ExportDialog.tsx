@@ -5,24 +5,32 @@ import { exportName, exportRecording } from '../lib/exportAudio';
 import type { MovieFormat } from '../lib/export/movie';
 import type { VideoSource } from '../lib/importAudio';
 import type { ExportOptions } from '../lib/export/pcm';
-import { selectionSpans } from '../lib/dsp/playbackLoop';
+import { exportPlan } from '../lib/export/render';
+import { useAppStore } from '../store';
+import { monitorMode } from '../lib/dsp/audition';
 import './exportDialog.css';
 
 const mp3Rates = [32000, 44100, 48000];
 const descriptions = {
   all: 'Save the complete recording with your edits.',
   time: 'Keep every frequency in the selected time ranges and skip the gaps.',
+  inverse: 'Remove the drawn regions and keep the sound outside them.',
   regions: 'Isolate the time and frequency shapes you drew and skip the gaps.',
 };
 
 export function ExportDialog({ audio, video, selections, close }: {
   audio: AudioHistoryState; video?: VideoSource; selections: SelectionArea[]; close: () => void;
 }) {
+  const inverted = useAppStore(s => s.selectionInverted);
+  const monitor = useAppStore(monitorMode);
+  const looping = useAppStore(s => s.isLooping);
+  const edges = useAppStore(s => s.previewGainEdges ? s.hardness : undefined);
   const dialog = useRef<HTMLDialogElement>(null);
   const task = useRef<AbortController>(null);
   const [name, setName] = useState((audio.sourceFileName || 'audio').replace(/\.[^.]+$/, '') + '-xpectrum');
   const [options, setOptions] = useState<ExportOptions>({
-    format: 'wav', scope: 'all', rate: audio.sampleRate, channel: 'source', bitrate: 256,
+    format: 'wav', scope: monitor === 'invert' || (!monitor && inverted) ? 'inverse' :
+      monitor === 'solo' ? 'regions' : 'all', gainEdges: edges, loopPass: looping, rate: audio.sampleRate, channel: 'source', bitrate: 256,
     depth: audio.sourceDepth >= 32 ? 32 : audio.sourceDepth > 16 ? 24 : 16,
   });
   const [progress, setProgress] = useState<number | null>(null);
@@ -45,7 +53,9 @@ export function ExportDialog({ audio, video, selections, close }: {
     setDownload(null);
     setError('');
   };
-  const duration = selectionSpans(scope === 'all' ? [] : selections, audio.audioBuffer.length)
+  const masked = scope === 'regions' || scope === 'inverse';
+  const timeOnly = selections.every(s => s.type === 'time');
+  const duration = exportPlan(audio.audioBuffer, selections, options).ranges
     .reduce((n, r) => n + r.end - r.start, 0) / audio.sampleRate;
   const channels = channel === 'source' ? audio.channels : 1;
   // AAC-LC is limited to 6144 bits per 1024 samples for a mono stream.
@@ -162,10 +172,23 @@ export function ExportDialog({ audio, video, selections, close }: {
               <select value={scope} onChange={e => update({ scope: e.target.value as ExportOptions['scope'] })}>
                 <option value="all">Entire recording</option>
                 <option value="time" disabled={!selections.length}>Selected time ranges</option>
-                <option value="regions" disabled={!selections.length}>Selected regions only</option>
+                <option value="regions" disabled={!selections.length}>{inverted ? 'Drawn regions only' : 'Selected regions only'}</option>
+                <option value="inverse" disabled={!selections.length}>Inverted selection</option>
               </select>
             </label>
-            <p>{selections.length || movie ? descriptions[scope] : 'Draw a selection first to export a time range or isolated region.'}
+            {scope === 'inverse' && (!timeOnly || options.gainEdges !== undefined) && (
+              <label className="export-check"><input type="checkbox" checked={!!options.loopPass}
+                onChange={e => update({ loopPass: e.target.checked })} />One loop pass</label>
+            )}
+            {masked && edges !== undefined && <label className="export-check">
+              <input type="checkbox" checked={options.gainEdges !== undefined}
+                onChange={e => update({ gainEdges: e.target.checked ? edges : undefined })} />
+              Use preview gain edges ({edges}% hardness)
+            </label>}
+            <p>{scope === 'inverse' && timeOnly && options.gainEdges === undefined
+              ? 'Join the unselected times in order. A fully selected recording gives silence.'
+              : scope === 'inverse' && options.loopPass ? 'Hear everything outside the drawn mask for one pass through the loop.'
+              : selections.length || movie ? descriptions[scope] : 'Draw a selection first to export a time range or isolated region.'}
               {movie && (scope === 'all' ? ' Your edited audio replaces the original soundtrack.' :
                 ' The video follows the same cuts and uses your edited audio.')}</p>
           </fieldset>

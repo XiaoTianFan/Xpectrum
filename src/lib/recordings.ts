@@ -1,5 +1,6 @@
 import type { AppState, AudioHistoryState, SelectionArea } from '../store';
 import type { AudioTracks, VideoSource } from './importAudio';
+import { timelineMode } from './dsp/audition';
 import { auditionSpans } from './dsp/playbackLoop';
 
 export interface ImportedRecording {
@@ -9,7 +10,7 @@ export interface ImportedRecording {
 }
 
 type Document = Pick<AppState, 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
-  'videoVisible' | 'addingSelection' | 'selections' | 'spectrogramView' | 'detectionResult'>;
+  'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'>;
 
 export interface Recording {
   id: number;
@@ -33,16 +34,16 @@ function label(index: number) {
 
 function park(s: Document): Document {
   const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, addingSelection,
-    selections, spectrogramView, detectionResult } = s;
+    selections, selectionInverted, spectrogramView, detectionResult } = s;
   return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, addingSelection,
-    selections, spectrogramView, detectionResult };
+    selections, selectionInverted, spectrogramView, detectionResult };
 }
 
 function documentFor(input?: ImportedRecording): Document {
   return {
     audioHistory: input ? [input.audio] : [], currentHistoryIndex: input ? 0 : -1,
     audioTracks: input?.tracks ?? null, video: input?.video ?? null, videoVisible: !!input?.video,
-    addingSelection: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
+    addingSelection: false, selectionInverted: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
   };
 }
 
@@ -87,7 +88,7 @@ function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistorySt
   if (!state.selections.length) return [];
   // Keep endpoints beyond the next file's length. The playback loop clips
   // them for this pass, and a switch back restores the full selection.
-  const intervals = auditionSpans(state.selections, from.audioBuffer.length, state.audition, true, state.previewGainEdges);
+  const intervals = auditionSpans(state.selections, from.audioBuffer.length, timelineMode(state), true, !!state.audition && state.previewGainEdges);
   return intervals.map(({ start, end }, i) => ({
     id: 'loop-' + i, type: 'time', startY: 0, endY: 1,
     startX: start / from.sampleRate / to.duration,

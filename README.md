@@ -1,6 +1,6 @@
 # Xpectrum
 
-Xpectrum is a browser-based spectrogram editor and audio meter. Switch between **Spectrogram** and **Metering** during playback, or use live input when no file is open. Audio processing stays on the device.
+Xpectrum is a browser-based spectrogram editor and audio meter. Switch between **Editor** and **Metering** during playback, or use live input when no file is open. Audio processing stays on the device.
 
 The project is built as a client-side React application. Users can open an audio file or a video soundtrack, generate a spectrogram, select regions of time and frequency, apply gain edits, play back the result, export audio or video with an edited soundtrack, and experiment with embedded audio fingerprinting for provenance workflows.
 
@@ -8,7 +8,7 @@ The project is built as a client-side React application. Users can open an audio
 
 ## Features
 
-- Spectrogram-centered audio workspace
+- [Editor with a waveform blend control and music analysis](#editor-and-analysis) for the active recording
 - Paged PCM and floating-point WAV import plus browser decoding for other formats
 - [Floating video preview and local audio extraction](#opening-videos) with a choice of soundtracks
 - [A/B/C listening and meter overlays](#comparing-recordings) for multiple recordings
@@ -129,14 +129,25 @@ Xpectrum decodes uploaded audio in the browser, analyzes it into short-time Four
 
 The fingerprint workflow is designed around embedded audio watermarking rather than database-backed acoustic matching. A payload and key configuration are used to imprint a detectable mark into the audio itself, then detection operates against the uploaded audio and detector token.
 
+## Editor and analysis
+
+The **Editor** starts with the Klein blue spectrogram. Drag the slider below the timeline toward **Waveform** to bring in the vermilion waveform. At the center both layers are fully opaque. Moving beyond center fades the other layer. Tap either label for a single layer or the layers button to center the slider. Both views follow the same source time as you zoom and pan.
+
+In **Tools → Analysis**, choose the feature groups, input, time step, gate and onset sensitivity, then choose **Run analysis**. The analysis uses the entire current edit of the active recording, independent of volume, monitoring, loops and speed. **Setup** changes the next run. Switching files or returning with Undo recalls the last results for that version in this browser session.
+
+- Inspect the playhead readings or expand **Track summary**. Use the eye buttons to overlay the fundamental, spectral centroid, 85% roll-off and onset marks. The arrows jump between attacks.
+- Choose a **Detail lane** to view a separate time series or heatmap. Tap the lane to seek. Move vertically over a heatmap to inspect a pitch class, Mel band or coefficient at the playhead.
+- On a phone, tap **View timeline** to close the tools drawer. Tap a time to seek or pinch to zoom. Switch to **Edit** to draw with the overlays visible. **Hide all** hides the analysis without deleting it.
+- **Frames CSV** saves numeric features with their times in seconds. **Summary JSON** saves settings, recording statistics and onset times. [Analysis methods and limitations](docs/ANALYSIS.md) explains the measurements.
+
 ## Comparing recordings
 
 Use **Upload** to select multiple files at once. Upload again to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection and zoom. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
 
 - Choose **Listen** A, B or C, or use the number keys **1–9**. Open the headphones menu to check full filenames, durations, sample rates and channel counts. Switching keeps the current time in seconds and continues playback if it was running. Only one recording is audible. A shorter take stops at its end.
 - In **Metering**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
-- For a repeated comparison, select a phrase in **Spectrogram** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Align files to the same start time before importing if they have different lead-ins.
-- Use **×** to close the current take. In **Spectrogram**, the list with an × closes all recordings. Save any edits first.
+- For a repeated comparison, select a phrase in **Editor** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Align files to the same start time before importing if they have different lead-ins.
+- Use **×** to close the current take. In **Editor**, the list with an × closes all recordings. Save any edits first.
 
 ## Changing speed
 
@@ -150,7 +161,7 @@ In **Tools → Edit**, use **Frequency** to select a steady noise across the rec
 
 ## Exporting audio and video
 
-In **Spectrogram**, choose **Export**. On a phone, open **Tools** first. Give the file a name and select a format and sample rate. WAV offers 16- or 24-bit PCM and 32-bit float. AIFF offers 16-, 24- or 32-bit PCM. MP3 offers 128–320 kbps at 32, 44.1 or 48 kHz.
+In **Editor**, choose **Export**. On a phone, open **Tools** first. Give the file a name and select a format and sample rate. WAV offers 16- or 24-bit PCM and 32-bit float. AIFF offers 16-, 24- or 32-bit PCM. MP3 offers 128–320 kbps at 32, 44.1 or 48 kHz.
 
 If you opened a movie, choose **Audio only** for a separate soundtrack or **Video + audio** for a single video file. The latter replaces the original soundtracks with the current edited track. Choose MP4 with AAC, MOV with 16- or 24-bit PCM or 32-bit float, or WebM with Opus. The sample rate, bit rate, bit depth and channel choices control the soundtrack.
 
@@ -161,10 +172,13 @@ For a stereo recording, keep both channels or export **Left**, **Right**, **Mid*
 | Entire recording | The active recording with all applied edits |
 | Selected time ranges | All frequencies during the selected intervals |
 | Selected regions only | Only the time and frequency shapes you drew, including brush and lasso strokes |
+| Inverted selection | Sound outside the drawn regions, with the same timing as playback Invert |
 
-Both selection options join intervals in time order, skip gaps and include overlaps once. For example, **Frequency** spans the full recording. Choose **Selected regions only** to isolate that band. A **Time** selection includes all frequencies, so its two selection exports sound the same. Spectral isolation uses finite FFT windows, so very close frequencies can overlap.
+**Selected time ranges** and **Selected regions only** join intervals in time order, skip gaps and include overlaps once. For example, **Frequency** spans the full recording. Choose **Selected regions only** to isolate that band. A **Time** selection includes all frequencies, so its two selection exports sound the same. Spectral isolation uses finite FFT windows, so very close frequencies can overlap.
 
-For **Video + audio**, both selection options cut the picture at the same times as the sound and join the clips in order. **Selected regions only** also isolates the selected frequencies in the soundtrack. Xpectrum copies compatible full-length video streams when their timing matches. Cuts and format changes can require re-encoding, which depends on the browser’s WebCodecs support for the source and destination. If a codec is unavailable, try a different format or **Audio only**.
+For **Inverted selection**, time-only masks join the remaining intervals. A frequency or freehand mask normally preserves the entire duration, subtracting only the isolated sound. **One loop pass** renders the loop once, skipping gaps. **Use preview gain edges** uses the current taper. These choices follow the active monitor when you open **Export**. The export keeps the source playback speed and level, before the listening volume control.
+
+For **Video + audio**, the picture follows the same intervals as the sound. **Selected regions only** also isolates the selected frequencies in the soundtrack. Xpectrum copies compatible full-length video streams when their timing matches. Cuts and format changes can require re-encoding, which depends on the browser’s WebCodecs support for the source and destination. If a codec is unavailable, try a different format or **Audio only**.
 
 Choose **Export** to download a copy. If the browser blocks the automatic download, tap **Download again**. Use WAV or AIFF for exact sample lengths. Compressed audio can include a short encoder delay or padding. WAV and AIFF files must fit within the 4 GB container limit.
 
@@ -172,19 +186,23 @@ Choose **Export** to download a copy. If the browser blocks the automatic downlo
 
 Choose **Upload** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Export your edits before switching. The original video stays on your device and is unchanged.
 
-A floating picture follows the audio in **Spectrogram** and **Metering**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Upload** to hide or restore the picture. Hiding it releases the video decoder.
+A floating picture follows the audio in **Editor** and **Metering**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Upload** to hide or restore the picture. Hiding it releases the video decoder.
 
 Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
 
 ## Listening to a selection
 
-Draw a selection in **Spectrogram** to reveal **Solo** and **Invert** beside the playback controls. Choose a mode before pressing Play or switch while listening. Tap the active button again to hear the full mix. Clearing the selection or switching recordings also releases the mode.
+Draw a selection in **Editor** to reveal **Solo** and **Invert** beside the playback controls. Choose a mode before pressing Play or switch while listening. Tap the active button again to hear the full mix. Clearing the selection or switching recordings also releases the mode.
 
 - **Solo** plays the selected sound once, skipping gaps and stopping at the end of the last region. It uses the same isolation as **Selected regions only** before export conversion. Turn on **Loop** to repeat.
 - **Invert** plays the original audio with the selected sound subtracted. With **Loop** on, it repeats the same intervals so you can compare the frequencies inside and outside a shape. For time-only selections, it plays the remaining intervals. Inverting a selection that covers the entire recording in time and frequency leaves silence.
 - To check a gain edit, enable **Preview gain edges** below **Edge hardness** while Solo or Invert is on. Solo then plays the part the gain control will affect, including the tapered edges. Invert plays what remains. The preview follows hardness as you adjust it. Use **Apply Gain** to commit the gain amount.
 
-These listening modes keep the drawn shapes and source audio intact. They do not change the target of an edit or export. The active meter layer follows the audition and the other recordings remain available as references.
+Use **Invert** beside **Clear** to change the selection itself. The highlighted area swaps, **Apply Gain** targets that area, and **Solo** follows it. Tap again to restore your original selection. The transport **Invert** always plays the opposite of the current edit target. **Export** opens with the corresponding range selected. You can choose another range before downloading.
+
+With **Preview gain edges** on, amber shading shows the strength of the gain mask. Lighter edges receive less gain. At 100% hardness the mask stays sharp. Lower the hardness or zoom in to see the taper. The overlay and audition show the affected signal before the gain amount is committed.
+
+These listening modes keep the drawn shapes and source audio intact. The active meter layer follows the audition and the other recordings remain available as references.
 
 ## Looping a selection
 

@@ -5,14 +5,15 @@ import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
 import { useState } from 'react';
-import { Fingerprint, Pencil, Redo2, SquarePlus, Undo2, X } from 'lucide-react';
+import { ChartNoAxesCombined, Fingerprint, Pencil, Redo2, SquarePlus, Undo2, X } from 'lucide-react';
+import { AnalysisPanel } from './analysis/AnalysisPanel';
 import { tools } from './MobileToolbar';
 
 export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const activeTab = useAppStore(state => state.activeTab);
   const editMode = useAppStore(state => state.editMode);
   const hardness = useAppStore(state => state.hardness);
-  const audition = useAppStore(state => state.audition);
+  const inverted = useAppStore(state => state.selectionInverted);
   const gainPreview = useAppStore(state => state.previewGainEdges);
   const gain = useAppStore(state => state.gain);
   const activeTool = useAppStore(state => state.activeTool);
@@ -47,7 +48,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
   const [exporting, setExporting] = useState(false);
 
   const handleApply = async () => {
-    await applyGainEdit({ selections: [...selections], gainDb: gain, channelStrategy: 'all', preserveSelections: true });
+    await applyGainEdit({ selections: [...selections], gainDb: gain, channelStrategy: 'all', preserveSelections: true, inverted });
   };
 
   const handleEmbedWatermark = async () => {
@@ -83,9 +84,9 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
       </div>
 
       {/* Tabs */}
-      <div className="flex shrink-0 bg-stone-200 p-1 pt-[4px] pb-[4px] rounded-sm w-full">
+      <div className="editor-tabs grid grid-cols-2 shrink-0 gap-1 rounded-sm w-full">
         <button
-          onClick={() => setActiveTab('edit')}
+          aria-pressed={activeTab === 'edit'} onClick={() => setActiveTab('edit')}
           className={cn(
             "rounded-sm px-2 py-1.5 flex items-center gap-2 flex-1 justify-center active:scale-95 duration-150 cursor-pointer",
             activeTab === 'edit' ? "bg-brand-blue text-white" : "text-stone-600 hover:bg-stone-300"
@@ -94,7 +95,10 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
           <Pencil size={18} />
           Edit
         </button>
-        <button
+        <button aria-pressed={activeTab === 'analysis'} onClick={() => setActiveTab('analysis')}>
+          <ChartNoAxesCombined size={18} />Analysis
+        </button>
+        <button aria-pressed={activeTab === 'fingerprint'} style={{ gridColumn: '1/-1' }}
           onClick={() => setActiveTab('fingerprint')}
           className={cn(
             "rounded-sm px-2 py-1.5 flex items-center gap-2 flex-1 justify-center active:scale-95 duration-150 cursor-pointer",
@@ -106,12 +110,16 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
         </button>
       </div>
 
+      {activeTab === 'analysis' && <AnalysisPanel audio={audioHistory[currentHistoryIndex]} onClose={onClose} />}
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
         <div className="edit-tools flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
           <div className="hidden lg:flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
+              <button aria-label="Invert selection" aria-pressed={inverted} onClick={useAppStore.getState().invertSelection}
+                disabled={!selections.length || isProcessing} title="Swap the selection and its surroundings for gain and Solo"
+                className="ml-auto h-9 px-2 -my-2 rounded-sm text-xs text-brand-blue font-semibold disabled:text-stone-400 aria-pressed:bg-brand-blue aria-pressed:text-white">Invert</button>
               <button aria-label="Clear selection" onClick={clearSelections} disabled={(!selections.length && !sharedLoop?.length) || isProcessing}
                 className="h-11 min-w-11 -my-2 text-right text-xs text-brand-blue font-semibold disabled:text-stone-400">Clear</button>
             </div>
@@ -216,9 +224,9 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
             <PanelSlider id="edge-hardness" min={0} max={100} value={hardness} onChange={setHardness} />
             <div className="flex items-center justify-between text-[11px] text-stone-500 -mt-1">
               <span>Soft</span>
-              {audition && (
-                <label className="flex items-center gap-1.5 min-h-7 text-xs font-semibold cursor-pointer text-stone-700"
-                  title="Use the current edge hardness for listening. Region exports always use the drawn outline.">
+              {!!selections.length && (
+                <label className="flex items-center gap-1.5 min-h-7 text-xs font-normal cursor-pointer text-stone-700"
+                  title="Show the gain mask. Solo and Invert use these edges when listening.">
                   <input type="checkbox" className="size-4 accent-brand-blue" checked={gainPreview}
                     onChange={e => useAppStore.getState().setPreviewGainEdges(e.target.checked)} />
                   Preview gain edges

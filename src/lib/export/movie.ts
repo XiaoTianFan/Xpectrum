@@ -6,9 +6,9 @@ import {
 import type { SelectionArea } from '../../store';
 import type { VideoSource } from '../importAudio';
 import type { PcmAudio } from '../dsp/pcm';
-import { loadKernel, type Kernel } from '../dsp/kernel';
+import { PlaybackLoop, type PlaybackSource } from '../dsp/playbackLoop';
 import { openVideoInput } from '../videoAudio';
-import { chunks, exportRanges, Resampler, sourceBlock } from './render';
+import { chunks, exportPlan, Resampler, sourceBlock } from './render';
 import type { ExportOptions } from './pcm';
 
 export type MovieFormat = 'mp4' | 'mov' | 'webm';
@@ -53,14 +53,13 @@ async function soundtrack(format: MovieFormat, options: MovieOptions, channels: 
   return new AudioSampleSource({ codec, quality: new Quality({ bitrate: config.bitrate }) });
 }
 
-function* audioBlocks(pcm: PcmAudio, ranges: Range[], selections: SelectionArea[], options: MovieOptions,
-  format: MovieFormat, kernel?: Kernel) {
+function* audioBlocks(pcm: PlaybackSource, ranges: (Range & { offset: number })[], options: MovieOptions, format: MovieFormat) {
   const ratio = pcm.sampleRate / options.rate;
   const resample = new Resampler(ratio);
   // One 20 ms frame per WebCodecs input keeps native Opus timestamps
   // distinct on WebKit. Carry partial frames across cuts without padding.
   const size = format === 'webm' ? 960 : 32768;
-  const count = options.channel === 'source' ? pcm.numberOfChannels : 1;
+  const count = options.channel === 'source' ? pcm.planes.length : 1;
   const buffer = Array.from({ length: count }, () => new Float32Array(size));
   let samples = 0, used = 0;
   const flush = () => {
@@ -74,7 +73,7 @@ function* audioBlocks(pcm: PcmAudio, ranges: Range[], selections: SelectionArea[
   };
   for (const range of ranges) {
     for (const chunk of chunks(range.end - range.start, ratio)) {
-      const planes = sourceBlock(pcm, range.start + chunk.start, chunk.length, options.channel, selections, kernel);
+      const planes = sourceBlock(pcm, range.offset + chunk.start, chunk.length, options.channel);
       const channels = resample.convert(planes, chunk);
       for (let start = 0; start < chunk.count;) {
         const n = Math.min(size - used, chunk.count - start);
@@ -176,7 +175,7 @@ async function renderPicture(track: InputVideoTrack | undefined, video: VideoSou
 
 export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections: SelectionArea[], options: MovieOptions,
   format: MovieFormat, signal: AbortSignal, progress: (percent: number) => void) {
-  const ranges = exportRanges(pcm, selections, options.scope);
+  const { ranges, source } = exportPlan(pcm, selections, options);
   const duration = ranges.reduce((n, r) => n + r.end - r.start, 0) / pcm.sampleRate;
   const container = format === 'mp4' ? new Mp4OutputFormat({ fastStart: false })
     : format === 'mov' ? new MovOutputFormat({ fastStart: false }) : new WebMOutputFormat();
@@ -200,14 +199,14 @@ export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections:
     }
     const transform = copy && container.supportsVideoTransformationMetadata ? await track.getTransformationMatrix() : undefined;
     output.addVideoTrack(picture, { transformationMatrix: transform });
-    const audio = await soundtrack(format, options, options.channel === 'source' ? pcm.numberOfChannels : 1);
+    const audio = await soundtrack(format, options, options.channel === 'source' ? pcm.planes.length : 1);
     output.addAudioTrack(audio);
-    const kernel = options.scope === 'regions' && selections.some(s => s.type !== 'time') ? await loadKernel() : undefined;
+    if (source instanceof PlaybackLoop) await source.prepare();
     signal.throwIfAborted();
     await output.start();
 
     // Feed the two tracks in timestamp order to bound the muxer's queue.
-    const blocks = audioBlocks(pcm, ranges, selections, options, format, kernel);
+    const blocks = audioBlocks(source, ranges, options, format);
     let audioEnd = 0, last = performance.now();
     const tick: Tick = async time => {
       signal.throwIfAborted();

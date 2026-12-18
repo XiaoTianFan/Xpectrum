@@ -12,7 +12,7 @@ export const tools = [
 ] as const;
 
 export function MobileToolbar({ open, setOpen }: { open: boolean; setOpen: (open: boolean) => void }) {
-  const activeTool = useAppStore(state => state.activeTool);
+  const activeTool = useAppStore(state => state.activeTab === 'analysis' ? null : state.activeTool);
   const setActiveTool = useAppStore(state => state.setActiveTool);
   const style = 'flex flex-col items-center justify-center gap-1 h-12 rounded-sm text-[11px] font-semibold';
 
@@ -23,6 +23,7 @@ export function MobileToolbar({ open, setOpen }: { open: boolean; setOpen: (open
           <button key={item.tool} aria-label={item.label} aria-pressed={activeTool === item.tool}
             className={cn(style, 'aria-pressed:bg-brand-blue aria-pressed:text-white')}
             onClick={() => {
+              useAppStore.getState().setActiveTab('edit');
               setActiveTool(!open && activeTool === item.tool ? null : item.tool);
               setOpen(false);
             }}>
@@ -44,12 +45,13 @@ export function MobileToolbar({ open, setOpen }: { open: boolean; setOpen: (open
 function GestureHelp() {
   const view = useAppStore(state => state.spectrogramView);
   const reset = useAppStore(state => state.resetSpectrogramView);
+  const inverted = useAppStore(s => s.selectionInverted);
   const hasSelection = useAppStore(state => state.selections.length > 0);
   const sharedLoop = useAppStore(state => !!state.loopOverride?.length);
   const clear = useAppStore(state => state.clearSelections);
   const adding = useAppStore(state => state.addingSelection);
   const toggleAddSelection = useAppStore(state => state.toggleAddSelection);
-  const active = useAppStore(state => state.activeTool);
+  const active = useAppStore(state => state.activeTab === 'analysis' ? null : state.activeTool);
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
   const instant = useAppStore(state => state.editMode === 'instant');
   const zoomed = isSpectrogramViewZoomed(view);
@@ -62,15 +64,18 @@ function GestureHelp() {
         disabled={!zoomed} onClick={reset} aria-label="Reset zoom">
         {zoomed ? (1 / getViewSpan(view)).toFixed(1) + '× · Fit' : 'Fit'}
       </button>
-      <span className="text-center">
+      <span className={hasSelection ? "selection-hint text-center" : "text-center"}>
         {zoomed ? 'Pan with two fingers' : hasSelection ? hint : hint + ' · Pinch to zoom'}
       </span>
       {hasSelection && !instant && (
-        <button aria-label="Add to selection" aria-pressed={adding} onClick={toggleAddSelection}
+        <button aria-label="Add to selection" aria-pressed={adding} onClick={() => { useAppStore.getState().setActiveTab('edit'); toggleAddSelection(); }}
           className="h-11 px-1.5 flex items-center gap-1 font-bold text-brand-blue rounded-sm aria-pressed:bg-brand-blue aria-pressed:text-white">
           <SquarePlus size={15} />Add
         </button>
       )}
+      {hasSelection && <button aria-label="Invert selection" aria-pressed={inverted}
+        className="h-11 px-1 text-brand-blue font-bold rounded-sm aria-pressed:bg-brand-blue aria-pressed:text-white"
+        onClick={useAppStore.getState().invertSelection}>Invert</button>}
       <button aria-label="Clear selection" className="h-11 min-w-11 px-1 text-brand-blue font-bold disabled:text-stone-400"
         disabled={!hasSelection && !sharedLoop} onClick={clear}>Clear</button>
     </div>

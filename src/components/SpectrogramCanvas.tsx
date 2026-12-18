@@ -1,3 +1,7 @@
+import { timelineMode } from '../lib/dsp/audition';
+import { LayerStrip, Waveform, layerOpacity, SelectionLayer } from './EditorLayers';
+import { useAnalysis } from '../lib/analysis/session';
+import { AnalysisPlot, AnalysisLane } from './analysis/AnalysisPlot';
 import { CSSProperties, PointerEvent, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, FolderOpen, SlidersVertical } from 'lucide-react';
 import { SelectionArea, SpectrogramTimeView } from '../store';
@@ -33,7 +37,10 @@ const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
 
 export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () => void; openMeters: () => void }) {
-  const activeTool = useAppStore(state => state.activeTool);
+  const blend = useAppStore(s => s.blend);
+  const inverted = useAppStore(s => s.selectionInverted);
+  const analyzing = useAppStore(s => s.activeTab === 'analysis');
+  const activeTool = useAppStore(state => state.activeTab === 'analysis' ? null : state.activeTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
   const loopSelections = useAppStore(state => state.loopOverride ?? state.selections);
@@ -68,13 +75,17 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const [software, setSoftware] = useState(false);
 
   const currentAudioState = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
+  const spectralTraces = useAnalysis(currentAudioState?.audioBuffer, s => s.visible.some(id => id !== 'onsets'));
+  const amplitudeScale = blend === 100 && !spectralTraces && !selections.some(s => s.type !== 'time') &&
+    (!currentSelection || currentSelection.type === 'time');
   const channelCount = currentAudioState?.channels ?? 1;
   const isLooping = useAppStore(state => state.isLooping);
-  const audition = useAppStore(state => state.audition);
+  const audition = useAppStore(timelineMode);
+  const monitoring = useAppStore(s => !!s.audition);
   const gainPreview = useAppStore(state => state.previewGainEdges);
   const length = currentAudioState?.audioBuffer.length ?? 0;
-  const loopSpans = useMemo(() => isLooping ? auditionSpans(loopSelections, length, audition, true, gainPreview) : [],
-    [isLooping, loopSelections, length, audition, gainPreview]);
+  const loopSpans = useMemo(() => isLooping ? auditionSpans(loopSelections, length, audition, true, monitoring && gainPreview) : [],
+    [isLooping, loopSelections, length, audition, gainPreview, monitoring]);
 
   const minSpan = Math.max(0.01, 4 / Math.max(currentAudioState?.frames ?? 0, 1));
   const timeTickCount = canvasSize.width < 480 ? 3 : 5;
@@ -101,7 +112,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]') ||
-          (e.target instanceof Element && e.target.closest('input, textarea, [contenteditable]'))) return;
+          (e.target instanceof Element && e.target.closest('input, textarea, select, [contenteditable]'))) return;
       if (e.key === 'Escape') {
         clearSelections();
       }
@@ -328,7 +339,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     if (!gesture || gesture.kind !== 'single' || isProcessing) return;
 
     if (!gesture.dragged && (!draft || e.pointerType === 'touch')) {
-      if (!draft && !isLooping && !audition) clearSelections();
+      if (!draft && !analyzing && !isLooping && !audition) clearSelections();
       void seekPlaybackToProgress(displayXToWorldX(gesture.start.x, gesture.view) * 100);
       return;
     }
@@ -362,7 +373,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     syncDraftSelection(null);
   }, [currentAudioState, isProcessing, activeTool, canvasSize]);
 
+  const props = { audio: currentAudioState, view: spectrogramView, size: canvasSize };
+  const map = (gainPreview || inverted) && selections.length > 0;
   return (
+    <div className="editor-plot">
     <main
       className={'flex-1 relative bg-surface-main overflow-hidden isolate' + (currentAudioState ? ' cursor-crosshair touch-none' : '')}
       ref={containerRef}
@@ -374,7 +388,12 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       onLostPointerCapture={cancelGesture}
     >
       <canvas key={software ? '2d' : 'gpu'} hidden={!currentAudioState} ref={canvasRef}
-        className="absolute inset-0 w-full h-full pointer-events-none" />
+        className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: layerOpacity(blend).spectrum }} />
+      {currentAudioState && <>
+        <Waveform {...props} />
+        {map && <SelectionLayer {...props} />}
+        <AnalysisPlot {...props} />
+      </>}
 
       {!currentAudioState && !isProcessing ? (
         <div className="open-audio">
@@ -408,7 +427,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
               </span>
             ) : null}
             <div className="absolute left-3 right-0 top-1 bottom-1">
-              {frequencyTicks.map((tick) => (
+              {(amplitudeScale ? [{ progress: 0, label: '+1' }, { progress: .5, label: '0' },
+                { progress: 1, label: '−1' }] : frequencyTicks).map((tick) => (
                 <div
                   key={`${pane.id}-${tick.progress}-${tick.label}`}
                   className="absolute left-0 flex items-center gap-1"
@@ -431,11 +451,13 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         ))}
       </div>
 
+      <div className={map ? "outline-selections" : ""}>
       {selections
         .flatMap((selection) => selectionToDisplaySelections(selection, channelCount))
         .map((selection) => selectionToVisibleDisplaySelection(selection, spectrogramView))
         .filter((selection): selection is SelectionArea => selection !== null)
         .map((selection) => renderSelection(selection, canvasSize))}
+      </div>
       {currentSelection ? renderSelectionCopies(currentSelection, channelCount, canvasSize, spectrogramView) : null}
 
       {channelCount === 2 ? (
@@ -456,6 +478,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       })}
       {currentAudioState && <Playhead view={spectrogramView} />}
     </main>
+    {currentAudioState && <>
+      <AnalysisLane {...props}/>
+      <LayerStrip />
+    </>}
+    </div>
   );
 }
 

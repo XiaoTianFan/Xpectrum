@@ -4,7 +4,7 @@ import type { SelectionArea } from '../../store';
 import { exportName, exportRecording } from '../exportAudio';
 import { decodeAudioFile } from '../importAudio';
 import type { ExportOptions } from '../export/pcm';
-import { exportRanges } from '../export/render';
+import { exportPlan } from '../export/render';
 import { PcmAudio } from './pcm';
 import { BINS } from './kernel';
 import { gainMask } from './feather';
@@ -29,8 +29,8 @@ const rms = (x: Float32Array) => Math.sqrt(x.reduce((a,b) => a + b*b, 0) / x.len
 
 test('range export merges overlaps in time order, skips gaps and keeps the selected matrix', async () => {
   assert.equal(exportName('Take/01.wav', 'mp3'), 'Take-01.mp3');
-  assert.throws(() => exportRanges(sample, [], 'time'));
-  assert.deepEqual(exportRanges(sample, areas, 'time'), [{ start: 12000, end: 36000 }, { start: 60000, end: 84000 }]);
+  assert.throws(() => exportPlan(sample, [], { scope: 'time' }));
+  assert.deepEqual(exportPlan(sample, areas, { scope: 'time' }).ranges.map(({start,end}) => ({start,end})), [{ start: 12000, end: 36000 }, { start: 60000, end: 84000 }]);
   const l = sample.read(0), r = sample.read(1);
   for (const channel of ['left', 'right', 'mid', 'side'] as const) {
     const out = await decode(await encode({ scope: 'time', channel }));

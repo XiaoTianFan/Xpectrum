@@ -18,7 +18,7 @@ const MAX_VOICES = 6;
 
 // A Hann-windowed sinusoid has a predictable three-bin main lobe. Its
 // interpolated center is much more precise than the nearest FFT bin.
-function peaks(power: Float32Array, step: number, left?: Float32Array) {
+export function peaks(power: Float32Array, step: number, left?: Float32Array) {
   const first = Math.max(2, Math.floor(25 / step));
   const last = Math.min(power.length - 2, Math.floor(11000 / step));
   let strongest = 0, total = 0;
@@ -81,12 +81,12 @@ function gcd(a: number, b: number): number {
 
 // Fit one harmonic family at a time, then look for independently supported
 // voices in the residual. A strong overtone alone is not another voice.
-function fundamentals(all: Peak[], step: number, gate: number) {
+export function fundamentals(all: Peak[], step: number, gate: number, limit = MAX_VOICES) {
   if (!all.length) return [];
   const loudest = all[0].amplitude;
   let remaining = all;
   const voices: number[] = [];
-  while (remaining.length && voices.length < MAX_VOICES) {
+  while (remaining.length && voices.length < limit) {
     let best = 0, base = 0, pan = 0;
     for (const peak of remaining) {
       if (peak.amplitude < loudest * 0.035) break;

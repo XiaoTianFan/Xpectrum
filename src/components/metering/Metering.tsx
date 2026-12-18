@@ -1,3 +1,4 @@
+import { timelineMode } from '../../lib/dsp/audition';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Mic, MonitorSpeaker, RotateCcw, Snowflake, SlidersHorizontal, Square, X } from 'lucide-react';
 import { useAppStore } from '../../store';
@@ -79,8 +80,8 @@ export default function Metering({ active }: { active: boolean }) {
   const [preview, setPreview] = useState(0);
   const previewTimer = useRef<number>(undefined);
   const pausedAt = useAppStore(state => !state.isPlaying && active && sources ? state.playheadProgress : null);
-  const audition = useAppStore(state => state.audition);
-  const gainEdges = useAppStore(state => state.previewGainEdges ? state.hardness : undefined);
+  const audition = useAppStore(timelineMode);
+  const gainEdges = useAppStore(state => state.audition && state.previewGainEdges ? state.hardness : undefined);
   const ranges = useAppStore(state => state.audition || state.isLooping ? state.loopOverride ?? state.selections : null);
   const repeat = useAppStore(state => state.isLooping);
   // Keep the small circular image across view switches while paused. The
@@ -166,7 +167,7 @@ export default function Metering({ active }: { active: boolean }) {
   };
   const closeFile = () => {
     const state = useAppStore.getState();
-    if (state.audioHistory.length > 1 && !window.confirm('Close this recording and discard its edit history? Save any changes from the Spectrogram view first.')) return;
+    if (state.audioHistory.length > 1 && !window.confirm('Close this recording and discard its edit history? Export your changes from the Editor first.')) return;
     state.closeAudioDocument();
   };
 

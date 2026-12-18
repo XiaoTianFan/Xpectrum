@@ -6,6 +6,7 @@ export interface ApplyGainEditOptions {
   gainDb: number;
   channelStrategy?: ChannelStrategy;
   preserveSelections?: boolean;
+  inverted?: boolean;
 }
 
 export async function applyGainEdit(options: ApplyGainEditOptions): Promise<boolean> {
@@ -18,7 +19,7 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
   store.setProcessingWarning(null);
   try {
     const { hardness } = store;
-    const edit = await editAudio(current, { selections, gainDb, hardness, channelStrategy });
+    const edit = await editAudio(current, { selections, gainDb, hardness, channelStrategy, inverted: options.inverted });
     if (!edit) {
       store.clearSelections();
       return false;

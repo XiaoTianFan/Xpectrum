@@ -1,0 +1,181 @@
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { X } from 'lucide-react';
+import { useAppStore } from '../../store';
+import { dimensions, features, frameAt, names, overlay, reading, type Feature, type Result } from '../../lib/analysis/model';
+import { useAnalysis } from '../../lib/analysis/session';
+import { frequencyToNormalized, getViewSpan, worldXToDisplayX } from '../../lib/spectrogramView';
+import { seekPlaybackToProgress } from '../../lib/useAudioPlayback';
+import type { PlotProps } from '../EditorLayers';
+
+// Separate static traces from the playhead. The curves are only repainted
+// for view or data changes, never at the playback update rate.
+function surface(canvas: HTMLCanvasElement, result: Result, view: PlotProps['view']) {
+  const scale = Math.min(2, devicePixelRatio);
+  const w = canvas.clientWidth, h = canvas.clientHeight;
+  canvas.width = Math.max(1, Math.round(w*scale));
+  canvas.height = Math.max(1, Math.round(h*scale));
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  const dt = result.hop / result.rate;
+  const start = view.startX * result.duration;
+  const pixels = w / (getViewSpan(view) * result.duration);
+  const x = (i: number) => (i * dt - start) * pixels;
+  const first = Math.max(0, Math.floor(start/dt)-1);
+  const last = Math.min(result.frames, Math.ceil(view.endX * result.duration / dt)+1);
+  return { w, h, ctx, x, first, last };
+}
+
+export function AnalysisPlot({ audio, view, size }: PlotProps) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const result = useAnalysis(audio.audioBuffer, s => s.result);
+  const visible = useAnalysis(audio.audioBuffer, s => s.visible);
+  useEffect(() => {
+    if (!ref.current || !result || !visible.length) return;
+    const { h, ctx, x, first, last } = surface(ref.current, result, view);
+    const pane = h / audio.channels;
+    for (const id of visible) {
+      const series = result.series[id];
+      const color = overlay(id);
+      if (id === 'onsets') {
+        ctx.beginPath();
+        let prev = -10;
+        for (let i = first; i < last; i++) {
+          if (!series[i] || x(i) < prev + 3) continue;
+          prev = x(i);
+          ctx.moveTo(prev, 0); ctx.lineTo(prev,h);
+        }
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 1.2;
+        ctx.setLineDash([4,3]);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        continue;
+      }
+      ctx.lineJoin = ctx.lineCap = 'round';
+      for (let c = 0; c < audio.channels; c++) {
+        if (result.options.input === (c === 0 ? 'right' : 'left')) continue;
+        ctx.beginPath();
+        let prev = 0, prevX = -10;
+        for (let i = first; i < last; i++) {
+          const hz = series[i];
+          if (!hz) { prev = 0; continue; }
+          const px = x(i);
+          if (px < prevX + .65 && prev) continue;
+          const y = (c + frequencyToNormalized(hz, audio.sampleRate)) * pane;
+          if (!prev || (id === 'pitch' && Math.abs(Math.log2(hz/prev)) > .2)) ctx.moveTo(px,y);
+          ctx.lineTo(px,y);
+          prev = hz;
+          prevX = px;
+        }
+        ctx.strokeStyle = '#ffffffcc';
+        ctx.lineWidth = 3.5;
+        ctx.stroke();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = id === 'pitch' ? 2 : 1.6;
+        ctx.stroke();
+      }
+    }
+  }, [audio, view, size, visible, result]);
+  if (!result || !visible.length) return null;
+  return <>
+    <canvas ref={ref} className="plot-layer mir-curves" aria-hidden="true"/>
+    <Legend result={result} visible={visible} />
+  </>;
+}
+
+function Legend({ result, visible }: { result: Result; visible: Feature[] }) {
+  const frame = useAppStore(s => frameAt(result, s.playheadProgress * result.duration / 100));
+  return <div className="mir-legend">
+    {visible.map(id => <span key={id} style={{ color: overlay(id) }}>
+      <i style={{ background: overlay(id) }}/>{id === 'pitch' ? 'Pitch' : id === 'rolloff' ? 'Roll-off' :
+        id === 'onsets' ? 'Onsets' : 'Centroid'}
+      {id !== 'onsets' && <b>{reading(result,id,frame)}</b>}
+    </span>)}
+  </div>;
+}
+
+export function AnalysisLane(props: PlotProps) {
+  const { audio } = props;
+  const [row, setRow] = useState(0);
+  const result = useAnalysis(audio.audioBuffer, s => s.result);
+  const lane = useAnalysis(audio.audioBuffer, s => s.lane);
+  const toggle = useAnalysis(audio.audioBuffer, s => s.toggle);
+  if (!result || !lane) return null;
+  const rows = dimensions(lane);
+  function inspect(e: PointerEvent<HTMLDivElement>) {
+    if (rows === 1) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    setRow(Math.min(rows-1, Math.max(0, Math.floor((rect.bottom-e.clientY) * rows / rect.height))));
+  }
+  return <div className="mir-lane" onPointerMove={inspect} onPointerDown={inspect}>
+    <Trace {...props} result={result} id={lane}/>
+    <LaneCursor row={Math.min(row,rows-1)} result={result} id={lane} view={props.view}/>
+    <button aria-label="Close detail lane" onClick={() => toggle(lane)}><X size={15}/></button>
+  </div>;
+}
+
+function Trace({ result, id, view, size }: PlotProps & { result: Result; id: Feature }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const { w, h, ctx, x, first, last } = surface(canvas.current, result, view);
+    const values = result.series[id], rows = dimensions(id);
+    if (rows > 1) {
+      // Reduce multiple frames into each pixel before painting. With
+      // independent MFCC ranges the DC coefficient cannot obscure detail.
+      const low = new Float32Array(rows).fill(Infinity), high = new Float32Array(rows).fill(-Infinity);
+      for (let i = 0; i < values.length; i++) {
+        const row = i % rows;
+        low[row] = Math.min(low[row], values[i]);
+        high[row] = Math.max(high[row], values[i]);
+      }
+      for (let i = first; i < last;) {
+        const px = Math.floor(x(i));
+        let end = i + 1;
+        while (end < last && Math.floor(x(end)) === px) end++;
+        for (let j = 0; j < rows; j++) {
+          let sum = 0;
+          for (let k = i; k < end; k++) sum += values[k*rows+j];
+          const level = sum/(end-i);
+          const alpha = id === 'chroma' ? level : id === 'mel' ? (level+90)/90 :
+            (level-low[j]) / (high[j]-low[j] || 1);
+          ctx.fillStyle = id === 'chroma' ? '#00755f' : '#002fa7';
+          ctx.globalAlpha = Math.max(.025, Math.min(1,alpha));
+          ctx.fillRect(px, h*(rows-1-j)/rows, Math.max(1,Math.ceil(x(end))-px), h/rows+.35);
+        }
+        i = end;
+      }
+    } else {
+      let lo = Infinity, hi = -Infinity;
+      for (const value of values) { lo = Math.min(lo,value); hi = Math.max(hi,value); }
+      if (id === 'rms' || id === 'peak') { lo = -90; hi = Math.max(0,hi); }
+      else if (hi === lo) { lo--; hi++; }
+      ctx.beginPath();
+      for (let i = first; i < last; i++) {
+        const y = h-4 - Math.max(0,(values[i]-lo)/(hi-lo))*(h-8);
+        ctx.lineTo(x(i),y);
+      }
+      ctx.strokeStyle = '#002fa7';
+      ctx.lineWidth = 1.5;
+      ctx.stroke();
+      ctx.lineTo(w,h); ctx.lineTo(0,h); ctx.closePath();
+      ctx.fillStyle = '#002fa71c'; ctx.fill();
+    }
+  }, [result, id, view, size]);
+  return <canvas ref={canvas} aria-label={features[id][0] + ' over time'} onClick={e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    void seekPlaybackToProgress(100 * (view.startX + getViewSpan(view) * (e.clientX-r.left)/r.width));
+  }}/>;
+}
+
+function LaneCursor({ id, result, view, row }: { row: number; id: Feature; result: Result; view: PlotProps['view'] }) {
+  const x = useAppStore(s => s.playheadProgress/100);
+  const frame = frameAt(result, x * result.duration);
+  const rows = dimensions(id);
+  const value = result.series[id][frame*rows + row];
+  const number = id === 'chroma' ? names[row] : id === 'mel' ? 'Band ' + (row+1) : 'C' + row;
+  return <>
+    <span>{features[id][0]} · {rows === 1 ? reading(result, id, frame) :
+      number + ' · ' + value.toFixed(2) + (id === 'mel' ? ' dB' : '')}</span>
+    <i style={{ left: worldXToDisplayX(x, view) * 100 + '%' }}/>
+  </>;
+}

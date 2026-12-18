@@ -1,6 +1,8 @@
 export type ExportOptions = {
   format: 'wav' | 'aiff' | 'mp3';
-  scope: 'all' | 'time' | 'regions';
+  scope: 'all' | 'time' | 'regions' | 'inverse';
+  loopPass?: boolean;
+  gainEdges?: number;
   channel: 'source' | 'left' | 'right' | 'mid' | 'side';
   rate: number;
   depth: 16 | 24 | 32;

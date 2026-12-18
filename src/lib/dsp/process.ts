@@ -9,6 +9,7 @@ export interface Gain {
   selections: SelectionArea[];
   gainDb: number;
   hardness?: number;
+  inverted?: boolean;
   channelStrategy: ChannelStrategy;
 }
 
@@ -32,7 +33,7 @@ export interface BlockResult {
   clippedSamples: number;
 }
 
-export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame: number, frames: number, owned: number) {
+export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame: number, frames: number, owned: number, inverseGain?: number) {
   let clipped = 0;
   for (let offset = 0; offset < samples.length; offset += HOP_SIZE) {
     const hop = firstFrame + offset / HOP_SIZE;
@@ -42,8 +43,12 @@ export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame:
     const size = Math.min(HOP_SIZE, samples.length - offset);
     for (let j = 0; j < size; j++) {
       const index = offset + j;
-      if (delta[index] === 0) continue;
-      const value = samples[index] + delta[index] * normalization[inv + j];
+      if (delta[index] === 0 && inverseGain === undefined) continue;
+      const projection = delta[index] * normalization[inv + j];
+      // Apply the residual directly, exactly as playback subtracts the
+      // masked signal. Inverting FFT bins would lose the Nyquist sample.
+      const change = inverseGain === undefined ? projection : inverseGain * (samples[index] - projection);
+      const value = samples[index] + change;
       if (index < owned && (value > 1 || value < -1)) clipped++;
       samples[index] = Math.min(1, Math.max(-1, value));
     }
@@ -82,9 +87,14 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   if (band) result.patch = { start: start * HOP_SIZE, samples: [] };
   // One frequency selection is constant along the entire time axis.
   const repeated = gain?.selections.length === 1 && gain.selections[0].type === 'frequency';
+  let masked = false;
   if (gain) {
     const weights = repeated ? kernel.weights : kernel.weights.subarray(left * BINS);
     result.dirty = gainMask(gain.selections, first, repeated ? 1 : last - first, frames, map.rows, weights, sampleRate, gain.hardness);
+    masked = !!result.dirty;
+    if (gain.inverted) result.dirty = {
+      dirtyFrameRange: { start, end: end - 1 }, dirtyBinRange: { start: 0, end: BINS - 1 },
+    };
     if (!result.dirty) return null;
     if (repeated) result.dirty.dirtyFrameRange.end = last - 1;
     else extendMask(kernel.weights, left, left + last - first, windows);
@@ -97,12 +107,15 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
     if (selected) {
       if (left || paddedEnd > last || job.sampleCount < WINDOW_SIZE) kernel.input.fill(0);
       kernel.input.set(samples[c], left * HOP_SIZE);
-      kernel.gain(windows, 10 ** (gain.gainDb / 20) - 1, repeated);
-      if (kernel.mix && length % HOP_SIZE === 0) {
+      const delta = 10 ** (gain.gainDb / 20) - 1;
+      if (masked) kernel.gain(windows, gain.inverted ? 1 : delta, repeated);
+      else kernel.output.fill(0, inputOffset, inputOffset + length);
+      if (!gain.inverted && kernel.mix && length % HOP_SIZE === 0) {
         result.clippedSamples += kernel.mix(inputOffset, length, start + OVERLAP, paddedEnd + OVERLAP, owned);
         audio.set(kernel.input.subarray(0, owned));
       } else {
-        result.clippedSamples += addDelta(audio, kernel.output.subarray(inputOffset), start + OVERLAP, paddedEnd + OVERLAP, owned);
+        result.clippedSamples += addDelta(audio, kernel.output.subarray(inputOffset), start + OVERLAP, paddedEnd + OVERLAP, owned,
+          gain.inverted ? delta : undefined);
         kernel.input.set(audio);
       }
     } else {

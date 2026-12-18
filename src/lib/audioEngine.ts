@@ -105,7 +105,7 @@ export async function reduceBand(source: PcmAudio, band: BandCut, progress?: Job
 
 export async function editAudio(state: AudioHistoryState, gain: Gain) {
   if (gain.channelStrategy === 'right' && state.channels < 2) return null;
-  const spans = editSpans(gain.selections, state.frames);
+  const spans = gain.inverted ? [{ start: 0, end: state.frames }] : editSpans(gain.selections, state.frames);
   const blocks = await processSpans(state.audioBuffer, spans, gain);
   if (!blocks.length) return null;
 

@@ -138,3 +138,41 @@ test('monitor controls are mutually exclusive and reset on clearing, changing ta
   ]);
   state().closeAll();
 });
+
+test('inverted exports equal a full monitor pass across time, spectral and feathered loop cuts', async () => {
+  for (const regions of [box, [area(.3,.7,'time')], [area(0,1,'time')]]) {
+    for (const gainEdges of [undefined, 20]) for (const loopPass of [false, true]) {
+      const source = new PlaybackLoop(pcm, regions, 'invert', loopPass, gainEdges);
+      await source.prepare();
+      const wav = await exportRecording(pcm, regions, {
+        scope: 'inverse', format: 'wav', depth: 32, rate, channel: 'source', bitrate: 192, loopPass, gainEdges,
+      }, new AbortController().signal, () => {});
+      const result = await decodeAudioFile(new File([wav], 'inverse.wav'));
+      assert.equal(source.period,result.length);
+      for (const c of [0,1]) close(result.read(c),source.read(c,0,source.period));
+    }
+  }
+});
+
+test('inverted gain applies the residual even beyond the drawn frame range and at Nyquist', async () => {
+  const input = pcm.read(0).map((x,i) => x + (i%2 ? .06 : -.06));
+  const audio = PcmAudio.fromChannels([input], rate);
+  const original = { ...await processAudioToSpectrogram(audio), sourceFileName: 'take.wav' };
+  const selections = [area(.12,.21)];
+  const residual = new PlaybackLoop(audio, selections, 'invert', false, 40);
+  await residual.prepare();
+  const edit = await editAudio(original, { selections, channelStrategy:'all', hardness:40, gainDb:-6, inverted:true });
+  const samples = residual.read(0,0,audio.length);
+  close(edit.audioBuffer.read(0),input.map((x,i) => x + (10 ** (-6/20)-1)*samples[i]));
+  const state = useAppStore.getState;
+  state().openFiles([{audio:original},{audio:original}]);
+  state().replaceSelections(selections[0]);
+  state().invertSelection();
+  state().switchRecording(1);
+  assert.equal(state().selectionInverted,false);
+  state().switchRecording(0);
+  assert.equal(state().selectionInverted,true);
+  state().clearSelections();
+  assert.equal(state().selectionInverted,false);
+  state().closeAll();
+});
