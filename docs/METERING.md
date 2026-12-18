@@ -2,7 +2,7 @@
 
 ## Opening a file
 
-Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** to browse Files or **Photo Library** for a video if the browser offers it. If the provider shows a cloud icon or the file is still unavailable, download a local copy in Files first. Both controls use an unfiltered file picker. This prevents a provider's MIME label from making an otherwise valid WAV unselectable. Xpectrum checks the selected bytes locally. No file is sent to a server.
+Use **Choose file** or **Open**. With a recording loaded, choose **Open another** to add files. In iOS Safari, choose **Choose Files** to browse Files or **Photo Library** for a video if the browser offers it. If the provider shows a cloud icon or the file is still unavailable, download a local copy in Files first. Both controls use an unfiltered file picker. This prevents a provider's MIME label from making an otherwise valid WAV unselectable. Xpectrum checks the selected bytes locally. No file is sent to a server.
 
 | Input | Handling |
 | --- | --- |
@@ -67,7 +67,11 @@ True peak already holds a maximum. Loudness and dynamics have program measuremen
 
 ## Arranging meters
 
-Drag a meter's title over another meter to reorder. Drag the bottom-right corner to resize. On a narrow phone, meters fill the width and resize vertically. Drag near the top or bottom to scroll. To use the keyboard, focus a title or resize handle and press an arrow key. Escape cancels an active drag.
+Drag a meter’s title to move it. A blue striped outline marks its destination and shows the position number. The other cards move to their proposed locations before you release. Drag near the top or bottom to scroll. Escape cancels a drag.
+
+Drag the lower-right corner to change width and height. The badge shows the card’s dimensions in pixels. Green guides mark nearby matching sizes and edges. Hold Alt to bypass snapping. Automatic neighbors fill spare space and wrap onto another row. On phones, shrink a card far enough to fit another beside it when space permits.
+
+With a keyboard, focus the title and use the arrow keys to reorder. Focus the resize handle and use the arrows for eight-pixel adjustments or Shift and arrows for one pixel.
 
 Tall cards stack the VU dials and turn Levels and True peak into vertical bars. Stereo spread places low frequencies at the bottom and mirrors the same side-energy value on both sides of the center line. A wider card restores the horizontal layout.
 

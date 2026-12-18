@@ -224,7 +224,8 @@ const vu: MakeInstrument = ({ ctx: c, w, h, mono, settings }, bg) => {
   const r = Math.max(14, Math.min(width * 0.47, height - 50));
   const angle = (v: number) => -Math.PI / 2 + (clamp(10 ** ((v - 3) / 20)) - 0.5) * 1.69;
   const marked = r >= 118 ? [-20, -10, -7, -5, -3, -1, 0, 1, 3] :
-    r >= 78 ? [-20, -10, -5, -3, 0, 1, 3] : [-20, -10, -5, 0, 3];
+    r >= 78 ? [-20, -10, -5, -3, 0, 1, 3] :
+    r >= 52 ? [-20, -10, -5, 0, 3] : r >= 35 ? [-20, -5, 0, 3] : [-20, 0, 3];
   const origin = (i: number) => (height + r) / 2 - 2 + (stacked ? i * height : 0);
   const center = (i: number) => stacked ? w / 2 : 4 + width * (i + 0.5);
   const mean = (value: number, x: number, y: number, color?: string) => {
@@ -252,7 +253,7 @@ const vu: MakeInstrument = ({ ctx: c, w, h, mono, settings }, bg) => {
         label(bg, v > 0 ? '+' + v : String(v), px(v, r + 15), py(v, r + 15), r < 70 ? 10 : 11, ink);
       }
     }
-    label(bg, 'VU', x, y - r * 0.61, r < 70 ? 12 : 15, ink, 'center', 600);
+    if (r >= 24) label(bg, 'VU', x, y - r * 0.61, r < 70 ? 12 : 15, ink, 'center', 600);
   }
   const names = mono ? ['Mono'] : channels(settings.vu.channels);
   return frame => {
@@ -361,9 +362,9 @@ const metrics = (dynamics: boolean): MakeInstrument => ({ ctx: c, w, h, settings
       });
       return;
     }
-    label(c, read(primary), w / 2, h * 0.35, big, blue, 'center', 800);
-    label(c, read(secondary[0]), w * 0.25, h * 0.83, small, blue, 'center', 700);
-    label(c, read(secondary[1]), w * 0.75, h * 0.83, small, blue, 'center', 700);
+    label(c, read(primary), w / 2, h * 0.35, big, blue, 'center', 800, w - 12);
+    label(c, read(secondary[0]), w * 0.25, h * 0.83, small, blue, 'center', 700, w / 2 - 8);
+    label(c, read(secondary[1]), w * 0.75, h * 0.83, small, blue, 'center', 700, w / 2 - 8);
   };
 };
 

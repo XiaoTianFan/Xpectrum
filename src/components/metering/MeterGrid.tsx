@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } fr
 import { Check, GripVertical, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { MeterId, meters } from '../../lib/metering/catalog';
 import type { MeterEngine } from '../../lib/metering/engine';
-import { arrange, geometry, Layout, reorder, resize, Size } from '../../lib/metering/layout';
+import { arrange, geometry, Layout, meterSize, reorder, resize, snapSize, Size } from '../../lib/metering/layout';
 import { MeterCanvas } from './MeterCanvas';
 import type { Waterfall } from './charts';
 import { defaults, type Settings } from '../../lib/metering/settings';
@@ -23,9 +23,15 @@ interface Props {
 type Action = 'move' | 'resize';
 type Gesture = {
   id: number;
-  move: (x: number, y: number) => void;
+  move: (x: number, y: number, alt: boolean) => void;
   finish: (commit: boolean) => void;
 };
+
+// Flex bases are rounded to subpixels by browsers. Leave one rounding unit
+// of slack so a complete row cannot wrap its final card by accident.
+function basis(w: number, columns: number) {
+  return 'calc(' + 100 * w / columns + '% - 0.02px)';
+}
 
 function MeterButtons({ id, reset, configure, custom }: {
   id: MeterId;
@@ -76,7 +82,9 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.target.getBoundingClientRect();
       end(false);
-      setGrid(geometry(width, height));
+      const element = gridRef.current;
+      const css = getComputedStyle(element);
+      setGrid(geometry(width, height, element.clientWidth - parseFloat(css.paddingLeft) - parseFloat(css.paddingRight)));
     });
     observer.observe(scroll.current, { box: 'border-box' });
     const cancel = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') end(false); };
@@ -100,7 +108,7 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
 
   function size(id: MeterId, next: Size) {
     change(sizedLayout(id, next));
-    announce(`${meters[id].name} resized to ${next.w} columns and ${Math.round(next.h * grid.step)} pixels high`);
+    announce(`${meters[id].name} resized to ${Math.round(next.w * grid.unit)} by ${Math.round(next.h * grid.step)} pixels`);
   }
 
   function key(e: KeyboardEvent, id: MeterId, action: Action) {
@@ -111,7 +119,9 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
     if (action === 'move') move(id, enabled[enabled.indexOf(id) + step]);
     else {
       const prev = sizes.get(id);
-      size(id, resize({ w: prev.w + (arrow < 2 ? step : 0), h: prev.h + (arrow >= 2 ? step * 3 : 0) }, grid.columns));
+      const pixels = step * (e.shiftKey ? 1 : 8);
+      size(id, resize({ w: prev.w + (arrow < 2 ? pixels / grid.unit : 0),
+        h: prev.h + (arrow >= 2 ? pixels / grid.step : 0) }, grid.columns, grid.minWidth));
     }
   }
 
@@ -123,43 +133,75 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
     const bounds = tile.getBoundingClientRect();
     const origin = { x: e.clientX, y: e.clientY, scroll: host.scrollTop };
     const initial = sizes.get(id);
-    const dx = gridRef.current.clientWidth / grid.columns;
-    let x = origin.x, y = origin.y;
-    let target: HTMLElement | null = null;
+    const start = slot.getBoundingClientRect();
+    const cards = Array.from(gridRef.current.querySelectorAll<HTMLElement>('[data-meter]'), (el: HTMLElement) => ({
+      el, id: el.dataset.meter as MeterId, box: el.getBoundingClientRect(),
+    }));
+    const targets = cards.filter(card => card.id !== id).map(card => ({
+      id: card.id, ...sizes.get(card.id),
+      natural: meterSize(layout, card.id, grid),
+      right: (card.box.right - start.left) / grid.unit,
+      bottom: (card.box.bottom - start.top) / grid.step,
+    }));
+    let x = origin.x, y = origin.y, free = e.altKey;
+    let target: MeterId = id;
     let next = initial;
     let animation = 0;
     let moved = false;
     e.currentTarget.setPointerCapture(e.pointerId);
 
     const preview = (plan: Map<MeterId, Size>) => {
-      gridRef.current?.querySelectorAll<HTMLElement>('[data-meter]').forEach(el => {
-        const { w, h } = plan.get(el.dataset.meter as MeterId);
-        el.style.gridColumnEnd = 'span ' + w;
+      const order = [...plan.keys()];
+      for (const { el, id: key } of cards) {
+        const { w, h } = plan.get(key);
+        el.style.order = String(order.indexOf(key));
+        el.style.width = basis(w, grid.columns);
         el.style.height = h * grid.step + 'px';
-      });
+      }
     };
-    const update = () => {
+    const update = (scrollPage = true) => {
       animation = 0;
       if (!moved) return;
       const box = host.getBoundingClientRect();
       const speed = Math.min(18, Math.max(-18, y < box.top + 38 ? (y - box.top - 38) / 3 :
         y > box.bottom - 38 ? (y - box.bottom + 38) / 3 : 0));
-      if (speed) {
+      if (scrollPage && speed) {
         const before = host.scrollTop;
         host.scrollTop += speed;
-        if (host.scrollTop !== before) animation = requestAnimationFrame(update);
+        if (host.scrollTop !== before) animation = requestAnimationFrame(() => update());
       }
       if (action === 'move') {
-        tile.style.transform = `translate3d(${x - origin.x}px, ${y - origin.y}px, 0)`;
-        const over = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-meter]');
-        if (over !== target) {
-          target?.removeAttribute('data-drop');
-          target = over && over !== slot && host.contains(over) ? over : null;
-          target?.setAttribute('data-drop', '');
+        tile.style.transform = `translate3d(${x - origin.x}px, ${y - origin.y}px, 0) scale(.44)`;
+        // Hit-test the original slots in scroll coordinates. Testing the
+        // reflowed siblings can oscillate between two targets at rest.
+        const py = y + host.scrollTop - origin.scroll;
+        let nearest = id, best = Infinity;
+        for (const card of cards) {
+          const b = card.box;
+          const distance = Math.hypot(Math.max(b.left - x, x - b.right, 0), Math.max(b.top - py, py - b.bottom, 0));
+          if (distance < best) { best = distance; nearest = card.id; }
         }
+        if (target !== nearest) {
+          target = nearest;
+          preview(arrange({ ...layout, order: reorder(layout.order, id, target) }, grid));
+        }
+        slot.dataset.placement = meters[id].name + ' · ' + (enabled.indexOf(target) + 1);
       } else {
-        const targetSize = resize({ w: initial.w + (x - origin.x) / dx,
-          h: initial.h + (y - origin.y + host.scrollTop - origin.scroll) / grid.step }, grid.columns);
+        const { size: targetSize, width, height } = snapSize({
+          w: initial.w + (x - origin.x) / grid.unit,
+          h: initial.h + (y - origin.y + host.scrollTop - origin.scroll) / grid.step,
+        }, targets, grid, free ? 0 : 6);
+        // Preserve the untouched dimension on a purely horizontal or vertical drag.
+        const adjustX = x !== origin.x;
+        const adjustY = y + host.scrollTop !== origin.y + origin.scroll;
+        if (!adjustX) targetSize.w = initial.w;
+        if (!adjustY) targetSize.h = initial.h;
+        for (const card of cards) {
+          card.el.toggleAttribute('data-snap-x', adjustX && !!width && (card.id === width || card.id === id));
+          card.el.toggleAttribute('data-snap-y', adjustY && !!height && (card.id === height || card.id === id));
+        }
+        slot.dataset.placement = Math.round(targetSize.w * grid.unit - (start.width - bounds.width)) + ' × ' +
+          Math.round(targetSize.h * grid.step - (start.height - bounds.height));
         if (next.w !== targetSize.w || next.h !== targetSize.h) {
           next = targetSize;
           preview(arrange(sizedLayout(id, next), grid));
@@ -169,30 +211,37 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
 
     gesture.current = {
       id: e.pointerId,
-      move(px, py) {
+      move(px, py, alt) {
+        free = alt;
         x = px;
         y = py;
         if (!moved) {
           if (Math.hypot(x - origin.x, y - origin.y) < 4) return;
           moved = true;
           if (action === 'move') {
-            Object.assign(tile.style, { left: bounds.left + 'px', top: bounds.top + 'px',
+            Object.assign(tile.style, {
+              transformOrigin: (origin.x - bounds.left) + 'px ' + (origin.y - bounds.top) + 'px',
+              left: bounds.left + 'px', top: bounds.top + 'px',
               width: bounds.width + 'px', height: bounds.height + 'px' });
           }
           slot.dataset.action = action;
         }
-        if (!animation) animation = requestAnimationFrame(update);
+        if (!animation) animation = requestAnimationFrame(() => update());
       },
       finish(commit) {
         if (animation) cancelAnimationFrame(animation);
         if (moved && commit) {
-          update();
-          if (animation) cancelAnimationFrame(animation);
-          if (action === 'move') move(id, target?.dataset.meter as MeterId);
+          update(false);
+          if (action === 'move') move(id, target);
           else if (next.w !== initial.w || next.h !== initial.h) size(id, next);
           else preview(sizes);
-        } else if (action === 'resize') preview(sizes);
-        target?.removeAttribute('data-drop');
+        } else if (moved) preview(sizes);
+        for (const { el } of cards) {
+          el.style.removeProperty('order');
+          delete el.dataset.snapX;
+          delete el.dataset.snapY;
+        }
+        delete slot.dataset.placement;
         delete slot.dataset.action;
         tile.removeAttribute('style');
       },
@@ -202,11 +251,11 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
   const events = (id: MeterId, action: Action) => ({
     onPointerDown: (e: PointerEvent<HTMLButtonElement>) => begin(e, id, action),
     onPointerMove: (e: PointerEvent) => {
-      if (gesture.current?.id === e.pointerId) gesture.current.move(e.clientX, e.clientY);
+      if (gesture.current?.id === e.pointerId) gesture.current.move(e.clientX, e.clientY, e.altKey);
     },
     onPointerUp: (e: PointerEvent) => {
       if (gesture.current?.id !== e.pointerId) return;
-      gesture.current.move(e.clientX, e.clientY);
+      gesture.current.move(e.clientX, e.clientY, e.altKey);
       end(true);
     },
     onPointerCancel: (e: PointerEvent) => { if (gesture.current?.id === e.pointerId) end(false); },
@@ -223,8 +272,7 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
           <button className="utility-button primary" onClick={openSettings}>Add meters</button>
         </div>
       )}
-      <div className="meter-grid" ref={gridRef}
-        style={{ gridTemplateColumns: `repeat(${grid.columns}, minmax(0, 1fr))` }}>
+      <div className="meter-grid" ref={gridRef}>
         {enabled.map(id => {
           const { w, h } = sizes.get(id);
           const meter = meters[id];
@@ -232,7 +280,7 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
           const average = 'cumulative' in options && options.cumulative === 'on';
           return (
             <section key={id} data-meter={id} aria-label={meter.name}
-              style={{ gridColumnEnd: 'span ' + w, height: h * grid.step }}>
+              style={{ width: basis(w, grid.columns), height: h * grid.step }}>
               <div className="meter-tile">
                 <div className="tile-heading">
                   <button className="meter-grip" aria-label={'Move ' + meter.name}
@@ -251,7 +299,7 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
                 <MeterCanvas id={id} engine={engine} rate={rate} mono={mono} settings={settings}
                   waterfall={id === 'waterfall' ? waterfall : undefined} />
                 <button className="meter-resize" aria-label={'Resize ' + meter.name}
-                  title="Drag or use arrow keys to resize" {...events(id, 'resize')}>
+                  title="Drag to resize. Hold Alt to skip snapping. Use arrows to resize, Shift for one pixel." {...events(id, 'resize')}>
                   <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
                     <path d="M3 15 15 3M9 15l6-6" stroke="currentColor" strokeWidth="1.3" />
                   </svg>

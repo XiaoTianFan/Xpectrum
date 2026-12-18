@@ -149,8 +149,10 @@ export const MeterCanvas = memo(function MeterCanvas({ id, engine, rate, mono, w
       schedule();
     });
     size.observe(el);
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
+    const observer = new IntersectionObserver(entries => {
+      // A rotation or live reflow can take this tile out of view and back
+      // before a single delivery. Paused meters need the final visibility.
+      visible = entries[entries.length - 1].isIntersecting;
       schedule();
     });
     observer.observe(el);

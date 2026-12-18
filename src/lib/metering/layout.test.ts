@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, defaultLayout, geometry, meterSize, readLayout, reorder, resize } from './layout';
+import { arrange, defaultLayout, geometry, meterSize, readLayout, reorder, resize, snapSize } from './layout';
 import { meterIds } from './catalog';
 
 test('automatic widths fill open space without changing stored sizes or order', () => {
@@ -60,4 +60,50 @@ test('storage can be missing, blocked, corrupt or from a different meter catalog
   assert.deepEqual(migrated.hidden, ['vu']);
   value = JSON.stringify({ order: old, hidden: old });
   assert.equal(readLayout().hidden.length, meterIds.length);
+});
+
+test('fractional meter sizes survive storage and allow automatic neighbors to flex and wrap', t => {
+  const layout = defaultLayout();
+  const grid = geometry(1240, 750, 1200);
+  layout.sizes.wide.levels = { w: 3.17, h: 25.325 };
+  const sized = arrange(layout, grid);
+  assert.deepEqual(sized.get('levels'), layout.sizes.wide.levels);
+  assert.equal(sized.get('vu').h, 25.325);
+  assert.ok(Math.abs(3.17 + 3 * sized.get('vu').w - 12) < 1e-8);
+  layout.sizes.wide.levels.w = 4.175;
+  const wrapped = arrange(layout, grid);
+  assert.ok(Math.abs(wrapped.get('vu').w * 2 + 4.175 - 12) < 1e-8);
+  assert.equal(wrapped.get('correlation').h, 29);
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  t.after(() => {
+    if (previous) Object.defineProperty(globalThis, 'localStorage', previous);
+    else Reflect.deleteProperty(globalThis, 'localStorage');
+  });
+  layout.sizes.narrow.vu = { w: .558, h: 27.125 };
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => JSON.stringify(layout) } });
+  assert.deepEqual(readLayout(), layout);
+});
+
+test('phone widths can fit two cards and wrap again without losing the saved size', () => {
+  const layout = defaultLayout();
+  layout.sizes.narrow.levels = { w: .49, h: 23.125 };
+  const pair = arrange(layout, geometry(390, 844, 382));
+  assert.equal(pair.get('levels').w, .49);
+  assert.equal(pair.get('vu').w, .51);
+  assert.equal(pair.get('loudness').w, 1);
+  const small = arrange(layout, geometry(320, 640, 312));
+  assert.equal(small.get('levels').w, 174 / 312);
+  assert.equal(small.get('vu').w, 1);
+  assert.equal(layout.sizes.narrow.levels.w, .49);
+});
+
+test('width and height align independently to nearby dimensions and edges in pixels', () => {
+  const grid = geometry(1220, 833, 1200);
+  const sizes = [{ id: 'vu' as const, w: 3.4, h: 25, natural: { w: 3, h: 24 }, right: 6.7, bottom: 54.75 }];
+  const raw = { w: 3.45, h: 54.25 };
+  assert.deepEqual(snapSize(raw, sizes, grid), { size: { w: 3.4, h: 54.75 }, width: 'vu', height: 'vu' });
+  assert.deepEqual(snapSize(raw, sizes, grid, 0).size, raw);
+  assert.deepEqual(snapSize({ w: 6.72, h: 24.1 }, sizes, grid).size, { w: 6.7, h: 24 });
+  assert.deepEqual(snapSize({ w: 3.49, h: 26.5 }, sizes, grid).size, { w: 3.49, h: 26.5 });
+  assert.deepEqual(snapSize({ w: 20, h: 2 }, [], grid).size, { w: 12, h: 21 });
 });
