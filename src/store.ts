@@ -1,5 +1,5 @@
 import type { PcmAudio } from './lib/dsp/pcm';
-import type { AudioTracks } from './lib/importAudio';
+import type { AudioTracks, VideoSource } from './lib/importAudio';
 import type { Spectrogram } from './lib/audioEngine';
 import { create } from 'zustand';
 
@@ -118,7 +118,10 @@ interface AppState {
   audioHistory: AudioHistoryState[];
   currentHistoryIndex: number;
   audioTracks: AudioTracks | null;
-  loadAudioDocument: (state: AudioHistoryState, tracks?: AudioTracks) => void;
+  video: VideoSource | null;
+  videoVisible: boolean;
+  setVideoVisible: (visible: boolean) => void;
+  loadAudioDocument: (state: AudioHistoryState, tracks?: AudioTracks, video?: VideoSource) => void;
   closeAudioDocument: () => void;
   pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean }) => void;
   undo: () => void;
@@ -189,12 +192,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   
   documentId: 0,
   audioTracks: null,
+  video: null,
+  videoVisible: false,
+  setVideoVisible: (visible) => set(state => ({ videoVisible: visible && !!state.video })),
   audioHistory: [],
   currentHistoryIndex: -1,
 
   closeAudioDocument: () => set(state => state.isProcessing ? state : ({
     documentId: state.documentId + 1,
     audioTracks: null,
+    video: null,
+    videoVisible: false,
     audioHistory: [],
     currentHistoryIndex: -1,
     addingSelection: false,
@@ -207,8 +215,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     detectionResult: null,
   })),
 
-  loadAudioDocument: (audioState: AudioHistoryState, audioTracks = null) => set({
-    audioTracks,
+  loadAudioDocument: (audioState: AudioHistoryState, audioTracks = null, video = null) => set({
+    audioTracks, video,
+    videoVisible: !!video && (get().video?.file !== video.file || get().videoVisible),
     documentId: get().documentId + 1,
     audioHistory: [audioState],
     currentHistoryIndex: 0,

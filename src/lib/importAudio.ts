@@ -138,7 +138,17 @@ export type AudioTracks = {
   downmixed: boolean;
 };
 
-export type DecodedMedia = { pcm: PcmAudio; tracks?: AudioTracks };
+// The editor's timeline starts at the first audible sample. Native media
+// and demuxed frames may use different origins (notably transport streams).
+export type VideoSource = {
+  file: File;
+  offset: number;
+  audioStart: number;
+  videoEnd?: number;
+  jpeg?: import('./aviAudio').MotionJpeg;
+};
+
+export type DecodedMedia = { pcm: PcmAudio; tracks?: AudioTracks; video?: VideoSource };
 
 function mayContainVideo(file: File, head: DataView) {
   if (head.byteLength >= 12) {
@@ -159,17 +169,19 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
 
   let source: Blob = file;
   let tracks: AudioTracks | undefined;
+  let video: VideoSource | undefined;
   if (head.byteLength >= 12 && head.getUint32(0) === 0x52494646 && head.getUint32(8) === 0x41564920) { // RIFF AVI
     const { extractAviTrack } = await import('./aviAudio');
     checkCancelled(progress);
     const avi = await extractAviTrack(file, head, progress, track);
+    if (avi?.hasVideo || !avi) video = { file, offset: 0, audioStart: 0, jpeg: avi?.jpeg };
     if (avi) {
       source = avi.audio;
       tracks = avi.tracks;
       if (avi.format) {
         const pcm = waveFormat(avi.format, 0, source.size);
         if (!pcm) throw new AudioImportError('This AVI needs audio conversion. Try a stereo PCM WAV export.');
-        return { pcm: await decodeWave(source, pcm, progress), tracks };
+        return { pcm: await decodeWave(source, pcm, progress), tracks, video };
       }
     }
   } else if (mayContainVideo(file, head)) {
@@ -177,6 +189,9 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
     checkCancelled(progress);
     const extracted = await extractAudio(file, head, progress, track);
     if (extracted) return extracted;
+    if (file.type.startsWith('video/') || /\.(mov|mp4|m4v|mkv|webm|3gp|ogv|m?ts|m2ts)$/i.test(file.name)) {
+      video = { file, offset: 0, audioStart: 0 };
+    }
   }
 
   const data = await read(source, 0, source.size, progress);
@@ -190,7 +205,7 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
   }
   checkCancelled(progress);
   if (decoded.numberOfChannels > 2) throw new AudioImportError(channelError);
-  return { pcm: PcmAudio.from(decoded), tracks };
+  return { pcm: PcmAudio.from(decoded), tracks, video };
 }
 
 export async function decodeAudioFile(file: File, progress?: JobProgress): Promise<PcmAudio> {

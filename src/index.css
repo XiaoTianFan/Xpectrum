@@ -168,6 +168,21 @@
   .view-switch button[aria-pressed=false]:hover, .utility-button:not(.primary):enabled:hover { background-color:#e6e3dc; }
   .utility-button.primary:hover { background-color:var(--color-brand-blue-hover); }
 }
+.video-toggle[aria-pressed=true] {
+  color:var(--color-brand-blue);
+  background:#e3ebff;
+  border-color:var(--color-brand-blue);
+}
+.has-video .app-actions { gap:clamp(6px,1vw,14px); }
+@media (max-width:1100px) {
+  .video-toggle span { display:none; }
+  .video-toggle { width:44px; padding-inline:0; }
+}
+@media (max-width:385px), (min-width:550px) and (max-width:805px) {
+  .has-video .upload-button { width:44px; padding:0; }
+  .has-video .upload-button span { display:none; }
+  .has-video .upload-button svg { display:block; }
+}
 .audio-tracks {
   display:flex;
   flex-shrink:0;

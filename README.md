@@ -131,6 +131,8 @@ The fingerprint workflow is designed around embedded audio watermarking rather t
 
 Choose **Upload** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Save any edits as a WAV before switching. The original video stays on your device and is unchanged.
 
+A floating picture follows the audio in **Spectrogram** and **Metering**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Upload** to hide or restore the picture. Hiding it releases the video decoder.
+
 Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
 
 ## Looping a selection

@@ -177,14 +177,33 @@ async function describe(track: InputAudioTrack, i: number) {
   return [String(i + 1), title, lang, codec?.toUpperCase(), layout].filter(Boolean).join(' · ');
 }
 
+export function openVideoInput(file: File, head: DataView) {
+  return new Input({
+    source: videoSource(file, head),
+    formats: [MP4, QTFF, WEBM, MATROSKA, MPEG_TS, OGG],
+  });
+}
+
+async function videoTiming(input: Input, track: InputAudioTrack, file: File) {
+  const pictures = await input.getVideoTracks();
+  if (!pictures.length) return;
+  const [firstAudio, firstFrame, end] = await Promise.all([
+    track.getFirstTimestamp().catch(() => 0), pictures[0].getFirstTimestamp().catch(() => 0),
+    pictures[0].getDurationFromMetadata().catch(() => null),
+  ]);
+  // AAC priming is already removed from our PCM. Keep a positive audio
+  // delay relative to the start of the movie, even on an alternate track.
+  const audioStart = Math.max(0, firstAudio);
+  const origin = Math.max(0, Math.min(firstFrame, audioStart));
+  const videoEnd = end && end > firstFrame ? end - origin : undefined;
+  return { file, offset: audioStart - origin, audioStart, videoEnd };
+}
+
 // Restrict inputs to local containers. Playlists must never trigger external requests.
 export async function extractAudio(
   file: File, head: DataView, progress?: JobProgress, preferred?: number,
 ): Promise<DecodedMedia | null> {
-  const input = new Input({
-    source: videoSource(file, head),
-    formats: [MP4, QTFF, WEBM, MATROSKA, MPEG_TS, OGG],
-  });
+  const input = openVideoInput(file, head);
   const abort = () => input.dispose();
   progress?.signal.addEventListener('abort', abort, { once: true });
   try {
@@ -223,7 +242,9 @@ export async function extractAudio(
       }
       progress?.signal.throwIfAborted();
       const downmixed = await track.getNumberOfChannels().catch(() => pcm.numberOfChannels) > 2;
-      return { pcm, tracks: tracks.length > 1 || downmixed ? { file, selected, labels, downmixed } : undefined };
+      const video = await videoTiming(input, track, file).catch(() => undefined);
+      progress?.signal.throwIfAborted();
+      return { pcm, video, tracks: tracks.length > 1 || downmixed ? { file, selected, labels, downmixed } : undefined };
     }
     if (tracks.length === 1) return null;
     throw new AudioImportError('This audio track could not be decoded. Try another track or export a stereo AAC or WAV file.');

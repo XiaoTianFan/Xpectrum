@@ -1,0 +1,86 @@
+.picture-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 30;
+  pointer-events: none;
+}
+.picture-layer.over-meters { top: min(60px, 30%); }
+.picture-window {
+  position: absolute;
+  top: 0;
+  left: 0;
+  overflow: hidden;
+  pointer-events: auto;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  cursor: grab;
+  background: #0d111b;
+  color: white;
+  border-radius: 10px;
+  box-shadow: 0 4px 18px #0e15283b, 0 0 0 1px #19203950;
+  container-type: size;
+}
+.picture-window:active { cursor: grabbing; }
+.picture-window video, .picture-window canvas {
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  object-fit: contain;
+  /* Keep Chromium's video overlay from punching a mirrored hole in the
+     WebGL spectrogram beneath it when the floating picture moves. */
+  clip-path: inset(0 round 10px);
+}
+.picture-window button {
+  position: absolute;
+  display: grid;
+  place-content: center;
+  height: min(44px, 50cqh);
+  min-width: 44px;
+  color: white;
+  touch-action: none;
+}
+.picture-window button:focus-visible { outline-color: white; }
+.picture-window button svg { filter: drop-shadow(0 1px 1px #000a); }
+.picture-window .picture-drag {
+  top: 0;
+  left: 0;
+  justify-content: start;
+  padding-left: 12px;
+  width: calc(100% - 44px);
+  cursor: inherit;
+}
+.picture-window .picture-hide { top: 0; right: 0; }
+.picture-drag svg, .picture-hide svg {
+  background: #111722a6;
+  width: 27px;
+  height: 27px;
+  padding: 4px;
+  border-radius: 50%;
+}
+.picture-hide:hover svg { background: #111722; }
+.picture-window .picture-size {
+  bottom: 0;
+  justify-content: end;
+  align-content: end;
+  padding: 0 6px 6px 0;
+  background: radial-gradient(circle at bottom right,#000a,transparent 75%);
+}
+.picture-size[data-handle=right] { right: 0; cursor: nwse-resize; }
+.picture-size[data-handle=left] { left: 0; transform: scaleX(-1); cursor: nesw-resize; }
+.picture-loading, .picture-error {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 20px 10px 6px;
+  gap: 8px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 600;
+}
+@container (height < 115px) {
+  .picture-error { padding: 20px 6px 0; font-size: 11px; }
+  .picture-error svg { display: none; }
+}

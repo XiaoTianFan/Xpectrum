@@ -8,14 +8,16 @@ Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** to bro
 | --- | --- |
 | Mono or stereo RIFF WAV, RF64 and BW64 | Direct PCM decoding for unsigned 8-bit and signed 16-, 24- and 32-bit samples, plus 32- and 64-bit IEEE float, including WAVE_FORMAT_EXTENSIBLE |
 | Sample rates from 8 to 96 kHz for those WAVs | Preserve the original rate for editing, export, playback and metering |
-| MOV, MP4, M4V, 3GP and QuickTime | Extract audio such as AAC or PCM from phone, tablet and desktop recordings. Video encoding such as HEVC or H.264 usually has no effect. |
+| MOV, MP4, M4V, 3GP and QuickTime | Extract audio such as AAC or PCM from phone, tablet and desktop recordings. HEVC or H.264 support affects the picture independently. |
 | WebM, MKV, Ogg video | Extract audio such as Opus, Vorbis, FLAC or AAC, subject to browser support. |
 | AVI and OpenDML AVI | Extract mono or stereo PCM or MP3 audio from desktop and camera recordings. |
 | MPEG transport streams including TS, MTS and M2TS | Read local camera files with compatible audio such as AAC. Streaming playlists are unsupported. |
 | Other rates, encodings and compressed audio | Use the browser decoder at 48 kHz. MP3, M4A, FLAC and Ogg support can differ across devices. |
 | More than two channels | Supported surround video tracks are mixed to stereo. For a multichannel WAV, export a mono or stereo mix first. |
 
-Xpectrum reads video containers on demand, skips picture decoding, and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Save your edits as a WAV before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
+Xpectrum reads local video containers on demand and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Save your edits as a WAV before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
+
+The floating picture uses a muted, inline player. Only the selected, edited audio reaches the output and meters. The player follows audio sample positions, including when a loop skips gaps. The browser can take a few frames to seek, particularly in high-resolution clips with widely separated key frames. If native playback fails, Xpectrum tries local frame decoding with WebCodecs, or reads individual Motion JPEG frames in AVI. Some devices can still analyze the audio without displaying the picture. For wider picture compatibility, use H.264 in MP4. **Save Audio** exports a WAV and leaves the movie intact.
 
 The direct path keeps the decoded sample rate from 8 to 96 kHz and reads samples into pages. When the browser lacks a direct decoder, Xpectrum tries to repackage the selected audio for the browser’s offline decoder. It can also try the original file with the system decoder for a single track. No microphone or screen capture is needed.
 

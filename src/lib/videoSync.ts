@@ -1,0 +1,176 @@
+import type { VideoSource } from './importAudio';
+import { useAppStore } from '../store';
+
+// Playback is always driven by the audio worklet, including when the editor
+// isn't mounted. Avoid routing video ticks back through React or into audio.
+export function followCursor(update: (seconds: number, moving: boolean, jump: boolean) => void) {
+  let last = -1;
+  let running = false;
+  const refresh = (wake = false) => {
+    const state = useAppStore.getState();
+    const file = state.audioHistory[state.currentHistoryIndex];
+    if (!file) return;
+    const time = file.duration * state.playheadProgress / 100;
+    const moving = state.isPlaying && !document.hidden;
+    const delta = time - last;
+    const jump = wake || (moving && !running) || delta < 0 || delta > 0.065;
+    // Wait for the first actual samples when Play needs to unlock a device.
+    if (moving && !running && !delta && !wake) return;
+    last = time;
+    running = moving;
+    update(time, moving, jump);
+  };
+  const unsubscribe = useAppStore.subscribe((state, previous) => {
+    if (state.playheadProgress !== previous.playheadProgress || state.isPlaying !== previous.isPlaying) refresh();
+  });
+  const visibility = () => refresh(true);
+  document.addEventListener('visibilitychange', visibility);
+  refresh(true);
+  return () => {
+    unsubscribe();
+    document.removeEventListener('visibilitychange', visibility);
+  };
+}
+
+export function mediaTime(seconds: number, offset: number, duration: number) {
+  const last = Number.isFinite(duration) ? Math.max(0, duration - .001) : Infinity;
+  return Math.max(0, Math.min(last, seconds + offset));
+}
+
+// Let the browser use its native video decoder at normal speed. Hard seek
+// for cuts, wraps, scrubbing and pause, but don't seek on every audio block.
+export function followNativeVideo(
+  video: HTMLVideoElement, source: VideoSource,
+  ready: (ratio: number) => void, fallback: () => void,
+) {
+  let disposed = false;
+  let stepping = false;
+  let starting = false;
+  let playing = false;
+  let time = 0;
+  let pendingJump = true;
+  let watchdog: number;
+  let lastSeek = -1;
+  video.defaultMuted = video.muted = true;
+  video.playsInline = true;
+  const url = URL.createObjectURL(source.file);
+  const sync = () => {
+    if (disposed || video.readyState < 1) return;
+    const duration = Math.min(source.videoEnd ?? Infinity, video.duration || Infinity);
+    const target = mediaTime(time, source.offset, duration);
+    const run = playing && !stepping && target + .001 < duration;
+    if (!run && !video.paused) video.pause();
+    // Collapse seeks if decoding a key frame takes longer than an audio tick.
+    if (video.seeking) return;
+    const error = target - video.currentTime;
+    // Some decoders quantize a seek to a frame. Do not seek back to
+    // the same unreachable timestamp on each subsequent seeked event.
+    if (Math.abs(error) > (!run || pendingJump ? .001 : .065) && target !== lastSeek) {
+      lastSeek = target;
+      video.currentTime = target;
+    } else if (run && Math.abs(error) < .065) {
+      lastSeek = -1;
+    }
+    pendingJump = false;
+    if (run && video.paused && !starting) {
+      starting = true;
+      video.play().catch(error => {
+        if (disposed || error.name === 'AbortError') return;
+        // Safari may require a gesture for a second media element. The
+        // audio clock can still present individual muted frames via seek.
+        stepping = true;
+        sync();
+      }).finally(() => { starting = false; });
+    }
+  };
+  const unavailable = () => { if (!disposed) fallback(); };
+  const loaded = () => {
+    if (!video.videoWidth || !video.videoHeight) return unavailable();
+    clearTimeout(timer);
+    ready(video.videoWidth / video.videoHeight);
+    sync();
+  };
+  const timer = window.setTimeout(unavailable, 8000);
+  video.addEventListener('error', unavailable);
+  video.addEventListener('loadeddata', loaded);
+  video.addEventListener('seeked', sync);
+  video.src = url;
+  const stop = followCursor((seconds, moving, jump) => {
+    pendingJump ||= jump || moving !== playing;
+    if (moving !== playing) lastSeek = -1;
+    playing = moving;
+    time = seconds;
+    sync();
+    // A suspended audio device must not leave the picture running by itself.
+    clearTimeout(watchdog);
+    if (moving) watchdog = window.setTimeout(() => {
+      playing = false;
+      lastSeek = -1;
+      sync();
+    }, 120);
+  });
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    stop();
+    clearTimeout(watchdog);
+    clearTimeout(timer);
+    video.removeEventListener('error', unavailable);
+    video.removeEventListener('loadeddata', loaded);
+    video.removeEventListener('seeked', sync);
+    video.pause();
+    video.removeAttribute('src');
+    video.load();
+    URL.revokeObjectURL(url);
+  };
+}
+
+// Motion JPEG in AVI needs no video codec. The AVI reader has already
+// indexed the file, so seek directly to a JPEG without loading the movie.
+export function followMotionJpeg(
+  canvas: HTMLCanvasElement, source: VideoSource,
+  ready: (ratio: number) => void, unavailable: () => void,
+) {
+  const { frames, rate } = source.jpeg!;
+  const ctx = canvas.getContext('2d', { alpha: false });
+  let target = 0, drawn = -1;
+  let busy = false, disposed = false;
+  const draw = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      while (!disposed && drawn !== target) {
+        const frame = target;
+        const image = await createImageBitmap(source.file.slice(frames[frame], frames[frame + 1], 'image/jpeg'));
+        try {
+          if (disposed) return;
+          if (drawn < 0) {
+            const scale = Math.min(1, 1280 / Math.max(image.width, image.height));
+            canvas.width = Math.max(1, Math.round(image.width * scale));
+            canvas.height = Math.max(1, Math.round(image.height * scale));
+            ready(image.width / image.height);
+          }
+          ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+          drawn = frame;
+        } finally {
+          image.close();
+        }
+      }
+    } catch {
+      if (!disposed) {
+        disposed = true;
+        unavailable();
+      }
+    } finally {
+      busy = false;
+    }
+  };
+  const stop = followCursor(seconds => {
+    target = Math.min(frames.length - 2, Math.floor(seconds * rate) * 2);
+    if (!document.hidden && !disposed) void draw();
+  });
+  return () => {
+    disposed = true;
+    stop();
+  };
+}

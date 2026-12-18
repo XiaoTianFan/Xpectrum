@@ -169,6 +169,7 @@ test('QuickTime import discovers all tracks by content and decodes the default o
   assert.equal(pcm.sampleRate, 48000);
   assert.ok(pcm.read(0).every(v => v === .125));
   const other = await decodeMediaFile(tracks.file, undefined, 0);
+  assert.equal(other.video, undefined, 'an audio-only movie must not show an empty picture window');
   assert.equal(other.tracks.selected, 0);
   assert.equal(other.pcm.numberOfChannels, 2);
   assert.ok(other.pcm.read(1).every(v => v === -.25));
@@ -221,7 +222,9 @@ test('AVI reads the enabled audio stream across segments and skips large video c
   const reads: number[] = [];
   const slice = file.slice.bind(file);
   file.slice = (start, end) => { reads.push(end - start); return slice(start, end); };
-  const { pcm, tracks } = await decodeMediaFile(file);
+  const { pcm, tracks, video } = await decodeMediaFile(file);
+  assert.equal(video.file, file);
+  assert.equal(video.offset, 0);
   assert.equal(tracks.selected, 1);
   assert.deepEqual(tracks.labels, ['1 · PCM · Mono', '2 · PCM · Mono']);
   assert.equal(pcm.sampleRate, 44100);

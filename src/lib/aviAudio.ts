@@ -1,6 +1,12 @@
 import { AudioImportError } from './importAudio';
 import type { JobProgress } from './dsp/pool';
 
+export interface MotionJpeg {
+  rate: number;
+  // Pairs of byte offsets. Decode only the frame under the audio cursor.
+  frames: number[];
+}
+
 type Chunk = { id: string; kind?: string; start: number; end: number };
 type Stream = { id: string; enabled: boolean; format?: DataView; codec?: string; channels: number };
 
@@ -52,6 +58,9 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
   const streams: Stream[] = [];
   const media: Chunk[] = [];
   let streamIndex = 0;
+  let hasVideo = false;
+  let jpeg: MotionJpeg | undefined;
+  let frameId: string;
   for await (const riff of chunks({ start: 0, end: file.size })) {
     if (riff.id !== 'RIFF' || (riff.kind !== 'AVI ' && riff.kind !== 'AVIX')) continue;
     for await (const list of chunks(riff)) {
@@ -66,7 +75,17 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
         for await (const part of chunks(entry)) {
           const size = part.end - part.start;
           if (part.id === 'strh' && size >= 12) {
-            const data = await read(part.start, 12);
+            const data = await read(part.start, Math.min(28, size));
+            if (tag(data, 0) === 'vids') {
+              hasVideo = true;
+              if (!jpeg && size >= 28 && /^(MJPG|JPEG)$/i.test(tag(data, 4))) {
+                const rate = data.getUint32(24, true) / data.getUint32(20, true);
+                if (rate > 0 && Number.isFinite(rate)) {
+                  jpeg = { rate, frames: [] };
+                  frameId = id.slice(0, 2) + 'dc';
+                }
+              }
+            }
             if (tag(data, 0) === 'auds') enabled = !(data.getUint32(8, true) & 1);
           }
           if (part.id === 'strf' && size >= 16) format = await read(part.start, Math.min(40, size));
@@ -93,6 +112,11 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
   // to the paged WAV reader or the browser's MP3 decoder.
   const parts: Blob[] = [];
   const collect = (chunk: Chunk) => {
+    if (jpeg && chunk.id === frameId) {
+      const offsets = jpeg.frames;
+      if (chunk.end > chunk.start) offsets.push(chunk.start, chunk.end);
+      else if (offsets.length) offsets.push(offsets.at(-2)!, offsets.at(-1)!); // Repeated frame
+    }
     if (chunk.id === track.id && chunk.end > chunk.start) parts.push(file.slice(chunk.start, chunk.end));
   };
   for (const list of media) {
@@ -107,7 +131,7 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
   const labels = streams.map((s, i) => [i + 1, s.codec, s.channels === 1 ? 'Mono' :
     s.channels === 2 ? 'Stereo' : s.channels + ' ch'].filter(Boolean).join(' · '));
   return {
-    audio: new Blob(parts),
+    audio: new Blob(parts), hasVideo, jpeg: jpeg?.frames.length ? jpeg : undefined,
     format: track.codec === 'PCM' ? track.format : undefined,
     tracks: streams.length > 1 ? { file, selected, labels, downmixed: false } : undefined,
   };

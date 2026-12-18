@@ -10,12 +10,15 @@ import { X } from 'lucide-react';
 
 const Metering = lazy(() => import('./components/metering/Metering'));
 
+const VideoPreview = lazy(() => import('./components/VideoPreview'));
+
 export default function App() {
   const [toolsOpen, setToolsOpen] = useState(false);
   const [view, setView] = useState<View>('spectrogram');
   const [visitedMeters, setVisitedMeters] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const metering = view === 'metering';
+  const video = useAppStore(state => state.video);
   const warning = useAppStore(state => state.processingWarning);
   const clearWarning = useAppStore(state => state.setProcessingWarning);
   function switchView(next: View) {
@@ -51,6 +54,11 @@ export default function App() {
         {visitedMeters && (
           <Suspense fallback={<div className="m-auto" role="status">Loading meters…</div>}>
             <Metering active={metering} />
+          </Suspense>
+        )}
+        {video && (
+          <Suspense fallback={null}>
+            <VideoPreview source={video} metering={metering} />
           </Suspense>
         )}
         {warning && (
