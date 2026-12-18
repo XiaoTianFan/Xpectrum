@@ -29,6 +29,8 @@ export const features = {
   tempo: ['Tempo', 'rhythm', 'BPM', '#b22340'],
   onsetRate: ['Onset rate', 'rhythm', '/s'],
   pulse: ['Pulse strength', 'rhythm', '%'],
+  momentaryLUFS: ['Momentary LUFS', 'level', 'LUFS'],
+  shortTermLUFS: ['Short-term LUFS', 'level', 'LUFS'],
   rms: ['RMS', 'level', 'dBFS'],
   peak: ['Sample peak', 'level', 'dBFS'],
   crest: ['Crest factor', 'level', 'dB'],
@@ -52,6 +54,7 @@ export const features = {
   mfcc: ['MFCC', 'timbre', '', 13],
 } as const;
 export type Feature = keyof typeof features;
+export const loudnessWindows: Partial<Record<Feature, string>> = { momentaryLUFS: '400 ms', shortTermLUFS: '3 s' };
 export const ids = Object.keys(features) as Feature[];
 export function dimensions(id: Feature) {
   const extra = features[id][3];
@@ -91,12 +94,13 @@ export function reading(result: Result, id: Feature, frame: number) {
   if (dimensions(id) > 1) return dimensions(id) + (id === 'mfcc' ? ' coeff.' : ' bands');
   const unit = features[id][2];
   if (!Number.isFinite(v[frame])) return '—';
+  if (unit === 'LUFS') return v[frame].toFixed(1);
   return v[frame].toFixed(id === 'complexity' ? 0 : unit ? 1 : 3) + (unit ? ' ' + unit : '');
 }
 
 export function layout(rate: number, length: number, options: Options) {
   const window = Math.max(512, Math.min(8192, 2 ** Math.round(Math.log2(.046 * rate))));
-  // Bound retained feature matrices to about 17 MiB per long recording.
+  // Bound retained feature matrices to about 18 MiB per long recording.
   const hop = Math.max(1, Math.round(rate * options.stepMs / 1000), Math.ceil(length / 60000));
   return { rate, window, hop, frames: Math.ceil(length / hop), duration: length / rate };
 }

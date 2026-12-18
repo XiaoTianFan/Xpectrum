@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PcmAudio } from '../dsp/pcm';
 import { createAnalysis } from './extract';
-import { defaults, ids, layout, type Options } from './model';
+import { defaults, ids, layout, reading, type Options } from './model';
 import { inputBlock } from './run';
 import { sessionFor } from './session';
 import { peakColumns } from './waveform';
@@ -43,7 +43,11 @@ test('packed stereo preserves anti-phase tones and distinguishes Mid, Side and q
   assert.equal(result.series.width[10], 100);
   assert.equal(result.series.correlation[10], -1);
   const mid = analyze(pcm, {input:'mid'});
-  for (const values of Object.values(mid.series)) assert.ok(values.every(Number.isFinite));
+  const { momentaryLUFS, shortTermLUFS, ...other } = mid.series;
+  for (const values of Object.values(other)) assert.ok(values.every(Number.isFinite));
+  assert.ok(momentaryLUFS.every(v => v === -Infinity));
+  assert.ok(shortTermLUFS.every(v => v === -Infinity));
+  assert.equal(mid.summary['Integrated LUFS'], '—');
   assert.deepEqual(mid.attacks, []);
   assert.equal(mid.series.width, undefined);
   assert.equal(mid.series.correlation, undefined);
@@ -173,4 +177,49 @@ test('multi-format downloads contain only selected data, timestamps and optional
   assert.deepEqual(JSON.parse(await summary.text()),{summary:{'RMS (dBFS)': -9.03}});
   const onsets = buildDownload({...result, attacks:[.3,.4]},{...options, dataset:'onsets',formats:['csv']});
   assert.equal(await onsets.text(),'milliseconds\n300.000000\n400.000000\n');
+});
+
+test('track loudness matches EBU R128 reference levels and both trailing windows', async () => {
+  // Three seconds per level, stereo 1 kHz. Expected readings from FFmpeg ebur128.
+  const x = tone(1000, 12).map((v, i) => v * 2 * 10 ** ([-18,-33,-12,-54][Math.floor(i/(rate*3))]/20));
+  const pcm = PcmAudio.fromChannels([x,x],rate);
+  const a = analyze(pcm,{groups:['level']},7);
+  const { momentaryLUFS: m, shortTermLUFS: s } = a.series;
+  const near = (actual: number, expected: number) => assert.ok(Math.abs(actual-expected) < .1, actual + ' vs ' + expected);
+  near(Number(a.summary['Integrated LUFS']),-14.3);
+  assert.equal(reading(a,'momentaryLUFS',19),'—');
+  assert.equal(reading(a,'shortTermLUFS',149),'—');
+  near(m[20],-18);
+  near(s[150],-18);
+  near(m[175],-33);
+  near(s[175],-18.8);
+  near(m[325],-12);
+  near(s[325],-19.6);
+  near(m[500],-54);
+  near(s[500],-13.8);
+  const b = analyze(pcm,{groups:['level'],stepMs:40,gate:-25},99);
+  assert.equal(a.summary['Integrated LUFS'],b.summary['Integrated LUFS']);
+  assert.deepEqual(b.series.momentaryLUFS,m.filter((_,i) => i%2 === 0));
+  assert.deepEqual(b.series.shortTermLUFS,s.filter((_,i) => i%2 === 0));
+  const options: DownloadOptions = { dataset:'timeline', name:'Levels', formats:['json'],
+    unit:'seconds', settings:false, timeline:['momentaryLUFS','shortTermLUFS'], summary:['Integrated LUFS'] };
+  const json = JSON.parse(await buildDownload(a,options).text());
+  assert.deepEqual(json.rows[0],[0,null,null]);
+  near(json.rows[175][1],-33);
+  near(json.rows[175][2],-18.8);
+  const summary = await buildDownload(a,{...options,dataset:'summary',formats:['csv']}).text();
+  assert.ok(summary.includes('Integrated LUFS,'+a.summary['Integrated LUFS']));
+});
+
+test('LUFS counts source channels once, includes the last complete block and gates quiet clips', () => {
+  const sr = 44100;
+  const x = Float32Array.from({length:sr*.4},(_,i) => 10**(-18/20)*Math.sin(2*Math.PI*1000*i/sr));
+  const run = (channels: Float32Array[], input: Options['input'] = 'source') =>
+    analyze(PcmAudio.fromChannels(channels,sr),{input,groups:['level']},3).summary['Integrated LUFS'];
+  assert.ok(Math.abs(Number(run([x])) + 21.01) < .1);
+  assert.ok(Math.abs(Number(run([x,x])) + 18) < .1);
+  assert.equal(run([x,x],'mid'),run([x]));
+  assert.equal(run([x,x],'side'),'—');
+  assert.equal(run([x.subarray(1)]),'—');
+  assert.equal(run([x.map(v => v*.001)]),'—');
 });

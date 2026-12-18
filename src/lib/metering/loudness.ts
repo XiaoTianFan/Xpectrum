@@ -54,7 +54,8 @@ class Gate {
   private energy = 0;
   private count = 0;
   private top = 0;
-  integrated = -Infinity;
+  private value = -Infinity;
+  private dirty = false;
 
   add(energy: number) {
     const level = toLUFS(energy);
@@ -65,6 +66,14 @@ class Gate {
     this.counts[index]++;
     this.energy += energy;
     this.count++;
+    this.dirty = true;
+  }
+
+  // Track analysis needs the relative gate only once. Live snapshots
+  // reuse the last value until another qualifying block arrives.
+  get integrated() {
+    if (!this.dirty) return this.value;
+    this.dirty = false;
     const relative = toLUFS(this.energy / this.count) - 10;
     const start = Math.max(0, Math.min(this.top, Math.round((relative + 70) * 100)));
     let sum = 0, n = 0;
@@ -72,7 +81,8 @@ class Gate {
       sum += this.sums[i];
       n += this.counts[i];
     }
-    this.integrated = toLUFS(sum / n);
+    this.value = toLUFS(sum / n);
+    return this.value;
   }
 }
 

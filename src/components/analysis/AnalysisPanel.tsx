@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ChartNoAxesCombined, ChevronDown, ChevronLeft, ChevronRight, Eye, EyeOff, SlidersHorizontal } from 'lucide-react';
 import { useAppStore, type AudioHistoryState } from '../../store';
-import { features, frameAt, ids, overlay, reading, tempoRanges, type Options, type Result } from '../../lib/analysis/model';
+import { features, frameAt, ids, loudnessWindows, overlay, reading, tempoRanges, type Options, type Result } from '../../lib/analysis/model';
 import { useAnalysis, type Session } from '../../lib/analysis/session';
 import { seekPlaybackToProgress } from '../../lib/useAudioPlayback';
 import './analysis.css';
@@ -85,8 +85,8 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
     {result && <>
       {changed && <p>Showing the previous run until you update.</p>}
       <div className="mir-highlights">
-        {['Key estimate','Tempo (BPM)','A4 tuning (Hz)'].map((label,i) => result.summary[label] !== undefined &&
-          <div key={label}><span>{['Key','BPM','A4 (Hz)'][i]}</span><strong>{result.summary[label]}</strong></div>)}
+        {['Key estimate','Tempo (BPM)','A4 tuning (Hz)','Integrated LUFS'].map((label,i) => result.summary[label] !== undefined &&
+          <div key={label} title={label}><span>{['Key','BPM','A4 (Hz)','LUFS-I'][i]}</span><strong>{result.summary[label]}</strong></div>)}
       </div>
       <Traces result={result} session={session}/>
       <button className="mir-show" onClick={onClose}>View timeline</button>
@@ -132,7 +132,7 @@ function Traces({ result, session }: { result: Result; session: Session }) {
     </div>
     <h4>Detail lane</h4>
     <div className="mir-list">
-      {ids.map(id => result.series[id] && !overlay(id) && <button key={id}
+      {ids.map(id => result.series[id] && !overlay(id) && <button key={id} title={loudnessWindows[id]}
         aria-label={features[id][0]} aria-pressed={lane === id} onClick={() => toggle(id)}>
         {lane === id ? <Eye size={15} /> : <EyeOff size={15}/>}
         <span>{features[id][0]}</span><output>{reading(result,id,frame)}</output>

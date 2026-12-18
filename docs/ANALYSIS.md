@@ -19,6 +19,12 @@ The horizontal axis is always source time. Tap the editor or the detail lane to 
 
 The slider at the bottom changes only the waveform and spectrogram opacities. Vertical waveform positions show sample amplitude. Selections and frequency traces still use time and frequency coordinates. Switch to **Edit** to draw a selection while keeping analysis visible.
 
+## Loudness
+
+**LUFS-I** in the summary strip is the integrated loudness of the full edited recording for the chosen input. Expand **Track summary** to find **Integrated LUFS**. The analysis uses the same ITU-R BS.1770 K-weighting and channel power sum as Metering. The integrated calculation uses 400 ms blocks with 75% overlap, a −70 LUFS absolute gate and a relative gate 10 LU below the absolute-gated mean. The Setup gate does not affect LUFS.
+
+Choose **Momentary LUFS** for the preceding 400 ms or **Short-term LUFS** for the preceding 3 seconds. Both detail lanes show the most recent complete window, updated every 100 ms. The initial stretch before a complete window and windows with zero energy are blank. A dash in the summary means no complete block passed the gate.
+
 ## What each group measures
 
 - **Pitch & harmony** uses interpolated spectral peaks and the harmonic-family matcher from the live pitch meter. The pitch gate is in dBFS. Salience is the percentage of detected partial power explained by the fundamental and its harmonics. Inharmonicity is the power-weighted relative deviation from the nearest harmonic. Dissonance is a weighted estimate of sensory roughness across up to 12 prominent partials. Chroma folds peaks from 55 to 4400 Hz into 12 pitch classes, normalized within each frame. Chroma change compares the current pitch-class profile to the one about 100 ms earlier using cosine distance. A value near 1 indicates very little overlap. The key estimate correlates the accumulated chroma with the 24 Krumhansl–Kessler major and minor profiles. Tuning uses the circular mean deviation of peaks from equal temperament, expressed as an equivalent A4 in Hz.
@@ -38,7 +44,7 @@ The processor sends bounded sample blocks to a local worker with enough overlap 
 
 Use **Download result** to choose one dataset and one or more formats. Multiple formats arrive in a single ZIP. A Web Worker prepares the files locally when supported.
 
-- **Time series** starts with source time in seconds or milliseconds. Use **Visible** to select the current overlays and detail lane, **All** for every available feature or **None** to start a custom list. Each component has its own column. Onset markers use 1 for an attack and 0 elsewhere. Missing pitch and tempo estimates are blank in CSV and TSV, and null in JSON.
+- **Time series** starts with source time in seconds or milliseconds. Use **Visible** to select the current overlays and detail lane, **All** for every available feature or **None** to start a custom list. Each component has its own column. Onset markers use 1 for an attack and 0 elsewhere. Missing pitch, tempo and LUFS readings are blank in CSV and TSV, and null in JSON.
 - **Track summary** saves the selected measurements as a two-column table or a JSON summary object.
 - **Onset times** gives one timestamp per detected attack.
 

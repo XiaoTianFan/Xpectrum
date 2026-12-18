@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { X } from 'lucide-react';
 import { useAppStore } from '../../store';
-import { dimensions, features, frameAt, names, overlay, reading, tempoRanges, type Feature, type Result } from '../../lib/analysis/model';
+import { dimensions, features, frameAt, loudnessWindows, names, overlay, reading, tempoRanges, type Feature, type Result } from '../../lib/analysis/model';
 import { useAnalysis } from '../../lib/analysis/session';
 import { frequencyToNormalized, getViewSpan, worldXToDisplayX } from '../../lib/spectrogramView';
 import { seekPlaybackToProgress } from '../../lib/useAudioPlayback';
@@ -155,18 +155,28 @@ function Trace({ result, id, view, size }: PlotProps & { result: Result; id: Fea
     } else {
       let lo = Infinity, hi = -Infinity;
       for (const value of values) { lo = Math.min(lo,value); hi = Math.max(hi,value); }
-      if (id === 'rms' || id === 'peak') { lo = -90; hi = Math.max(0,hi); }
+      if (loudnessWindows[id]) { lo = -70; hi = Math.max(0,hi); }
+      else if (id === 'rms' || id === 'peak') { lo = -90; hi = Math.max(0,hi); }
       else if (hi === lo) { lo--; hi++; }
-      ctx.beginPath();
-      for (let i = first; i < last; i++) {
-        const y = h-4 - Math.max(0,(values[i]-lo)/(hi-lo))*(h-8);
-        ctx.lineTo(x(i),y);
-      }
       ctx.strokeStyle = '#002fa7';
       ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.lineTo(w,h); ctx.lineTo(0,h); ctx.closePath();
-      ctx.fillStyle = '#002fa71c'; ctx.fill();
+      ctx.fillStyle = '#002fa71c';
+      // Keep the unmeasured lead-in and silent windows clear.
+      for (let i = first; i < last;) {
+        if (!Number.isFinite(values[i])) { i++; continue; }
+        const start = x(i);
+        ctx.beginPath();
+        let y: number;
+        do {
+          y = h-4 - Math.max(0,(values[i]-lo)/(hi-lo))*(h-8);
+          ctx.lineTo(x(i),y);
+          i++;
+        } while (i < last && Number.isFinite(values[i]));
+        ctx.lineTo(x(i),y);
+        ctx.stroke();
+        ctx.lineTo(x(i),h); ctx.lineTo(start,h); ctx.closePath();
+        ctx.fill();
+      }
     }
   }, [result, id, view, size]);
   return <canvas ref={canvas} aria-label={features[id][0] + ' over time'} onClick={e => {
@@ -182,7 +192,7 @@ function LaneCursor({ id, result, view, row }: { row: number; id: Feature; resul
   const value = result.series[id][frame*rows + row];
   const number = id === 'chroma' ? names[row] : id === 'mel' ? 'Band ' + (row+1) : 'C' + row;
   return <>
-    <span>{features[id][0]} · {rows === 1 ? reading(result, id, frame) :
+    <span>{features[id][0]}{loudnessWindows[id] && ' · ' + loudnessWindows[id]} · {rows === 1 ? reading(result, id, frame) :
       number + ' · ' + value.toFixed(2) + (id === 'mel' ? ' dB' : '')}</span>
     <i style={{ left: worldXToDisplayX(x, view) * 100 + '%' }}/>
   </>;

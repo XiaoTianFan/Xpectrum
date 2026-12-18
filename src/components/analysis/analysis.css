@@ -32,11 +32,13 @@
 .mir-summary dl { padding-bottom: 7px; font-size: 12px; }
 .mir-summary dl > div { display: flex; gap: 4px; justify-content: space-between; padding-block: 3px; }
 .mir-summary dd { font-weight: 750; }
-.mir-highlights { display: flex; gap: 8px; }
+.mir-highlights { display: flex; gap: 6px; }
 .mir-highlights:empty, .mir-list:empty { display: none; }
 .mir-highlights > div { flex: 1; display: flex; flex-direction: column; }
+.mir-highlights > div:first-child { flex: 1.35; }
+.mir-highlights > div:nth-child(2) { flex: .75; }
 .mir-highlights span { font-size: 11px; color: #665f56; font-weight: 600; }
-.mir-highlights strong { font-size: 15px; color: var(--color-brand-blue); white-space: nowrap; }
+.mir-highlights strong { font-size: clamp(13px, 1.1vw, 15px); color: var(--color-brand-blue); white-space: nowrap; }
 .mir-list { display: flex; flex-direction: column; gap: 3px; }
 .mir-list button { font-weight: 550; color: #4b4740; padding: 4px; font-size: 12px; }
 .mir-list button[aria-pressed=true] { color: #2d2925; background: #fffdfa; font-weight: 700; }

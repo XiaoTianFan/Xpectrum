@@ -1,3 +1,4 @@
+import { Loudness } from '../metering/loudness';
 import { fft } from '../fft';
 import { fundamentals, noteNumber, peaks } from '../metering/pitch';
 import { dimensions, features, ids, layout, type Options, type Result } from './model';
@@ -16,6 +17,7 @@ export function createAnalysis(rate: number, length: number, options: Options) {
     if (options.groups.includes(features[id][1])) series[id] = new Float32Array(frames * dimensions(id));
   }
   const { pitch, chroma, flux, rms, centroid, mel } = series;
+  const loudness = rms && new Loudness(rate);
   const size = n / 2, step = rate / n, gate = 10 ** (options.gate / 20);
   const re = new Float32Array(n), im = new Float32Array(n);
   const hann = Float32Array.from({ length: n }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / n));
@@ -40,6 +42,11 @@ export function createAnalysis(rate: number, length: number, options: Options) {
     }
     // Integrate each sample only once, regardless of analysis overlap.
     if (rms) {
+      // A frame at t reports the last complete trailing windows at t.
+      // Feed only its new PCM, excluding the overlapping FFT margins.
+      series.momentaryLUFS[f] = loudness.momentary;
+      series.shortTermLUFS[f] = loudness.shortTerm;
+      loudness.push(a.subarray(at, at + hop), planes[1]?.subarray(at, at + hop), false, 0, 0);
       for (let i = at; i < Math.min(at + hop, a.length); i++) {
         totalEnergy += .5 * (a[i]*a[i] + b[i]*b[i]);
         maxPeak = Math.max(maxPeak, Math.abs(a[i]), Math.abs(b[i]));
@@ -225,6 +232,8 @@ export function createAnalysis(rate: number, length: number, options: Options) {
         if (bpm) summary['Half / double time'] = bpm/2 + ' / ' + bpm*2;
       }
       if (rms) {
+        const { integrated } = loudness.snapshot(false);
+        summary['Integrated LUFS'] = Number.isFinite(integrated) ? round(integrated) : '—';
         summary['RMS (dBFS)'] = round(db(totalEnergy/length));
         summary['Peak (dBFS)'] = round(db(maxPeak*maxPeak));
         summary['Energy (FS²·s)'] = Number((totalEnergy/rate).toPrecision(5));
