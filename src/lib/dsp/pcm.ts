@@ -1,3 +1,5 @@
+import type { SourcePeaks } from './surround';
+
 // History shares unmodified PCM pages. No page is transferred to another thread:
 // jobs and the worklet receive owned copies so undo never points to detached data.
 export const PAGE_SIZE = 16384;
@@ -17,6 +19,7 @@ export class PcmAudio {
     readonly length: number,
     readonly planes: readonly (readonly Float32Array[])[],
     private readonly contiguous?: readonly Float32Array[],
+    readonly sourcePeaks?: SourcePeaks,
   ) {
     this.numberOfChannels = planes.length;
     this.duration = length / sampleRate;
@@ -34,8 +37,8 @@ export class PcmAudio {
     return new PcmAudio(sampleRate, length, planes, channels);
   }
 
-  static fromPages(planes: Float32Array[][], sampleRate: number, length: number) {
-    return new PcmAudio(sampleRate, length, planes);
+  static fromPages(planes: Float32Array[][], sampleRate: number, length: number, sourcePeaks?: SourcePeaks) {
+    return new PcmAudio(sampleRate, length, planes, undefined, sourcePeaks);
   }
 
   // The final FFT window of a short file is zero padded.
@@ -85,7 +88,7 @@ export class PcmAudio {
         }
       });
     }
-    return new PcmAudio(this.sampleRate, this.length, planes);
+    return new PcmAudio(this.sampleRate, this.length, planes, undefined, this.sourcePeaks);
   }
 }
 

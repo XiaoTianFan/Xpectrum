@@ -1,5 +1,6 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, type ChangeEvent } from 'react';
 import { Headphones, Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
+import { gainLabel, maxGainDb, muteDb } from '../lib/playbackGain';
 import { speeds } from '../lib/dsp/playbackRate';
 import { formatTime } from '../lib/spectrogramView';
 import { useAppStore } from '../store';
@@ -8,16 +9,14 @@ import { useAudioPlayback, toggleAudioPlayback } from '../lib/useAudioPlayback';
 export function Footer({ metering }: { metering: boolean }) {
   const isPlaying = useAppStore(state => state.isPlaying);
   const isProcessing = useAppStore(state => state.isProcessing);
-  const volume = useAppStore(state => state.volume);
   const isLooping = useAppStore(state => state.isLooping);
   const hasSelection = useAppStore(state => (state.loopOverride ?? state.selections).length > 0);
   const canAudition = useAppStore(state => state.selections.length > 0);
-  const { setVolume, toggleLoop } = useAppStore.getState();
+  const { toggleLoop } = useAppStore.getState();
   const { jumpToStart, jumpToEnd, jumpToProgress } = useAudioPlayback();
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
   const disabled = !loaded || isProcessing;
   const PlaybackIcon = isPlaying ? Pause : Play;
-  const VolumeIcon = volume === 0 ? VolumeX : volume < 50 ? Volume1 : Volume2;
   const skipStyle = 'grid size-11 place-items-center text-stone-600 enabled:hover:text-brand-blue disabled:opacity-40';
 
   if (metering && !loaded) return null;
@@ -43,14 +42,52 @@ export function Footer({ metering }: { metering: boolean }) {
         <SpeedControl disabled={disabled} />
       </div>
       {canAudition && <AuditionControls disabled={disabled} />}
-      <div className="volume-control flex items-center gap-2 min-w-0 justify-self-end text-stone-600">
-        <VolumeIcon size={18} className="shrink-0" />
-        <input type="range" min="0" max="100" value={volume} aria-label="Volume"
-          onChange={e => setVolume(e.target.valueAsNumber)}
-          className="h-11 w-24 min-w-0 accent-brand-blue" />
-      </div>
+      <PlaybackGain disabled={disabled} />
     </footer>
   );
+}
+
+function PlaybackGain({ disabled }: { disabled: boolean }) {
+  const db = useAppStore(s => s.volumeDb);
+  const channels = useAppStore(s => s.audioHistory[s.currentHistoryIndex]?.audioBuffer.sourcePeaks?.channels);
+  const set = useAppStore.getState().setVolumeDb;
+  const dialog = useRef<HTMLDialogElement>(null);
+  const label = gainLabel(db);
+  const Icon = db === muteDb ? VolumeX : db < -6 ? Volume1 : Volume2;
+  const slider = {
+    type: 'range', min: muteDb, max: maxGainDb, step: .1, value: db, disabled,
+    'aria-valuetext': label, onChange: (e: ChangeEvent<HTMLInputElement>) => set(e.target.valueAsNumber),
+  };
+  return <div className="volume-control" data-boost={db > 0}>
+    <button className="volume-value" aria-haspopup="dialog" disabled={disabled}
+      aria-label={'Adjust playback gain, ' + label} onClick={() => dialog.current.showModal()}>
+      <Icon size={17} aria-hidden="true"/><span>{label}</span>
+    </button>
+    <input {...slider} aria-label="Volume" />
+    <span aria-hidden="true" className="volume-tip">{label}</span>
+    <dialog className="speed-dialog gain-dialog" ref={dialog} aria-label="Playback gain"
+      onClick={e => { if (e.target === dialog.current) dialog.current.close(); }}>
+      <div>
+        <div className="flex items-center justify-between">
+          <h2 className="font-bold">Playback gain</h2>
+          <button className="grid size-11 place-items-center" aria-label="Close playback gain"
+            onClick={() => dialog.current.close()}><X size={18}/></button>
+        </div>
+        <div className="gain-adjust">
+          <button onClick={() => set(db - .1)} disabled={db <= muteDb} aria-label="Lower by 0.1 dB">−</button>
+          <output>{label}</output>
+          <button onClick={() => set(db + .1)} disabled={db >= maxGainDb} aria-label="Raise by 0.1 dB">+</button>
+        </div>
+        <input {...slider} aria-label="Fine playback gain" />
+        <div className="gain-presets">
+          <button onClick={() => set(muteDb)}>Mute</button>
+          <button onClick={() => set(0)}>Reset to 0 dB</button>
+        </div>
+        {channels && <p>The numbered bars show the {channels} source channels. Playback and edits use the stereo mix.</p>}
+        <p>Playback only for this recording. Boosting above 0 dB can cause clipping.</p>
+      </div>
+    </dialog>
+  </div>;
 }
 
 function AuditionControls({ disabled }: { disabled: boolean }) {

@@ -248,3 +248,48 @@ test('double-speed overlays carry every sample through true peak and integrated 
     assert.ok(Math.abs(layer.seconds - 4) < 1e-8);
   }
 });
+
+test('listening gain belongs to the open take across switches, edits, copies and closing', () => {
+  const state = useAppStore.getState;
+  const s = state();
+  s.openFiles([a,b].map(audio => ({audio})));
+  assert.equal(state().volumeDb,0);
+  s.setVolumeDb(-7.4);
+  s.switchRecording(1);
+  assert.equal(state().volumeDb,0);
+  s.setVolumeDb(24);
+  assert.equal(state().volumeDb,12);
+  s.setVolumeDb(5.6);
+  s.setIsPlaying(true);
+  s.switchRecording(0);
+  assert.equal(state().volumeDb,-7.4);
+  s.pushAudioHistory({...a});
+  s.undo();
+  assert.equal(state().volumeDb,-7.4);
+  s.compareCopy({...a});
+  assert.equal(state().volumeDb,-7.4);
+  s.setVolumeDb(-65);
+  assert.equal(state().volumeDb,-60);
+  s.closeAudioDocument();
+  assert.equal(state().volumeDb,5.6);
+  s.closeAudioDocument();
+  assert.equal(state().volumeDb,-7.4);
+  s.closeAll();
+  assert.equal(state().volumeDb,0);
+});
+
+test('different soundtracks in one movie restore their own playback dB', () => {
+  const state = useAppStore.getState;
+  const s = state();
+  const take = (selected: number) => ({audio:a, tracks:{file: {} as File, labels:['A','B'], selected, downmixed:false}});
+  s.openFiles([take(0)]);
+  s.setVolumeDb(2);
+  s.openFiles([take(1)],true);
+  assert.equal(state().volumeDb,0);
+  s.setVolumeDb(-8);
+  s.openFiles([take(0)],true);
+  assert.equal(state().volumeDb,2);
+  s.openFiles([take(1)],true);
+  assert.equal(state().volumeDb,-8);
+  s.closeAll();
+});

@@ -2,7 +2,7 @@ import {
   BufferTarget, EncodedAudioPacketSource, EncodedPacketSink, FlacOutputFormat, Mp3OutputFormat,
   Mp4OutputFormat, OggOutputFormat, Output, type InputAudioTrack,
 } from 'mediabunny';
-import { PcmAudio } from './dsp/pcm';
+import { mixDecoded } from './dsp/surround';
 import { trackBounds } from './trackTiming';
 import type { JobProgress } from './dsp/pool';
 
@@ -44,19 +44,12 @@ export async function decodeAudioPackets(track: InputAudioTrack, progress?: JobP
   }
   progress?.signal.throwIfAborted();
   const context = new OfflineAudioContext(1, 1, 48000);
-  let audio = await context.decodeAudioData(target.buffer);
+  const audio = await context.decodeAudioData(target.buffer);
   progress?.signal.throwIfAborted();
-  if (audio.numberOfChannels > 2) {
-    const downmix = new OfflineAudioContext(2, audio.length, audio.sampleRate);
-    const node = downmix.createBufferSource();
-    node.buffer = audio;
-    node.connect(downmix.destination);
-    node.start();
-    audio = await downmix.startRendering();
-  }
+  if (audio.numberOfChannels > 8) throw new Error('Unsupported channel count');
   const { start, length } = trackBounds(audio.length, audio.sampleRate, first ?? 0, duration);
   if (!length) throw new Error('Empty audio');
   const channels = Array.from({ length: audio.numberOfChannels },
     (_, c) => audio.getChannelData(c).subarray(start, start + length));
-  return PcmAudio.fromChannels(channels, audio.sampleRate);
+  return mixDecoded(channels, audio.sampleRate);
 }

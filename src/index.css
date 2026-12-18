@@ -431,3 +431,42 @@
   .has-audition .volume-control { width: 100%; justify-content: flex-end; }
   .has-audition input[aria-label=Volume] { width: min(32vw, 144px); }
 }
+
+.volume-control {
+  display: flex; align-items: center; min-width: 0; justify-self: end;
+  color: #514d47; gap: 9px; position: relative; font-variant-numeric: tabular-nums;
+}
+.volume-value { display: flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; }
+.volume-value span { min-width: 58px; font-size: 12px; font-weight: 700; text-align: right; white-space: nowrap; }
+.volume-value:hover, .gain-adjust output { color: var(--color-brand-blue); }
+.volume-control[data-boost=true] :is(.volume-value, .gain-adjust output) { color: #aa4000; }
+.volume-control > input, .gain-dialog input { height: 44px; touch-action: pan-y; }
+.volume-tip {
+  display: none; position: absolute; z-index: 55; right: 0; bottom: 100%; pointer-events: none;
+  padding: 5px 9px; border-radius: 5px; font-size: 13px; font-weight: 700; color: white;
+  background: var(--color-brand-blue); box-shadow: 0 1px 6px #17161a36; white-space: nowrap;
+}
+.volume-control[data-boost=true] .volume-tip { background: #aa4000; }
+.volume-control > input:is(:active,:focus-visible) + .volume-tip { display: block; }
+.gain-dialog { width: 336px; }
+.gain-dialog input { width: 100%; }
+.gain-adjust, .gain-presets { display: flex; gap: 8px; align-items: center; justify-content: space-between; }
+.gain-adjust button, .gain-presets button {
+  border-radius: 6px; background: white; border: 1px solid #bbb6ad; min-height: 44px;
+  font-size: 14px; font-weight: 700;
+}
+.gain-adjust button { width: 48px; font-size: 21px; }
+.gain-adjust output { font-weight: 800; font-size: 22px; }
+.gain-presets button { flex: 1; }
+.gain-dialog p { margin-top: 12px; font-size: 12px; line-height: 1.5; color: #57534e; }
+@media (max-width: 900px) {
+  .volume-control { gap: 4px; }
+  .volume-value { flex-direction: column; gap: 1px; }
+  .volume-value span { font-size: 11px; text-align: center; min-width: 50px; }
+}
+@media (max-width: 390px), (max-width: 745px) and (min-width: 640px), (max-width: 745px) and (max-height: 500px), (max-width: 549px) and (min-width: 470px) {
+  .volume-control { flex-direction: column; gap: 0; }
+  .volume-value { flex-direction: row; min-height: 22px; gap: 3px; }
+  .volume-value svg { width: 14px; height: 14px; }
+  .volume-control > input { height: 24px; max-width: 100%; }
+}

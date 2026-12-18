@@ -1,3 +1,4 @@
+import { clampGain } from './lib/playbackGain';
 import { closeRecording, openRecordings, switchRecording, toggleComparison, type ImportedRecording, type Recording } from './lib/recordings';
 import type { Speed } from './lib/dsp/playbackRate';
 import type { Audition } from './lib/dsp/audition';
@@ -177,8 +178,8 @@ export interface AppState {
   keepPitch: boolean;
   setSpeed: (speed: Speed) => void;
   setKeepPitch: (value: boolean) => void;
-  volume: number;
-  setVolume: (vol: number) => void;
+  volumeDb: number;
+  setVolumeDb: (db: number) => void;
   
   isProcessing: boolean;
   setIsProcessing: (proc: boolean) => void;
@@ -237,7 +238,7 @@ export const useAppStore = create<AppState>((set) => ({
   compareCopy: audio => set(state => {
     const next = openRecordings(state, [{ audio, tracks: state.audioTracks, video: state.video }], 'append');
     return {
-      ...next, comparison: [state.activeRecording, next.activeRecording],
+      ...next, volumeDb: state.volumeDb, comparison: [state.activeRecording, next.activeRecording],
       selections: state.selections, selectionInverted: state.selectionInverted, spectrogramView: state.spectrogramView,
       isLooping: state.isLooping, loopOverride: state.loopOverride, playheadProgress: state.playheadProgress,
     };
@@ -352,8 +353,8 @@ export const useAppStore = create<AppState>((set) => ({
   keepPitch: true,
   setSpeed: speed => set({ speed }),
   setKeepPitch: keepPitch => set({ keepPitch }),
-  volume: 80,
-  setVolume: (volume) => set({ volume }),
+  volumeDb: 0,
+  setVolumeDb: db => set({ volumeDb: clampGain(db) }),
   
   isProcessing: false,
   setIsProcessing: (proc) => set(proc ? { isProcessing: proc, isPlaying: false } : { isProcessing: proc }),

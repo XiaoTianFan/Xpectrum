@@ -88,9 +88,21 @@ test('imports are paged, bounded and cancellable', async () => {
   await assert.rejects(decodeAudioFile(file, { signal: ctrl.signal, update: () => ctrl.abort() }), { name: 'AbortError' });
 });
 
-test('empty, truncated, multichannel and invalid WAV files get actionable errors', async () => {
+test('multichannel WAV preserves independent peaks for the stereo editor, including across pages', async () => {
+  for (const count of [3,4,5,6,7,8]) {
+    const pcm = await decodeAudioFile(new File([makeWave(16, false, false, 100000, count)], 'mix.wav'));
+    assert.equal(pcm.numberOfChannels,2);
+    assert.equal(pcm.sourcePeaks.channels,count);
+    const values = new Float32Array(count);
+    pcm.sourcePeaks.read(pcm, 65520, 65630, values);
+    const expected = count === 5 ? [1,.5,0,.5,1 - 2**-15] : Array(count).fill(1);
+    assert.deepEqual([...values],expected);
+  }
+});
+
+test('empty, truncated, unsupported and invalid WAV files get actionable errors', async () => {
   await assert.rejects(decodeAudioFile(new File([], 'empty.wav')), /empty/);
-  await assert.rejects(decodeAudioFile(new File([makeWave(16, false, false, 10, 6)], 'six.wav')), /mono and stereo/);
+  await assert.rejects(decodeAudioFile(new File([makeWave(16, false, false, 10, 9)], 'nine.wav')), /eight audio channels/);
   const wav = makeWave(16, false, false, 10);
   await assert.rejects(decodeAudioFile(new File([wav.slice(0, -1)], 'cut.wav')), /incomplete/);
   new DataView(wav).setUint16(44, 0, true);
@@ -191,6 +203,9 @@ test('5.1 video import folds the center and surrounds into stereo without the LF
   const file = await makeMovie([[.1, -.2, .3, .97, .4, -.5]]);
   const { pcm, tracks } = await decodeMediaFile(file);
   assert.ok(tracks?.downmixed);
+  const peaks = new Float32Array(6);
+  pcm.sourcePeaks.read(pcm, 0, pcm.length, peaks);
+  assert.deepEqual([...peaks].map(v => Math.round(v*100)), [10,20,30,97,40,50]);
   assert.equal(pcm.numberOfChannels, 2);
   assert.ok(pcm.read(0).every(v => Math.abs(v - (.1 + .7 * Math.SQRT1_2)) < 1e-6));
   assert.ok(pcm.read(1).every(v => Math.abs(v - (-.2 - .2 * Math.SQRT1_2)) < 1e-6));

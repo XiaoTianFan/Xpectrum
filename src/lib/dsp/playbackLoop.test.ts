@@ -200,3 +200,20 @@ test('late switches recycle expired blocks, omit unheard samples from solo measu
   assert.equal(replies.at(-1).type, 'ended');
   assert.equal(replies.at(-1).samples, 456);
 });
+
+test('source channel peaks follow disjoint playback intervals and wrap without including gaps', async () => {
+  const {mixDecoded} = await import('./surround');
+  const planes = Array.from({length:6},(_,i) => {
+    const data = new Float32Array(4096).fill(1);
+    data.fill(i/16,0,1024);
+    data.fill((6-i)/16,2048,3072);
+    return data;
+  });
+  const pcm = mixDecoded(planes,48000);
+  const loop = new PlaybackLoop(pcm,[region(0,.25),region(.5,.75)]);
+  const out = new Float32Array(6);
+  pcm.sourcePeaks.read(loop,1800,2300,out);
+  assert.deepEqual([...out].map(n => n*16),[6,5,4,3,4,5]);
+  pcm.sourcePeaks.read(loop,2050,2070,out);
+  assert.deepEqual([...out].map(n => n*16),[0,1,2,3,4,5]);
+});

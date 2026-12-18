@@ -1,4 +1,5 @@
 import { timelineMode } from '../lib/dsp/audition';
+import { PlaybackMeter } from './PlaybackMeter';
 import { LayerStrip, Waveform, layerOpacity, SelectionLayer } from './EditorLayers';
 import { useAnalysis } from '../lib/analysis/session';
 import { AnalysisPlot, AnalysisLane } from './analysis/AnalysisPlot';
@@ -377,6 +378,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const map = (gainPreview || inverted) && selections.length > 0;
   return (
     <div className="editor-plot">
+    <div className="editor-row">
+    <div className="editor-timeline">
     <main
       className={'flex-1 relative bg-surface-main overflow-hidden isolate' + (currentAudioState ? ' cursor-crosshair touch-none' : '')}
       ref={containerRef}
@@ -478,10 +481,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       })}
       {currentAudioState && <Playhead view={spectrogramView} />}
     </main>
-    {currentAudioState && <>
-      <AnalysisLane {...props}/>
-      <LayerStrip />
-    </>}
+    {currentAudioState && <AnalysisLane {...props}/>}
+    </div>
+    {currentAudioState && <PlaybackMeter audio={currentAudioState.audioBuffer}/>}
+    </div>
+    {currentAudioState && <LayerStrip />}
     </div>
   );
 }

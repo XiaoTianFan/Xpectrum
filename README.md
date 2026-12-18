@@ -143,12 +143,22 @@ In **Tools → Analysis**, choose **Run analysis** to calculate all available me
 
 ## Comparing recordings
 
-Use **Upload** to select multiple files at once. Upload again to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection and zoom. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
+Use **Upload** to select multiple files at once. Upload again to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection, zoom and playback gain. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
 
 - Choose **Listen** A, B or C, or use the number keys **1–9**. Open the headphones menu to check full filenames, durations, sample rates and channel counts. Switching keeps the current time in seconds and continues playback if it was running. Only one recording is audible. A shorter take stops at its end.
 - In **Metering**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
 - For a repeated comparison, select a phrase in **Editor** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Align files to the same start time before importing if they have different lead-ins.
 - Use **×** to close the current take. In **Editor**, the list with an × closes all recordings. Save any edits first.
+
+## Matching playback levels
+
+Use the speaker slider to match takes by ear. Each recording starts at 0 dB (unity). The bottom stop mutes playback and the upper limit is +12 dB. Tap the dB value for a larger slider, 0.1 dB adjustments and **Reset to 0 dB**. The headphones menu lists the saved levels. Settings stay with each open take and alternate video soundtrack in the current session. Edits and Undo preserve the playback gain.
+
+For example, if A measures −14 LUFS and B measures −18 LUFS, try setting A to −4 dB and keeping B at 0 dB. Reducing the louder take preserves headroom. Playback gain leaves the file, exports, analysis and Metering comparisons unchanged.
+
+The thin bars at the right of **Editor** show sample peaks in dBFS after playback gain, Solo, Invert and speed changes. Hover or press and hold for exact values. A line holds recent peaks and a red light warns when the signal exceeds full scale. Lower the slider if that happens. The reading precedes hardware volume and any clipping at the device.
+
+For surround files, blue L/R bars show the audible stereo mix. Numbered green bars follow the original channels in decoder order with the same listening gain. These source indicators use peaks over 256 samples, before stereo edits or spectral audition. They include the low-frequency effects channel even when the mix omits it.
 
 ## Changing speed
 
@@ -234,7 +244,7 @@ On phones and tablets, **Play** requests media playback where supported. Opening
 
 ## Current Limitations
 
-- Editing is mono or stereo. Supported surround video tracks are mixed to stereo. There is no fixed file-size cap. Support for compressed formats depends on the browser.
+- Editing is mono or stereo. Supported multichannel WAVs and surround soundtracks with up to eight channels are mixed to stereo. There is no fixed file-size cap. Support for compressed formats depends on the browser.
 - Decoding and full-track operations still scale with the length of the recording. Large files and long histories can exhaust browser memory, especially on phones.
 - Watermark robustness is experimental and should be validated for your target audio workflow.
 - Browsers that disable WebAssembly SIMD or dedicated workers use slower fallback paths.

@@ -99,13 +99,13 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
     }
   }
   if (!streams.length) throw new AudioImportError('No audio track was found in this video. Choose a video with sound.');
-  const supported = (track: Stream) => !!track.codec && (track.channels === 1 || track.channels === 2);
+  const supported = (track: Stream) => !!track.codec && track.channels >= 1 && track.channels <= 8;
   const main = streams.findIndex(t => t.enabled && supported(t));
   const selected = preferred ?? (main < 0 ? streams.findIndex(supported) : main);
   const track = streams[selected];
   if (!track || !supported(track)) {
     if (streams.length === 1 && preferred === undefined) return null; // Try native AVI support.
-    throw new AudioImportError('Choose an AVI track with mono or stereo PCM or MP3 audio.');
+    throw new AudioImportError('Choose an AVI track with up to eight channels of PCM or MP3 audio.');
   }
 
   // Blob slices reference the local file. Only the selected audio is exposed
@@ -133,6 +133,6 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
   return {
     audio: new Blob(parts), hasVideo, jpeg: jpeg?.frames.length ? jpeg : undefined,
     format: track.codec === 'PCM' ? track.format : undefined,
-    tracks: streams.length > 1 ? { file, selected, labels, downmixed: false } : undefined,
+    tracks: streams.length > 1 ? { file, selected, labels, downmixed: track.channels > 2 } : undefined,
   };
 }

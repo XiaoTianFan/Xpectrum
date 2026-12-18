@@ -1,9 +1,10 @@
 import { PAGE_SIZE, PcmAudio } from './dsp/pcm';
+import { foldChannel, mixDecoded, SourcePeaks } from './dsp/surround';
 import type { JobProgress } from './dsp/pool';
 
 export class AudioImportError extends Error {}
 
-const channelError = 'Xpectrum supports mono and stereo. Export a one- or two-channel mix and try again.';
+const channelError = 'Xpectrum supports up to eight audio channels. Try a stereo mix.';
 const truncated = 'This WAV is incomplete. Download the original file in Files, then try again.';
 
 function checkCancelled(progress?: JobProgress) {
@@ -71,7 +72,7 @@ async function waveHeader(file: Blob, head: DataView, progress?: JobProgress): P
 // AVI audio stream headers also carry a WAVEFORMATEX descriptor.
 function waveFormat(format: DataView, offset: number, bytes: number): Wave | null {
   const channels = format.getUint16(2, true);
-  if (channels !== 1 && channels !== 2) throw new AudioImportError(channelError);
+  if (channels < 1 || channels > 8) throw new AudioImportError(channelError);
   let code = format.getUint16(0, true);
   if (code === 0xfffe) { // WAVE_FORMAT_EXTENSIBLE
     if (format.byteLength < 40 || format.getUint16(16, true) < 22) throw new AudioImportError(truncated);
@@ -107,7 +108,8 @@ function sampleReader(wave: Wave) {
 
 async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress) {
   const { channels, rate, length, offset, stride } = wave;
-  const planes = Array.from({ length: channels }, () => [] as Float32Array[]);
+  const peaks = channels > 2 ? new SourcePeaks(channels) : undefined;
+  const planes = Array.from({ length: Math.min(2, channels) }, () => [] as Float32Array[]);
   const sample = sampleReader(wave);
   // Cap encoded scratch at 1 MiB, independent of duration. Write directly into
   // history pages so a full-size interleaved buffer is never needed.
@@ -123,12 +125,17 @@ async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress) {
           const value = sample(bytes, i);
           pcm[j] = Number.isFinite(value) && Math.abs(value) <= 3.402823466e38 ? value : 0;
         }
-        planes[channel].push(pcm);
+        peaks?.capture(channel, pcm, start + page);
+        if (channel < 2) planes[channel].push(pcm);
+        else {
+          const index = (start + page) / PAGE_SIZE;
+          foldChannel(channels, channel, pcm, planes[0][index], planes[1][index]);
+        }
       }
     }
     progress?.update((start + count) / length);
   }
-  return PcmAudio.fromPages(planes, rate, length);
+  return PcmAudio.fromPages(planes, rate, length, peaks);
 }
 
 export type AudioTracks = {
@@ -204,8 +211,9 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
     throw new AudioImportError('This browser could not decode the file. Choose another recording or export its audio as a mono or stereo WAV.');
   }
   checkCancelled(progress);
-  if (decoded.numberOfChannels > 2) throw new AudioImportError(channelError);
-  return { pcm: PcmAudio.from(decoded), tracks, video };
+  if (decoded.numberOfChannels > 8) throw new AudioImportError(channelError);
+  const channels = Array.from({length: decoded.numberOfChannels}, (_,c) => decoded.getChannelData(c));
+  return { pcm: mixDecoded(channels, decoded.sampleRate), tracks, video };
 }
 
 export async function decodeAudioFile(file: File, progress?: JobProgress): Promise<PcmAudio> {

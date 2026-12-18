@@ -2,6 +2,7 @@ import { useEffect, useRef, type CSSProperties } from 'react';
 import { ChevronDown, Headphones, Layers, X, ListX } from 'lucide-react';
 import { useAppStore } from '../store';
 import { selectRecording } from '../lib/useAudioPlayback';
+import { gainLabel } from '../lib/playbackGain';
 import { formatTime } from '../lib/spectrogramView';
 import './recordingBar.css';
 
@@ -12,6 +13,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
   const processing = useAppStore(s => s.isProcessing);
   const group = useRef<HTMLDivElement>(null);
   const list = useRef<HTMLDialogElement>(null);
+  const activeDb = useAppStore(s => s.volumeDb);
   const current = useAppStore(s => s.audioHistory[s.currentHistoryIndex]);
   const { toggleComparison, clearComparison } = useAppStore.getState();
   useEffect(() => {
@@ -20,7 +22,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
     const key = (event: KeyboardEvent) => {
       if (event.repeat || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
           event.shiftKey || document.querySelector('dialog[open]') ||
-          (event.target instanceof Element && event.target.closest('input, textarea, select, [contenteditable]'))) return;
+          (event.target instanceof Element && event.target.closest('input:not([aria-label=Volume]), textarea, select, [contenteditable]'))) return;
       const file = files[Number(event.key) - 1];
       if (!file) return;
       event.preventDefault();
@@ -66,7 +68,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
                 }}>
                   <b>{file.label}</b>
                   <span>{file.name}
-                    <small>{formatTime(audio.duration)} · {audio.sampleRate / 1000} kHz · {audio.channels === 1 ? 'Mono' : 'Stereo'}</small>
+                    <small>{formatTime(audio.duration)} · {audio.sampleRate / 1000} kHz · {audio.audioBuffer.sourcePeaks ? audio.audioBuffer.sourcePeaks.channels + ' ch → Stereo' : audio.channels === 1 ? 'Mono' : 'Stereo'} · {gainLabel(doc?.volumeDb ?? activeDb)}</small>
                   </span>
                 </button>
                 {metering && <label>

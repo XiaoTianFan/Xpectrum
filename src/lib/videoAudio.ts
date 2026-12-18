@@ -4,6 +4,7 @@ import {
 } from 'mediabunny';
 import { AudioImportError, type DecodedMedia } from './importAudio';
 import { PAGE_SIZE, PcmAudio } from './dsp/pcm';
+import { foldChannel, SourcePeaks } from './dsp/surround';
 import { trackBounds } from './trackTiming';
 import type { JobProgress } from './dsp/pool';
 
@@ -74,11 +75,15 @@ function videoSource(file: File, head: DataView) {
 class AudioPages {
   private readonly planes: Float32Array[][];
   private scratch?: Float32Array;
+  private peaks?: SourcePeaks;
   private length = 0;
 
   constructor(private rate: number, private channels: number) {
     this.planes = Array.from({ length: Math.min(2, channels) }, () => []);
-    if (channels > 2) this.scratch = new Float32Array(PAGE_SIZE);
+    if (channels > 2) {
+      this.scratch = new Float32Array(PAGE_SIZE);
+      this.peaks = new SourcePeaks(channels);
+    }
   }
 
   append(sample: AudioSample) {
@@ -92,22 +97,17 @@ class AudioPages {
       for (let c = 0; c < this.planes.length; c++) {
         const plane = this.planes[c];
         if (!offset) plane.push(new Float32Array(PAGE_SIZE));
-        sample.copyTo(plane.at(-1)!.subarray(offset, offset + count), {
+        const dest = plane.at(-1)!.subarray(offset, offset + count);
+        sample.copyTo(dest, {
           format: 'f32-planar', planeIndex: c, frameOffset: pos, frameCount: count,
         });
+        this.peaks?.capture(c, dest, this.length);
       }
-      // Standard channel order. Fold centre and surround into stereo at
-      // -3 dB each, omitting the low-frequency effects channel on 5.1/7.1.
       for (let c = 2; c < this.channels; c++) {
-        if (c === 3 && this.channels >= 6) continue;
-        sample.copyTo(this.scratch, { format: 'f32-planar', planeIndex: c, frameOffset: pos, frameCount: count });
-        const center = this.channels !== 4 && (c === 2 || (this.channels === 7 && c === 4));
-        const side = (c - (this.channels === 5 || this.channels === 7 ? 1 : 0)) % 2;
-        for (let dest = 0; dest < 2; dest++) {
-          if (!center && side !== dest) continue;
-          const plane = this.planes[dest].at(-1)!;
-          for (let i = 0; i < count; i++) plane[offset + i] += this.scratch[i] * Math.SQRT1_2;
-        }
+        const extra = this.scratch.subarray(0, count);
+        sample.copyTo(extra, { format: 'f32-planar', planeIndex: c, frameOffset: pos, frameCount: count });
+        this.peaks.capture(c, extra, this.length);
+        foldChannel(this.channels, c, extra, this.planes[0].at(-1).subarray(offset), this.planes[1].at(-1).subarray(offset));
       }
       // Raw float recordings can contain non-finite values. A single NaN
       // would otherwise poison every FFT window containing that sample.
@@ -134,7 +134,8 @@ class AudioPages {
       plane.length = Math.ceil(length / PAGE_SIZE);
       if (length % PAGE_SIZE) plane[plane.length - 1] = plane.at(-1)!.subarray(0, length % PAGE_SIZE);
     }
-    return PcmAudio.fromPages(this.planes, this.rate, length);
+    if (this.peaks) this.peaks.offset = start;
+    return PcmAudio.fromPages(this.planes, this.rate, length, this.peaks);
   }
 }
 

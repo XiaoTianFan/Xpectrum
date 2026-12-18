@@ -1,3 +1,4 @@
+import { amplitude } from './playbackGain';
 import { timelineMode } from './dsp/audition';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './audioSession';
 import { PcmAudio, playbackUpdate } from './dsp/pcm';
@@ -9,7 +10,6 @@ import { useAppStore } from '../store';
 
 let audioCtx: AudioContext | null = null;
 let workletNode: AudioWorkletNode | null = null;
-let gainNode: GainNode | null = null;
 let loadedBuffer: PcmAudio | null = null;
 let playbackModule: Promise<void> | null = null;
 let resuming: Promise<void> | null = null;
@@ -26,7 +26,7 @@ let clock: {
 
 let currentLoop: PlaybackLoop | null = null;
 
-type PlayedRange = (buffer: PcmAudio, start: number, end: number, source: PlaybackSource) => void;
+type PlayedRange = (buffer: PcmAudio, start: number, end: number, source: PlaybackSource, peaks: Float32Array) => void;
 const rangeListeners = new Set<PlayedRange>();
 export function observePlayback(listener: PlayedRange) {
   rangeListeners.add(listener);
@@ -78,7 +78,7 @@ function reportPlaybackError(error: unknown) {
 
 export function useAudioPlayback() {
   const isPlaying = useAppStore(state => state.isPlaying);
-  const volume = useAppStore(state => state.volume);
+  const volumeDb = useAppStore(state => state.volumeDb);
   const speed = useAppStore(state => state.speed);
   const stretch = useAppStore(state => state.speed !== 1 && state.keepPitch);
   const repeat = useAppStore(state => state.isLooping);
@@ -140,10 +140,11 @@ export function useAudioPlayback() {
   }, [documentId, currentBuffer, loop, setPlayheadProgress]);
 
   useEffect(() => {
-    if (gainNode) {
-      gainNode.gain.value = volume / 100;
+    // Playback starts and A/B handoffs already carry their own gain.
+    if (clock?.session === session && clock.recording === useAppStore.getState().activeRecording) {
+      workletNode?.port.postMessage({ type: 'gain', session, gain: amplitude(volumeDb) });
     }
-  }, [volume]);
+  }, [volumeDb]);
 
   useEffect(() => {
     if (!currentBuffer) return;
@@ -260,7 +261,7 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number, all
   if (playbackWindow) resident = null;
   workletNode.port.postMessage({
     type: 'play',
-    session: requested,
+    session: requested, gain: amplitude(useAppStore.getState().volumeDb),
     offsetSamples: monitor ? 0 : offsetSamples,
     ranges: playbackWindow ? undefined : loop?.ranges,
     streamLength: playbackWindow ? monitor?.length ?? source.length : undefined,
@@ -296,6 +297,7 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
   const next = previous + 1;
   workletNode.port.postMessage({
     type: 'play', session: next, continueSession: previous, compare: !monitorChange && comparison.includes(clock.recording),
+    gain: amplitude(useAppStore.getState().volumeDb),
     offsetSamples: position, streamLength: monitor?.length ?? source.length, blocks,
   }, blocks.flatMap(block => block.channels.map(s => s.buffer as ArrayBuffer)));
   session = next;
@@ -320,7 +322,7 @@ async function ensurePlaybackGraph(buffer: PcmAudio, stream: boolean) {
   if (!workletNode) {
     // Cache the module per context. Pausing during download must not connect
     // the output until the next Play, or register the processor twice.
-    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=4`);
+    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=5`);
     try {
       await playbackModule;
     } catch (error) {
@@ -393,10 +395,6 @@ function outputChannels(buffer: PcmAudio) {
 }
 
 function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
-  gainNode = context.createGain();
-  gainNode.gain.value = useAppStore.getState().volume / 100;
-  gainNode.connect(context.destination);
-
   workletNode = new AudioWorkletNode(context, 'xpectrum-playback-processor', {
     numberOfInputs: 0,
     numberOfOutputs: 1,
@@ -425,7 +423,7 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
       ? sourceSample(frame, active.start, active.speed, active.source.length) : frame;
     const from = at(message.playedFrom), to = at(message.samples);
     if (from < to) {
-      for (const listener of rangeListeners) listener(buffer, from, to, active.source);
+      for (const listener of rangeListeners) listener(buffer, from, to, active.source, message.peaks);
     }
 
     if (message.type === 'position') {
@@ -446,7 +444,7 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
     }
   };
 
-  workletNode.connect(gainNode);
+  workletNode.connect(context.destination);
 }
 
 function stopPlaybackGraph() {
@@ -457,10 +455,8 @@ function stopPlaybackGraph() {
     workletNode.port.close();
   }
   workletNode?.disconnect();
-  gainNode?.disconnect();
 
   workletNode = null;
-  gainNode = null;
   loadedBuffer = resident = null;
   clock = null;
 }

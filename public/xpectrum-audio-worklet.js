@@ -1,5 +1,5 @@
 class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
-  constructor() {
+  constructor(options) {
     super();
 
     this.channels = [];
@@ -11,9 +11,21 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
     this.reportSize = Math.round((typeof sampleRate === 'number' ? sampleRate : 48000) / 25);
     this.reportStart = 0;
     this.session = 0;
+    this.gain = this.target = 1;
+    this.ramp = 0;
+    this.rampSize = Math.round((typeof sampleRate === 'number' ? sampleRate : 48000) * .005);
+    this.peaks = new Float32Array(options?.outputChannelCount?.[0] ?? 2);
 
     this.port.onmessage = (event) => {
       const message = event.data;
+
+      if (message.type === 'gain') {
+        if (message.session === this.session && Number.isFinite(message.gain) && message.gain !== this.target) {
+          this.target = message.gain;
+          this.ramp = this.rampSize;
+        }
+        return;
+      }
 
       if (message.type === 'unload') {
         this.channels = [];
@@ -57,6 +69,11 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
           this.isPlaying = false;
         }
         this.session = message.session;
+        // Change clips and their trims in one render quantum. A boosted
+        // quiet take must never lend its gain to the next loud take.
+        this.gain = this.target = message.gain ?? 1;
+        this.ramp = 0;
+        this.peaks.fill(0);
         this.position = clampSample(follow ? this.position : offset, this.length);
         // Visible reference tracks were measured on the same timeline. Pass
         // their unreported tail along once, including across a loop boundary.
@@ -94,7 +111,8 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
   // Report exact ranges instead of copying PCM or computing spectra on the
   // real-time thread. The page owns the same samples in immutable pages.
   report(type) {
-    this.port.postMessage({ type, session: this.session, samples: this.position, playedFrom: this.reportStart });
+    this.port.postMessage({ type, session: this.session, samples: this.position, playedFrom: this.reportStart, peaks: this.peaks });
+    this.peaks.fill(0);
     this.reportStart = this.position;
   }
 
@@ -133,11 +151,24 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         continue;
       }
       if (offset < 0 || count <= 0) break;
+      // Smooth manual adjustments over 5 ms. Accumulate per-channel
+      // post-gain peaks while writing, without a second pass or audio node.
+      const ramp = Math.min(count, this.ramp);
+      const step = ramp ? (this.target - this.gain) / this.ramp : 0;
       for (let channel = 0; channel < output.length; channel++) {
         const source = channels[Math.min(channel, channels.length - 1)];
         const dest = output[channel];
-        for (let i = 0; i < count; i++) dest[written + i] = source[offset + i];
+        let peak = this.peaks[channel];
+        for (let i = 0; i < count; i++) {
+          const gain = i < ramp ? this.gain + step * (i + 1) : this.target;
+          const value = source[offset + i] * gain;
+          dest[written + i] = value;
+          peak = Math.max(peak, Math.abs(value));
+        }
+        this.peaks[channel] = peak;
       }
+      this.ramp -= ramp;
+      this.gain = this.ramp ? this.gain + step * ramp : this.target;
       this.position += count;
       written += count;
       // Continue filling this very render quantum across a selection edge.

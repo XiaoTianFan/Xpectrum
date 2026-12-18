@@ -6,14 +6,14 @@ Use **Choose file** or **Upload**. In iOS Safari, choose **Choose Files** to bro
 
 | Input | Handling |
 | --- | --- |
-| Mono or stereo RIFF WAV, RF64 and BW64 | Direct PCM decoding for unsigned 8-bit and signed 16-, 24- and 32-bit samples, plus 32- and 64-bit IEEE float, including WAVE_FORMAT_EXTENSIBLE |
+| RIFF WAV, RF64 and BW64 with 1–8 channels | Direct PCM decoding for unsigned 8-bit and signed 16-, 24- and 32-bit samples, plus 32- and 64-bit IEEE float, including WAVE_FORMAT_EXTENSIBLE |
 | Sample rates from 8 to 96 kHz for those WAVs | Preserve the original rate for editing, export, playback and metering |
 | MOV, MP4, M4V, 3GP and QuickTime | Extract audio such as AAC or PCM from phone, tablet and desktop recordings. HEVC or H.264 support affects the picture independently. |
 | WebM, MKV, Ogg video | Extract audio such as Opus, Vorbis, FLAC or AAC, subject to browser support. |
-| AVI and OpenDML AVI | Extract mono or stereo PCM or MP3 audio from desktop and camera recordings. |
+| AVI and OpenDML AVI | Extract PCM or MP3 audio from desktop and camera recordings. |
 | MPEG transport streams including TS, MTS and M2TS | Read local camera files with compatible audio such as AAC. Streaming playlists are unsupported. |
 | Other rates, encodings and compressed audio | Use the browser decoder at 48 kHz. MP3, M4A, FLAC and Ogg support can differ across devices. |
-| More than two channels | Supported surround video tracks are mixed to stereo. For a multichannel WAV, export a mono or stereo mix first. |
+| More than two channels | Up to eight decoded channels are mixed to stereo for editing, playback, analysis and export. Editor keeps a separate peak display for each source channel. |
 
 Xpectrum reads local video containers on demand and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Export your edits before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
 
@@ -29,7 +29,7 @@ There is **no fixed app-level file-size or duration limit**. The device has to h
 
 ## Choosing an input
 
-- **File playback.** Open a recording, press Play and switch between **Editor** and **Metering**. File meters read the played samples including edits, before the listening volume control. Muting the player leaves measurements unchanged. With [Solo or Invert](../README.md#listening-to-a-selection) enabled, the active layer measures the sound you are auditioning. Reference layers follow the same time intervals with their own audio. Pause holds readings. With [Loop](../README.md#looping-a-selection) on, the meters follow the selected ranges, skip gaps and keep accumulating readings across repeats. Choose **Reset** to clear readings and history without moving the playhead.
+- **File playback.** Open a recording, press Play and switch between **Editor** and **Metering**. The [Editor meter](../README.md#matching-playback-levels) follows playback gain. The meters in this view read the played samples including edits, before the listening volume control. Muting the player leaves measurements unchanged. With [Solo or Invert](../README.md#listening-to-a-selection) enabled, the active layer measures the sound you are auditioning. Reference layers follow the same time intervals with their own audio. Pause holds readings. With [Loop](../README.md#looping-a-selection) on, the meters follow the selected ranges, skip gaps and keep accumulating readings across repeats. Choose **Reset** to clear readings and history without moving the playhead.
 - **Shared audio.** With no recording open, choose **Share audio**, select a tab or a screen and enable audio sharing in the browser prompt. If the browser shares only video, Xpectrum releases the stream and explains how to try again. A website cannot grant itself access to system playback. Browser, OS and selected source determine whether an audio track is offered. Desktop Chromium with a shared audio tab is a good starting point. iOS Safari cannot listen to audio from other apps.
 - **Microphone.** Choose **Microphone** explicitly to analyze a connected input. The browser asks for permission. The app requests unprocessed audio when supported. Device processing, channel count and sample rate can still vary.
 

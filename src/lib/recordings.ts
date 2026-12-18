@@ -10,7 +10,7 @@ export interface ImportedRecording {
 }
 
 type Document = Pick<AppState, 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
-  'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'>;
+  'volumeDb' | 'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'>;
 
 export interface Recording {
   id: number;
@@ -20,6 +20,7 @@ export interface Recording {
   // The active document lives in the editor. Park only inactive histories,
   // by reference, so switching never copies PCM or spectrogram tiles.
   parked?: Document;
+  soundtrackGains?: Record<number, number>;
 }
 
 const colors = ['#1545c0', '#cc3040', '#ad7200', '#008365', '#8d43bc', '#137a9b', '#c05410', '#b02c88'];
@@ -33,9 +34,9 @@ function label(index: number) {
 }
 
 function park(s: Document): Document {
-  const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, addingSelection,
+  const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, volumeDb, addingSelection,
     selections, selectionInverted, spectrogramView, detectionResult } = s;
-  return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, addingSelection,
+  return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, volumeDb, addingSelection,
     selections, selectionInverted, spectrogramView, detectionResult };
 }
 
@@ -43,7 +44,7 @@ function documentFor(input?: ImportedRecording): Document {
   return {
     audioHistory: input ? [input.audio] : [], currentHistoryIndex: input ? 0 : -1,
     audioTracks: input?.tracks ?? null, video: input?.video ?? null, videoVisible: !!input?.video,
-    addingSelection: false, selectionInverted: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
+    volumeDb: 0, addingSelection: false, selectionInverted: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
   };
 }
 
@@ -58,8 +59,12 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
   const doc = documentFor(inputs[0]);
   if (doc.video?.file === state.video?.file) doc.videoVisible = !!doc.video && state.videoVisible;
   if (mode === 'track' && state.activeRecording >= 0) {
-    const recordings = state.recordings.map(r => r.id === state.activeRecording
-      ? { ...r, name: inputs[0].audio.sourceFileName } : r);
+    const recordings = state.recordings.map(r => {
+      if (r.id !== state.activeRecording) return r;
+      const soundtrackGains = { ...r.soundtrackGains, [state.audioTracks?.selected ?? 0]: state.volumeDb };
+      doc.volumeDb = soundtrackGains[doc.audioTracks?.selected ?? 0] ?? 0;
+      return { ...r, name: inputs[0].audio.sourceFileName, soundtrackGains };
+    });
     return { ...fresh, ...doc, recordings, activeRecording: state.activeRecording, comparison: state.comparison };
   }
   const recordings = mode === 'append' ? state.recordings.map(r =>

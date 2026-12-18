@@ -79,3 +79,43 @@ test('the shipped worklet plays changed pages, undo, stereo tails and replacemen
   assert.ok(render(0)[1].every(sample => sample === 0));
   assert.equal(edited.read(1, offset, 1)[0], 0.75, 'transferring data must not detach history');
 });
+
+test('monitor gain is atomic on A/B, ramps on slider changes and reports post-gain peaks', async () => {
+  const script = await readFile(new URL('../../../public/xpectrum-audio-worklet.js', import.meta.url), 'utf8');
+  const events: {peaks: Float32Array}[] = [];
+  const port = { onmessage: null, postMessage: data => events.push(structuredClone(data)) };
+  let player;
+  runInNewContext(script, {
+    AudioWorkletProcessor: class { port = port; },
+    sampleRate: 48000,
+    registerProcessor: (_,ctor) => { player = new ctor(); },
+  });
+  const send = data => port.onmessage({data});
+  const render = (count: number) => {
+    const out = [new Float32Array(count),new Float32Array(count)];
+    player.process([], [out]);
+    return out;
+  };
+  const block = (v: number) => [new Float32Array(12000).fill(v),new Float32Array(12000).fill(-v/2)];
+  send({ type:'load', channels:block(.125), length:12000 });
+  send({ type:'play',session:1,gain:4 });
+  const a = render(1920);
+  assert.ok(a[0].every(v => v === .5));
+  assert.deepEqual([...events.at(-1).peaks],[.5,.25]);
+  send({ type:'play',session:2,continueSession:1,offsetSamples:1920,gain:.5,
+    streamLength:12000, blocks:[{start:0,channels:block(.5)}] });
+  send({ type:'gain',session:1,gain:4 });
+  const b = render(1920);
+  assert.ok(b[0].every(v => v === .25));
+  assert.deepEqual([...events.at(-1).peaks],[.25,.125]);
+  send({ type:'gain',session:2,gain:0 });
+  const down = [...render(128)[0], ...render(128)[0]];
+  assert.ok(down[0] < .25 && down[0] > .24);
+  assert.ok(down.every((v,i) => Math.abs(v - .25*Math.max(0,1-(i+1)/240)) < 1e-7));
+  assert.ok(render(1920)[0].every(v => v === 0));
+  render(1920);
+  assert.deepEqual([...events.at(-1).peaks],[0,0]);
+  send({ type:'gain',session:2,gain:3 });
+  render(1920);
+  assert.deepEqual([...events.at(-1).peaks],[1.5,.75]);
+});

@@ -30,7 +30,7 @@ export default function App() {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.code !== 'Space' || e.repeat || e.defaultPrevented || document.querySelector('dialog[open]')) return;
-      if (e.target instanceof Element && e.target.closest('button, input, textarea, select, [contenteditable]')) return;
+      if (e.target instanceof Element && e.target.closest('button, input:not([aria-label=Volume]), textarea, select, [contenteditable]')) return;
       e.preventDefault();
       toggleAudioPlayback();
     };
