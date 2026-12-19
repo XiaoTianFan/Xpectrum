@@ -19,6 +19,7 @@ The project is built as a client-side React application. Users can open an audio
 - Permission-based tab or system audio capture where supported, with a separate microphone option
 - Mono and stereo file support for v1 workflows
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools
+- [Move or copy audio in time and frequency](#moving-and-copying-a-selection) with touch, mouse or keyboard
 - [EQ, loudness, noise gate, spectral repair, de-noise, de-click and de-hum](#whole-track-processing) with previews
 - [Local stem separation](docs/STEM-SEPARATION.md) with four independent gains, solo, mute and editable tabs
 - [Pitch automation and time stretching](#pitch-and-time) with independent playback speed
@@ -290,6 +291,26 @@ Choose **Open** or **Choose file** and select a video. Xpectrum opens the main p
 A floating picture follows the audio in **Editor** and **Metering**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Open another** to hide or restore the picture. Hiding it releases the video decoder.
 
 Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
+
+## Moving and copying a selection
+
+1. In **Editor → Edit**, use **Manual** mode and draw one or more regions. **Waveform only** selects a time range across all frequencies. As soon as any spectrogram is visible you can also select with Rectangle, Frequency, Lasso or Brush.
+2. Below **Apply Gain**, choose **Copy** to keep the original or **Move** to clear the source. Phones also show these actions above the plot. The blue source stays intact until you confirm.
+3. Drag the green preview or tap to center it. The three positioning buttons put it before the start, at the playhead or after the end. Drag across either end to extend the recording by just the overhang. The striped area shows the extension. Any gap is filled with silence.
+4. **Paste** mixes the audio with the destination. **Replace** clears just the matching destination shape before placing the audio. Both preserve gaps between separate shapes. A move clears the source first, so overlapping moves work in either direction. **Undo** reverses the entire edit in one step.
+
+Time selections travel horizontally. Drag a spectral shape vertically to shift all its frequencies by the same number of Hz. The shift is limited to the available spectrum and steps by one FFT bin (about 23.4 Hz at 48 kHz). Hold Shift while dragging to keep the original frequency. Spectral isolation uses finite analysis windows, so nearby frequencies can bleed across a boundary. Full-band cuts use the exact selected samples. Paste can exceed 0 dBFS in the floating-point editor. Check levels before exporting.
+
+| Action | Keyboard |
+| --- | --- |
+| Copy or start a move | Ctrl/⌘ + C or X |
+| Nudge in time or frequency | Left/right by about 1 ms, up/down by one bin. Hold Shift for 10× steps |
+| Place before the start or after the end | Home or End |
+| Mix or replace at the preview | Enter or Shift + Enter |
+| Paste or replace at the playhead when the preview hasn't moved | Ctrl/⌘ + V or Ctrl/⌘ + Shift + V |
+| Cancel without changing audio | Escape |
+
+After placing audio, repeat the paste shortcut at a new playhead position to use the same source again. The clipboard stays inside Xpectrum for the current recording. Selection edits affect the soundtrack of a video. When an edit extends its duration, the picture holds the first or last frame through the added time.
 
 ## Listening to a selection
 

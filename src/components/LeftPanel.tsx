@@ -1,6 +1,7 @@
+import { PickRegion } from './RegionPlacement';
 import { parameterReset } from './parameterReset';
 import { TrackTools } from './processors/TrackTools';
-import { useAppStore } from '../store';
+import { selectionTool, useAppStore } from '../store';
 import { cn } from '../lib/utils';
 import { ExportDialog } from './ExportDialog';
 import { applyGainEdit } from '../lib/gainEditCommand';
@@ -21,7 +22,8 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
   const inverted = useAppStore(state => state.selectionInverted);
   const gainPreview = useAppStore(state => state.previewGainEdges);
   const gain = useAppStore(state => state.gain);
-  const activeTool = useAppStore(state => state.activeTool);
+  const waveformOnly = useAppStore(state => state.blend === 100);
+  const activeTool = useAppStore(selectionTool);
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
   const video = useAppStore(state => state.video);
@@ -139,9 +141,11 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
             <div className="grid grid-cols-2 gap-2">
               {tools.map(({ tool, Icon, label }) => (
                 <button key={tool} aria-pressed={activeTool === tool}
+                  disabled={waveformOnly && tool !== 'time'}
+                  title={waveformOnly && tool !== 'time' ? 'Show the spectrogram to select frequencies' : undefined}
                   onClick={() => setActiveTool(tool === activeTool ? null : tool)}
                   className={cn(
-                    "flex flex-col items-center justify-center p-3 rounded-sm gap-1 border transition-colors cursor-pointer",
+                    "flex flex-col items-center justify-center p-3 rounded-sm gap-1 border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-default",
                     activeTool === tool
                       ? "bg-white border-brand-blue text-brand-blue shadow-sm"
                       : "border-stone-300 text-stone-600 hover:bg-white hover:border-stone-400"
@@ -262,6 +266,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
               </button>
             )}
           </div>
+          {hasAudio && editMode === 'manual' && <PickRegion />}
           </>}
         </div>
       )}

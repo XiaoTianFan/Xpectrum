@@ -1,7 +1,7 @@
 import { parameterReset } from './parameterReset';
 import { useEffect, useRef } from 'react';
 import { AudioLines, ChartNoAxesColumn, Layers } from 'lucide-react';
-import { useAppStore, type AudioHistoryState, type SpectrogramTimeView } from '../store';
+import { useAppStore, type AudioHistoryState, type SelectionArea, type SpectrogramTimeView } from '../store';
 import { BINS } from '../lib/dsp/kernel';
 import { gainMask } from '../lib/dsp/feather';
 import { melMap } from '../lib/dsp/mask';
@@ -98,10 +98,10 @@ export function Waveform({ audio, size, view, remap, page }: PlotProps & {remap?
 
 // Render the same mask that the edit workers apply. Downsample only the
 // time axis on long takes, preserving the fade's duration and FFT bin scale.
-export function SelectionLayer({ audio, size, view }: PlotProps) {
+export function SelectionLayer({ audio, size, view, selections, preview }: PlotProps & {
+  selections: SelectionArea[]; preview: boolean;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null);
-  const selections = useAppStore(s => s.selections);
-  const preview = useAppStore(s => s.previewGainEdges);
   const inverted = useAppStore(s => s.selectionInverted);
   const hardness = useAppStore(s => s.hardness);
   useEffect(() => {

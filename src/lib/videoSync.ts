@@ -99,7 +99,7 @@ export function followNativeVideo(
     }
     const duration = Math.min(source.videoEnd ?? Infinity, video.duration || Infinity);
     const target = mediaTime(time, source.offset, duration);
-    const run = playing && !stepping && target + .001 < duration;
+    const run = playing && !stepping && time + source.offset >= 0 && target + .001 < duration;
     if (!run && !video.paused) video.pause();
     const error = target - video.currentTime;
     // Native-only fallback. After end-of-stream WebKit may acknowledge a

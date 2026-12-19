@@ -41,7 +41,7 @@ export interface SelectionArea {
 
 export interface EditOperationMetadata {
   id: string;
-  type: 'load' | 'gain' | 'watermark-embed' | 'band-cut' | Effect['kind'];
+  type: 'load' | 'gain' | 'watermark-embed' | 'band-cut' | 'copy' | 'move' | Effect['kind'];
   effect?: Effect;
   report?: TargetReport;
   bandCut?: import('./lib/dsp/bandCut').BandCut;
@@ -104,7 +104,7 @@ function timeHistory(state: AppState, step:number) {
   if (before.timeMap===after.timeMap) return {};
   const seconds=mapTime(before.timeMap,before.duration*state.playheadProgress/100,true);
   return { alignment:null, alignmentPreview:null, documentId:state.documentId+1,
-    playheadProgress:100*mapTime(after.timeMap,seconds)/after.duration,
+    playheadProgress:100*clamp01(mapTime(after.timeMap,seconds)/after.duration),
   };
 }
 
@@ -174,7 +174,7 @@ export interface AppState {
   setVideoVisible: (visible: boolean) => void;
   loadAudioDocument: (state: AudioHistoryState, tracks?: AudioTracks, video?: VideoSource) => void;
   closeAudioDocument: () => void;
-  pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean; warp?: Point[] }) => void;
+  pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean; warp?: Point[]; placedAt?: number }) => void;
   undo: () => void;
   redo: () => void;
   processingWarning: string | null;
@@ -221,6 +221,10 @@ export interface AppState {
   setIsProcessing: (proc: boolean) => void;
 }
 
+export function selectionTool(s: AppState): ToolType {
+  return s.blend === 100 && s.activeTool ? 'time' : s.activeTool;
+}
+
 export const useAppStore = create<AppState>((set) => ({
   trackTools: toolsFor(48000),
   processorPanel: null,
@@ -237,7 +241,9 @@ export const useAppStore = create<AppState>((set) => ({
   })),
   activeTab: 'edit',
   blend: -100,
-  setBlend: blend => set({ blend }),
+  setBlend: blend => set(s => ({
+    blend, activeTool: blend === 100 && s.blend !== 100 ? s.activeTool ?? 'time' : s.activeTool,
+  })),
   selectionInverted: false,
   invertSelection: () => set(state => !state.selections.length || state.isProcessing ? state : {
     monitor: selectionMonitor(state), selectionInverted: !state.selectionInverted, loopOverride: null,
@@ -323,6 +329,13 @@ export const useAppStore = create<AppState>((set) => ({
       previewGainEdges: !!options?.preserveSelections && state.previewGainEdges,
       loopOverride: options?.preserveSelections ? state.loopOverride : null,
       selections: options?.preserveSelections ? state.selections : [],
+      ...(options?.placedAt !== undefined && {
+        playheadProgress: 100 * options.placedAt / audioState.audioBuffer.length,
+        documentId: state.documentId + 1,
+        ...(old.duration !== audioState.duration && {
+          alignment: null, alignmentPreview: null, spectrogramView: { startX: 0, endX: 1 },
+        }),
+      }),
       ...(warp && {
         alignment:null, alignmentPreview:null,
         selections:mapRegions(state.selections,warp),

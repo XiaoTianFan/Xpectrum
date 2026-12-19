@@ -132,7 +132,7 @@ async function* pictureFrames(sink: VideoSampleSink, start: number, end: number,
 async function* jpegFrames(video: VideoSource, start: number, end: number) {
   const { rate, frames } = video.jpeg;
   const last = frames.length / 2 - 1;
-  for (let i = Math.min(last, Math.floor(start * rate)); i <= last && i / rate < end; i++) {
+  for (let i = Math.max(0, Math.min(last, Math.floor(start * rate))); i <= last && i / rate < end; i++) {
     const image = await createImageBitmap(video.file.slice(frames[2 * i], frames[2 * i + 1], 'image/jpeg'));
     try {
       const sample = new VideoSample(image, { timestamp: i / rate });

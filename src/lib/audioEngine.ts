@@ -90,6 +90,22 @@ export async function processAudioToSpectrogram(source: AudioBuffer | PcmAudio, 
   return { audioBuffer, spectrogram, frames, bins: BINS, duration, sampleRate, channels };
 }
 
+// Reuse display tiles outside edited samples. A prepended or appended
+// section changes the analysis grid, so rebuild it for the new duration.
+export async function refreshRegions(state: AudioHistoryState, audioBuffer: PcmAudio, ranges: FrameSpan[]) {
+  if (state.audioBuffer.length !== audioBuffer.length) return processAudioToSpectrogram(audioBuffer);
+  const spans: FrameSpan[] = [];
+  for (const range of ranges.sort((a, b) => a.start - b.start)) {
+    const start = Math.max(0, Math.floor((range.start - WINDOW_SIZE) / HOP_SIZE) + 1);
+    const end = Math.min(state.frames, Math.ceil(range.end / HOP_SIZE));
+    const last = spans.at(-1);
+    if (last && start <= last.end) last.end = Math.max(last.end, end);
+    else if (start < end) spans.push({ start, end });
+  }
+  const blocks = await processSpans(audioBuffer, spans);
+  return { audioBuffer, spectrogram: spectrumFromBlocks(audioBuffer, blocks, state.spectrogram) };
+}
+
 export async function reduceBand(source: PcmAudio, band: BandCut, progress?: JobProgress) {
   const error = checkBand(band, source.sampleRate);
   if (error) throw new RangeError(error);
