@@ -131,8 +131,9 @@
   .eq-parameters .fx-control input[type=number] { text-align: left; flex: 1; }
   .eq-filter .fx-choice > button { font-size: 14px; }
 }
-.fx-grid { display:grid; grid-template-columns: repeat(2,minmax(0,1fr)); }
-.fx-grid button { justify-content:flex-start; padding-left:9px; font-size:11.5px; }
+.fx-grid { display:grid; align-items:stretch; grid-template-columns: repeat(2,minmax(0,1fr)); }
+.fx-grid + .fx-grid { margin-top:5px; }
+.fx-grid button { justify-content:flex-start; text-align:left; padding-left:9px; font-size:11.5px; }
 .fx-grid button svg { color:var(--ink); flex:none; }
 .fx-tools .fx-grid button:hover { color:var(--ink); }
 .time-range { display:grid; gap:5px; }

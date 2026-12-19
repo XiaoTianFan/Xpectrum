@@ -31,6 +31,43 @@ import {
 } from 'lucide-react';
 import './tools.css';
 
+const toolGroups = [
+  {
+    label: 'Levels and dynamics',
+    tools: [
+      ['loudness', Gauge],
+      ['clipper', Scissors],
+      ['gate', AudioLines],
+      ['fade', ChartSpline],
+    ],
+  },
+  {
+    label: 'Cleanup and repair',
+    tools: [
+      ['denoise', Wind],
+      ['dehum', Waves],
+      ['declick', Activity],
+      ['declip', ScissorsLineDashed],
+      ['deess', AudioWaveform],
+      ['repair', Bandage],
+    ],
+  },
+  {
+    label: 'Pitch and time',
+    tools: [
+      ['pitch', Music2],
+      ['stretch', StretchHorizontal],
+    ],
+  },
+  {
+    label: 'Mixing',
+    tools: [
+      ['image', FoldHorizontal],
+      ['stems', Layers],
+    ],
+  },
+] as const;
+
 function TargetControls({ value }: { value: Target }) {
   const change = (patch: Partial<Target>) => useAppStore.getState().setEffect({ ...value, ...patch });
   return (
@@ -301,31 +338,16 @@ export function TrackTools({ close }: { close: () => void }) {
         />
       </div>
       {!modal && (hasEQ || listening || error) && actions}
-      <div className="fx-buttons fx-grid">
-        {(
-          [
-            ['loudness', Gauge],
-            ['gate', AudioLines],
-            ['repair', Bandage],
-            ['denoise', Wind],
-            ['declick', Activity],
-            ['dehum', Waves],
-            ['clipper', Scissors],
-            ['declip', ScissorsLineDashed],
-            ['fade', ChartSpline],
-            ['image', FoldHorizontal],
-            ['pitch', Music2],
-            ['stretch', StretchHorizontal],
-            ['deess', AudioWaveform],
-            ['stems', Layers],
-          ] as const
-        ).map(([kind, Icon]) => (
-          <button key={kind} disabled={processing} onClick={() => setProcessorPanel(kind)}>
-            <Icon size={15} />
-            {titles[kind]}
-          </button>
-        ))}
-      </div>
+      {toolGroups.map((group) => (
+        <div key={group.label} role="group" aria-label={group.label} className="fx-buttons fx-grid">
+          {group.tools.map(([kind, Icon]) => (
+            <button key={kind} disabled={processing} onClick={() => setProcessorPanel(kind)}>
+              <Icon size={15} />
+              {titles[kind]}
+            </button>
+          ))}
+        </div>
+      ))}
       {modal && <Equalizer eq={eq} rate={rate} close={() => setModal(false)} busy={working} actions={actions} />}
     </section>
   );
