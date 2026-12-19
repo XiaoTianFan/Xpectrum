@@ -6,7 +6,31 @@ import { PAGE_SIZE, PcmAudio } from '../dsp/pcm';
 export const parts = ['Drums', 'Bass', 'Other', 'Vocals'] as const;
 export const displayOrder = [3, 0, 1, 2];
 export const estimated = [0, 1, 3];
-export type StemModel = 'umx' | 'scnet';
+export type StemModel = 'lite' | 'umx' | 'scnet';
+// Include desktop-mode iPads, where a trackpad can be the primary pointer.
+export function touchDevice() {
+  const nav = globalThis.navigator;
+  return (
+    !!globalThis.matchMedia?.('(pointer: coarse)').matches || (nav?.maxTouchPoints > 1 && nav.platform === 'MacIntel')
+  );
+}
+type Device = {
+  hardwareConcurrency?: number;
+  deviceMemory?: number;
+  connection?: { saveData?: boolean; effectiveType?: string; downlink?: number };
+};
+export function preferredModel(device: Device, touch: boolean): StemModel {
+  const link = device?.connection;
+  return touch ||
+    device?.hardwareConcurrency <= 2 ||
+    device?.deviceMemory <= 2 ||
+    link?.saveData ||
+    link?.downlink <= 4 ||
+    ['slow-2g', '2g', '3g'].includes(link?.effectiveType)
+    ? 'lite'
+    : 'umx';
+}
+export const defaultStemModel = preferredModel(globalThis.navigator, touchDevice());
 export type StemMix = {
   kind: 'stems';
   model: StemModel;
@@ -14,7 +38,7 @@ export type StemMix = {
   mute: boolean[];
   solo: boolean[];
 };
-export const flatMix = (model: StemModel = 'umx'): StemMix => ({
+export const flatMix = (model: StemModel = defaultStemModel): StemMix => ({
   kind: 'stems',
   model,
   gains: parts.map(() => 0),

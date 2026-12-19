@@ -183,9 +183,24 @@
 .fx-choice [data-option]:hover { background:#e6ebf9; }
 .fx-choice [aria-pressed=true] { background:var(--ink); color:white; }
 
-.stem-title,.stem-title button,.stem-progress { display:flex; align-items:center; justify-content:space-between; gap:5px; }
-.stem-progress { flex-wrap:wrap; }
-.stem-progress progress { accent-color:var(--ink); width:100%; }
+.stem-title,.stem-title button { display:flex; align-items:center; justify-content:space-between; gap:5px; }
+.stem-title b,.stem-cache { font-size:12px; color:var(--ink); font-weight:750; white-space:nowrap; }
+.stem-info,.stem-progress { display:grid; gap:4px; font-variant-numeric:tabular-nums; }
+.stem-progress { gap:7px; }
+.stem-controls .fx-segment [aria-pressed=true]:disabled { opacity:1; }
+.stem-progress .stem-title { flex-wrap:wrap; }
+.stem-progress span { font-size:12px; font-weight:600; color:#55514c; }
+.stem-progress progress { width:100%; height:7px; accent-color:var(--ink); border:0; border-radius:9px; overflow:hidden; background:#e1ded8; }
+.stem-progress progress::-webkit-progress-bar { background:#e1ded8; }
+.stem-progress progress::-webkit-progress-value { background:var(--ink); border-radius:9px; }
+.stem-progress progress::-moz-progress-bar { background:var(--ink); border-radius:9px; }
+.stem-progress progress:indeterminate::-webkit-progress-bar { background:transparent; }
+.stem-progress progress:indeterminate::-moz-progress-bar { background:transparent; }
+.stem-progress progress:indeterminate { appearance:none; background:linear-gradient(90deg, #e1ded8 30%, var(--ink) 50%, #e1ded8 70%) 50% / 250% 100%; }
+@media (prefers-reduced-motion:no-preference) {
+  .stem-progress progress:indeterminate { animation:stem-pulse 1.5s linear infinite; }
+}
+@keyframes stem-pulse { from {background-position:100%} to {background-position:0%} }
 .stem-title button,.stem-clear,.stem-credits { font-size:12px; min-height:34px; color:var(--ink); }
 .stem-credits { text-align:center; text-decoration:underline; }
 .stem-part { position:relative; padding:4px 8px; background:#fcfbf9; border:1px solid var(--line); border-radius:6px; }
@@ -228,6 +243,13 @@
 @media (max-width:639px) and (min-height:501px), (max-width:539px) {
   .processor-dock { flex-direction:column-reverse; }
   .processor-dock #tools-panel { width:100%; max-width:none; height:52%; padding-inline:14px; }
+  .processor-dock #tools-panel:has(.stem-controls) { height:max(52%, min(332px, 73%)); }
+}
+/* Use the in-panel Back and Close controls on short phones. Give the
+   download size, progress and Cancel action room above the transport. */
+@media (max-width:639px) and (max-height:685px), (max-width:1023px) and (max-height:500px) {
+  .mobile-toolbar:has(+ .processor-dock .stem-controls) { display:none; }
+  .stem-controls .stem-info { gap:2px; padding:7px; }
 }
 
 .noise-card {

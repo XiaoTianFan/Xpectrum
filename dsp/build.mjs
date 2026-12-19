@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync } from 'node:fs';
 
-for (const name of ['kernel', 'ceiling']) {
+for (const name of ['kernel', 'ceiling', 'separator', 'separator-scalar', 'scnet']) {
+  const scalar = name === 'separator-scalar';
   const output = `src/lib/dsp/${name}.wasm`;
   execFileSync('rustc', [
     '--edition', '2021', '--target', 'wasm32-unknown-unknown', '--crate-type', 'cdylib',
-    '-C', 'opt-level=3', '-C', 'target-feature=+simd128', '-C', 'panic=abort', '-C', 'strip=symbols',
-    `dsp/${name}.rs`, '-o', output,
+    '-C', 'opt-level=3', '-C', scalar ? 'target-feature=-simd128' : 'target-feature=+simd128', '-C', 'panic=abort', '-C', 'strip=symbols',
+    `dsp/${scalar ? 'separator' : name}.rs`, '-o', output,
   ], { stdio: 'inherit' });
   chmodSync(output, 0o644);
 }

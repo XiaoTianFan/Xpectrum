@@ -1,8 +1,7 @@
 # Browser audio engine
 
 Audio stays on the device. The application ships the compiled modules
-`src/lib/dsp/kernel.wasm` and `src/lib/dsp/ceiling.wasm`. Vite fingerprints both modules
-and the worker scripts. Neither Vercel nor contributors working on the UI need Rust.
+in `src/lib/dsp/`. Vite fingerprints the modules and the worker scripts. Neither Vercel nor contributors working on the UI need Rust.
 
 ## Rebuilding the kernels
 
@@ -13,13 +12,34 @@ Run these commands from the repository root with rustup installed.
 rustup toolchain install 1.90.0 --profile minimal --target wasm32-unknown-unknown
 RUSTUP_TOOLCHAIN=1.90.0 npm run build:dsp
 npm run test:dsp
+npm run test:stems
 npm run test:watermark
 npm run build
 ```
 
 Commit the source and binary together. To check reproducibility, rebuild and
-run `git diff --exit-code -- src/lib/dsp/kernel.wasm src/lib/dsp/ceiling.wasm` against a clean checkout.
+run `git diff --exit-code -- src/lib/dsp/*.wasm` against a clean checkout.
 See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurements.
+
+## Stem separation
+
+`separator.rs` implements the quantized feed-forward and recurrent layers for
+Lite and Fast. The two builds share all model dimensions and parameters.
+The scalar module uses `lanes.rs` for browsers without SIMD. Only the selected
+module is downloaded. `fourier.rs` supplies the common four-frame transform,
+`lite.rs` handles native-rate prediction, and `spectral.rs` and `resample.rs`
+handle the Open-Unmix transform and sample clock.
+
+Detail uses `scnet.rs`. Its 24 steps expose each encoder, recurrent operation, domain
+transform and decoder to worker progress reporting. The three models share
+`matrix.rs` and `simd.rs` for integer dot products and gated activations.
+The packed weight layouts are fixed by `stem_models.py` and `scnet_index.py`.
+Regenerate them whenever the pinned models or serialization change. The
+worker reads the data into its own WebAssembly memory and releases that
+memory when a job ends. Always create typed views after any allocation that
+could grow linear memory.
+See [stem separation](../docs/STEM-SEPARATION.md) for weight sources, runtime
+requirements, training instructions and measurements.
 
 ## True-peak ceiling
 

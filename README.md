@@ -101,7 +101,7 @@ npm run bench:dsp
 - `test:selection` runs spectrogram view tests.
 - `test:watermark` checks embedding, detection and compatibility with the reference transform.
 - `test:dsp` checks the FFT, gain, history, restoration, peak ceilings, stem processing, the playback worklet and audio export.
-- `test:stems` runs both packaged separation models on a synthetic stereo signal with the WASM backend.
+- `test:stems` runs all three packaged separation models on a synthetic stereo signal with the WASM backend.
 - `test:audio` checks WAV and video import, playback and capture routing, meter calculations, the live input worklet, layout persistence and delayed analysis.
 - `bench:dsp` builds and serves a separate [browser benchmark](docs/PERFORMANCE.md).
 - `build:dsp` rebuilds the checked-in module after changes to [the Rust kernel](dsp/README.md). Normal builds require only Node.js and npm.
@@ -186,7 +186,7 @@ The teal overlay covers affected time ranges on both the waveform and spectrogra
 
 ### Stem separation
 
-Choose **Edit → Stem separation → Separate stems**. Start with **Fast** for lower memory use or **Detail** for better isolation on more capable devices. The first use downloads about 27 MB or 14 MB respectively. Audio stays in your browser.
+Choose **Edit → Stem separation**. **Lite** is the default on touch-first devices and uses about 218 kB for its model and engine. It gives a quick estimate with more bleed between parts. **Fast** (22.83 MB) improves isolation. **Detail** (10.24 MB) gives the best isolation in our tests and needs more time and memory. Check the size and any saved files before choosing **Separate stems**. The browser downloads the selected model on demand. Audio stays on your device.
 
 Use **M** to mute, **S** to solo and each slider to set the gain of vocals, drums, bass or other instruments. **Apply mix** writes the current balance to this recording. **Open as tabs** creates editable and exportable recordings for the checked parts. Stems can contain bleed. See [model choices, browser requirements and reference measurements](docs/STEM-SEPARATION.md).
 

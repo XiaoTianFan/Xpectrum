@@ -1,9 +1,17 @@
 # Stem separation
 
-Open an audio file or the soundtrack of a video and choose **Edit → Stem separation**. Click **Separate stems** once. The first run downloads a model. The audio and all four estimates stay on your device.
+Open an audio file or video soundtrack and choose **Edit → Stem separation**. Check the model size and any files saved by your browser, then click **Separate stems**. Your audio and all four estimates stay on the device.
 
-- **Fast** uses Open-Unmix HQ. Start here for lower memory use, short previews and mobile devices.
-- **Detail** uses SCNet. It took more processing time and gave better isolation in our small reference check. It also has a smaller download.
+| Mode | Model | Engine | First use | When to choose it |
+| --- | ---: | ---: | ---: | --- |
+| **Lite** | 188.4 kB | 29.4 kB | 217.8 kB | Quick estimates, limited bandwidth or less memory. Expect more bleed between parts. |
+| **Fast** | 22.80 MB | 29.4 kB | 22.83 MB | More isolation at moderate CPU and memory cost. |
+| **Detail** | 10.22 MB | 24.4 kB | 10.24 MB | Best isolation on our reference excerpts. Allow extra time and memory. |
+
+Decimal sizes include compressed weights and engine, rounded after adding. Small worker and interface scripts are separate. Lite and Fast share the same engine. Their fallback engine for browsers without WebAssembly SIMD is 31.7 kB. Detail requires SIMD. Phones, touch-first devices and iPads reporting a desktop platform start with Lite. Lite is also the default when the browser reports at most two logical processors, at most 2 GB RAM, data saver, a 3G or slower connection, or a downlink of 4 Mbps or less. Other devices start with Fast. You can select any supported mode.
+
+The progress bar shows **download** and **separation** as separate tasks. The former counts bytes, including any saved on this device. The panel shows speed and estimated time remaining on longer downloads. If bytes stop arriving, it names the pending file and counts down to the retry or timeout. Setup shows the current step and elapsed time. Separation reports the current section and estimates the time remaining once enough work has finished. Keep the tab in the foreground on mobile. You can cancel at any stage.
+
 - **S** isolates a part. Solo more than one to hear a group. **M** silences a part even when soloed. The sliders cover −60 to +18 dB. Double-click or double-tap a slider to return it to 0 dB.
 - **Preview** switches between the original and the balance you hear. **Apply mix** writes the balance, including solo and mute, to the active recording. **Undo** restores the previous edit.
 - Under **Separate tabs**, pick any subset. **Open as tabs** creates independent recordings. **Include gain changes** applies each stem's slider gain. Extraction ignores solo and mute so a muted part can still be extracted. Open any new tab to edit, compare, meter or export it.
@@ -13,43 +21,74 @@ A stem is an estimate. Vocals may contain instruments, ambience can move between
 
 ## Why these models
 
-The project needs local processing, stereo signals, redistributable weights, practical first-use downloads and support across desktop browsers and Safari. Four sources give a consistent mixer in either mode.
+The project needs local processing, stereo signals, redistributable weights, practical first-use downloads and support across desktop browsers and Safari. Four sources give a consistent mixer across all three modes.
 
 | Candidate | Browser trade-off | Decision |
 | --- | --- | --- |
+| Xpectrum Lite | A small recurrent network trained to estimate four time-varying masks. Runs directly at the source rate. | Default for mobile. The same gain, preview, tab and export controls work in all modes. |
 | [Open-Unmix HQ](https://github.com/sigsep/open-unmix-pytorch) | Four independent magnitude predictors, moderate recurrent compute, variable frame count. Separate spectral reconstruction is needed. | Fast uses the [UMX-HQ ONNX exports](https://huggingface.co/MixDirective/open-unmix-umxhq-vocals-onnx) and an in-browser stereo Wiener update. |
 | [SCNet](https://github.com/starrytong/SCNet) | Predicts complex spectrograms for all four parts. Better phase separation in the reference check. The larger intermediate activations put pressure on mobile memory. | Detail uses the [compact SCNet export](https://huggingface.co/audiojs/scnet) with a shorter time axis. [The authors address redistribution of converted weights](https://github.com/starrytong/SCNet/issues/35). |
 | [Hybrid Transformer Demucs](https://github.com/facebookresearch/demucs) and [Demucs Web](https://github.com/timcsy/demucs-web) | Strong separation and additional model variants. The [browser checkpoint](https://huggingface.co/timcsy/demucs-web-onnx) and the hybrid time and frequency network require a larger download and working set. | Deferred for this mobile-first implementation. |
 | [Spleeter](https://github.com/deezer/spleeter) | Includes four- and five-part models. Its reference path uses Python and TensorFlow. Shipping this would require another conversion and validation pipeline. | Deferred. |
-| [Mel-Band RoFormer and other browser implementations](https://github.com/audiojs/neural/tree/main/packages/neural-separate) | Useful references for browser inference, complex STFTs and porting models. Some specialize in vocal isolation or dialogue and favor WebGPU. | Chose a common WASM SIMD backend for all four parts. |
+| [Mel-Band RoFormer and other browser implementations](https://github.com/audiojs/neural/tree/main/packages/neural-separate) | Useful references for browser inference, complex STFTs and porting models. Some specialize in vocal isolation or dialogue and favor WebGPU. | Use local WebAssembly for all four parts without requiring WebGPU. |
 
-See the [model and runtime credits](../public/models/NOTICES.txt) and [pinned revisions and source digests](../dsp/stem_models.py). The weight licenses are separate from the datasets used to assess them.
+See the [model credits](../public/models/NOTICES.txt) and [pinned revisions and source digests](../dsp/stem_models.py). The weight licenses are separate from the datasets used to assess them.
 
 ## Processing
 
-The worker reads overlapping source segments on an absolute sample clock. A bandlimited converter changes the model input to 44.1 kHz and returns the predictions to their original sample positions. Both networks use a 4,096-sample transform at a 1,024-sample hop. UMX-HQ takes Hann-windowed stereo magnitudes. SCNet takes normalized rectangular-window complex spectra. Mono is duplicated for inference and folded back for output. Instability on strongly out-of-phase stereo has a lower bound on the normalization scale. Fully silent segments bypass the networks.
+Workers read overlapping segments on an absolute sample clock. All paths use extra frame margins, normalized overlap-add and complementary raised-cosine crossfades. Workers split overlapping audio and partial pages away from the full 16,384-sample editor pages. This lets the editor adopt complete pages directly without retaining duplicate crossfades or discarded margins. Only one section per worker is in flight.
 
-The UMX-HQ weight matrices use int8 storage with per-column or per-gate-row scales. The graph expands them to floating point at load. A stereo covariance estimate followed by a regularized Wiener update refines the masks. For SCNet the build script regenerates the time-axis Fourier matrices and shape constants at 192 frames instead of 476. Learned parameters stay intact. SCNet's four complex estimates are projected back onto the mixture before synthesis. Both paths use normalized overlap-add, extra frame margins and raised-cosine crossfades.
+**Lite** uses a sine window with 50% overlap, a 2,048-point FFT at 44.1 and 48 kHz and a power-of-two transform scaled to other rates. A complex transform packs mid and side information. The 112 bands retain fine bass resolution and grow wider in the treble. The model reads normalized log energy and relative side content. A bidirectional LSTM with 64 units per direction predicts masks through a dense layer with a skip connection. All four masks sum to one at each time and band. Both stereo channels use the same gains. The native-rate path skips the two rate conversions.
+
+**Fast and Detail** use a Blackman-windowed sinc converter to reach 44.1 kHz and return to the original sample positions. Both use 4,096-sample transforms at 1,024-sample hops. Mono is duplicated for inference and folded back for output. A lower bound on normalization protects strongly out-of-phase material.
+
+**Fast** uses the four UMX-HQ models. The runtime reads the original int8 matrices with per-column or per-gate-row scales using a generated offset table. It folds batch normalization into gains and biases once. The recurrent engine uses signed integer dot products with per-frame activation scaling. It processes eight time steps per block where the layer allows. A regularized stereo Wiener update refines the estimated magnitudes. Each bin reuses the storage of the mixture and four predicted magnitudes for three complex stereo estimates, avoiding a 42 MB intermediate array at 320 frames. Short tails use fewer frames.
+
+**Detail** takes normalized rectangular-window complex spectra. The build script regenerates the time-axis Fourier matrices and shape constants for 192 frames in place of 476. Learned parameters stay intact. The dedicated WebAssembly engine gathers the tensors from the original compressed assets using an offline map of byte ranges and permutations. It processes one frequency slice at a time during convolution, keeps the three encoder skip connections, and batches eight sequences for each direction of the dual-path LSTMs. SCNet's four complex estimates are projected back onto the mixture before synthesis.
 
 Only three full-rate estimates are retained. **Other** equals the original minus vocals, bass and drums at the native sample rate. This keeps DC and frequencies outside the model bandwidth in the mix. With all gains at unity, playback and Apply can reuse the original samples exactly. A gain change mixes pages around the playhead on demand, then renders the whole result after the controls settle. It never requires a new model pass. Tabs share immutable audio pages, with copy-on-write edits, and are published together after all selected tabs are ready.
 
 ## Hosting and memory
 
 - The app delivers models as content-hashed static files from its own Vercel deployment. **Separate stems** loads only the selected model. No inference function, proxy, database, Blob bucket or external model host is needed. Vercel still counts asset requests and data transfer under the project's plan.
-- The compressed Fast weights total 22.80 MB. Detail is a 10.22 MB gzip stream split into two files. The compressed [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/) WASM shared by both modes adds 3.83 MB on first use. Small worker and runtime scripts add about 0.09 MB before HTTP compression.
-- [Vercel cache headers](https://vercel.com/docs/caching/cache-control-headers) give fingerprinted assets a one-year immutable browser lifetime. The HTML can refresh on deploy. An unchanged model keeps its URL across UI changes. Browsers can evict cached data at any time. During validation, Chromium reran separation offline after a successful first separation and clearing the stem estimates.
-- [Cross-origin isolation](https://vercel.com/docs/cdn-security/cross-origin-isolation) enables shared-memory WASM in supporting browsers. The worker uses up to three CPU threads with a core reserved for playback where possible. Without isolation or after a threaded startup failure it uses a single thread. Static mirrors should also send the correct JavaScript MIME type for the external ORT module.
-- The model sessions are reused across segments. Terminating the worker on completion or cancellation releases the inference heap. Three full-rate float estimates for three minutes of stereo at 48 kHz require about 207 MB in addition to the source, model, spectra, tabs and history. Long files may exceed a phone's memory. Use Fast and close unneeded recordings.
-- In a single-thread Node/WASM test on the development host, shortening SCNet cut peak process RSS from about 1,487 MiB to 810 MiB. On an 8.5-second excerpt in headless Chromium, Detail took about 25 seconds with one thread and 12 seconds with three. Device, browser, CPU load, file length and cache state all matter.
+- [Vercel cache headers](https://vercel.com/docs/caching/cache-control-headers) give fingerprinted assets a one-year immutable browser lifetime. The HTML can refresh on deploy. The Vite manifest stores each compressed file's size and digest. The byte counter works even when the server omits `Content-Length`. The build splits Detail's model into two files from one gzip stream.
+- On HTTPS the loader verifies the size and SHA-256 digest before saving a model file to Cache Storage. It verifies saved files again before use. The ordinary HTTP cache still works when private browsing or storage permissions disable Cache Storage. The browser can evict either cache. Only model and engine bytes go into the separator cache.
+- Each stalled transfer gets one independent retry after 12 seconds without new bytes. The second attempt can wait 20 seconds between updates. Downloads that finish successfully can be reused. Decompression has a portable fallback. Worker scripts load in parallel with the transfer. Each worker confirms its message handler is installed before receiving model bytes. A multi-worker startup failure triggers a one-core retry with the downloaded data. Startup and inference have separate deadlines. The processing watchdog resets when the worker reports a completed step. Fast counts the input transform, each of four networks and reconstruction. Detail reports 24 network operations plus reconstruction per section.
+- Lite processes independent sections with up to three workers on touch devices and four on desktop. Detail caps those counts at two and three respectively. [Cross-origin isolation](https://vercel.com/docs/cdn-security/cross-origin-isolation) lets Fast share the input between up to four workers. Fast uses one worker when shared memory is unavailable. Devices reporting at most two logical processors or 2 GB RAM use one worker in all modes.
+- Workers release their inference heaps on completion or cancellation. In our measurements a stereo Lite section at 48 kHz needed about 21 MB of WebAssembly memory per worker, and Detail needed about 129 MB. Browser, JavaScript, source and output storage are additional. Three minutes of stereo at 48 kHz still need about 207 MB for three full-rate float estimates. Long files may exceed a phone's memory. Use Lite and close unneeded recordings.
+
+## Performance measurements
+
+We compared the production build of commit [5aca7b3](https://github.com/XiaoTianFan/Xpectrum/commit/5aca7b3db31e6b1adcbcdd30e6c0c2897ce54b24) with this version. A Linux host with a four-core CPU quota ran headless WebKit 26.5 at a 390 × 844 touch viewport and Chromium 156 at 1280 × 860. These measurements do not represent physical iOS or Android hardware.
+
+For the first-use test, the browser started with empty caches. A local server paced the model and engine together to 3 Mbps in 64 KiB chunks. JavaScript and the app shell were served locally with no added latency. Times start at the button click. Ready means all separation workers have initialized. The mixer time includes separation of an 8.5-second 44.1 kHz stereo recording. The values are medians of three runs.
+
+| WebKit, cold start | Previous default, Fast | New mobile default, Lite |
+| --- | ---: | ---: |
+| Model and engine | 26,628,436 bytes | 217,779 bytes |
+| Ready | 72.81 s | 0.63 s |
+| Mixer visible | 75.54 s | 0.75 s |
+
+That is a 122-fold reduction in bytes and about 115× faster startup under this bandwidth limit. For this clip, Lite took 0.74–0.78 s from the click to the mixer across the three runs. The smaller model trades some isolation for speed. The ratio will vary with network conditions, clip duration and caching.
+
+For a second test we removed the throttle and used a 183-second, 48 kHz stereo recording. The table shows elapsed time until the mixer was visible. Fast timings are single runs with the same Open-Unmix weights on both versions. Lite timings are medians of three runs.
+
+| Browser | Original Fast | Current Fast | Lite |
+| --- | ---: | ---: | ---: |
+| WebKit | 52.45 s | 17.91 s | 0.73 s |
+| Chromium | 41.23 s | 12.99 s | 0.52 s |
+
+To check the mobile loading path, serve the built site on HTTPS or localhost, clear site storage and HTTP caches, select a mode and start separation. Inspect the `.bin` responses in the network panel. Check that the total matches the size shown before starting, including when the server omits the length header. Clear the separated stems and repeat. If storage was allowed, the repeat should read the verified bytes from Cache Storage. Interrupt one response after a partial transfer to test the independent retry.
 
 ## Validation
 
-We compared 32-bit float WAV stem exports from the editor with the corresponding isolated tracks from six 8.5-second excerpts of the compressed [MUSDB18 test set](https://sigsep.github.io/datasets/musdb.html). For each part we computed 10 log₁₀ of reference energy divided by squared error energy across both channels, without alignment or rescaling. The table gives means of per-excerpt ratios in dB. Higher indicates lower error. These short, active passages are a regression check. They cannot predict results on every recording or be compared directly to published full-song median SDR scores.
+We compared the outputs of the browser processing code with the corresponding isolated tracks from six 8.5-second excerpts of the compressed [MUSDB18 test set](https://sigsep.github.io/datasets/musdb.html). For each part we computed 10 log₁₀ of reference energy divided by squared error energy across both channels, without alignment or rescaling. The table gives means of per-excerpt ratios in dB. Higher indicates lower error. These short, active passages are a regression check. They cannot predict results on every recording or be compared directly to published full-song median SDR scores.
 
 | Mode | Drums | Bass | Other | Vocals | Mean |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Fast | 6.11 | 4.42 | 2.53 | 7.04 | 5.03 |
-| Detail | 9.60 | 8.13 | 4.88 | 9.99 | 8.15 |
+| Lite | 4.996 | 2.789 | 1.549 | 3.875 | 3.30 |
+| Fast | 6.193 | 4.600 | 2.566 | 7.124 | 5.12 |
+| Detail | 9.599 | 8.132 | 4.875 | 9.985 | 8.15 |
 
 The reference points were AM Contra *Heart Peripheral* at 62 s, Al James *Schoolboy Facination* at 32 s, Cristina Vane *So Easy* at 224 s, Little Chicago's Finest *My Own* at 256 s, Mu *Too Bright* at 208 s and Secretariat *Borderline* at 224 s. No music files are distributed here.
 
@@ -67,5 +106,25 @@ The harness uses the same compressed models, transforms, runtime, resampling, cr
 ```sh
 python -m pip install onnx==1.24.0 numpy==2.5.5
 python dsp/stem_models.py /path/to/model-cache
+npm run test:stems
+```
+
+## Rebuilding Lite
+
+The [source list](../public/models/LITE-SOURCES.tsv) credits 351 CC BY 4.0 recordings from the [FMA medium dataset](https://github.com/mdeff/fma). This list uses only excerpts where the catalog and embedded license tags agreed. Use the unmodified dataset archive. The scripts read only listed IDs. No recordings, teacher estimates or user data are packaged with the model.
+
+Use the original Open-Unmix models from the cache above and the checked-in SCNet model. For each excerpt, the teachers estimate four parts. The training data contains band amplitudes from one Open-Unmix segment and two SCNet segments. Training recombines them with randomized levels, stereo width, spectral tilt, and source dropout. A weighted mask loss and a gradual increase in the share of SCNet estimates train the small network from scratch. After training, the packer captures the inputs to each layer on a fixed 70-example subset of the training list. Using a [GPTQ-style](https://arxiv.org/abs/2210.17323) error correction, it rounds columns in order of input energy and compensates for prior rounding in the remaining columns. The engine reads signed weights from −36 through +36 with one scale per output row. The trained matrices are compressed with gzip. No calibration or training takes place in a browser.
+
+Run in a fresh working directory with FFmpeg on PATH. The reference build used Python 3.12, CPU PyTorch 2.8.0, NumPy 2.5.5 and ONNX Runtime 1.32.0. Training results may vary with platform and library versions. The checked-in weights are ready for normal builds.
+
+```sh
+repo=/path/to/Xpectrum
+python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+python -m pip install numpy==2.5.5 onnxruntime==1.32.0
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1
+python "$repo/dsp/compact/features.py" /path/to/fma_medium /path/to/model-cache --jobs 2
+python "$repo/dsp/compact/train.py"
+cp lite.bin "$repo/src/lib/stems/weights/lite.bin"
+cd "$repo"
 npm run test:stems
 ```

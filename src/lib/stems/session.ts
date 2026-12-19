@@ -1,13 +1,13 @@
 import { create } from 'zustand';
 import { useAppStore } from '../../store';
 import { PcmAudio } from '../dsp/pcm';
-import { estimated, type Separation, type StemModel } from './mix';
-import { joinSegment, segments } from './segments';
+import type { Separation, StemModel } from './mix';
+import type { Asset } from './download';
+import { separate, type Progress } from './job';
 
-type Progress = { stage: string; fraction: number };
-type Job = { source: PcmAudio; model: StemModel; cancel: () => void } & Progress;
+type Job = { source: PcmAudio; model: StemModel; started: number; cancel: () => void } & Progress;
 const cache = new WeakMap<PcmAudio, Separation>();
-const failures = new WeakMap<PcmAudio, string>();
+const failures = new WeakMap<PcmAudio, { model: StemModel; message: string }>();
 export const useSeparation = create<{ job: Job | null; revision: number }>(() => ({ job: null, revision: 0 }));
 
 export function separated(source: PcmAudio, model: StemModel) {
@@ -28,101 +28,14 @@ export function knownSpectrum(buffer: PcmAudio) {
     if (entry.audioBuffer === buffer) return entry.spectrogram;
   }
 }
-export const separationError = (source: PcmAudio) => failures.get(source);
+export function separationError(source: PcmAudio, model: StemModel) {
+  const failure = failures.get(source);
+  return failure?.model === model ? failure.message : null;
+}
 export function clearSeparation(source: PcmAudio) {
   cache.delete(source);
   failures.delete(source);
   useSeparation.setState((state) => ({ revision: state.revision + 1 }));
-}
-
-// The worker only owns a segment, never another entire copy of the source.
-// The three planar outputs are shared directly by tabs and undo history.
-export function separate(
-  source: PcmAudio,
-  model: StemModel,
-  signal: AbortSignal,
-  onProgress: (progress: Progress) => void,
-) {
-  return new Promise<Separation>((resolve, reject) => {
-    signal.throwIfAborted();
-    const { length, sampleRate: rate, numberOfChannels: count } = source;
-    const jobs = segments(length, rate, model);
-    const out = Array.from({ length: estimated.length * count }, () => new Float32Array(length));
-    const canShare = self.crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
-    // Leave at least one core for the audio worklet and the editor.
-    const threads = canShare ? Math.max(1, Math.min(3, (navigator.hardwareConcurrency || 2) - 1)) : 1;
-    let worker: Worker, deadline: number;
-    let index = 0;
-    const stop = () => {
-      clearTimeout(deadline);
-      worker?.terminate();
-      worker = null;
-    };
-    const finish = (error?: Error) => {
-      stop();
-      signal.removeEventListener('abort', abort);
-      if (error) return reject(error);
-      resolve({
-        model,
-        tracks: estimated.map((_, s) => PcmAudio.fromChannels(out.slice(s * count, (s + 1) * count), rate)),
-      });
-    };
-    const abort = () => finish(signal.reason);
-    signal.addEventListener('abort', abort, { once: true });
-    function launch(n: number) {
-      let preparing = false;
-      const fail = (error: Error) => {
-        // Some embedded browsers expose shared memory but block nested
-        // workers. Retry once without threads, using the same cached bytes.
-        if (n > 1 && preparing && !signal.aborted) {
-          stop();
-          onProgress({ stage: 'Retrying on one core', fraction: 0 });
-          launch(1);
-        } else finish(error);
-      };
-      try {
-        const active = (worker = new Worker(new URL('./separate.worker.ts', import.meta.url), { type: 'module' }));
-        active.onerror = active.onmessageerror = () => {
-          if (worker === active) fail(Error('Separator unavailable. Try Fast mode or a shorter file.'));
-        };
-        active.onmessage = ({ data }) => {
-          if (worker !== active) return;
-          try {
-            if (data.error) return fail(Error(data.error));
-            if (data.stage) {
-              if (data.stage === 'Preparing model' && n > 1 && !preparing) {
-                preparing = true;
-                deadline = window.setTimeout(() => {
-                  if (worker === active) fail(Error('Could not start threaded inference.'));
-                }, 20000);
-              }
-              return onProgress(data);
-            }
-            clearTimeout(deadline);
-            preparing = false;
-            if (data.samples) joinSegment(out, data.samples, jobs[index++]);
-            if (index === jobs.length) return finish();
-            const segment = jobs[index];
-            const planes = source.planes.map((_, c) => source.read(c, segment.start, segment.end - segment.start));
-            onProgress({
-              stage: 'Separating · ' + (index + 1) + ' / ' + jobs.length,
-              fraction: 0.1 + (0.9 * index) / jobs.length,
-            });
-            active.postMessage(
-              { type: 'run', planes, segment },
-              planes.map((x) => x.buffer),
-            );
-          } catch (e) {
-            finish(e as Error);
-          }
-        };
-        active.postMessage({ type: 'start', model, rate, threads: n });
-      } catch (e) {
-        finish(e as Error);
-      }
-    }
-    launch(threads);
-  });
 }
 
 function stillOpen(source: PcmAudio) {
@@ -134,15 +47,16 @@ function stillOpen(source: PcmAudio) {
 
 // Inference survives changing views and switching tracks. A source edit
 // invalidates the job. It cannot attach to a stale or unrelated revision.
-export async function startSeparation(source: PcmAudio, model: StemModel) {
+export async function startSeparation(source: PcmAudio, model: StemModel, files: Asset[]) {
   if (useSeparation.getState().job) return;
   clearSeparation(source);
   const controller = new AbortController();
+  const started = performance.now();
   const update = (progress: Progress) =>
     useSeparation.setState({
-      job: { source, model, cancel: () => controller.abort(), ...progress },
+      job: { source, model, started, cancel: () => controller.abort(), ...progress },
     });
-  update({ stage: 'Loading model', fraction: 0 });
+  update({ stage: 'Checking saved files' });
   const unsubscribe = useAppStore.subscribe((now, prev) => {
     if (
       (now.audioHistory !== prev.audioHistory ||
@@ -153,12 +67,19 @@ export async function startSeparation(source: PcmAudio, model: StemModel) {
       controller.abort();
   });
   try {
-    const result = await separate(source, model, controller.signal, update);
+    const result = await separate(source, model, files, controller.signal, update);
     if (!controller.signal.aborted && stillOpen(source)) cache.set(source, result);
   } catch (e) {
     if (!controller.signal.aborted) {
       const msg = e instanceof Error ? e.message : '';
-      failures.set(source, msg && msg.length < 180 ? msg : 'Separation failed. Try Fast mode or a shorter file.');
+      failures.set(source, {
+        model,
+        message: /memory|allocat|array buffer length/i.test(msg)
+          ? 'This device ran out of memory. Close other recordings, use Lite or try a shorter file.'
+          : msg && msg.length < 180
+            ? msg
+            : 'Separation failed. Try Lite or a shorter file.',
+      });
     }
   } finally {
     unsubscribe();

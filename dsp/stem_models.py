@@ -5,12 +5,14 @@ Run from the repo root. Never needed by the app, npm install or Vercel.
 import argparse
 import gzip
 import hashlib
+import json
 from pathlib import Path
 from urllib.request import urlretrieve
 
 import numpy as np
 import onnx
 from onnx import helper, numpy_helper
+from scnet_index import layout
 
 OUT = Path("src/lib/stems/weights")
 UMX = {
@@ -39,9 +41,27 @@ def save(model, name):
         path.write_bytes(data[i * len(data) // pieces : (i + 1) * len(data) // pieces])
 
 
+def index_umx():
+    # Byte offsets of the exact serialized tensors. This lets the compact
+    # worker load the published files without shipping a protobuf parser.
+    tables = {}
+    for name in UMX:
+        data = gzip.decompress((OUT / f"{name}0.onnx.bin").read_bytes())
+        graph = onnx.load_model_from_string(data).graph
+        tensors = {}
+        start = 0
+        for t in graph.initializer:
+            assert t.raw_data
+            offset = data.index(t.raw_data, start)
+            tensors[t.name] = [offset, len(t.raw_data)]
+            start = offset + len(t.raw_data)
+        tables[name] = tensors
+    (OUT / "umx.json").write_text(json.dumps(tables, indent=2) + "\n")
+
+
 def compact(model):
     # Store each FC output column and each directional LSTM gate row with
-    # its own symmetric scale. ORT folds the constant expansion at load.
+    # its own symmetric scale. The browser loads these matrices directly.
     g = model.graph
     nodes = []
     for weight in list(g.initializer):
@@ -97,8 +117,10 @@ if __name__ == "__main__":
                       f"MixDirective/open-unmix-umxhq-{name}-onnx/resolve/{rev}/model.onnx", digest)
         compact(model)
         save(model, name)
+    index_umx()
     model = fetch(cache / "scnet.int8.onnx",
                   "audiojs/scnet/resolve/e71bcdb42bce1d62b7fae25ba90fcbcf90f73f46/scnet.int8.onnx",
                   "98228931494151762a1c4ab1ec7899a894b1f81fd4a509921a9d2f9bacc50845")
     shorten(model)
     save(model, "scnet")
+    (OUT / "scnet.json").write_text(layout(model.SerializeToString()))

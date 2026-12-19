@@ -1,18 +1,19 @@
-// Check the shipped ONNX files with the browser transforms and WASM backend.
+// Check all three shipped separators with the actual browser WASM engines.
 // Optionally score an 8.5 s excerpt from a local MUSDB18 .stem.mp4 file.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-import { gunzipSync } from 'node:zlib';
-import { env } from 'onnxruntime-web/wasm';
-import { createInference } from '../src/lib/stems/inference.ts';
-import { converters, joinSegment, segments, MODEL_RATE as rate } from '../src/lib/stems/segments.ts';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { detail } from '../src/lib/stems/detail.ts';
+import { prepareLite } from '../src/lib/stems/recurrent.ts';
+import { prepareGroup } from '../src/lib/stems/unmix.ts';
+import { stemOutput, transferablePieces } from '../src/lib/stems/output.ts';
+import { converters, segments, MODEL_RATE as rate } from '../src/lib/stems/segments.ts';
 import { inferSegment } from '../src/lib/stems/network.ts';
-import { estimated, mixReader, parts } from '../src/lib/stems/mix.ts';
+import { mixReader, parts } from '../src/lib/stems/mix.ts';
 import { PcmAudio } from '../src/lib/dsp/pcm.ts';
 
 const [file, offset = '0'] = process.argv.slice(2);
-env.wasm.numThreads = 1;
 
 function fixture() {
   let seed = 1;
@@ -57,39 +58,57 @@ function decode(track) {
   return [0, 1].map((c) => Float32Array.from({ length: data.length / 2 }, (_, j) => data[2 * j + c]));
 }
 
-function graph(...names) {
-  return gunzipSync(
-    Buffer.concat(
-      names.map((name) => readFileSync(new URL('../src/lib/stems/weights/' + name + '.onnx.bin', import.meta.url))),
-    ),
-  );
+const wasm = readFileSync(new URL('../src/lib/dsp/separator.wasm', import.meta.url));
+function weights(name) {
+  return readFileSync(new URL('../src/lib/stems/weights/' + name + '.bin', import.meta.url));
+}
+
+// Keep the default mobile payload below one hundredth of the original
+// first-use transfer (commit 5aca7b3), including compatibility mode.
+for (const engine of ['separator', 'separator-scalar']) {
+  const bytes = readFileSync(new URL('../src/lib/dsp/' + engine + '.wasm', import.meta.url));
+  const total = weights('lite').length + gzipSync(bytes, { level: 9 }).length;
+  assert.ok(total * 100 <= 26628436, 'Lite model and engine exceed the mobile download budget');
+  console.log('Lite with ' + engine, total, 'bytes');
+}
+
+async function prepare(model) {
+  if (model === 'lite') return { run: await prepareLite(wasm, gunzipSync(weights('lite')), rate, true) };
+  if (model === 'umx') {
+    const files = parts.map((name) => new Uint8Array(weights(name.toLowerCase() + '0.onnx')).buffer);
+    const { predict, dsp } = await prepareGroup(wasm, 0, files, false);
+    return { dsp, run: (src) => inferSegment(src, model, predict, dsp) };
+  }
+  const graph = gunzipSync(Buffer.concat([weights('scnet0.onnx'), weights('scnet1.onnx')]));
+  const scnet = readFileSync(new URL('../src/lib/dsp/scnet.wasm', import.meta.url));
+  const predict = await detail(scnet, graph, () => {});
+  return { run: (src) => inferSegment(src, model, predict) };
 }
 
 const input = file ? decode(0) : fixture();
 const reference = file ? parts.map((_, i) => decode(i + 1)) : null;
 const length = input[0].length;
 assert.ok(length > 0);
-for (const model of ['umx', 'scnet']) {
+const source = PcmAudio.fromChannels(input, rate);
+for (const model of ['lite', 'umx', 'scnet']) {
   const start = performance.now();
-  const graphs = model === 'umx' ? parts.map((name) => graph(name.toLowerCase() + '0')) : [graph('scnet0', 'scnet1')];
-  const infer = await createInference(model, graphs, () => {});
-  const convert = converters(rate);
-  const output = Array.from({ length: 6 }, () => new Float32Array(length));
+  const { run, dsp } = await prepare(model);
+  const convert = converters(rate, model, dsp);
+  const output = stemOutput(source);
   for (const job of segments(length, rate, model)) {
     const src = convert.read(
       input.map((x) => x.subarray(job.start, job.end)),
       job,
     );
-    const estimates = await inferSegment(src, model, infer);
-    joinSegment(output, convert.write(estimates, job), job);
+    const estimates = await run(src);
+    for (const piece of transferablePieces(convert.write(estimates, job), job)) output.append(piece.samples, piece);
   }
-  const source = PcmAudio.fromChannels(input, rate);
-  const tracks = estimated.map((_, i) => PcmAudio.fromChannels(output.slice(2 * i, 2 * i + 2), rate));
+  const separation = output.finish(model);
   const sum = input.map(() => new Float64Array(length));
   const scores = parts.map((part, i) => {
     const audio = mixReader(
       source,
-      { model, tracks },
+      separation,
       parts.map((_, k) => +(k === i)),
     )(0, length);
     let power = 0,
@@ -108,7 +127,11 @@ for (const model of ['umx', 'scnet']) {
   if (!reference) {
     // The synthetic signal tests channel/source order and scale. It isn't a
     // quality benchmark. Allow for floating point variation across CPUs.
-    const expected = model === 'umx' ? [-24.951, -16.032, -39.032, -19.507] : [-27.636, -15.864, -19.753, -57.168];
+    const expected = {
+      lite: [-24.42, -17.869, -45.998, -19.985],
+      umx: [-24.951, -16.032, -39.03, -19.508],
+      scnet: [-27.636, -15.864, -19.754, -57.168],
+    }[model];
     for (const [i, db] of scores.entries()) {
       assert.ok(Math.abs(db - expected[i]) < 0.25, model + ' ' + parts[i] + ' fixture level ' + db);
     }

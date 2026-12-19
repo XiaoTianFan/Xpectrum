@@ -1,6 +1,24 @@
 Xpectrum stem separation
 ========================
 
+Lite: Xpectrum Lite. A recurrent mask estimator trained for this project
+using estimates from Open-Unmix and SCNet (credited below). Sources were
+shortened, downmixed or resampled to stereo at 44.1 kHz, separated, and
+converted to frequency-band amplitudes. The training process recombined
+and varied those examples. No recordings are distributed with the model.
+
+Recording credits, source links and license notices for all 351 excerpts
+https://xpectrum.xiaotianfanx.com/models/LITE-SOURCES.tsv
+Creative Commons Attribution 4.0 International
+https://creativecommons.org/licenses/by/4.0/
+The artists do not sponsor or endorse this work.
+
+From the Free Music Archive dataset by Defferrard, Benzi, Vandergheynst
+and Bresson, FMA: A Dataset for Music Analysis, ISMIR 2017.
+https://github.com/mdeff/fma
+Metadata is provided under CC BY 4.0. The credit list is a subset with
+selected fields and links formatted for this project.
+
 Fast: Open-Unmix UMX-HQ, Stöter, Uhlich, Liutkus & Mitsufuji, 2019.
 https://doi.org/10.5281/zenodo.3370489
 https://github.com/sigsep/open-unmix-pytorch
@@ -39,30 +57,6 @@ Modified for Xpectrum with 192-frame transforms and shapes.
 MIT License
 
 Copyright (c) 2024 starrytong
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-ONNX Runtime Web
-
-MIT License
-
-Copyright (c) Microsoft Corporation
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal

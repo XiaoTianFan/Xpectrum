@@ -1,12 +1,113 @@
+import models, { simd } from 'virtual:stem-assets';
+import { dataSize, sizeOf, savedBytes } from '../../lib/stems/download';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Layers, RotateCcw } from 'lucide-react';
 import { useAppStore } from '../../store';
 import type { PcmAudio } from '../../lib/dsp/pcm';
-import { parts, displayOrder, flatMix, type StemMix } from '../../lib/stems/mix';
+import { parts, displayOrder, defaultStemModel, flatMix, type StemMix, type StemModel } from '../../lib/stems/mix';
 import { clearSeparation, separated, separationError, startSeparation, useSeparation } from '../../lib/stems/session';
 import { openStemTabs } from '../../lib/stems/tabs';
 import { parameterReset } from '../parameterReset';
 import { Slider } from './Controls';
+
+type Job = NonNullable<ReturnType<typeof useSeparation.getState>['job']>;
+const modelName = { lite: 'Xpectrum Lite', umx: 'Open-Unmix HQ', scnet: 'SCNet' };
+const choices: Record<StemModel, string> = { lite: 'Lite', umx: 'Fast', scnet: 'Detail' };
+const description = {
+  lite: 'Quickest estimates. More bleed between parts.',
+  umx: 'Better isolation with moderate memory use.',
+  scnet: 'Best isolation. Needs more time and memory.',
+};
+function clock(seconds: number) {
+  const whole = Math.floor(seconds);
+  return Math.floor(whole / 60) + ':' + String(whole % 60).padStart(2, '0');
+}
+function JobStatus({ job, here }: { job: Job; here: boolean }) {
+  const [now, tick] = useState(() => performance.now());
+  useEffect(() => {
+    const interval = window.setInterval(() => tick(performance.now()), 1000);
+    return () => clearInterval(interval);
+  }, []);
+  const { stage, fraction, section, sectionEnd, sections, transfer, eta } = job;
+  const elapsed = Math.max(0, (Math.max(now, job.lastChange ?? 0) - job.started) / 1000);
+  const pending = transfer?.pending;
+  const waiting = pending && now - job.lastChange > 3000;
+  const countdown = waiting ? Math.max(1, Math.ceil((pending.deadline - now) / 1000)) : 0;
+  const label = waiting ? 'Waiting for network' : transfer?.retrying ? 'Retrying ' + transfer.retrying : stage;
+  const value = fraction === undefined ? '' : fraction < 0.01 ? '<1%' : Math.floor(fraction * 100) + '%';
+  const detail = transfer
+    ? dataSize(transfer.received) + ' of ' + dataSize(transfer.total)
+    : section
+      ? (sectionEnd > section ? 'Sections ' + section + '–' + sectionEnd : 'Section ' + section) + ' of ' + sections
+      : modelName[job.model];
+  const speed = transfer && elapsed >= 1.5 && (transfer.received - transfer.saved) / elapsed;
+  const remaining = speed > 0 ? Math.ceil((transfer.total - transfer.received) / speed) : 0;
+  return (
+    <div className="stem-progress fx-report">
+      {!here && <p>Working on another track</p>}
+      <div className="stem-title">
+        <strong role="status">{label}</strong>
+        <b>{value}</b>
+      </div>
+      <progress aria-label={label} value={fraction} max={1} />
+      <div className="stem-title">
+        <span>{detail}</span>
+        <span>{clock(elapsed)} elapsed</span>
+      </div>
+      {waiting ? (
+        <p>
+          {pending.name} · {pending.retry ? 'Final attempt ends in ' : 'Automatic retry in '}
+          {countdown} s
+        </p>
+      ) : (
+        remaining > 0 &&
+        !transfer.retrying && (
+          <p>
+            {dataSize(speed)}/s · About {clock(remaining)} left
+          </p>
+        )
+      )}
+      {transfer?.saved > 0 && transfer.saved < transfer.total && <p>{dataSize(transfer.saved)} from this device</p>}
+      {section && <p>{eta > 1 ? 'About ' + clock(Math.ceil(eta)) + ' left · ' : ''}Keep this tab open.</p>}
+    </div>
+  );
+}
+function ModelInfo({ model }: { model: StemMix['model'] }) {
+  const files = models[model];
+  const size = sizeOf(files);
+  const [hint, setSaved] = useState<{ model: string; bytes: number }>(null);
+  const saved = hint?.model === model ? hint.bytes : 0;
+  useEffect(() => {
+    let active = true;
+    void savedBytes(files).then((bytes) => {
+      if (active) setSaved({ model, bytes });
+    });
+    return () => {
+      active = false;
+    };
+  }, [files, model]);
+  return (
+    <div className="fx-report stem-info">
+      <div className="stem-title">
+        <strong>{modelName[model]}</strong>
+        <b title={size.toLocaleString() + ' bytes'}>{dataSize(size)} total</b>
+      </div>
+      <p>
+        {dataSize(size - files[0].size)} model + {dataSize(files[0].size)} engine
+      </p>
+      <p>{description[model]}</p>
+      <div className="stem-cache">
+        {hint?.model !== model
+          ? 'Checking saved files…'
+          : saved === size
+            ? 'Saved on this device'
+            : saved > 0
+              ? dataSize(size - saved) + ' to download'
+              : 'Downloads on first use'}
+      </div>
+    </div>
+  );
+}
 
 export function StemControls({
   audio,
@@ -19,6 +120,7 @@ export function StemControls({
   actions: ReactNode;
   close: () => void;
 }) {
+  const supported = typeof Worker === 'function' && typeof WebAssembly === 'object';
   const busy = useAppStore((s) => s.isProcessing);
   const job = useSeparation((s) => s.job);
   const [selection, setSelection] = useState(displayOrder);
@@ -44,74 +146,76 @@ export function StemControls({
   };
 
   const data = separated(audio, mix.model);
-  const failure = separationError(audio);
+  const failure = separationError(audio, mix.model);
   const update = useAppStore.getState().setEffect;
   const model = mix.model;
-  const fast = model === 'umx';
   const run = job?.source === audio;
   function toggle(field: 'mute' | 'solo', stem: number, reset = false) {
     update({ ...mix, [field]: mix[field].map((v, i) => (stem === i ? !reset && !v : v)) });
   }
   return (
     <>
-      <fieldset disabled={busy}>
+      <fieldset className="stem-controls" disabled={busy && !run}>
         <div
           className="fx-segment"
           role="group"
           aria-label="Separation model"
           {...parameterReset(() => {
-            if (!job) update({ ...mix, model: 'umx' });
+            if (!job) update({ ...mix, model: defaultStemModel });
           })}
         >
-          <button disabled={!!job} aria-pressed={fast} onClick={() => update({ ...mix, model: 'umx' })}>
-            Fast
-          </button>
-          <button disabled={!!job} aria-pressed={!fast} onClick={() => update({ ...mix, model: 'scnet' })}>
-            Detail
-          </button>
+          {(Object.keys(choices) as StemModel[]).map((key) => (
+            <button
+              key={key}
+              disabled={!!job || (key === 'scnet' && !simd)}
+              aria-pressed={model === key}
+              onClick={() => update({ ...mix, model: key })}
+            >
+              {choices[key]}
+            </button>
+          ))}
         </div>
         {!data ? (
           <>
-            <p>
-              Separate vocals, drums, bass and other instruments on this device. Some sounds may bleed between stems.
-            </p>
-            <div className="fx-report">
-              <strong>{fast ? 'Open-Unmix HQ' : 'SCNet'}</strong>
-              <p>{fast ? 'Faster on phones and tablets.' : 'More separation detail. Uses more memory and time.'}</p>
-              <p>First use · {fast ? '27' : '14'} MB download. Audio stays local.</p>
-            </div>
             {job ? (
               <>
-                <div className="stem-progress" role="status">
-                  <span>{run ? job.stage : 'Separating another track'}</span>
-                  <b>{Math.round(job.fraction * 100)}%</b>
-                  <progress value={job.fraction} max="1" />
+                <JobStatus job={job} here={run} />
+                <div className="fx-buttons">
+                  <button onClick={job.cancel}>Cancel separation</button>
                 </div>
-                {run && (
-                  <div className="fx-buttons">
-                    <button onClick={job.cancel}>Cancel separation</button>
-                  </div>
-                )}
               </>
             ) : (
               <>
+                <ModelInfo model={model} />
+                {!supported ? (
+                  <p role="alert" className="fx-caution">
+                    This browser needs Web Workers and WebAssembly enabled for separation.
+                  </p>
+                ) : (
+                  !simd && <p>Using compatibility mode. Detail needs a browser with WebAssembly SIMD.</p>
+                )}
                 {failure && (
                   <p role="alert" className="fx-caution">
                     {failure}
                   </p>
                 )}
                 <div className="fx-buttons">
-                  <button className="fx-apply" onClick={() => void startSeparation(audio, model)}>
+                  <button
+                    className="fx-apply"
+                    disabled={!supported || (!simd && model === 'scnet')}
+                    onClick={() => void startSeparation(audio, model, models[model])}
+                  >
                     <Layers size={16} /> Separate stems
                   </button>
                 </div>
+                <p>Vocals, drums, bass and other instruments. Audio stays on this device.</p>
               </>
             )}
           </>
         ) : (
           <>
             <div className="stem-title">
-              <span className="fx-label">Mix · {fast ? 'Open-Unmix HQ' : 'SCNet'}</span>
+              <span className="fx-label">Mix · {modelName[model]}</span>
               <button onClick={() => update(flatMix(model))}>
                 <RotateCcw size={13} />
                 Reset mix
@@ -168,7 +272,9 @@ export function StemControls({
                   aria-label={'Extract ' + parts[i]}
                   checked={selection.includes(i)}
                   onChange={() =>
-                    setSelection(displayOrder.filter((j) => (j === i ? !selection.includes(j) : selection.includes(j))))
+                    setSelection(
+                      displayOrder.filter((j) => (j === i ? !selection.includes(j) : selection.includes(j))),
+                    )
                   }
                 />
                 {parts[i]}

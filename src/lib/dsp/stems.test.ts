@@ -1,9 +1,13 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { acceleration, prepareLite, recurrentEngine } from '../stems/recurrent';
+import { stemOutput, transferablePieces } from '../stems/output';
 import assert from 'node:assert/strict';
 import { PcmAudio, PAGE_SIZE } from './pcm';
 import { estimated, amplitudes, flatMix, mixReader, previewMix, renderMix, type Separation } from '../stems/mix';
 import { inferSegment, type Infer } from '../stems/network';
-import { converters, joinSegment, segments, HOP } from '../stems/segments';
+import { converters, joinSegment, segments, HOP, nativeHop } from '../stems/segments';
 
 const modes = ['umx', 'scnet'] as const;
 const tone = (length: number, frequency = 440, rate = 44100) =>
@@ -53,7 +57,7 @@ test('skip silence and keep separate transferable planes for each estimate', asy
 
 test('model windows cover the entire native clock with complementary fades, including partial tails', () => {
   for (const rate of [8000, 11025, 22050, 44100, 48000, 88200, 96000, 192000])
-    for (const model of modes) {
+    for (const model of [...modes, 'lite'] as const) {
       for (const length of [1, rate + 3, rate * 19 + 9, rate * 60 * 6 + 15]) {
         const jobs = segments(length, rate, model);
         assert.equal(jobs[0].from, 0);
@@ -62,7 +66,7 @@ test('model windows cover the entire native clock with complementary fades, incl
           assert.equal(j.from + j.fade, i === 0 ? 0 : jobs[i - 1].to);
           assert.ok(j.to > j.from + j.fade - 1);
           assert.ok(j.end <= length && j.start >= 0 && j.start < j.end);
-          assert.equal(j.size, (j.frames - 1) * HOP);
+          assert.equal(j.size, (j.frames - 1) * (model === 'lite' ? nativeHop(rate) : HOP));
         }
       }
     }
@@ -138,5 +142,111 @@ test('gain, mute, multiple solos and Other agree for streamed previews, applied 
       renderMix(source, stems, gains, controller.signal, () => {}),
       { name: 'AbortError' },
     );
+  }
+});
+
+const wasm = readFileSync(new URL('./separator.wasm', import.meta.url));
+test('accelerated Fast analysis and synthesis preserve polarity, level, timing and stereo order', async () => {
+  const dsp = acceleration(await recurrentEngine(wasm));
+  // Deliberately end between SIMD groups.
+  const a = tone(17 * HOP, 625);
+  const b = tone(a.length, 4709);
+  const identity: Infer = async (x) => [x, ...Array.from({ length: 3 }, () => new Float32Array(x.length))];
+  for (const planes of [[a], [a, b], [a, a.map((x) => -x)]]) {
+    const stems = await inferSegment(planes, 'umx', identity, dsp);
+    assert.equal(stems.length, planes.length * 3);
+    for (const [i, x] of planes.entries()) assert.ok(worst(x, stems[i]) < 1e-5);
+    for (const y of stems.slice(planes.length)) assert.ok(y.every((v) => Math.abs(v) < 1e-6));
+  }
+});
+
+test('accelerated model converters agree with the editor sinc converter at the boundaries and inside a track', async () => {
+  const dsp = acceleration(await recurrentEngine(wasm));
+  for (const rate of [8000, 11025, 32000, 44100, 48000, 88200, 96000, 192000]) {
+    const reference = converters(rate);
+    const native = converters(rate, 'umx', dsp);
+    for (const length of [1, rate * 6 + 4297]) {
+      const job = segments(length, rate, 'umx').at(-1);
+      const x = tone(job.end - job.start, 389, rate);
+      x[0] = 0.73;
+      x[x.length - 1] = -0.45;
+      const planes = [x, x.map((v) => -v)];
+      const ref = reference.read(planes, job);
+      const out = native.read(planes, job);
+      const y = reference.write(ref, job);
+      const z = native.write(out, job);
+      for (const c of [0, 1]) {
+        assert.ok(worst(ref[c], out[c]) < 1e-6, rate + ' Hz input resampling');
+        assert.ok(worst(y[c], z[c]) < 2e-6, rate + ' Hz output resampling');
+      }
+    }
+  }
+});
+
+test('page-based overlap assembly is sample-identical to contiguous raised cosine joins', () => {
+  const rate = 48000;
+  const length = rate * 16 + 79;
+  const input = PcmAudio.fromChannels([tone(length)], rate);
+  for (const model of [...modes, 'lite'] as const) {
+    const joined = stemOutput(input);
+    const expected = estimated.map(() => new Float32Array(length));
+    for (const [i, job] of segments(length, rate, model).entries()) {
+      const block = estimated.map((s, k) => tone(job.to - job.from, 37 + i * 14 + k * 60));
+      joinSegment(expected, block, job);
+      const pieces = transferablePieces(block, job);
+      const transfer = pieces.flatMap((p) => p.samples.map((x) => x.buffer));
+      for (const piece of structuredClone(pieces, { transfer })) joined.append(piece.samples, piece);
+    }
+    for (const [i, t] of joined.finish(model).tracks.entries()) {
+      assert.equal(t.length, length);
+      assert.equal(t.planes[0].length, Math.ceil(length / PAGE_SIZE));
+      assert.equal(worst(t.read(0), expected[i]), 0);
+      // Backing stores must not retain discarded audio or overlap.
+      const buffers = new Set(t.planes[0].map((p) => p.buffer));
+      assert.equal(
+        [...buffers].reduce((n, b) => n + b.byteLength, 0),
+        length * 4,
+      );
+    }
+  }
+});
+
+test('actual Lite weights run at native rates, with mono, anti-phase, silence and partial end frames', async () => {
+  const weights = gunzipSync(readFileSync(new URL('../stems/weights/lite.bin', import.meta.url)));
+  for (const rate of [8000, 11025, 32000, 44100, 48000, 88200, 96000, 192000]) {
+    const predict = await prepareLite(wasm, weights, rate);
+    const convert = converters(rate, 'lite');
+    const length = rate + 47;
+    const x = tone(length, 155, rate);
+    const job = segments(length, rate, 'lite')[0];
+    for (const planes of [[x], [x, x.map((v) => -v)], [new Float32Array(length)]]) {
+      const stems = convert.write(predict(convert.read(planes, job)), job);
+      assert.equal(stems.length, 3 * planes.length);
+      assert.equal(new Set(stems.map((x) => x.buffer)).size, stems.length);
+      for (const y of stems) {
+        assert.equal(y.length, length);
+        assert.ok(y.every(Number.isFinite));
+        if (planes[0] !== x) assert.ok(y.every((v) => v === 0));
+        else assert.ok(y.some((v) => Math.abs(v) > 1e-7));
+      }
+      if (planes.length === 2)
+        for (const k of [0, 2, 4])
+          assert.ok(
+            worst(
+              stems[k],
+              stems[k + 1].map((v) => -v),
+            ) < 1e-5,
+          );
+    }
+  }
+});
+
+test('the compatibility engine matches SIMD Lite on mono and stereo', async () => {
+  const scalar = readFileSync(new URL('./separator-scalar.wasm', import.meta.url));
+  const weights = gunzipSync(readFileSync(new URL('../stems/weights/lite.bin', import.meta.url)));
+  const [native, portable] = await Promise.all([wasm, scalar].map((bytes) => prepareLite(bytes, weights, 44100)));
+  for (const planes of [[tone(HOP * 35)], [tone(HOP * 40, 105), tone(HOP * 40, 830)]]) {
+    const output = native(planes);
+    for (const [i, x] of portable(planes).entries()) assert.equal(worst(x, output[i]), 0);
   }
 });

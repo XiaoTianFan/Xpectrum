@@ -1,3 +1,4 @@
+import type { Acceleration } from './recurrent';
 import { fft, inverseFft } from '../fft';
 import { BINS, FFT_SIZE as N, HOP, reflect } from './segments';
 import { estimated, type StemModel } from './mix';
@@ -7,14 +8,11 @@ import { estimated, type StemModel } from './mix';
 export type Infer = (input: Float32Array, frames: number) => Promise<Float32Array[]>;
 const hann = Float32Array.from({ length: N }, (_, j) => 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / N));
 
-export function transform(planes: Float32Array[], model: StemModel) {
+export function transform(planes: Float32Array[], model: StemModel, accelerator?: Acceleration) {
   const fast = model === 'umx';
   const length = planes[0].length;
   const frames = length / HOP + 1;
   const count = BINS * frames;
-  const spectrum = new Float32Array(4 * count);
-  const r = new Float32Array(N),
-    i = new Float32Array(N);
   const l = planes[0],
     right = planes[1] ?? l;
   let sum = 0,
@@ -30,6 +28,11 @@ export function transform(planes: Float32Array[], model: StemModel) {
   // Keep a usable scale on antiphase material and digital silence.
   const rms = Math.sqrt(Math.max(1e-12, (energy / length) * 0.04, power / length - mean * mean));
   const gain = fast ? Math.min(10, Math.max(0.05, 0.12 / rms)) : 1 / (Math.sqrt(N) * rms);
+  if (fast && accelerator)
+    return { spectrum: accelerator.spectrum(planes, gain, count), gain, frames, count, length };
+  const spectrum = new Float32Array(4 * count);
+  const r = new Float32Array(N),
+    i = new Float32Array(N);
   for (let c = 0; c < 2; c++) {
     const channel = planes[c] ?? l;
     for (let t = 0; t < frames; t++) {
@@ -51,7 +54,7 @@ export function transform(planes: Float32Array[], model: StemModel) {
 
 function synthesize(
   data: Float32Array,
-  offset: number,
+  right: Float32Array,
   context: ReturnType<typeof transform>,
   fast: boolean,
   mono: boolean,
@@ -61,9 +64,9 @@ function synthesize(
   const r = new Float32Array(N),
     i = new Float32Array(N);
   for (let t = 0; t < frames; t++) {
-    for (let k = 0, b = offset + t; k < BINS; k++, b += frames) {
-      r[k] = mono ? 0.5 * (data[b] + data[b + count * 2]) : data[b];
-      i[k] = mono ? 0.5 * (data[b + count] + data[b + count * 3]) : data[b + count];
+    for (let k = 0, b = t; k < BINS; k++, b += frames) {
+      r[k] = mono ? 0.5 * (data[b] + right[b]) : data[b];
+      i[k] = mono ? 0.5 * (data[b + count] + right[b + count]) : data[b + count];
       if (k && k < N / 2) {
         r[N - k] = r[k];
         i[N - k] = -i[k];
@@ -84,12 +87,21 @@ function synthesize(
   return samples;
 }
 
+function blend(phase: number, spatial: number, amount: number) {
+  const value = Math.fround(phase);
+  return value + amount * (spatial - value);
+}
+
 // One stereo Wiener update per frequency. Initial soft masks provide
 // estimates of each source's spatial covariance. Blend the spatial estimate
 // with the phase-preserving mask to limit leakage on ill-conditioned bins.
 export function refine(x: Float32Array, magnitudes: Float32Array[], frames: number) {
   const count = frames * BINS;
-  const result = new Float32Array(count * 4 * 4);
+  // Once a bin is solved, reuse its six complex input channels for the
+  // three stereo estimates. The mix and predicted magnitudes are no longer
+  // needed. Avoid allocating 42 MB of complex output for a full section.
+  const result = [...magnitudes, x.subarray(0, 2 * count), x.subarray(2 * count)];
+  const masks = new Float64Array(frames * 8);
   const cov = new Float64Array(16),
     matrices = new Float64Array(16);
   for (let f = 0; f < count; f += frames) {
@@ -106,14 +118,12 @@ export function refine(x: Float32Array, magnitudes: Float32Array[], frames: numb
         rr = x[j + 2 * count],
         ri = x[j + 3 * count];
       for (let s = 0; s < 4; s++) {
-        const a = s * 4,
-          k = a * count + j;
+        const a = s * 4;
+        const k = (j - f) * 8 + s * 2;
         const ml = left > 1e-10 ? magnitudes[s][j] / left : +(s === 2);
         const mr = right > 1e-10 ? magnitudes[s][j + count] / right : +(s === 2);
-        result[k] = lr * ml;
-        result[k + count] = li * ml;
-        result[k + 2 * count] = rr * mr;
-        result[k + 3 * count] = ri * mr;
+        masks[k] = ml;
+        masks[k + 1] = mr;
         cov[a] += (lr * lr + li * li) * ml * ml;
         cov[a + 1] += (rr * rr + ri * ri) * mr * mr;
         cov[a + 2] += (lr * rr + li * ri) * ml * mr;
@@ -140,41 +150,53 @@ export function refine(x: Float32Array, magnitudes: Float32Array[], frames: numb
         ci += matrices[a + 3] = cov[a + 3] * p;
       }
       const det = l * r - cr * cr - ci * ci;
-      if (det <= 1e-20) continue;
+      const singular = det <= 1e-20;
       const lr = x[j],
         li = x[j + count],
         rr = x[j + 2 * count],
         ri = x[j + 3 * count];
-      const ur = (r * lr - cr * rr + ci * ri) / det;
-      const ui = (r * li - cr * ri - ci * rr) / det;
-      const vr = (l * rr - cr * lr - ci * li) / det;
-      const vi = (l * ri - cr * li + ci * lr) / det;
-      for (let a = 0; a < 16; a += 4) {
+      const ur = singular ? 0 : (r * lr - cr * rr + ci * ri) / det;
+      const ui = singular ? 0 : (r * li - cr * ri - ci * rr) / det;
+      const vr = singular ? 0 : (l * rr - cr * lr - ci * li) / det;
+      const vi = singular ? 0 : (l * ri - cr * li + ci * lr) / det;
+      const amount = singular ? 0 : 0.65;
+      for (let i = 0; i < estimated.length; i++) {
+        const s = estimated[i],
+          a = s * 4;
+        const k = (j - f) * 8 + s * 2;
+        const ml = masks[k],
+          mr = masks[k + 1];
         const u = matrices[a],
           v = matrices[a + 1],
           b = matrices[a + 2],
           d = matrices[a + 3];
-        const k = a * count + j;
-        result[k] += 0.65 * (u * ur + b * vr - d * vi - result[k]);
-        result[k + count] += 0.65 * (u * ui + b * vi + d * vr - result[k + count]);
-        result[k + 2 * count] += 0.65 * (v * vr + b * ur + d * ui - result[k + 2 * count]);
-        result[k + 3 * count] += 0.65 * (v * vi + b * ui - d * ur - result[k + 3 * count]);
+        const left = result[2 * i],
+          right = result[2 * i + 1];
+        left[j] = blend(lr * ml, u * ur + b * vr - d * vi, amount);
+        left[j + count] = blend(li * ml, u * ui + b * vi + d * vr, amount);
+        right[j] = blend(rr * mr, v * vr + b * ur + d * ui, amount);
+        right[j + count] = blend(ri * mr, v * vi + b * ui - d * ur, amount);
       }
     }
   }
   return result;
 }
 
-export async function inferSegment(planes: Float32Array[], model: StemModel, infer: Infer) {
+export async function inferSegment(
+  planes: Float32Array[],
+  model: StemModel,
+  infer: Infer,
+  accelerator?: Acceleration,
+) {
   // Silence must remain digital silence, even when a model has biased
   // outputs. Avoid an expensive inference for fully silent segments.
   if (planes.every((channel) => !channel.some((v) => v !== 0))) {
     return estimated.flatMap(() => planes.map((x) => new Float32Array(x.length)));
   }
   const fast = model === 'umx';
-  const context = transform(planes, model);
+  const context = transform(planes, model, accelerator);
   const { spectrum, frames, count } = context;
-  let stems: Float32Array;
+  let channels: Float32Array[];
   if (fast) {
     const magnitude = new Float32Array(2 * count);
     for (let c = 0; c < 2; c++)
@@ -182,17 +204,25 @@ export async function inferSegment(planes: Float32Array[], model: StemModel, inf
         const k = c * count * 2 + j;
         magnitude[c * count + j] = Math.sqrt(spectrum[k] ** 2 + spectrum[k + count] ** 2);
       }
-    stems = refine(spectrum, await infer(magnitude, frames), frames);
+    channels = refine(spectrum, await infer(magnitude, frames), frames);
   } else {
-    [stems] = await infer(spectrum, frames);
+    const [stems] = await infer(spectrum, frames);
     // Preserve the complex masks. Spread a small share of any reconstruction
     // error across the estimates. The full-rate residual lives in Other.
     for (let j = 0; j < 4 * count; j++) {
       const diff = spectrum[j] - stems[j] - stems[j + 4 * count] - stems[j + 8 * count] - stems[j + 12 * count];
       for (let s = 0; s < 4; s++) stems[j + s * 4 * count] += diff * 0.25;
     }
+    channels = estimated.flatMap((s) =>
+      [0, 1].map((c) => {
+        const start = (s * 4 + c * 2) * count;
+        return stems.subarray(start, start + 2 * count);
+      }),
+    );
   }
-  return estimated.flatMap((s) =>
-    planes.map((_, c) => synthesize(stems, (s * 4 + c * 2) * count, context, fast, planes.length === 1)),
-  );
+  return estimated.flatMap((_, i) => {
+    const pair = channels.slice(2 * i, 2 * i + 2);
+    if (fast && accelerator) return accelerator.synthesise(pair, planes.length, context.gain, context.length);
+    return planes.map((_, c) => synthesize(pair[c], pair[1], context, fast, planes.length === 1));
+  });
 }
