@@ -1,3 +1,5 @@
+import { noiseBands, type NoiseReading } from './noiseCurve';
+import { flatMix, type StemMix } from '../stems/mix';
 import type { Clipper } from './clipper';
 import type { DeEss, DeClip, Fade, Image, Trace } from './dynamics';
 import type { Spectrogram } from '../audioEngine';
@@ -6,7 +8,7 @@ import { defaultEQ, type EQ } from './eq';
 import { defaultGate, type NoiseGate } from './gate';
 import { defaultTarget, type Target, type TargetReport } from './target';
 import type { Repair } from './repair';
-import type { Denoise, Declick, Dehum } from './restore';
+import type { Denoise, Declick, Dehum, HumTrace } from './restore';
 import { straight, flat, type Point, type Pitch, type Stretch } from './warp';
 
 export type Effect =
@@ -21,6 +23,7 @@ export type Effect =
   | Stretch
   | DeEss
   | DeClip
+  | StemMix
   | Clipper
   | Fade
   | Image;
@@ -28,9 +31,10 @@ export type Tools = { [E in Effect as E['kind']]: E };
 export type Panel = Exclude<keyof Tools, 'eq'>;
 export const toolsFor = (rate: number): Tools => ({
   eq: defaultEQ(rate),
+  stems: flatMix(),
   gate: defaultGate,
   deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
-  clipper: { kind: 'clipper', ceiling: -1, soft: false, knee: 3, oversample: true },
+  clipper: { kind: 'clipper', ceiling: -1, truePeak: false, soft: false, knee: 3, oversample: true },
   declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },
   fade: { kind: 'fade', direction: 'in', curve: 'smooth' },
   image: {
@@ -46,7 +50,7 @@ export const toolsFor = (rate: number): Tools => ({
   },
   loudness: defaultTarget,
   repair: { kind: 'repair', direction: 'both', strength: 100 },
-  denoise: { kind: 'denoise', depth: 12, threshold: 3, smoothing: 65 },
+  denoise: { kind: 'denoise', depth: 12, threshold: 3, smoothing: 65, eq: noiseBands(rate).map(() => 0) },
   declick: { kind: 'declick', sensitivity: 55, width: 2, crackle: true },
   dehum: { kind: 'dehum', hz: 50, harmonics: 5, drift: 1, depth: 30 },
   pitch: { kind: 'pitch', semitones: 0, cents: 0, automate: true, line: flat() },
@@ -60,6 +64,8 @@ export type Rendered = {
   peak: number;
   overs?: number;
   trace?: Trace;
+  hum?: HumTrace;
+  noise?: NoiseReading[];
   spectrum?: Spectrogram;
   firstPage?: { from: number; part: Float32Array[] };
   listen: boolean;

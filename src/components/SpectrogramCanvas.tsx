@@ -1,7 +1,7 @@
 import { TimeLayer, beginTimeEdit, cancelTimeEdit, commitTimeEdit, currentTool, deletePoint, moveTimeEdit, useTimeline } from './processors/TimeLayer';
 import { straight } from '../lib/processors/warp';
 import { OverloadWarning, usePreviewGraph } from './processors/PreviewGraph';
-import { RepairLayer } from './processors/Additional';
+import { RepairLayer } from './processors/RepairLayer';
 import { GateLayer } from './processors/Gate';
 import { timelineMode } from '../lib/dsp/audition';
 import { PlaybackMeter } from './PlaybackMeter';

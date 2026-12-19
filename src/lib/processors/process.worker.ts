@@ -1,24 +1,38 @@
+import type { NoiseReading } from './noiseCurve';
+import { loadDetector } from './trueCeiling';
 import { clip } from './clipper';
-import { deess, declip, fade, image, trimGate, type Trace } from './dynamics';
+import { deess, declip, fade, image, peakTrace, trimGate, type Trace } from './dynamics';
 import { selectionSpans } from '../dsp/playbackLoop';
 import { equalize } from './eq';
 import { applyGate } from './gate';
 import { reachTarget, type TargetReport } from './target';
 import type { Effect } from './model';
 import { repair, type Region } from './repair';
-import { declick, denoise, dehum } from './restore';
+import { declick, denoise, dehum, noiseProfile, type HumTrace } from './restore';
 import type { Point } from './warp';
 import type { SampleSpan } from '../dsp/audition';
 import { retime } from './retime';
 
-type Job = { planes: Float32Array[]; rate: number; effect: Effect; region: Region; span: SampleSpan };
-const progress = (progress: number) => self.postMessage({ progress });
+type Job = {
+  planes: Float32Array[];
+  rate: number;
+  effect: Exclude<Effect, { kind: 'stems' }>;
+  region: Region;
+  span: SampleSpan;
+};
 
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
   const { rate, effect, region, span } = data;
+  let last = -1;
+  const progress = (n: number) => {
+    const percent = Math.floor(n * 100);
+    if (percent <= last) return;
+    last = percent;
+    self.postMessage({ progress: percent / 100 });
+  };
   let { planes } = data;
   try {
-    let report: TargetReport, note: string, map: Point[], trace: Trace;
+    let report: TargetReport, note: string, map: Point[], trace: Trace, hum: HumTrace, noise: NoiseReading[];
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
     switch (effect.kind) {
       case 'eq':
@@ -33,7 +47,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         trace = deess(planes, rate, effect);
         break;
       case 'clipper':
-        ({ trace, note } = clip(planes, rate, effect));
+        ({ trace, note } = clip(planes, rate, effect, effect.truePeak ? await loadDetector() : undefined, progress));
         break;
       case 'declip':
         ({ trace, note } = declip(planes, rate, effect));
@@ -50,17 +64,37 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       case 'repair':
         planes = planes.map((x, c) => repair(x, rate, effect, region, partial(c)));
         break;
-      case 'denoise':
-        planes = planes.map((x, c) => denoise(x, effect, partial(c), c));
+      case 'denoise': {
+        noise = [];
+        const settings = { ...effect };
+        if (!settings.profile) {
+          const power = planes.map((x) => noiseProfile(x));
+          self.postMessage({ print: power });
+          settings.profile = { power, seconds: 0 };
+        }
+        planes = planes.map((x, c) => denoise(x, settings, partial(c), c, rate, noise));
         break;
+      }
       case 'declick': {
         const results = planes.map((x) => declick(x, rate, effect));
+        trace = peakTrace(planes, rate);
+        trace.scale = 1;
+        for (const [c, result] of results.entries()) {
+          const x = planes[c],
+            y = result.samples;
+          const values = c === 0 ? trace.values : trace.right;
+          for (let i = 0; i < x.length; i++)
+            if (x[i] !== y[i]) {
+              const bin = Math.floor(i / trace.step);
+              values[bin] = Math.max(values[bin], Math.abs(x[i] - y[i]));
+            }
+        }
         planes = results.map((r) => r.samples);
         note = results.map((r) => r.count).join(' / ') + ' repairs by channel';
         break;
       }
       case 'dehum':
-        ({ planes, note } = dehum(planes, rate, effect, progress));
+        ({ planes, note, hum } = dehum(planes, rate, effect, progress));
         break;
       case 'pitch':
       case 'stretch': {
@@ -79,7 +113,10 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       }
     }
     if (!Number.isFinite(peak)) throw Error('Invalid audio output. Reduce the gain or check the source.');
-    self.postMessage({ planes, peak, overs, trace, report, note, map }, { transfer: planes.map((x) => x.buffer) });
+    self.postMessage(
+      { planes, peak, overs, trace, hum, noise, report, note, map },
+      { transfer: planes.map((x) => x.buffer) },
+    );
   } catch (e) {
     self.postMessage({ error: e instanceof Error ? e.message : 'Unable to process this recording.' });
   }

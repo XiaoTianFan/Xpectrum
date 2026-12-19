@@ -1,3 +1,4 @@
+import { NoiseGraph } from './NoiseGraph';
 import { parameterReset } from '../parameterReset';
 import { useState } from 'react';
 import { useAppStore } from '../../store';
@@ -8,6 +9,7 @@ import { Slider } from './Controls';
 
 export const titles: Record<Panel, string> = {
   gate: 'Noise gate',
+  stems: 'Stem separation',
   deess: 'De-esser',
   clipper: 'Clipper',
   declip: 'De-clipper',
@@ -49,7 +51,7 @@ export function Removed({ prepared, audio }: { prepared: Rendered; audio: PcmAud
 }
 
 type Restore = Tools['repair' | 'denoise' | 'declick' | 'dehum'];
-export function Restoration({ value: v, audio, close }: { value: Restore; audio: PcmAudio; close: () => void }) {
+export function Restoration({ value: v, audio, toggle }: { value: Restore; audio: PcmAudio; toggle:()=>void }) {
   const [learning, learn] = useState(false);
   const [failed, fail] = useState(false);
   const selections = useAppStore((s) => s.selections);
@@ -69,9 +71,6 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
                 (selections.length === 1 ? '' : 's')
               : 'Select a region first'}
           </div>
-          <button className="fx-view" onClick={close}>
-            View on timeline
-          </button>
           <div className="fx-label">Use neighbors in</div>
           <div className="fx-segment" {...parameterReset(() => setEffect({ ...v, direction: defaults.repair.direction }))}>
             {(['both', 'time', 'frequency'] as const).map((direction) => (
@@ -160,35 +159,8 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
               Automatic
             </button>
           </div>
-          <button className="fx-view" onClick={close}>
-            View on timeline
-          </button>
           {failed && <p role="alert">Could not learn this selection. Choose another range.</p>}
-          <Slider
-            name="Reduction"
-            unit="dB"
-            min={1}
-            max={48}
-            neutral={defaults.denoise.depth} value={v.depth}
-            change={(depth) => setEffect({ ...v, depth })}
-          />
-          <Slider
-            name="Threshold"
-            unit="dB"
-            min={-10}
-            max={12}
-            step={0.5}
-            neutral={defaults.denoise.threshold} value={v.threshold}
-            change={(threshold) => setEffect({ ...v, threshold })}
-          />
-          <Slider
-            name="Smoothing"
-            unit="%"
-            min={0}
-            max={100}
-            neutral={defaults.denoise.smoothing} value={v.smoothing}
-            change={(smoothing) => setEffect({ ...v, smoothing })}
-          />
+          <NoiseGraph value={v} audio={audio} toggle={toggle} />
         </>
       );
     }
@@ -196,7 +168,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
       return (
         <>
           <p>
-            Repair short spikes such as mouth clicks or record scratches. Raise sensitivity to catch quieter clicks.
+            Repair short spikes such as mouth clicks or record scratches. Purple marks show repaired clicks in each channel.
           </p>
           <Slider
             name="Sensitivity"
@@ -228,7 +200,7 @@ export function Restoration({ value: v, audio, close }: { value: Restore; audio:
     case 'dehum':
       return (
         <>
-          <p>Track electrical hum and its harmonics. Set drift to zero for a fixed frequency.</p>
+          <p>Track electrical hum and its harmonics. Amber lines follow the hum removed in each channel.</p>
           <div className="fx-buttons" {...parameterReset(() => setEffect({ ...v, hz: defaults.dehum.hz }))}>
             {[50, 60].map((hz) => (
               <button aria-pressed={hz === v.hz} key={hz} onClick={() => setEffect({ ...v, hz })}>

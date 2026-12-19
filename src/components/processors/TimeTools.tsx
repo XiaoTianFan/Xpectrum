@@ -152,9 +152,6 @@ export function TimeTools({ value: v, audio, actions, busy, close }: Props) {
                   ? 'Drag across the editor to replace the time selection.'
                   : 'Tap to pin a sound. Drag the numbered line left or right. The dashed line marks the original time.'}
             </p>
-            <button className="fx-view" onClick={close}>
-              {pitch ? 'Draw on timeline' : selectRange ? 'Select on timeline' : 'Edit pins on timeline'}
-            </button>
             {enabled && !selectRange && (
               <>
                 <div className="time-point">

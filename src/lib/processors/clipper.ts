@@ -1,9 +1,11 @@
 import { interpolation4x } from '../metering/truePeak';
+import { constrain, scalarDetector, type Detector } from './trueCeiling';
 import { peakTrace } from './dynamics';
 
 export type Clipper = {
   kind: 'clipper';
   ceiling: number;
+  truePeak: boolean;
   soft: boolean;
   knee: number;
   oversample: boolean;
@@ -19,7 +21,16 @@ const db = (x: number) => 20 * Math.log10(x);
 
 // Only filter the change made by clipping. The original signal passes
 // untouched through quiet sections, with no latency or passband loss.
-export function clip(planes: Float32Array[], rate: number, opt: Clipper) {
+export function clip(
+  planes: Float32Array[],
+  rate: number,
+  opt: Clipper,
+  detector?: Detector,
+  progress?: (n: number) => void,
+) {
+  const oversample = opt.truePeak || opt.oversample;
+  if (opt.truePeak) detector ??= scalarDetector();
+  let verified = 0;
   const ceiling = 10 ** (opt.ceiling / 20);
   const onset = opt.soft ? ceiling * 10 ** (-opt.knee / 20) : ceiling;
   const width = ceiling - onset;
@@ -41,12 +52,14 @@ export function clip(planes: Float32Array[], rate: number, opt: Clipper) {
   const change = new Float64Array(input.length);
   for (const [channel, samples] of planes.entries()) {
     const values = channel === 0 ? trace.values : trace.right;
+    const partial = (n: number) => progress?.((channel + n) / planes.length);
     function record(i: number, ratio: number) {
       const bin = Math.floor(i / trace.step);
       values[bin] = Math.max(values[bin], ratio);
     }
 
     for (let start = 0; start < samples.length; start += block) {
+      partial((start / samples.length) * (opt.truePeak ? 0.15 : 1));
       const count = Math.min(block, samples.length - start);
       // Keep the previous block's original tail, even after writing the
       // output in place. The two halos cover interpolation and decimation.
@@ -59,7 +72,7 @@ export function clip(planes: Float32Array[], rate: number, opt: Clipper) {
       for (let i = taps; i < count + taps; i++) peak = Math.max(peak, Math.abs(input[i]));
       peakIn = Math.max(peakIn, peak);
       let possible = peak;
-      if (opt.oversample) {
+      if (oversample) {
         for (let i = 0; i < taps; i++)
           possible = Math.max(possible, Math.abs(input[i]), Math.abs(input[count + taps + i]));
         possible *= bound;
@@ -68,7 +81,7 @@ export function clip(planes: Float32Array[], rate: number, opt: Clipper) {
         peakOut = Math.max(peakOut, peak);
         continue;
       }
-      if (opt.oversample) {
+      if (oversample) {
         change.fill(0, 0, count + 2 * taps);
         // Interpolate the 1/4, 1/2 and 3/4 phases together. Apply the
         // transpose of the interpolation kernels to downsample the excess.
@@ -97,13 +110,19 @@ export function clip(planes: Float32Array[], rate: number, opt: Clipper) {
         const x = input[taps + i],
           cut = excess(x);
         if (cut) record(start + i, x / (x - cut));
-        const y = opt.oversample ? x - (change[taps + i] + cut) * 0.25 : x - cut;
+        const y = oversample ? x - (change[taps + i] + cut) * 0.25 : x - cut;
         // The reconstruction filter can overshoot. Enforce the requested
         // sample ceiling once more without any automatic normalization.
         samples[start + i] = Math.max(-ceiling, Math.min(ceiling, y));
         peakOut = Math.max(peakOut, Math.abs(samples[start + i]));
       }
     }
+    if (opt.truePeak)
+      verified = Math.max(
+        verified,
+        constrain(samples, rate, ceiling, detector, values, trace.step, (n) => partial(0.15 + 0.85 * n)),
+      );
+    partial(1);
     for (let i = 0; i < values.length; i++) {
       if (values[i]) values[i] = db(values[i]);
       maxCut = Math.max(maxCut, values[i]);
@@ -119,5 +138,10 @@ export function clip(planes: Float32Array[], rate: number, opt: Clipper) {
         maxCut.toFixed(2) +
         ' dB'
       : 'No peaks clipped. Lower the ceiling to trim transients.';
-  return { trace, note };
+  if (opt.truePeak) {
+    const peak = db(verified);
+    const change = maxCut > 0 ? 'Max cut ' + maxCut.toFixed(2) + ' dB' : 'No peaks clipped';
+    return { trace, peak, note: 'Verified ' + (verified ? peak.toFixed(2) : '−∞') + ' dBTP · ' + change };
+  }
+  return { trace, note, peak: db(peakOut) };
 }

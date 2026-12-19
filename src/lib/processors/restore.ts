@@ -1,5 +1,6 @@
 import { BINS as B, HOP_SIZE as H } from '../dsp/kernel';
 import { analyze, addDifference, spectrum, type Progress } from './repair';
+import { noisePlan, noiseReading, reduction, type NoiseReading } from './noiseCurve';
 import type { SampleSpan } from '../dsp/audition';
 
 export type Denoise = {
@@ -7,9 +8,15 @@ export type Denoise = {
   depth: number;
   threshold: number;
   smoothing: number;
+  eq: number[];
   profile?: { seconds: number; power: Float64Array[] };
 };
 export type Declick = { kind: 'declick'; sensitivity: number; width: number; crackle: boolean };
+export type HumTrace = {
+  hop: number;
+  frequencies: Float32Array;
+  removed: Float32Array[];
+};
 export type Dehum = { kind: 'dehum'; hz: number; harmonics: number; drift: number; depth: number };
 
 // Average the power in user-marked room tone. With no print, estimate
@@ -48,10 +55,19 @@ export function noiseProfile(x: Float32Array, spans?: SampleSpan[]) {
   return power;
 }
 
-export function denoise(x: Float32Array, opt: Denoise, progress: Progress, channel = 0) {
-  const profile = opt.profile?.power[channel] ?? noiseProfile(x);
-  const floor = 10 ** (-opt.depth / 20),
-    weight = 10 ** (opt.threshold / 10);
+export function denoise(
+  x: Float32Array,
+  opt: Denoise,
+  progress: Progress,
+  channel = 0,
+  rate = 48000,
+  report?: NoiseReading[],
+) {
+  // A learned mono print can survive a subsequent mono-to-stereo edit.
+  const profile = opt.profile?.power[channel] ?? opt.profile?.power[0] ?? noiseProfile(x);
+  const plan = noisePlan(profile, opt, rate);
+  const reading = report && noiseReading(profile);
+  let frames = 0;
   const frame = spectrum(),
     y = x.slice(),
     power = new Float64Array(B + 1),
@@ -62,24 +78,26 @@ export function denoise(x: Float32Array, opt: Denoise, progress: Progress, chann
     const { r, i } = frame;
     for (let k = 0; k <= B; k++) power[k] = r[k] ** 2 + i[k] ** 2;
     for (let k = 0; k <= B; k++) {
-      let e = power[k],
-        noise = profile[k];
-      for (let d = 1; d <= 2; d++) {
-        const a = Math.max(0, k - d),
-          b = Math.min(B, k + d);
-        e += smooth * (power[a] + power[b]);
-        noise += smooth * (profile[a] + profile[b]);
-      }
-      const ratio = Math.max(0, 1 - (weight * noise) / (e + 1e-20));
-      const target = Math.max(floor, ratio);
+      const target = reduction(k, power, plan);
       // Fast opening preserves onsets. Slow closing reduces musical noise.
       const keep = p < 0 ? 0 : smooth * (target > gain[k] ? 0.18 : 0.86);
       gain[k] = target * (1 - keep) + gain[k] * keep;
+      if (reading && p >= 0 && p < x.length) {
+        const weight = gain[k] * gain[k];
+        reading.remaining[k] += weight;
+        reading.input[k] += power[k];
+        reading.output[k] += power[k] * weight;
+      }
       r[k] *= gain[k] - 1;
       i[k] *= gain[k] - 1;
     }
+    if (p >= 0 && p < x.length) frames++;
     addDifference(y, p, frame);
     if (!(p % (H * 64))) progress(p / x.length);
+  }
+  if (reading) {
+    for (let k = 0; k <= B; k++) reading.remaining[k] *= profile[k] / Math.max(1, frames);
+    report.push(reading);
   }
   return y;
 }
@@ -161,6 +179,12 @@ export function dehum(planes: Float32Array[], rate: number, opt: Dehum, progress
   const depth = 1 - 10 ** (-opt.depth / 20),
     rad = (2 * Math.PI) / rate;
   const out = planes.map((x) => x.slice());
+  const windows = 1 + Math.ceil(length / hop);
+  const hum: HumTrace = {
+    hop,
+    frequencies: new Float32Array(windows),
+    removed: planes.map(() => new Float32Array(windows * opt.harmonics)),
+  };
   const stride = Math.max(1, Math.floor(rate / 4000));
   const steps = Math.round(opt.drift * 10);
   let low = Infinity,
@@ -183,6 +207,8 @@ export function dehum(planes: Float32Array[], rate: number, opt: Dehum, progress
         }
       }
     }
+    const frame = 1 + p / hop;
+    hum.frequencies[frame] = hz;
     low = Math.min(low, hz);
     high = Math.max(high, hz);
     for (let h = 1; h <= opt.harmonics && h * hz < rate / 2; h++) {
@@ -191,6 +217,7 @@ export function dehum(planes: Float32Array[], rate: number, opt: Dehum, progress
         s = Math.sin(omega);
       planes.forEach((x, ch) => {
         let [u, v] = projection(x, p, win, omega, 1);
+        hum.removed[ch][frame * opt.harmonics + h - 1] = depth * Math.hypot(u, v);
         const y = out[ch];
         for (let j = Math.max(0, -p); j < Math.min(win.length, length - p); j++) {
           y[p + j] -= depth * u * win[j];
@@ -202,5 +229,5 @@ export function dehum(planes: Float32Array[], rate: number, opt: Dehum, progress
     }
     progress((p + hop) / (length + hop));
   }
-  return { planes: out, note: 'Tracked ' + low.toFixed(1) + '–' + high.toFixed(1) + ' Hz' };
+  return { planes: out, hum, note: 'Tracked ' + low.toFixed(1) + '–' + high.toFixed(1) + ' Hz' };
 }

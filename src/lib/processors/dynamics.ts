@@ -75,15 +75,24 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss): Trace {
     values[j] = env;
   }
   for (let i = values.length - 2; i >= 0; i--) values[i] = Math.max(values[i], values[i + 1] * 0.6);
+  const trace = peakTrace(planes, rate);
+  trace.scale = opt.reduction;
   for (let j = 0; j < values.length; j++) {
     const g = 1 - db(-values[j]),
       d = (1 - db(-(values[j + 1] ?? values[j])) - g) / step;
     if (!g && !d) continue;
-    for (let c = 0; c < planes.length; c++)
-      for (let i = 0; i < step && j * step + i < n; i++)
-        planes[c][j * step + i] -= bands[c][j * step + i] * (g + i * d);
+    for (let c = 0; c < planes.length; c++) {
+      let removed = 0;
+      for (let i = 0; i < step && j * step + i < n; i++) {
+        const change = bands[c][j * step + i] * (g + i * d);
+        planes[c][j * step + i] -= change;
+        removed = Math.max(removed, Math.abs(change));
+      }
+      // Detection is stereo-linked. Do not paint the release onto silence.
+      if (removed > 1e-6) (c === 0 ? trace.values : trace.right)[j] = values[j];
+    }
   }
-  return { values, step, scale: opt.reduction };
+  return trace;
 }
 
 // Restore short same-polarity plateaus from both shoulders. Fit a cubic
@@ -154,18 +163,18 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip) {
   };
 }
 
+export function fadeGain(t: number, curve: Fade['curve']) {
+  if (curve === 'smooth') return t * t * (3 - 2*t);
+  if (curve === 'power') return Math.sin((t * Math.PI) / 2);
+  if (curve === 'slow') return t*t;
+  return t;
+}
+
 export function fade(planes: Float32Array[], spans: SampleSpan[], opt: Fade) {
   for (const { start, end } of spans) {
     for (let i = start; i < end; i++) {
       const t = (opt.direction === 'in' ? i - start : end - 1 - i) / Math.max(1, end - start - 1);
-      const gain =
-        opt.curve === 'smooth'
-          ? t * t * (3 - 2 * t)
-          : opt.curve === 'power'
-            ? Math.sin((t * Math.PI) / 2)
-            : opt.curve === 'slow'
-              ? t * t
-              : t;
+      const gain = fadeGain(t, opt.curve);
       for (const x of planes) x[i] *= gain;
     }
   }

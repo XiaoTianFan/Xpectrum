@@ -7,7 +7,7 @@ import { useAnalysis, type Session } from '../../lib/analysis/session';
 import { seekPlaybackToProgress } from '../../lib/useAudioPlayback';
 import './analysis.css';
 
-export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; onClose: () => void }) {
+export function AnalysisPanel({ audio }: { audio?: AudioHistoryState }) {
   const session = useAnalysis(audio?.audioBuffer, s => s);
   const { options, result, error, progress, start, cancel, change } = session;
   const [open, setOpen] = useState(false);
@@ -90,7 +90,6 @@ export function AnalysisPanel({ audio, onClose }: { audio?: AudioHistoryState; o
           <div key={label} title={label}><span>{['Key','BPM','A4 (Hz)','LUFS-I'][i]}</span><strong>{result.summary[label]}</strong></div>)}
       </div>
       <Traces result={result} session={session}/>
-      <button className="mir-show" onClick={onClose}>View timeline</button>
     </>}
   </section>;
 }

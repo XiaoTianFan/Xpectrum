@@ -1,3 +1,5 @@
+import { amplitudes, renderMix } from '../stems/mix';
+import { knownSpectrum, separated } from '../stems/session';
 import { useAppStore } from '../../store';
 import { processAudioToSpectrogram } from '../audioEngine';
 import { PcmAudio } from '../dsp/pcm';
@@ -5,12 +7,31 @@ import { selectionSpans } from '../dsp/playbackLoop';
 import { joinWarps } from './warp';
 import type { Effect, Rendered } from './model';
 
+// Auto-learning depends only on the immutable source revision.
+const prints = new WeakMap<PcmAudio, Float64Array[]>();
+const observers = new Set<() => void>();
+export function onProfile(notify: () => void) {
+  observers.add(notify);
+  return () => {
+    observers.delete(notify);
+  };
+}
+export function learnedProfile(audio: PcmAudio) {
+  return prints.get(audio);
+}
+
 export async function processEffect(
   audio: PcmAudio,
   effect: Effect,
   signal: AbortSignal,
   progress: (n: number) => void,
-) {
+): Promise<Rendered> {
+  if (effect.kind === 'stems') {
+    const data = separated(audio, effect.model);
+    if (!data) throw Error('Separate this version of the recording first.');
+    const mix = await renderMix(audio, data, amplitudes(effect), signal, progress);
+    return { kind: 'rendered', effect, listen: false, spectrum: knownSpectrum(mix.buffer), ...mix };
+  }
   const worker = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<Rendered>((resolve, reject) => {
@@ -20,6 +41,11 @@ export async function processEffect(
       worker.onmessage = ({ data }) => {
         if (data.progress !== undefined) return progress(data.progress);
         if (data.error) return reject(new Error(data.error));
+        if (data.print) {
+          prints.set(audio, data.print);
+          observers.forEach((fn) => fn());
+          return;
+        }
         const buffer = PcmAudio.fromChannels(data.planes, audio.sampleRate, data.map ? undefined : audio.sourcePeaks);
         resolve({
           kind: 'rendered',
@@ -31,6 +57,8 @@ export async function processEffect(
           peak: data.peak,
           overs: data.overs,
           trace: data.trace,
+          hum: data.hum,
+          noise: data.noise,
           listen: false,
         });
       };
@@ -43,8 +71,10 @@ export async function processEffect(
           ? selections.length && selectionSpans(selections, audio.length)[effect.range]
           : { start: 0, end: audio.length };
       if (!span) throw Error('Choose a time range to stretch.');
+      const print = effect.kind === 'denoise' && !effect.profile && prints.get(audio);
+      const settings = print ? { ...effect, profile: { seconds: 0, power: print } } : effect;
       worker.postMessage(
-        { planes, rate: audio.sampleRate, effect, region: { selections, inverted }, span },
+        { planes, rate: audio.sampleRate, effect: settings, region: { selections, inverted }, span },
         planes.map((p) => p.buffer),
       );
     });

@@ -18,9 +18,8 @@
 .mir-setup { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 10px; }
 .mir-setup label { font-size: 12px; font-weight: 650; }
 .mir-setup select { width: 100%; margin-top: 4px; padding: 6px; background: #fffdfb; border: 1px solid #bbb6ad; border-radius: 4px; font-size: 13px; min-height: 35px; }
-.mir-panel .mir-run, .mir-panel .mir-show { background: var(--color-brand-blue); color: white; min-height: 40px; }
+.mir-panel .mir-run { background: var(--color-brand-blue); color: white; min-height: 40px; }
 .mir-panel .mir-run:hover { background: var(--color-brand-blue-hover); }
-.mir-panel .mir-show { display: none; }
 .mir-busy { display: flex; align-items: center; gap: 8px; }
 .mir-busy progress { width: 40%; flex: 1; accent-color: var(--color-brand-blue); }
 .mir-overview { position: relative; border-bottom: 1px solid #ccc7bf; }
@@ -61,7 +60,6 @@
 @media (max-width: 1023px) {
   .mir-setup select { min-height: 44px; font-size: 16px; }
   .mir-summary summary { min-height: 44px; }
-  .mir-panel .mir-show { display: flex; }
   @media (min-height: 700px) {
     #tools-panel:has(.mir-panel) { overflow: hidden; }
     .mir-panel { min-height: 0; flex: 1; overflow-y: auto; overscroll-behavior: contain; }

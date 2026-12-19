@@ -20,6 +20,7 @@ The project is built as a client-side React application. Users can open an audio
 - Mono and stereo file support for v1 workflows
 - Rectangle, time-range, frequency-range, lasso, and brush selection tools
 - [EQ, loudness, noise gate, spectral repair, de-noise, de-click and de-hum](#whole-track-processing) with previews
+- [Local stem separation](docs/STEM-SEPARATION.md) with four independent gains, solo, mute and editable tabs
 - [Pitch automation and time stretching](#pitch-and-time) with independent playback speed
 - [Automatic time alignment](#matching-time) for comparing mixes with different lead-ins
 - [Manual and instant gain edits with adjustable edge hardness](#adjusting-gain)
@@ -99,7 +100,8 @@ npm run bench:dsp
 - `lint` runs TypeScript checks with `tsc --noEmit`.
 - `test:selection` runs spectrogram view tests.
 - `test:watermark` checks embedding, detection and compatibility with the reference transform.
-- `test:dsp` checks the FFT, gain, history, the playback worklet and audio export.
+- `test:dsp` checks the FFT, gain, history, restoration, peak ceilings, stem processing, the playback worklet and audio export.
+- `test:stems` runs both packaged separation models on a synthetic stereo signal with the WASM backend.
 - `test:audio` checks WAV and video import, playback and capture routing, meter calculations, the live input worklet, layout persistence and delayed analysis.
 - `bench:dsp` builds and serves a separate [browser benchmark](docs/PERFORMANCE.md).
 - `build:dsp` rebuilds the checked-in module after changes to [the Rust kernel](dsp/README.md). Normal builds require only Node.js and npm.
@@ -141,7 +143,7 @@ In **Tools → Analysis**, choose **Run analysis** to calculate all available me
 - Inspect the playhead readings or expand **Track summary**. Only the fundamental appears by default. Use the eye buttons to layer the local tempo, spectral centroid, 85% roll-off and onset marks. The scale on the right shows BPM. The arrows jump between attacks.
 - **LUFS-I** shows integrated loudness for the full track. Select **Momentary LUFS** (400 ms) or **Short-term LUFS** (3 s) to follow loudness at the playhead.
 - Choose a **Detail lane** to view a separate time series or heatmap. Tap the lane to seek. Move vertically over a heatmap to inspect a pitch class, Mel band or coefficient at the playhead.
-- On a phone, tap **View timeline** to close the tools drawer. Tap a time to seek or pinch to zoom. Switch to **Edit** to draw with the overlays visible. **Hide all** hides the analysis without deleting it.
+- On a phone, the controls and timeline share the screen. Tap **Tools** again to expand the timeline. Tap a time to seek or pinch to zoom. Switch to **Edit** to draw with the overlays visible. **Hide all** hides the analysis without deleting it.
 - **Download result** saves selected time series, track statistics or onset times as CSV, TSV or JSON. Choose multiple formats to receive a ZIP. Use **Visible** to save the active overlays and detail lane. [Analysis methods and limitations](docs/ANALYSIS.md) explains the measurements.
 
 ## Comparing recordings
@@ -180,19 +182,25 @@ The processor uses the same gated BS.1770 loudness measurement as Analysis. It f
 
 Set the threshold in dBFS. **Reduce** lowers quiet audio by the chosen depth. **Mute** silences it without cutting time. A peak on either channel opens both. Fade in begins ahead of the crossing, Hold keeps the gate open across brief gaps, and Fade out controls its return to the reduced level.
 
-The teal overlay covers affected time ranges on both the waveform and spectrogram. The line drops as the gate closes. The readout follows attenuation at the playhead. On mobile, **View on timeline** closes the panel and keeps the overlay visible. **Trim** cuts fully closed gaps that meet **Minimum gap** and joins the remaining material with the opening and closing fades. This shortens the track and retimes linked video. Shorter gaps stay intact.
+The teal overlay covers affected time ranges on both the waveform and spectrogram. The line drops as the gate closes. The readout follows attenuation at the playhead. On mobile, the controls sit below or beside the graph. Collapse the panel to expand the view. **Trim** cuts fully closed gaps that meet **Minimum gap** and joins the remaining material with the opening and closing fades. This shortens the track and retimes linked video. Shorter gaps stay intact.
+
+### Stem separation
+
+Choose **Edit → Stem separation → Separate stems**. Start with **Fast** for lower memory use or **Detail** for better isolation on more capable devices. The first use downloads about 27 MB or 14 MB respectively. Audio stays in your browser.
+
+Use **M** to mute, **S** to solo and each slider to set the gain of vocals, drums, bass or other instruments. **Apply mix** writes the current balance to this recording. **Open as tabs** creates editable and exportable recordings for the checked parts. Stems can contain bleed. See [model choices, browser requirements and reference measurements](docs/STEM-SEPARATION.md).
 
 ### Restoration
 
-Toggle **Preview** during playback to compare the processed and original audio. **Listen to removed signal only** plays the difference to help you hear when a setting affects the music. **Apply edit** keeps the cleaned audio, even when listening to the difference.
+Affected regions appear on the timeline automatically during preview. Toggle **Preview** during playback to compare the processed and original audio. **Listen to removed signal only** plays the difference to help you hear when a setting affects the music. **Apply edit** keeps the cleaned audio, even when listening to the difference.
 
 - **Spectral Repair** reconstructs sound inside a spectrogram selection. Paint over a defect with a small margin. **Horizontal** predicts missing audio from nearby frames. **Vertical** interpolates between nearby frequencies. **2D · Both** blends both estimates according to the distance to clean audio. Strength blends the repair. Reconstruction is an estimate, particularly on long gaps or changing notes.
-- **De-noise** reduces background sound underneath music. Mark room tone and choose **Learn selection** to store a per-channel noise print from the selected time intervals. The print stays available when you change selections. **Automatic** estimates noise from low-energy frames at each frequency. Adjust reduction, threshold and smoothing while listening for lost detail.
-- **De-click** interpolates short impulsive defects. **De-crackle** adds a pass for smaller clicks. Start conservatively on percussion.
-- **De-esser** attenuates the sibilant band when it becomes pronounced. Adjust the center frequency, threshold, reduction limit and release. Teal shading shows reduction over time.
-- **Clipper** trims transient peaks without automatic makeup gain. Choose **Hard** for an abrupt cutoff or **Soft** for a gradual bend beginning the chosen number of dB below the ceiling. **4× oversampling** reduces aliasing and includes peaks between samples. The final ceiling is a sample limit in dBFS. Check the True peak meter separately. Red bars show the amount cut in each channel. In the waveform view, dashed lines show the ceiling and red caps show the removed tips. **Listen to removed signal only** isolates the difference.
+- **De-noise** reduces background sound underneath music. Mark room tone and choose **Learn selection** to store a per-channel noise print from the selected time intervals. The print stays available when you change selections. **Automatic** estimates noise from low-energy frames at each frequency. Adjust reduction, threshold and smoothing while listening for lost detail. Open **Edit reduction EQ** and drag the blue octave handles up to add reduction or down to protect a band. The original print is gray, the threshold is dashed amber, and green estimates the residual noise. The strip below shows how much signal energy was cut by frequency, averaged over the track. While updating, the graph uses a noise-only prediction. Double-click or double-tap a point to reset it. **Reset EQ** flattens all overrides.
+- **De-click** interpolates short impulsive defects. Purple marks locate the repaired clicks by channel. **De-crackle** adds a pass for smaller clicks. Start conservatively on percussion.
+- **De-esser** attenuates the sibilant band when it becomes pronounced. Adjust the center frequency, threshold, reduction limit and release. Teal shading shows reduction over time and a brighter stripe marks the band in the spectrogram.
+- **Clipper** trims transient peaks without automatic makeup gain. Choose **Hard** for an abrupt cutoff or **Soft** for a gradual bend beginning the chosen number of dB below the ceiling. **Sample peak** sets the maximum sample level in dBFS with optional 4× oversampling. **True peak** sets the limit in dBTP. It clips at 4×, filters back to the source rate, checks the resulting samples with several reconstruction filters up to 16×, corrects remaining overs and verifies again. The verified peak applies to that edit at the original rate. Later gain, sample-rate conversion, quantization or lossy encoding can change peaks. Red bars show the amount cut in each channel. In the waveform view, dashed lines show the ceiling and red caps show the removed tips. **Listen to removed signal only** isolates the difference.
 - **De-clipper** estimates missing peaks using the slopes on either side of short flattened areas. Set the threshold just below the plateau and adjust restoration strength. Orange bars and waveform caps show restored peaks in each channel. **Listen to restored signal only** isolates what was added. Long or badly damaged peaks may be unrecoverable.
-- **De-hum** follows a 50 Hz, 60 Hz or custom fundamental and its harmonics. Set drift to zero for fixed hum. The preview reports the frequency range it tracked.
+- **De-hum** follows a 50 Hz, 60 Hz or custom fundamental and its harmonics. Set drift to zero for fixed hum. The preview reports the frequency range it tracked. Amber lines mark the frequencies removed from each channel. Brighter lines indicate stronger hum.
 
 ### Fade and stereo image
 
@@ -208,7 +216,7 @@ Run `node --import tsx bench/time-preview.mjs 180` to compare preparation of 4,0
 
 - **Pitch shift** changes the whole track by semitones and cents without changing its duration. With **Pitch automation** on, tap directly on the main spectrogram or waveform to add points. Drag to change timing and pitch, or choose **Freehand** to draw a continuous offset. The center line is zero, with an octave above and below. Select a point for exact adjustment in the side panel. Uncheck automation to hear only the base shift.
 - **Time stretch** works on a whole track or selected interval. Use **Select range** to drag across the main display or choose a previous selection in **Range**. With multiple disjoint selections, choose the interval to edit. **Duration** controls the interval length. In **Move pins**, tap a sound directly in the editor and drag the numbered line horizontally. The dashed marker shows its source, and the label gives the original and resulting times. The overlay displays relative placement within the edited interval. Endpoints follow the chosen duration and pins stay in order. Each interval supports ⅛ to 8 times its original duration.
-- On a phone, use **Draw on timeline** or **Edit pins on timeline** to close the drawer. Reopen **Tools** to change values or prepare a preview. Pinch with two fingers to zoom, or tap the bottom ruler to seek. Delete a selected interior point or pin with the trash button or Delete key.
+- On a phone, draw or move pins directly in the visible timeline. Collapse the panel for more space and reopen **Tools** to change settings. Pinch with two fingers to zoom, or tap the bottom ruler to seek. Delete a selected interior point or pin with the trash button or Delete key.
 - With **Preserve pitch** on, **Music** uses the [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) spectral engine ([MIT license](public/signalsmith-stretch-LICENSE.txt)). **Rhythm** uses short, correlated waveform overlaps. With preservation off, bandlimited varispeed links pitch to local speed. Extreme shifts and short intervals can introduce artifacts.
 - The player renders audio near the cursor first. While you drag, the graph projects the source spectrum and waveform onto the new timeline. The completed render replaces the estimate with measured samples and a new spectrogram. The cursor follows output time on the graph. The transport retains the original recording position until you apply the edit. Footer speed runs independently and never changes exports. Applying updates the selection, playhead and waveform, and retimes video preview and picture export. Video retiming requires browser support for decoding and encoding the picture.
 

@@ -6,6 +6,8 @@ import { PcmAudio } from '../../lib/dsp/pcm';
 import { processEffect } from '../../lib/processors/render';
 import { processAudioToSpectrogram } from '../../lib/audioEngine';
 import { timeReader } from '../../lib/processors/retime';
+import { previewMix } from '../../lib/stems/mix';
+import { separated } from '../../lib/stems/session';
 import { useTimeline } from './TimeLayer';
 import { mapTime, type Pitch, type Stretch } from '../../lib/processors/warp';
 
@@ -51,6 +53,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
   const inverted = useAppStore((s) => effect.kind === 'repair' && s.selectionInverted);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
+  const [percent, setPercent] = useState(0);
   const [bypass, setBypass] = useState<Effect>(null);
   const listen = armed && (!disabled || moving) && bypass !== effect;
   useEffect(() => {
@@ -58,6 +61,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
     const { setMonitor } = useAppStore.getState();
     setError('');
     setPending(false);
+    setPercent(0);
     if (!listen) {
       if (!useAppStore.getState().isProcessing) {
         const m = useAppStore.getState().monitor;
@@ -86,7 +90,15 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
     if (live) setMonitor({ kind: 'live' });
     if (ready) setMonitor({ ...ready, listen: true, removed: false });
     const quick = async () => {
-      if (!timed || ready) return;
+      if (ready) return;
+      if (effect.kind === 'stems') {
+        const data = separated(audio, effect.model);
+        if (!data || !valid()) return;
+        const buffer = previewMix(audio, data, effect);
+        setMonitor({ kind: 'rendered', effect, buffer, listen: true, peak: 0 });
+        return;
+      }
+      if (!timed) return;
       const span =
         effect.kind === 'stretch' && effect.range >= 0
           ? selectionSpans(selections, audio.length)[effect.range]
@@ -126,7 +138,14 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
     const finish = async () => {
       try {
         if (!valid()) return;
-        ready ??= await processEffect(audio, effect, signal, () => {});
+        let lastUpdate = performance.now() + 250;
+        ready ??= await processEffect(audio, effect, signal, (amount) => {
+          const now = performance.now();
+          if (now - lastUpdate > 100 && valid()) {
+            setPercent(Math.min(99, Math.round(amount * 100)));
+            lastUpdate = now;
+          }
+        });
         if (!valid()) return;
         setPending(false);
         if (live) {
@@ -135,7 +154,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         }
         const result: Rendered = { ...ready, listen: true, removed: false };
         setMonitor(result);
-        if (timed && !result.spectrum) {
+        if ((timed || effect.kind === 'stems') && !result.spectrum) {
           // Analysis runs independently, so a canvas failure cannot mute audio.
           const analysis = await processAudioToSpectrogram(result.buffer, { signal, update: () => {} });
           if (valid() && useAppStore.getState().monitor === result)
@@ -149,11 +168,13 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         setError(e instanceof Error ? e.message : 'Unable to update preview.');
       }
     };
-    const timer = moving ? 0 : window.setTimeout(finish, ready ? 0 : timed ? 200 : live ? 280 : 65);
+    const timer = moving
+      ? 0
+      : window.setTimeout(finish, ready ? 0 : timed || effect.kind === 'stems' ? 200 : live ? 280 : 65);
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
   }, [audio, committed, effect, listen, bypass, selections, inverted, moving]);
-  return { pending, error, listen, toggle: () => setBypass(listen ? effect : null) };
+  return { pending, percent, error, listen, toggle: () => setBypass(listen ? effect : null) };
 }

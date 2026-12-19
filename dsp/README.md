@@ -1,12 +1,12 @@
 # Browser audio engine
 
-Audio stays on the device. The application ships the compiled module in
-`src/lib/dsp/kernel.wasm`. The standard Vite build fingerprints it and both
-worker scripts. Neither Vercel nor contributors working on the UI need Rust.
+Audio stays on the device. The application ships the compiled modules
+`src/lib/dsp/kernel.wasm` and `src/lib/dsp/ceiling.wasm`. Vite fingerprints both modules
+and the worker scripts. Neither Vercel nor contributors working on the UI need Rust.
 
-## Rebuilding the kernel
+## Rebuilding the kernels
 
-The checked-in module was built with Rust 1.90.0 and no third-party crates.
+The checked-in modules were built with Rust 1.90.0 and no third-party crates.
 Run these commands from the repository root with rustup installed.
 
 ```sh
@@ -18,8 +18,32 @@ npm run build
 ```
 
 Commit the source and binary together. To check reproducibility, rebuild and
-run `git diff --exit-code -- src/lib/dsp/kernel.wasm` against a clean checkout.
+run `git diff --exit-code -- src/lib/dsp/kernel.wasm src/lib/dsp/ceiling.wasm` against a clean checkout.
 See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurements.
+
+## True-peak ceiling
+
+`ceiling.rs` implements the SIMD polyphase filter bank for the Clipper. `trueCeiling.ts`
+supplies the coefficients, the scalar fallback and the gain correction. Measurements
+cover the [BS.1770-5 Annex 2](https://www.itu.int/rec/R-REC-BS.1770) example interpolator,
+the editor's 4× meter, and five 16× reconstruction filters of different lengths
+and bandwidths. Check the original sample grid, zero-padded tails and reflected file edges too.
+
+The detector works in 16-sample groups. It can skip an interpolation only when
+a bound using the two center samples and first differences proves that every
+filter output lies below the known sample peak and correction threshold. For
+each filter, sum the left and right coefficients inward from the ends. The
+absolute sums at the two centers bound the central contribution. The sum of
+absolute intermediate sums multiplies the largest adjacent sample difference.
+The bound includes extra rounding room for the single-precision SIMD path.
+
+Only neighborhoods of overs are attenuated, with a flat span covering the
+longest filter, short ramps and 0.075 dB of correction margin. Remeasure on
+the actual returned float samples. If local correction exposes another over,
+repeat locally and then fall back to a channel trim if necessary. A failed
+verification blocks applying an unverified render. Different reconstruction
+filters can return slightly different levels. Recheck after further processing
+or encoding.
 
 ## Processing and memory
 

@@ -10,7 +10,7 @@ import { Slider, PlayheadReduction } from './Controls';
 
 const useOverlay = create<{ audio: PcmAudio; trace: GateTrace }>(() => ({ audio: null, trace: null }));
 
-export function GateControls({ audio, gate, close }: { audio: PcmAudio; gate: NoiseGate; close: () => void }) {
+export function GateControls({ audio, gate }: { audio: PcmAudio; gate: NoiseGate }) {
   const [detected, setDetected] = useState<{ audio: PcmAudio; detector: Detector }>(null);
   const [error, setError] = useState(false);
   const show = useAppStore(s => s.gatePreview);
@@ -49,7 +49,6 @@ export function GateControls({ audio, gate, close }: { audio: PcmAudio; gate: No
     <div className="gate-stats">{trace ? <>
       <span>{trace.seconds.toFixed(2)} s {gate.trim?'trimmed':'affected'}</span><span>Now <PlayheadReduction {...trace}/></span>
     </> : error ? 'Could not load the gate overlay.' : 'Detecting quiet passages…'}</div>
-    <button className="fx-view" onClick={() => { setGatePreview(true); close(); }}>View on timeline</button>
     <p>Both channels open together. Fade in starts before the sound. {gate.trim ? 'Trim removes fully closed gaps and shortens the recording.' : 'Mute keeps the timing intact.'}</p>
   </>;
 }

@@ -6,7 +6,7 @@ import { ExportDialog } from './ExportDialog';
 import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { ChartNoAxesCombined, Fingerprint, Pencil, Redo2, SquarePlus, Undo2, X } from 'lucide-react';
 import { DownloadResult } from './analysis/DownloadResult';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
@@ -50,6 +50,12 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
     setFingerprintStrength,
     setFingerprintRedundancy,
   } = useAppStore.getState();
+  const panel = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!processor) return;
+    panel.current.scrollTop = 0;
+    panel.current.querySelector('.edit-tools')?.scrollTo(0, 0);
+  }, [processor, open]);
   const [exporting, setExporting] = useState(false);
 
   const handleApply = async () => {
@@ -74,12 +80,12 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
   const canDetectFingerprint = hasAudio && !isProcessing && fingerprint.publicDetectorToken.trim().length > 0;
 
   return (
-    <aside id="tools-panel" className={cn(
+    <aside id="tools-panel" ref={panel} className={cn(
       "absolute inset-y-0 left-0 w-full max-w-96 z-40 bg-surface-panel font-epilogue text-sm tracking-wide border-r border-surface-border flex-col p-3 gap-3 shrink-0 overflow-y-auto overscroll-contain",
       "lg:flex lg:relative lg:w-[clamp(280px,25vw,360px)] lg:pt-6 lg:px-4 lg:gap-4",
       open ? "flex" : "hidden",
     )}>
-      <div className="flex items-center gap-1 px-2">
+      <div className="panel-heading flex items-center gap-1 px-2">
         <div className="mr-auto text-brand-blue font-black text-xs uppercase tracking-widest">Tools</div>
         <button aria-label="Undo" disabled={isProcessing || currentHistoryIndex <= 0} onClick={undo}
           className="grid w-11 place-items-center disabled:opacity-40"><Undo2 size={18} /></button>
@@ -115,7 +121,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
         </button>
       </div>
 
-      {activeTab === 'analysis' && <AnalysisPanel audio={audioHistory[currentHistoryIndex]} onClose={onClose} />}
+      {activeTab === 'analysis' && <AnalysisPanel audio={audioHistory[currentHistoryIndex]} />}
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
         <div className="edit-tools flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">

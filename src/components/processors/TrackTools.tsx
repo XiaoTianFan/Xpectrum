@@ -1,9 +1,11 @@
 import { parameterReset } from '../parameterReset';
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight, AudioLines, Gauge, Headphones } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, AudioLines, Gauge, Headphones, ChevronDown } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { coefficients } from '../../lib/processors/eq';
 import type { Effect } from '../../lib/processors/model';
+import { StemControls } from './Stems';
+import { separated, useSeparation } from '../../lib/stems/session';
 import { Additional } from './Additional';
 import { usePreview } from './usePreview';
 import { applyEffect } from '../../lib/processors/render';
@@ -14,6 +16,7 @@ import { EQCurve, Equalizer } from './Equalizer';
 import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
+  Layers,
   Bandage,
   Wind,
   Activity,
@@ -110,6 +113,7 @@ export function TrackTools({ close }: { close: () => void }) {
   const audio = useAppStore((s) => s.audioHistory[s.currentHistoryIndex]?.audioBuffer);
   const tools = useAppStore((s) => s.trackTools);
   const { eq, gate, loudness } = tools;
+  useSeparation((s) => s.revision);
   const selected = useAppStore((s) => s.selections.length > 0);
   const page = useAppStore((s) => s.processorPanel);
   const processing = useAppStore((s) => s.isProcessing);
@@ -141,6 +145,7 @@ export function TrackTools({ close }: { close: () => void }) {
     !audio ||
     processing ||
     unchanged ||
+    (effect.kind === 'stems' && !separated(audio, effect.model)) ||
     (page === 'repair' && !selected) ||
     (page === 'stretch' && tools.stretch.range >= 0 && !selected) ||
     (effect.kind === 'eq' && !hasEQ);
@@ -150,7 +155,8 @@ export function TrackTools({ close }: { close: () => void }) {
   const working = progress !== null;
   const report = prepared?.report;
   const title = page ? titles[page] : 'EQ';
-  const action = page === 'gate' ? 'gate' : page === 'loudness' ? 'loudness' : page ? 'edit' : 'EQ';
+  const action =
+    page === 'stems' ? 'mix' : page === 'gate' ? 'gate' : page === 'loudness' ? 'loudness' : page ? 'edit' : 'EQ';
   const apply = async () => {
     if (task.current) return;
     const controller = (task.current = new AbortController());
@@ -208,7 +214,7 @@ export function TrackTools({ close }: { close: () => void }) {
           {prepared?.removed
             ? 'Difference only · Apply keeps the processed audio.'
             : auto.pending && !prepared
-              ? 'Updating preview…'
+              ? 'Updating preview…' + (auto.percent ? ' ' + auto.percent + '%' : '')
               : prepared?.buffer.streaming
                 ? 'Preview on · Rendering full track…'
                 : 'Preview on · Apply before exporting.'}
@@ -235,8 +241,13 @@ export function TrackTools({ close }: { close: () => void }) {
               ? 'Selection'
               : 'Whole track'}
           </span>
+          <button className="fx-icon dock-close" aria-label="Close panel" onClick={close}>
+            <ChevronDown size={18} />
+          </button>
         </header>
-        {effect.kind === 'pitch' || effect.kind === 'stretch' ? (
+        {effect.kind === 'stems' ? (
+          <StemControls audio={audio} mix={effect} actions={actions} close={close} />
+        ) : effect.kind === 'pitch' || effect.kind === 'stretch' ? (
           <TimeTools value={effect} audio={audio} actions={actions} busy={processing} close={close} />
         ) : (
           <>
@@ -246,13 +257,13 @@ export function TrackTools({ close }: { close: () => void }) {
               effect.kind === 'declip' ||
               effect.kind === 'image' ||
               effect.kind === 'fade' ? (
-                <Additional effect={effect} mono={audio.numberOfChannels === 1} rate={rate} close={close} />
+                <Additional effect={effect} mono={audio.numberOfChannels === 1} rate={rate} />
               ) : effect.kind === 'gate' ? (
-                <GateControls audio={audio} gate={gate} close={close} />
+                <GateControls audio={audio} gate={gate} />
               ) : effect.kind === 'loudness' ? (
                 <TargetControls value={loudness} />
               ) : (
-                effect.kind !== 'eq' && <Restoration value={effect} audio={audio} close={close} />
+                effect.kind !== 'eq' && <Restoration value={effect} audio={audio} toggle={preview} />
               )}
             </fieldset>
             {actions}
@@ -306,6 +317,7 @@ export function TrackTools({ close }: { close: () => void }) {
             ['pitch', Music2],
             ['stretch', StretchHorizontal],
             ['deess', AudioWaveform],
+            ['stems', Layers],
           ] as const
         ).map(([kind, Icon]) => (
           <button key={kind} disabled={processing} onClick={() => setProcessorPanel(kind)}>

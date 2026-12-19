@@ -32,14 +32,14 @@
   justify-items: center; align-content: center; width: 51px; min-height: 55px; font-size: 11px;
 }
 .eq-amount svg { width: 42px; height: 38px; }
-.fx-buttons > *, .fx-presets button, .eq-bands button, .fx-view {
+.fx-buttons > *, .fx-presets button, .eq-bands button {
   border-radius: 6px; border: 1px solid var(--line); background: #fbfaf8; font-size: 12px;
   min-height: 38px; flex: 1 1 0; padding: 4px; display: flex; align-items: center; justify-content: center; gap: 5px;
   font-weight: 700;
 }
 .fx-buttons > span { background: transparent; border: none; flex: 1.5; }
-.fx-view { display: none; color: var(--ink); }
-.fx-buttons button:hover, .fx-presets button:hover, .eq-bands button:hover, .fx-view:hover { border-color: var(--ink); }
+
+.fx-buttons button:hover, .fx-presets button:hover, .eq-bands button:hover { border-color: var(--ink); }
 .fx-buttons button[aria-pressed=true], .fx-presets button[aria-pressed=true] {
   border-color: var(--ink); color: var(--ink); background: #e0e8ff;
 }
@@ -105,7 +105,7 @@
 .gate-legend i { background: #00836c; width: 9px; height: 9px; border-radius: 2px; }
 .fx-tools fieldset:disabled { pointer-events: none; opacity: .65; }
 @media (max-width:1023px) {
-  .fx-view { display: flex; }
+
   .eq-dialog button, .eq-dialog input[type=range] { min-height: 44px; }
   .eq-dialog .fx-control input[type=number] { font-size: 16px; }
   .gate-check { min-height: 40px; }
@@ -182,3 +182,105 @@
 .fx-choice [data-option] { display:block; width:100%; text-align:left; min-height:36px; padding:4px 8px; border-radius:3px; }
 .fx-choice [data-option]:hover { background:#e6ebf9; }
 .fx-choice [aria-pressed=true] { background:var(--ink); color:white; }
+
+.stem-title,.stem-title button,.stem-progress { display:flex; align-items:center; justify-content:space-between; gap:5px; }
+.stem-progress { flex-wrap:wrap; }
+.stem-progress progress { accent-color:var(--ink); width:100%; }
+.stem-title button,.stem-clear,.stem-credits { font-size:12px; min-height:34px; color:var(--ink); }
+.stem-credits { text-align:center; text-decoration:underline; }
+.stem-part { position:relative; padding:4px 8px; background:#fcfbf9; border:1px solid var(--line); border-radius:6px; }
+.stem-part .fx-control label { min-height:36px; font-weight:750; }
+.stem-part[data-muted=true] .fx-control { opacity:.55; }
+.stem-switches { position:absolute; top:5px; right:109px; display:grid; grid-template-columns:repeat(2,33px); gap:4px; z-index:1; }
+.stem-switches button { min-height:33px; padding:0; }
+.stem-switches button:first-child[aria-pressed=true] { background:#ffebe6; border-color:#b53116; color:#962910; }
+.stem-tabs { border-top:1px solid var(--line); margin-top:6px; padding-top:12px; }
+.stem-checks { display:grid; grid-template-columns:1fr 1fr; }
+.stem-checks .gate-check { cursor:pointer; }
+@media(max-width:1023px) {
+  .stem-switches { right:114px; grid-template-columns:repeat(2,38px); }
+  .stem-switches button { min-height:38px; }
+  .stem-part .fx-control label { min-height:40px; }
+  .stem-title button,.stem-clear { min-height:40px; }
+}
+
+.fx-tools .dock-close { display:none; }
+.stem-part .fx-control label small { width:20px; }
+.stem-part .fx-control label input { flex:none; }
+@media (width < 64rem) {
+  /* Keep an interactive timeline next to the active tool. On a narrow
+     phone, dock parameters below the plot instead of covering it. */
+  .processor-dock #tools-panel {
+    position:relative; inset:auto; width:clamp(282px,38vw,350px); padding:0 10px 10px;
+    border-top:1px solid var(--color-surface-border); gap:8px;
+  }
+  .processor-dock .panel-heading, .processor-dock .editor-tabs { display:none; }
+  .processor-dock .edit-tools { padding:0; }
+  .processor-dock .fx-tools > header {
+    position:sticky; z-index:4; top:0; background:var(--color-surface-panel);
+    border-bottom:1px solid var(--color-surface-border);
+  }
+  .processor-dock .fx-tools > header > span { display:none; }
+  .processor-dock .fx-tools .dock-close { display:grid; margin-left:auto; }
+  .processor-dock .editor-plot { min-height:0; }
+  .processor-dock .stem-switches { right:118px; }
+}
+@media (max-width:639px) and (min-height:501px), (max-width:539px) {
+  .processor-dock { flex-direction:column-reverse; }
+  .processor-dock #tools-panel { width:100%; max-width:none; height:52%; padding-inline:14px; }
+}
+
+.noise-card {
+  display:grid; gap:4px; border:1px solid var(--line); background:#fcfbf9; border-radius:6px;
+  padding:8px; text-align:left; width:100%; font-size:12px;
+}
+.noise-card:hover { border-color:var(--ink); }
+.noise-heading, .noise-legend, .noise-readout, .noise-footer, .noise-footer button { display:flex; align-items:center; }
+.noise-heading { justify-content:space-between; color:var(--ink); font-weight:750; }
+.noise-mode { font-size:11px; color:#635f59; margin-top:3px; }
+.noise-plot { display:block; width:100%; background:#fcfbf9; color:#5c5954; font-size:10px; user-select:none; }
+.noise-plot text:not([fill]) { fill:currentColor; }
+.noise-legend, .noise-readout { flex-wrap:wrap; gap:2px 12px; font-size:11px; }
+.noise-legend span { display:flex; align-items:center; gap:4px; }
+.noise-legend span::before { content:''; width:12px; border-top:2px solid currentColor; }
+.noise-legend span:nth-child(2)::before { border-top-style:dashed; }
+.noise-dialog .noise-plot { border-radius:6px; touch-action:none; cursor:crosshair; font-size:11px; }
+.noise-dialog > div { display:grid; gap:10px; }
+.noise-dialog header { margin-bottom:0; }
+.noise-dialog .noise-legend, .noise-readout { font-size:12px; }
+.noise-readout { justify-content:space-between; }
+.noise-readout strong { color:var(--ink); }
+.noise-readout strong:last-child { color:#006454; }
+.noise-band, .noise-settings { display:grid; align-items:center; gap:20px; grid-template-columns:minmax(95px,1fr) 3fr; }
+.noise-band > label { display:grid; gap:4px; font-size:12px; }
+.noise-band select { background:#fff; border:1px solid var(--line); border-radius:5px; padding:6px; width:100%; }
+.noise-settings { grid-template-columns:repeat(3,minmax(0,1fr)); border-block:1px solid var(--line); padding-block:8px; }
+.noise-footer { justify-content:space-between; gap:6px; font-size:12px; color:var(--ink); }
+.noise-footer button[aria-pressed] { padding:3px 8px; border:1px solid var(--line); border-radius:6px; }
+.noise-footer button[aria-pressed=true] { border-color:var(--ink); background:#e0e8ff; }
+.noise-footer button { gap:5px; min-height:40px; font-weight:750; }
+.noise-footer > button:last-child { color:white; background:var(--ink); padding-inline:22px; border-radius:6px; }
+@media(max-width:620px) {
+  .noise-settings, .noise-band { gap:8px; }
+  .noise-dialog .fx-control label { flex-wrap:wrap; gap:3px; }
+  .noise-dialog .fx-control label > span { flex-basis:100%; }
+  .noise-dialog .fx-control input[type=number] { text-align:left; flex:1; padding:4px; }
+  .noise-band select { font-size:16px; min-height:44px; }
+  .noise-dialog > div { gap:6px; }
+  .noise-dialog .noise-legend, .noise-readout, .noise-footer { font-size:11px; }
+  .noise-footer > button:last-child { padding-inline:14px; }
+}
+@media (width < 64rem) {
+  .processor-dock #tools-panel:has(.mir-panel) { padding-top:6px; gap:6px; }
+  .processor-dock #tools-panel:has(.mir-panel) .panel-heading {
+    display:flex; position:absolute; right:3px; top:6px; padding:0;
+  }
+  .processor-dock #tools-panel:has(.mir-panel) .panel-heading > :not(:last-child),
+  .processor-dock #tools-panel:has(.mir-panel) .editor-tabs svg { display:none; }
+  .processor-dock #tools-panel:has(.mir-panel) .editor-tabs {
+    display:flex; width:auto; margin-right:38px;
+  }
+  .processor-dock #tools-panel:has(.mir-panel) .editor-tabs button {
+    font-size:12px; padding:0 3px; flex:1 1 auto;
+  }
+}

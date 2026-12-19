@@ -83,8 +83,8 @@ export function usePreviewGraph(audio: AudioHistoryState) {
       if (span) warp = makeWarp(edit, span, audio.sampleRate, length);
     }
     const output = m?.removed ? m.difference : m?.buffer;
-    const buffer = !drag && output && !output.streaming && (timed || m.trace || edit.kind === 'fade') ? output : null;
-    const spectrum = timed && audio ? (!drag && m?.spectrum) || project(audio, edit, warp) : audio?.spectrogram;
+    const buffer = !drag && output && !output.streaming && (timed || m.trace || m.hum || edit.kind === 'fade' || edit.kind === 'stems') ? output : null;
+    const spectrum = timed && audio ? (!drag && m?.spectrum) || project(audio, edit, warp) : m?.spectrum ?? audio?.spectrogram;
     const wave = buffer
       ? { ...audio, audioBuffer: buffer, duration: buffer.duration, channels: buffer.numberOfChannels }
       : audio;

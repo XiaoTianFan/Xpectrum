@@ -1,23 +1,11 @@
-import { useEffect, useRef } from 'react';
+import { fadeGain } from '../../lib/processors/dynamics';
 import { useAppStore } from '../../store';
 import type { Tools } from '../../lib/processors/model';
-import type { PlotProps } from '../EditorLayers';
 import { parameterReset } from '../parameterReset';
-import { peakColumns } from '../../lib/analysis/waveform';
 import { Choice, Slider } from './Controls';
 
 export type Extra = Tools['deess' | 'declip' | 'clipper' | 'image' | 'fade'];
-export function Additional({
-  effect: v,
-  rate,
-  mono,
-  close,
-}: {
-  effect: Extra;
-  rate: number;
-  mono: boolean;
-  close: () => void;
-}) {
+export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: number; mono: boolean }) {
   const set = useAppStore.getState().setEffect;
   const defaults = useAppStore.getInitialState().trackTools;
   const selected = useAppStore((s) => s.selections.length);
@@ -55,21 +43,11 @@ export function Additional({
             fill="none"
             points={Array.from({ length: 101 }, (_, j) => {
               const t = (v.direction === 'in' ? j : 100 - j) / 100;
-              const gain =
-                v.curve === 'smooth'
-                  ? t * t * (3 - 2 * t)
-                  : v.curve === 'slow'
-                    ? t * t
-                    : v.curve === 'power'
-                      ? Math.sin((t * Math.PI) / 2)
-                      : t;
+              const gain = fadeGain(t, v.curve);
               return 2 + j * 1.96 + ',' + (49 - 46 * gain);
             }).join(' ')}
           />
         </svg>
-        <button className="fx-view" onClick={close}>
-          View on timeline
-        </button>
       </>
     );
   if (v.kind === 'image')
@@ -198,9 +176,6 @@ export function Additional({
           change={(release) => set({ ...v, release })}
         />
         <p>Teal shading shows the strength of sibilance reduction across both channels.</p>
-        <button className="fx-view" onClick={close}>
-          View on timeline
-        </button>
       </>
     );
   }
@@ -221,9 +196,23 @@ export function Additional({
             Soft
           </button>
         </div>
+        <div className="fx-label">Ceiling mode</div>
+        <div
+          className="fx-segment"
+          role="group"
+          aria-label="Ceiling mode"
+          {...parameterReset(() => set({ ...v, truePeak: d.truePeak }))}
+        >
+          <button aria-pressed={!v.truePeak} onClick={() => set({ ...v, truePeak: false })}>
+            Sample peak
+          </button>
+          <button aria-pressed={v.truePeak} onClick={() => set({ ...v, truePeak: true })}>
+            True peak
+          </button>
+        </div>
         <Slider
           name="Ceiling"
-          unit="dBFS"
+          unit={v.truePeak ? 'dBTP' : 'dBFS'}
           min={-24}
           max={0}
           step={0.1}
@@ -247,14 +236,19 @@ export function Additional({
           {v.soft ? 'Rounding starts ' + v.knee + ' dB below the ceiling.' : 'Cuts peaks at the ceiling.'} No makeup
           gain.
         </p>
-        <label className="gate-check" {...parameterReset(() => set({ ...v, oversample: d.oversample }))}>
-          <input type="checkbox" checked={v.oversample} onChange={(e) => set({ ...v, oversample: e.target.checked })} />
-          4× oversampling
-        </label>
-        <p>Red marks show clipped peaks by channel. Taller bars mean more reduction. Check true peaks before export.</p>
-        <button className="fx-view" onClick={close}>
-          View on timeline
-        </button>
+        {v.truePeak ? (
+          <p>4× clipping with a 16× true-peak check after filtering. Lossy export or resampling can change peaks.</p>
+        ) : (
+          <label className="gate-check" {...parameterReset(() => set({ ...v, oversample: d.oversample }))}>
+            <input
+              type="checkbox"
+              checked={v.oversample}
+              onChange={(e) => set({ ...v, oversample: e.target.checked })}
+            />
+            4× oversampling
+          </label>
+        )}
+        <p>Red marks show clipped peaks by channel. Taller bars mean more reduction.</p>
       </>
     );
   }
@@ -294,99 +288,6 @@ export function Additional({
         Set the threshold just below flattened peaks. Orange marks show restored peaks by channel. Taller bars mean more
         restoration. Peaks can exceed 0 dBFS.
       </p>
-      <button className="fx-view" onClick={close}>
-        View on timeline
-      </button>
     </>
   );
-}
-
-export function RepairLayer({ size, view, audio }: PlotProps) {
-  const ref = useRef<HTMLCanvasElement>(null);
-  const monitor = useAppStore((s) => s.monitor);
-  const wave = useAppStore((s) => s.blend > -100);
-  const result = monitor?.kind === 'rendered' && monitor.listen && monitor.trace ? monitor : null;
-  useEffect(() => {
-    if (!result || !size.width || !size.height) return;
-    const { trace, effect } = result;
-    const canvas = ref.current,
-      dpr = Math.min(2, devicePixelRatio);
-    const w = (canvas.width = Math.round(size.width * dpr));
-    const h = (canvas.height = Math.round(size.height * dpr));
-    const ctx = canvas.getContext('2d');
-    const pane = h / audio.channels;
-    const start = (view.startX * audio.audioBuffer.length) / trace.step;
-    const scale = ((view.endX - view.startX) * audio.audioBuffer.length) / trace.step / w;
-    const color = effect.kind === 'deess' ? '#008369' : effect.kind === 'clipper' ? '#ca1643' : '#d44a0c';
-    ctx.fillStyle = color;
-    // A peak may be much shorter than one pixel. Keep the largest change
-    // visible at each zoom level, separately for the two channel panes.
-    for (let c = 0; c < audio.channels; c++) {
-      const values = c === 1 && trace.right ? trace.right : trace.values;
-      for (let x = 0; x < w; x++) {
-        let amount = 0;
-        for (let j = Math.floor(start + x * scale); j < Math.ceil(start + (x + 1) * scale); j++)
-          amount = Math.max(amount, values[j] ?? 0);
-        if (!amount) continue;
-        const level = Math.min(1, amount / trace.scale);
-        ctx.globalAlpha = effect.kind === 'deess' ? 0.36 * level : 0.1 + 0.28 * level;
-        ctx.fillRect(x, c * pane, 1, pane);
-        ctx.globalAlpha = 0.95;
-        ctx.fillRect(x, c * pane, 1, (2 + 13 * level) * dpr);
-      }
-    }
-    if (!wave || result.removed || (effect.kind !== 'clipper' && effect.kind !== 'declip')) return;
-    const y = (amp: number, c: number) => (c + 0.5 - 0.47 * Math.max(-1, Math.min(1, amp))) * pane;
-    if (effect.kind === 'clipper') {
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.7;
-      ctx.lineWidth = dpr;
-      ctx.setLineDash([5 * dpr, 4 * dpr]);
-      ctx.beginPath();
-      for (let c = 0; c < audio.channels; c++)
-        for (const sign of [-1, 1]) {
-          const at = y(sign * 10 ** (effect.ceiling / 20), c);
-          ctx.moveTo(0, at);
-          ctx.lineTo(w, at);
-        }
-      ctx.stroke();
-    }
-    // Paint the difference between dry and wet waveform extrema. Reuse
-    // the editor's peak index and yield between batches on long tracks.
-    const before = peakColumns(audio.audioBuffer, view, w);
-    const after = peakColumns(result.buffer, view, w);
-    const polarity = effect.kind === 'clipper' ? 1 : -1;
-    ctx.globalAlpha = 1;
-    let frame = 0;
-    const draw = () => {
-      const deadline = performance.now() + 4;
-      do {
-        const a = before.next(),
-          b = after.next();
-        if (a.done === true || b.done === true) return;
-        const { channel, x, highs, lows } = a.value;
-        for (let i = 0; i < highs.length; i++) {
-          const mark = (original: number, processed: number) => {
-            if ((Math.abs(original) - Math.abs(processed)) * polarity < 1e-7) return;
-            const top = y(original, channel),
-              bottom = y(processed, channel);
-            ctx.fillRect(x + i, Math.min(top, bottom), 1, Math.max(2 * dpr, Math.abs(top - bottom)));
-          };
-          if (highs[i] > 0) mark(highs[i], b.value.highs[i]);
-          if (lows[i] < 0) mark(lows[i], b.value.lows[i]);
-        }
-      } while (performance.now() < deadline);
-      frame = requestAnimationFrame(draw);
-    };
-    draw();
-    return () => cancelAnimationFrame(frame);
-  }, [result, view, size, audio, wave]);
-  if (!result) return null;
-  const label =
-    result.effect.kind === 'deess'
-      ? 'Sibilance reduction'
-      : result.effect.kind === 'clipper'
-        ? 'Clipped peaks'
-        : 'Restored peaks';
-  return <canvas className="plot-layer gate-envelope" ref={ref} role="img" aria-label={label} />;
 }

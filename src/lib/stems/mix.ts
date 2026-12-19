@@ -1,0 +1,102 @@
+import { PAGE_SIZE, PcmAudio } from '../dsp/pcm';
+
+// All networks use the same source order. Store three estimates and define
+// Other as their exact complement in the original, full-rate recording.
+// The mixer therefore preserves timing, DC and out-of-model bandwidth.
+export const parts = ['Drums', 'Bass', 'Other', 'Vocals'] as const;
+export const displayOrder = [3, 0, 1, 2];
+export const estimated = [0, 1, 3];
+export type StemModel = 'umx' | 'scnet';
+export type StemMix = {
+  kind: 'stems';
+  model: StemModel;
+  gains: number[];
+  mute: boolean[];
+  solo: boolean[];
+};
+export const flatMix = (model: StemModel = 'umx'): StemMix => ({
+  kind: 'stems',
+  model,
+  gains: parts.map(() => 0),
+  mute: parts.map(() => false),
+  solo: parts.map(() => false),
+});
+
+export type Separation = { model: StemModel; tracks: PcmAudio[] };
+
+export function amplitudes(mix: StemMix) {
+  const solo = mix.solo.some(Boolean);
+  return mix.gains.map((db, i) => (mix.mute[i] || (solo && !mix.solo[i]) ? 0 : 10 ** (db / 20)));
+}
+
+export function mixReader(source: PcmAudio, stems: Separation, gains: number[]) {
+  const dry = gains[2];
+  const levels = estimated.map((i) => gains[i] - dry);
+  return (start: number, count: number) =>
+    source.planes.map((_, channel) => {
+      const out = dry ? source.read(channel, start, count) : new Float32Array(count);
+      if (dry && dry !== 1) for (let i = 0; i < count; i++) out[i] *= dry;
+      for (let k = 0; k < levels.length; k++) {
+        const gain = levels[k];
+        if (!gain) continue;
+        const pages = stems.tracks[k].planes[channel];
+        for (let n = 0; n < count; ) {
+          const at = start + n;
+          const page = pages[Math.floor(at / PAGE_SIZE)];
+          const first = at % PAGE_SIZE;
+          const length = Math.min(page.length - first, count - n);
+          for (let j = 0; j < length; j++) out[n + j] += page[first + j] * gain;
+          n += length;
+        }
+      }
+      return out;
+    });
+}
+
+export function previewMix(source: PcmAudio, stems: Separation, mix: StemMix) {
+  const gains = amplitudes(mix);
+  return PcmAudio.stream(
+    source.sampleRate,
+    source.numberOfChannels,
+    source.length,
+    PAGE_SIZE,
+    mixReader(source, stems, gains),
+  );
+}
+
+// Share the original or an isolated estimate for unity renders, including
+// generated tabs. History edits use copy-on-write pages.
+export async function renderMix(
+  source: PcmAudio,
+  stems: Separation,
+  gains: number[],
+  signal: AbortSignal,
+  progress: (n: number) => void,
+) {
+  const single = estimated.findIndex((i) => gains[i] === 1 && gains.every((g, j) => j === i || !g));
+  const direct = single >= 0 ? stems.tracks[single] : gains.every((g) => g === 1) ? source : null;
+  const read = mixReader(source, stems, gains);
+  const pages: Float32Array[][] = source.planes.map(() => []);
+  let peak = 0,
+    overs = 0,
+    deadline = performance.now() + 6;
+  for (let p = 0, start = 0; start < source.length; p++, start += PAGE_SIZE) {
+    signal.throwIfAborted();
+    const block = direct ? direct.planes.map((ch) => ch[p]) : read(start, Math.min(PAGE_SIZE, source.length - start));
+    for (const [c, plane] of block.entries()) {
+      pages[c].push(plane);
+      for (let i = 0; i < plane.length; i++) {
+        const a = Math.abs(plane[i]);
+        if (a > 1) overs++;
+        peak = Math.max(peak, a);
+      }
+    }
+    if (performance.now() > deadline) {
+      progress(start / source.length);
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      deadline = performance.now() + 6;
+    }
+  }
+  if (!Number.isFinite(peak)) throw Error('Invalid stem samples. Try separating again.');
+  return { buffer: direct ?? PcmAudio.fromPages(pages, source.sampleRate, source.length), peak, overs };
+}
