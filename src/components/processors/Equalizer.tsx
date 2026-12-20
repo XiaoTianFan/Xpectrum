@@ -7,7 +7,7 @@ import { Pause, Play, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { toggleAudioPlayback } from '../../lib/useAudioPlayback';
 import { coefficients, defaultEQ, eqMaxHz, hasGain, magnitude, shapes, type Band, type EQ, type Shape } from '../../lib/processors/eq';
-import { matchEQ } from '../../lib/processors/matchEQ';
+import { matchEQ, prepareEQ } from '../../lib/processors/matchEQ';
 import { Amount, Choice, Slider } from './Controls';
 
 export function EQCurve({ eq, rate, selected, edit }: {
@@ -110,10 +110,40 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
   const others=useAppStore(s=>s.recordings).filter(r=>r.parked);
   const [reference,choose]=useState(others[0]?.id);
   const [warning,warn]=useState('');
+  const [matching, setMatching] = useState(false);
+  const request = useRef<AbortController | null>(null);
+  useEffect(() => () => request.current?.abort(), []);
   const band = eq.bands[index];
   const neutral = band.initial ?? band;
   const { setEffect } = useAppStore.getState();
   const update = (patch: Partial<EQ>) => setEffect({ ...eq, ...patch });
+  async function match() {
+    const source = useAppStore.getState();
+    const target = others.find(r => r.id === reference)?.parked;
+    if (!target || request.current) return;
+    const current = source.audioHistory[source.currentHistoryIndex];
+    const other = target.audioHistory[target.currentHistoryIndex];
+    const controller = new AbortController();
+    request.current = controller;
+    setMatching(true);
+    warn('');
+    try {
+      await prepareEQ([current, other], controller.signal);
+      const latest = useAppStore.getState();
+      const ref = latest.recordings.find(r => r.id === reference)?.parked;
+      if (controller.signal.aborted || latest.isProcessing || latest.trackTools.eq !== eq ||
+          latest.audioHistory[latest.currentHistoryIndex] !== current ||
+          ref?.audioHistory[ref.currentHistoryIndex] !== other) return;
+      const bands = matchEQ(current, other);
+      update({ bands, amount: 100 });
+      setIndex(Math.max(0, bands.findIndex(b => b.gain !== 0)));
+    } catch (e) {
+      if (!controller.signal.aborted) warn(e.message);
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setMatching(false);
+    }
+  }
   const edit = (i: number, patch: Partial<Band>) => {
     setIndex(i);
     if (Object.keys(patch).length) update({ bands: eq.bands.map((b,j) => i===j ? { ...b, initial: b.initial ?? { hz: b.hz, q: b.q, type: b.type }, ...patch } : b) });
@@ -140,7 +170,7 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
         </button>
         <button disabled={busy} className="fx-icon" onClick={close} aria-label="Collapse equalizer"><X size={19}/></button>
       </header>
-      <fieldset disabled={busy}>
+      <fieldset disabled={busy || matching}>
         <div className="fx-segment" aria-label="Phase response" {...parameterReset(() => update({phase: 'low'}))} role="group">
           <button aria-pressed={eq.phase === 'low'} onClick={() => update({ phase: 'low' })}>Low latency</button>
           <button aria-pressed={eq.phase === 'linear'} onClick={() => update({ phase: 'linear' })}>Linear phase</button>
@@ -151,14 +181,9 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
             onChange={e=>{choose(+e.target.value);warn('');}}>
             {others.map(r=><option key={r.id} value={r.id}>{r.label} · {r.name}</option>)}
           </select>
-          <button className="shrink-0 rounded bg-[#002fa7] text-white px-3 py-2" title="Fit eight bands to the average spectrum, compensating for overall level" onClick={()=>{
-            const source=useAppStore.getState(), target=others.find(r=>r.id===reference)?.parked;
-            if(!target)return;
-            try {
-              const bands=matchEQ(source.audioHistory[source.currentHistoryIndex],target.audioHistory[target.currentHistoryIndex]);
-              update({bands,amount:100});setIndex(0);warn('');
-            } catch(e){warn(e.message);}
-          }}>Match EQ</button>
+          <button className="shrink-0 rounded bg-[#002fa7] text-white px-3 py-2"
+            title="Fit up to eight bands to the reference spectrum, compensating for overall level"
+            onClick={match} aria-busy={matching}>{matching ? 'Matching…' : 'Match EQ'}</button>
         </div>}
         {warning && <p role="alert">{warning}</p>}
         <SpectrumKey eq />
