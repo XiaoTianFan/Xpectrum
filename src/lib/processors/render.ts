@@ -1,3 +1,4 @@
+import { colorLayer, colorBlend } from './colorMix';
 import { installChanges } from './changes';
 import { cachedStretch, compileStretch } from '../dsp/stretch';
 import { compileKernel } from '../dsp/kernel';
@@ -86,6 +87,14 @@ async function runEffect(
     const mix = await renderMix(audio, data, amplitudes(effect), signal, progress);
     return { kind: 'rendered', effect, listen: false, spectrum: knownSpectrum(mix.buffer), ...mix };
   }
+  if (effect.kind === 'coloration') {
+    const blend = colorBlend(audio, effect, useAppStore.getState().monitor);
+    if (blend) {
+      const result = await blend.render(signal, progress);
+      rememberLevels(result.buffer, result.peak, result.overs);
+      return { kind: 'rendered', effect, listen: false, color: blend.layer, ...result };
+    }
+  }
   const decode = effect.kind === 'phase' && effect.source !== false && sourceChannels(audio);
   const source = decode ? await decode({ signal, update: (p) => progress(0.2 * p) }) : audio;
   signal.throwIfAborted();
@@ -139,11 +148,22 @@ async function runEffect(
             : plan
               ? installEdit(source, plan, data.planes)
               : PcmAudio.fromChannels(data.planes, audio.sampleRate, data.map ? undefined : audio.sourcePeaks);
+          const color =
+            effect.kind === 'coloration' && data.wet
+              ? colorLayer(
+                  audio,
+                  effect,
+                  data.wet === data.planes
+                    ? buffer
+                    : PcmAudio.fromChannels(data.wet, audio.sampleRate, audio.sourcePeaks),
+                )
+              : undefined;
           reusable = true;
           resolve({
             kind: 'rendered',
             buffer,
             changed: data.spans,
+            color,
             effect,
             angles: data.angles,
             report: data.report,

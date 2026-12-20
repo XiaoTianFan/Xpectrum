@@ -66,7 +66,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
   };
   let { planes } = data;
   try {
-    let angles: number[], measured: number;
+    let angles: number[], measured: number, wet: Float32Array[];
     let report: TargetReport, note: string, map: Point[], trace: Trace, hum: HumTrace, noise: NoiseReading[];
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
     const sparse =
@@ -99,6 +99,9 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
           progress,
           await oversampler(),
           data.kernel === undefined ? undefined : await fftWorkspace(data.kernel),
+          (processed) => {
+            wet = processed;
+          },
         );
         break;
       case 'dereverb':
@@ -220,9 +223,11 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     }
     if (!Number.isFinite(peak)) throw Error('Invalid audio output. Reduce the gain or check the source.');
     const result = changes?.pack(planes) ?? { planes };
+    const transfer = result.planes.map((x) => x.buffer);
+    if (wet && wet !== planes) transfer.push(...wet.map((x) => x.buffer));
     self.postMessage(
-      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map },
-      { transfer: result.planes.map((x) => x.buffer) },
+      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map, wet },
+      { transfer },
     );
   } catch (e) {
     self.postMessage({ error: e instanceof Error ? e.message : 'Unable to process this recording.' });

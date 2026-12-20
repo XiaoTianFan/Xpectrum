@@ -1,3 +1,4 @@
+import type { ColorLayer } from './colorMix';
 import { defaultColoration, type Coloration } from './coloration';
 import { defaultDereverb, type Dereverb } from './envelope';
 import { defaultDewind, type Dewind } from './dewind';
@@ -76,6 +77,7 @@ export const toolsFor = (rate: number): Tools => ({
 export type Rendered = {
   kind: 'rendered';
   buffer: PcmAudio;
+  color?: ColorLayer;
   effect: Effect;
   angles?: number[];
   report?: TargetReport;

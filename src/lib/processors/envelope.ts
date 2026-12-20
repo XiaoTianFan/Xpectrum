@@ -47,8 +47,8 @@ function reshape(
   const power = new Float64Array(hz.length);
   const gain = new Float64Array(hz.length);
   const update = design(hz, (hop * 1000) / rate);
-  // A verified echo already allocated the result. Preserve just the three
-  // overlapping hops of input before adding the spectral delta in place.
+  // If the caller owns the samples, retain just the three overlapping
+  // hops of input before adding the spectral delta in place.
   const output = inPlace ? planes : planes.map((x) => x.slice());
   const staging = inPlace ? planes.map(() => new Float32Array((batchSize + 3) * hop)) : null;
   const batches = planes.map(() => new Frames(kernel, spacing));
@@ -229,6 +229,7 @@ export function shiftFormants(
   smoothing: number,
   progress: Progress,
   kernel: Kernel = javascriptKernel(),
+  inPlace = false,
 ) {
   if (!semitones) return input;
   const ratio = 2 ** (semitones / 12);
@@ -283,5 +284,8 @@ export function shiftFormants(
     progress,
     kernel,
     'formant',
+    undefined,
+    undefined,
+    inPlace,
   );
 }

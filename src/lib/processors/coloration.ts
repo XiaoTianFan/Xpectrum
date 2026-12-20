@@ -185,6 +185,24 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
   }
 }
 
+export const wetBudget = 32 * 1024 * 1024;
+
+// The worker and the interactive preview must round exactly once, in
+// the same order. The output can alias either input.
+export function blendColor(dry: Float32Array, wet: Float32Array, out: Float32Array, mix: number, trim: number) {
+  if (!mix) {
+    for (let i = 0; i < out.length; i++) out[i] = dry[i] * trim;
+    return;
+  }
+  if (mix === 1) {
+    if (trim === 1) {
+      if (wet !== out) out.set(wet);
+    } else for (let i = 0; i < out.length; i++) out[i] = trim * wet[i];
+    return;
+  }
+  for (let i = 0; i < out.length; i++) out[i] = trim * (dry[i] + mix * (wet[i] - dry[i]));
+}
+
 export function colorize(
   input: Float32Array[],
   rate: number,
@@ -192,22 +210,32 @@ export function colorize(
   progress: Progress,
   engine?: Oversampler,
   kernel?: Kernel,
+  keepWet?: (wet: Float32Array[]) => void,
 ) {
   if (neutralColoration(opt)) return input;
   const mix = opt.mix / 100;
   const trim = 10 ** (opt.output / 20);
-  let planes = mix && mix < 1 ? input.map((x) => x.slice()) : input;
+  // Partial blends need both arrays anyway. At 100% retain an extra
+  // untrimmed copy only when it fits the interactive layer budget.
+  const save = keepWet && mix && (mix < 1 || trim === 1 || input[0].byteLength * input.length <= wetBudget);
+  let planes = mix && (mix < 1 || (save && trim !== 1)) ? input.map((x) => x.slice()) : input;
   if (mix) {
     const formant = opt.formant.on && opt.formant.shift;
     nonlinear(planes, rate, opt, (n) => progress(n * (formant ? 0.5 : 1)), engine);
     if (formant)
-      planes = shiftFormants(planes, rate, formant, opt.formant.smoothing, (n) => progress(0.5 + 0.5 * n), kernel);
+      planes = shiftFormants(
+        planes,
+        rate,
+        formant,
+        opt.formant.smoothing,
+        (n) => progress(0.5 + 0.5 * n),
+        kernel,
+        true,
+      );
   }
-  for (let c = 0; c < planes.length; c++) {
-    const x = planes[c],
-      dry = input[c];
-    for (let i = 0; i < x.length; i++) x[i] = trim * (dry[i] + mix * (x[i] - dry[i]));
-  }
+  if (save) keepWet(planes);
+  const result = save ? input : planes;
+  for (let c = 0; c < planes.length; c++) blendColor(input[c], planes[c], result[c], mix, trim);
   progress(1);
-  return planes;
+  return result;
 }

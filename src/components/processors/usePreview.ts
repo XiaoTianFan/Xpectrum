@@ -1,3 +1,4 @@
+import { colorBlend } from '../../lib/processors/colorMix';
 import { compileStretch } from '../../lib/dsp/stretch';
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../../store';
@@ -60,7 +61,15 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
     if (!listen) {
       if (!useAppStore.getState().isProcessing) {
         const m = useAppStore.getState().monitor;
-        setMonitor(bypass === effect && m?.kind === 'rendered' && m.effect === effect ? { ...m, listen: false } : null);
+        // Dragging Mix through dry bypass should not discard the expensive
+        // wet layer. Drop the previous blend and any streaming reader.
+        const dry =
+          armed && effect.kind === 'coloration' && !effect.mix && !effect.output && colorBlend(audio, effect, m);
+        if (dry) setMonitor({ kind: 'rendered', effect, buffer: audio, color: dry.layer, listen: false, peak: 0 });
+        else
+          setMonitor(
+            bypass === effect && m?.kind === 'rendered' && m.effect === effect ? { ...m, listen: false } : null,
+          );
       }
       return;
     }
@@ -82,11 +91,16 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
     const timed = effect.kind === 'pitch' || effect.kind === 'stretch';
     const live = effect.kind === 'eq' && effect.phase === 'low';
     const current = useAppStore.getState().monitor;
+    const blend = effect.kind === 'coloration' ? colorBlend(audio, effect, current) : undefined;
     let ready = current?.kind === 'rendered' && current.effect === effect && !current.buffer.streaming ? current : null;
     if (live) setMonitor({ kind: 'live' });
     if (ready) setMonitor({ ...ready, listen: true, removed: false });
     const quick = async () => {
       if (ready) return;
+      if (blend) {
+        setMonitor({ kind: 'rendered', effect, buffer: blend.preview(), color: blend.layer, listen: true, peak: 0 });
+        return;
+      }
       if (effect.kind === 'stems') {
         const data = separated(audio, effect.model);
         if (!data || !valid()) return;
@@ -185,11 +199,14 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
           (effect.kind === 'image' && !effect.advanced)));
     const timer = moving
       ? 0
-      : window.setTimeout(finish, ready ? 0 : timed || effect.kind === 'stems' ? 200 : live ? 280 : fast ? 22 : 65);
+      : window.setTimeout(
+          finish,
+          ready ? 0 : timed || blend || effect.kind === 'stems' ? 200 : live ? 280 : fast ? 22 : 65,
+        );
     return () => {
       clearTimeout(timer);
       controller.abort();
     };
-  }, [audio, committed, effect, listen, bypass, selections, inverted, moving]);
+  }, [audio, committed, effect, listen, bypass, selections, inverted, moving, armed]);
   return { pending, percent, error, listen, toggle: () => setBypass(listen ? effect : null) };
 }

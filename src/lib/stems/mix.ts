@@ -1,3 +1,4 @@
+import { renderPages } from '../dsp/renderPages';
 import { PAGE_SIZE, PcmAudio } from '../dsp/pcm';
 
 // All networks use the same source order. Store three estimates and define
@@ -126,30 +127,5 @@ export async function renderMix(
   const single = estimated.findIndex((i) => gains[i] === 1 && gains.every((g, j) => j === i || !g));
   const direct = single >= 0 ? stems.tracks[single] : gains.every((g) => g === 1) ? source : null;
   const read = mixReader(source, stems, gains);
-  const pages: Float32Array[][] = source.planes.map(() => []);
-  let peak = 0,
-    overs = 0,
-    deadline = performance.now() + 6;
-  for (let p = 0, start = 0; start < source.length; p++, start += PAGE_SIZE) {
-    signal.throwIfAborted();
-    const block =
-      direct && !direct.streaming
-        ? direct.planes.map((ch) => ch[p])
-        : read(start, Math.min(PAGE_SIZE, source.length - start));
-    for (const [c, plane] of block.entries()) {
-      pages[c].push(plane);
-      for (let i = 0; i < plane.length; i++) {
-        const a = Math.abs(plane[i]);
-        if (a > 1) overs++;
-        peak = Math.max(peak, a);
-      }
-    }
-    if (performance.now() > deadline) {
-      progress(start / source.length);
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      deadline = performance.now() + 6;
-    }
-  }
-  if (!Number.isFinite(peak)) throw Error('Invalid stem samples. Try separating again.');
-  return { buffer: direct ?? PcmAudio.fromPages(pages, source.sampleRate, source.length), peak, overs };
+  return renderPages(source, read, signal, progress, direct);
 }
