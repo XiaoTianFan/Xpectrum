@@ -126,6 +126,8 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
       effect.kind === 'deess' && spectrum
         ? pane * frequencyToNormalized(Math.min(effect.frequency, 0.45 * audio.sampleRate), audio.sampleRate)
         : null;
+    const bassEdge = effect.kind === 'deplosive' && spectrum
+      ? frequencyToNormalized(effect.frequency, audio.sampleRate) * pane : null;
     const color = clicks ? '#8f2188' : '#008369';
     ctx.fillStyle = color;
     // A peak may be much shorter than one pixel. Keep the largest change
@@ -142,6 +144,10 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
           : Math.min(1, amount / trace.scale);
         ctx.globalAlpha = clicks ? 0.4 + 0.35 * level : 0.1 + 0.28 * level;
         ctx.fillRect(x, c * pane, clicks ? Math.ceil(1.5 * dpr) : 1, pane);
+        if (bassEdge !== null) {
+          ctx.globalAlpha = 0.35 + 0.49 * level;
+          ctx.fillRect(x, c * pane + bassEdge, 1, pane - bassEdge);
+        }
         if (center !== null) {
           ctx.globalAlpha = 0.32 + 0.56 * level;
           ctx.fillStyle = '#00af8a';
@@ -156,6 +162,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
   if (!result) return null;
   const label = {
     deess: 'Sibilance reduction',
+    deplosive: 'Plosive reduction',
     declick: 'Repaired clicks',
     dehum: 'Tracked hum harmonics',
     clipper: 'Clipped peaks',

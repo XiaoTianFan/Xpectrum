@@ -15,7 +15,7 @@ export function Footer({ metering }: { metering: boolean }) {
   const hasSelection = useAppStore(state => (state.loopOverride ?? state.selections).length > 0);
   const canAudition = useAppStore(state => state.selections.length > 0);
   const { toggleLoop } = useAppStore.getState();
-  const { jumpToStart, jumpToEnd, jumpToProgress } = useAudioPlayback();
+  const { jumpPrevious, jumpNext, jumpToProgress } = useAudioPlayback();
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
   const disabled = !loaded || isProcessing;
   const PlaybackIcon = isPlaying ? Pause : Play;
@@ -26,14 +26,14 @@ export function Footer({ metering }: { metering: boolean }) {
     <footer aria-label="Playback" className={'transport' + (metering ? ' with-seek' : '') + (canAudition ? ' has-audition' : '')}>
       <Seek disabled={disabled} onSeek={jumpToProgress} />
       <div className="transport-controls flex items-center gap-1 sm:gap-3">
-        <button aria-label="Jump to start" onClick={jumpToStart} disabled={disabled} className={skipStyle}>
+        <button aria-label={hasSelection ? "Previous selection boundary" : "Jump to start"} onClick={jumpPrevious} disabled={disabled} className={skipStyle}>
           <SkipBack size={20} fill="currentColor" />
         </button>
         <button aria-label={isPlaying ? 'Pause' : 'Play'} onClick={toggleAudioPlayback} disabled={disabled}
           className="grid size-11 place-items-center rounded-full bg-brand-blue text-white enabled:hover:bg-brand-blue-hover disabled:opacity-40">
           <PlaybackIcon size={22} className={isPlaying ? '' : 'ml-0.5'} fill="currentColor" />
         </button>
-        <button aria-label="Jump to end" onClick={jumpToEnd} disabled={disabled} className={skipStyle}>
+        <button aria-label={hasSelection ? "Next selection boundary" : "Jump to end"} onClick={jumpNext} disabled={disabled} className={skipStyle}>
           <SkipForward size={20} fill="currentColor" />
         </button>
         <button aria-label="Loop" aria-pressed={isLooping} onClick={toggleLoop} disabled={disabled}

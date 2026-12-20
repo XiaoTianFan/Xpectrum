@@ -382,3 +382,7 @@ body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
 .eq-spectrum-key span+span {color:#007464;}
 .eq-spectrum-key span::before {content:""; display:inline-block; width:12px; border-top:2px solid; margin:0 5px 3px 0;}
 .eq-spectrum-key small {margin-left:auto; color:#635f59; font-size:11px;}
+
+.delay-fields { display: grid; grid-template-columns: 1.1fr 1fr; gap: 10px; }
+.delay-fields .fx-control label { gap: 4px; }
+.delay-fields .fx-control input[type=number] { flex: 1; width: 0; padding-inline: 3px; }

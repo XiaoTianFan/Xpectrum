@@ -90,6 +90,7 @@ export function usePreviewGraph(audio: AudioHistoryState) {
       (m?.trace && (edit.kind !== 'declip' || m.removed)) ||
       m?.hum ||
       edit?.kind === 'normalize' || edit?.kind === 'phase' ||
+      edit?.kind === 'mixing' ||
       edit?.kind === 'fade' ||
       edit?.kind === 'stems' ||
       edit?.kind === 'loudness';

@@ -158,7 +158,7 @@ Use **Open** to select multiple files at once. Choose **Open another** to add an
 
 ## Whole-track processing
 
-Drag either dashed purple line or its value tag on the waveform or spectrogram to change the level. Both polarities, every channel and the tool slider move together. Double-click or double-tap to reset. Adding a second finger switches to zoom and cancels the level change. They use the waveform amplitude scale even when the spectrogram is visible. The lines are symmetric around zero and merge when they are less than two pixels apart. De-clipper and Noise gate show the detection threshold. De-esser shows the RMS threshold of the selected band. Normalize, Clipper and Loudness show the target or ceiling in dBFS or dBTP. True peak can occur between samples. De-noise has a separate threshold curve in the noise profile because its threshold varies with frequency.
+Drag either dashed purple line or its value tag on the waveform or spectrogram to change the level. Both polarities, every channel and the tool slider move together. Double-click or double-tap to reset. Adding a second finger switches to zoom and cancels the level change. They use the waveform amplitude scale even when the spectrogram is visible. The lines are symmetric around zero and merge when they are less than two pixels apart. De-clip and Noise gate show the detection threshold. De-ess shows the RMS threshold of the selected band. Normalize, Clipper and Loudness show the target or ceiling in dBFS or dBTP. True peak can occur between samples. De-noise has a separate threshold curve in the noise profile because its threshold varies with frequency.
 
 The waveform makes room for peaks above 0 dBFS during preview and after applying an edit. The display scale has no effect on audio gain or export levels.
 
@@ -195,6 +195,14 @@ Set integrated loudness in LUFS and the true peak ceiling in dBTP. The calculati
 
 The processor uses the same gated BS.1770 loudness measurement as Analysis. It first tries a constant gain. If the peaks would exceed the ceiling, it searches different drive, lookahead and recovery settings using a K-weighted energy profile and 4× oversampled peak estimates. A single gain envelope keeps the channels linked. It remeasures the rendered samples and corrects residual error within the ceiling. If both goals cannot be met, the measured shortfall appears before applying. At least 400 ms of audio above the loudness gate is needed. True peak is an estimate at the source sample rate. Lossy encoding or resampling can change peaks.
 
+### Mixing
+
+Use **Mixing** in the first group for left and right gain, independent polarity inversion and channel delay. Positive delay shifts the right channel later, negative delay shifts the left. Enter either samples or milliseconds (up to 100 ms). The two fields follow one another at the nearest whole sample. Delay pads the start with silence and crops the delayed tail to preserve duration. Mixing a mono recording creates two copies for left and right processing.
+
+On stereo recordings, **Track** matches whole-recording RMS. **Adaptive** follows a moving one-second RMS window with smoothed transitions. Both lower the louder channel by up to 18 dB before manual gain adjustments. Matching defaults to **Off**. Leave it off to preserve intentional channel differences.
+
+**Mid gain** adjusts the center sum and **Side gain** adjusts the stereo difference after channel delay, trims and polarity. Check mono compatibility after using delay or inversion.
+
 ### Noise gate
 
 Set the threshold in dBFS. **Reduce** lowers quiet audio by the chosen depth. **Mute** silences it without cutting time. A peak on either channel opens both. Fade in begins ahead of the crossing, Hold keeps the gate open across brief gaps, and Fade out controls its return to the reduced level.
@@ -214,15 +222,16 @@ Affected regions appear on the timeline automatically during preview. Toggle **P
 - **Spectral Repair** reconstructs sound inside a spectrogram selection. Paint over a defect with a small margin. **Horizontal** predicts missing audio from nearby frames. **Vertical** interpolates between nearby frequencies. **2D · Both** blends both estimates according to the distance to clean audio. Strength blends the repair. Reconstruction is an estimate, particularly on long gaps or changing notes.
 - **De-noise** reduces background sound underneath music. Mark room tone and choose **Learn selection** to store a per-channel noise print from the selected time intervals. The print stays available when you change selections. **Automatic** estimates noise from low-energy frames at each frequency. Adjust reduction, threshold and smoothing while listening for lost detail. Open **Edit reduction EQ** and drag the blue octave handles up to add reduction or down to protect a band. The original print is gray, the threshold is dashed amber, and green estimates the residual noise. The strip below shows how much signal energy was cut by frequency, averaged over the track. While updating, the graph uses a noise-only prediction. Double-click or double-tap a point to reset it. **Reset EQ** flattens all overrides.
 - **De-click** interpolates short impulsive defects. Purple marks locate the repaired clicks by channel. **De-crackle** adds a pass for smaller clicks. Start conservatively on percussion.
-- **De-esser** attenuates the sibilant band when it becomes pronounced. Adjust the center frequency, threshold, reduction limit and release. Teal shading shows reduction over time and a brighter stripe marks the band in the spectrogram.
+- **De-plosive** targets brief low-frequency bursts from breath and microphone bumps. **Sensitivity** adjusts detection, **Stress** sets maximum attenuation (0–24 dB) and **Frequency limit** sets the crossover. Teal shading marks affected ranges. Use **Listen to removed signal only** to check for bass notes or kick drums caught by the detector.
+- **De-ess** attenuates the sibilant band when it becomes pronounced. Adjust the center frequency, threshold, reduction limit and release. Teal shading shows reduction over time and a brighter stripe marks the band in the spectrogram.
 - **Clipper** trims transient peaks without automatic makeup gain. Choose **Hard** for an abrupt cutoff or **Soft** for a gradual bend beginning the chosen number of dB below the ceiling. **Sample peak** sets the maximum sample level in dBFS with optional 4× oversampling. **True peak** sets the limit in dBTP. It clips at 4×, filters back to the source rate, checks the resulting samples with several reconstruction filters up to 16×, corrects remaining overs and verifies again. The verified peak applies to that edit at the original rate. Later gain, sample-rate conversion, quantization or lossy encoding can change peaks. Red tips extend from each clipped peak to its original height. **Listen to removed signal only** isolates the difference.
-- **De-clipper** estimates missing peaks using the slopes on either side of short flattened areas. Set the threshold just below the plateau and adjust restoration strength. Teal tips extend from the original flattened peaks to the reconstructed waveform in each channel. A threshold crossing alone does not imply damage. Only peaks that the preview actually repairs are highlighted. Zoom in to inspect individual samples. **Listen to restored signal only** isolates what was added. Long or badly damaged peaks may be unrecoverable.
+- **De-clip** estimates missing peaks using the slopes on either side of short flattened areas. Set the threshold just below the plateau and adjust restoration strength. Teal tips extend from the original flattened peaks to the reconstructed waveform in each channel. A threshold crossing alone does not imply damage. Only peaks that the preview actually repairs are highlighted. Zoom in to inspect individual samples. **Listen to restored signal only** isolates what was added. Long or badly damaged peaks may be unrecoverable.
 - **De-hum** follows a 50 Hz, 60 Hz or custom fundamental and its harmonics. Set drift to zero for fixed hum. The preview reports the frequency range it tracked. Amber lines mark the frequencies removed from each channel. Brighter lines indicate stronger hum.
 
 ### Fade and stereo image
 
 - **Fade** applies a fade in or out independently to each selected time range. Without a selection it spans the entire recording. Choose a linear, smooth, equal-power or exponential curve. Drag any nonlinear curve or adjust **Curvature** to change its shape. The dashed reference marks the original curve. Double-click or double-tap to reset.
-- **Stereo image** provides separate left and right gains, polarity inversion, equal-power panning and stereo width. Mono inputs produce a panned stereo output. **Invert left** and **Invert right** reverse polarity independently before processing. Inverting one channel can cause cancellation when summed to mono.
+- **Stereo image** provides equal-power panning and stereo width. Mono inputs produce a panned stereo output. Use **Mixing** for gains and polarity.
 - **Advanced width** switches from the single width slider to two to six independent bands. The initial three bands inherit the slider value. Drag a blue circle vertically to set width (0–200%) or a green divider horizontally to move a crossover. Select a numbered band for exact values, **Split band** or **Remove band**. Double-click or double-tap a handle to reset it. Collapsing Advanced width returns to the single slider and retains your band settings.
 - To center bass, set **Band 1 width** to 0% and adjust **Upper crossover**. The blue curve includes the smooth crossover transitions. Advanced mode adjusts the side signal after panning and preserves the mid signal. Each crossover uses a zero-phase filter with a 48 dB per octave roll-off.
 
@@ -291,6 +300,8 @@ Each open recording keeps up to 256 steps and 50 audio versions in memory for th
 Drag a rectangle’s edge or corner to resize it. Time ranges resize horizontally and frequency bands resize vertically. Both stereo panes follow the same edit. Starting a pinch cancels the pending resize. Drag away from an edge to draw a new selection.
 
 Choose **Edit → Find Similar** below the selection tools. Xpectrum searches the full recording using the most recently drawn region. **All bands** allows matches at other frequencies. **Same band** searches only along time. Time selections always search along time and full-duration frequency selections search vertically. Brush and lasso matches keep the original outline.
+
+Use **Previous** and **Next** to cycle through candidates in time order. The focused match turns purple, shows its score and moves the playhead to its start. Loop and Solo temporarily follow that candidate. Turn Preview off or leave Find Similar to return to the drawn regions. **Add matches** includes every candidate above or at the threshold.
 
 The similarity percentage scores spectral pattern and level agreement. Treat this score as a heuristic. Lower the threshold to see more matches, up to 100. Toggle **Preview** to check the teal outlines. **Add matches** adds the visible candidates to the drawn mask in a single undo step, before any selection inversion. The search runs locally on the existing spectrogram and leaves audio unchanged.
 
@@ -372,6 +383,8 @@ Use **Invert** beside **Clear** to change the selection itself. The highlighted 
 With **Preview gain edges** on, amber shading shows the strength of the gain mask. Lighter edges receive less gain. At 100% hardness the mask stays sharp. Lower the hardness or zoom in to see the taper. The overlay and audition show the affected signal before the gain amount is committed.
 
 These listening modes keep the drawn shapes and source audio intact. The active meter layer follows the audition and the other recordings remain available as references.
+
+The buttons beside Play visit every distinct start and end in chronological order, including edges inside overlapping regions. Next wraps from the last exit to the first start, and Previous wraps in reverse. A jump to a loop exit pauses if the following sample is outside playback. Without a selection the buttons go to the start or end of the recording.
 
 ## Looping a selection
 

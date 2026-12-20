@@ -10,9 +10,11 @@ import { Slider } from './Controls';
 export const titles: Record<Panel, string> = {
   gate: 'Noise gate',
   stems: 'Stem separation',
-  deess: 'De-esser',
+  mixing: 'Mixing',
+  deplosive: 'De-plosive',
+  deess: 'De-ess',
   clipper: 'Clipper',
-  declip: 'De-clipper',
+  declip: 'De-clip',
   normalize: 'Normalize',
   phase: 'Phase',
   fade: 'Fade',

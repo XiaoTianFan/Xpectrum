@@ -1,3 +1,4 @@
+import { mixChannels } from '../processors/mixing';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { image } from '../processors/dynamics';
@@ -15,8 +16,9 @@ const bands = [
 ].map(([hz, width]) => ({ hz, width, initialHz: hz }));
 
 test('multiband neutral is sample-exact, including after panning and polarity reversal', () => {
-  const input = () => [Float32Array.of(0.4, -0.1, 1.2), Float32Array.of(1, -0.3, 0.1)];
-  const options = { ...setting, pan: 32, invertLeft: true, left: -1.5, bands: defaultWidths(rate) };
+  const input = () => mixChannels([Float32Array.of(0.4, -0.1, 1.2), Float32Array.of(1, -0.3, 0.1)],
+    rate, { ...toolsFor(rate).mixing, invertLeft: true, left: -1.5 }).planes;
+  const options = { ...setting, pan: 32, bands: defaultWidths(rate) };
   assert.deepEqual(image(input(), rate, options), image(input(), rate, { ...options, advanced: false }));
   const a = image(input(), rate, { ...options, bands: defaultWidths(rate, 0) });
   assert.deepEqual(a[0], a[1]);

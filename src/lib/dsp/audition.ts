@@ -11,9 +11,17 @@ export function monitorMode({ audition, selectionInverted }: Pick<AppState, 'aud
   return audition === 'solo' ? 'invert' : 'solo';
 }
 
+// Focused search results are temporary audition targets only. Keep the
+// editor selection and any shared A/B loop intact until Add matches.
+export function playbackRegions(state: AppState) {
+  if (state.findingSimilar && state.candidatePreview?.focused) return state.candidatePreview.focused;
+  return state.loopOverride ?? state.selections;
+}
+
 // With the monitor off, Loop still follows the selected time. A spectral
 // cut keeps the same A/B boundaries. A time-only complement skips the cut.
 export function timelineMode(state: AppState) {
+  if (state.findingSimilar && state.candidatePreview?.focused) return state.audition;
   if (!state.audition && state.isLooping && !state.loopOverride && state.selectionInverted &&
     state.selections.every(s => s.type === 'time')) return 'invert';
   return monitorMode(state);

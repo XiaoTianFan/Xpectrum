@@ -6,7 +6,7 @@ import type { Tools } from '../../lib/processors/model';
 import { parameterReset } from '../parameterReset';
 import { Choice, Slider } from './Controls';
 
-export type Extra = Tools['deess' | 'declip' | 'clipper' | 'image' | 'fade'];
+export type Extra = Tools['deplosive' | 'deess' | 'declip' | 'clipper' | 'image' | 'fade'];
 export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: number; mono: boolean }) {
   const set = useAppStore.getState().setEffect;
   const defaults = useAppStore.getInitialState().trackTools;
@@ -45,35 +45,6 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
     return (
       <>
         {mono && <p>Place this mono signal in a stereo output.</p>}
-        {(['left', 'right'] as const).map((key) => (
-          <div key={key}>
-            <Slider
-              name={key === 'left' ? 'Left gain' : 'Right gain'}
-              unit="dB"
-              min={-60}
-              max={18}
-              step={0.1}
-              value={v[key]}
-              neutral={0}
-              change={(n) => set({ ...v, [key]: n })}
-            />
-          </div>
-        ))}
-        <div className="fx-label">Polarity</div>
-        <div className="fx-buttons" role="group" aria-label="Channel polarity">
-          {(['invertLeft', 'invertRight'] as const).map((key) => (
-            <button
-              key={key}
-              aria-pressed={v[key]}
-              title="Reverse signal polarity (180°)"
-              {...parameterReset(() => set({ ...v, [key]: false }))}
-              onClick={() => set({ ...v, [key]: !v[key] })}
-            >
-              <span aria-hidden="true">Ø</span>
-              {key === 'invertLeft' ? 'Invert left' : 'Invert right'}
-            </button>
-          ))}
-        </div>
         <Slider name="Pan" unit="°" min={-90} max={90} value={v.pan} neutral={0} change={(pan) => set({ ...v, pan })} />
         <div className="gate-stats">
           <span>Left</span>
@@ -83,6 +54,21 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
         <StereoWidth value={v} rate={rate} mono={mono} />
       </>
     );
+  if (v.kind === 'deplosive') {
+    const d = defaults.deplosive;
+    return (
+      <>
+        <Slider name="Sensitivity" unit="%" min={0} max={100} value={v.sensitivity} neutral={d.sensitivity}
+          change={(sensitivity) => set({ ...v, sensitivity })} />
+        <Slider name="Stress" unit="%" min={0} max={100} value={v.stress} neutral={d.stress}
+          change={(stress) => set({ ...v, stress })} />
+        <Slider name="Frequency limit" unit="Hz" min={40} max={500} value={v.frequency} neutral={d.frequency}
+          change={(frequency) => set({ ...v, frequency })} />
+        <p>Teal marks short bass bursts such as pops and mic bumps. Stress sets the maximum reduction
+          ({(0.24 * v.stress).toFixed(1)} dB) below the frequency limit.</p>
+      </>
+    );
+  }
   if (v.kind === 'deess') {
     const d = defaults.deess,
       max = Math.floor(Math.min(16000, rate * 0.45));

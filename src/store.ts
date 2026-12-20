@@ -123,6 +123,7 @@ export interface AppState {
   trackTools: Tools;
   setEffect: (effect: Effect) => void;
   findingSimilar:boolean;
+  candidatePreview: { matches: SelectionArea[]; focused: [SelectionArea] | null } | null;
   setFindingSimilar:(open:boolean)=>void;
   similarity:Similarity;
   setSimilarity:(options:Similarity)=>void;
@@ -243,6 +244,7 @@ export function selectionTool(s: AppState): ToolType {
 export const useAppStore = create<AppState>((set) => ({
   trackTools: toolsFor(48000),
   findingSimilar:false,
+  candidatePreview: null,
   similarity:defaultSimilarity,
   setSimilarity: similarity=>set(s=>change(s,{similarity})),
   setFindingSimilar: findingSimilar=>set(s=>({findingSimilar:findingSimilar && !!s.selections.length,monitor:null})),

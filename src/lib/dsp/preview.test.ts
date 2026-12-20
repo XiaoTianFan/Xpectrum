@@ -1,3 +1,4 @@
+import { mixChannels } from '../processors/mixing';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { deess, declip, image, fade, trimGate } from '../processors/dynamics';
@@ -51,7 +52,7 @@ test('image preserves neutral stereo, moves both speakers and folds to mono at z
   const [l, r] = image(input(), rate, { ...tools.image, width: 0 });
   assert.deepEqual(l, r);
   assert.equal(l[0], 0);
-  const [left, right] = image(input(), rate, { ...tools.image, pan: 90, left: 6 });
+  const [left, right] = image(mixChannels(input(), rate, { ...tools.mixing, left: 6 }).planes, rate, { ...tools.image, pan: 90 });
   assert.ok(Math.abs(left[0]) < 1e-6 && right[0] > 0.49);
   const mono = image([Float32Array.of(0.5)], rate, { ...tools.image, pan: -90 });
   assert.equal(mono[1][0], 0);

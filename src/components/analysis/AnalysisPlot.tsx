@@ -194,6 +194,7 @@ function LaneCursor({ id, result, view, row }: { row: number; id: Feature; resul
   return <>
     <span>{features[id][0]}{loudnessWindows[id] && ' · ' + loudnessWindows[id]} · {rows === 1 ? reading(result, id, frame) :
       number + ' · ' + value.toFixed(2) + (id === 'mel' ? ' dB' : '')}</span>
-    <i style={{ left: worldXToDisplayX(x, view) * 100 + '%' }}/>
+    {x >= view.startX && x <= view.endX &&
+      <i className="editor-playhead" style={{ left: `min(${worldXToDisplayX(x, view) * 100}%, 100% - 1px)` }}/>}
   </>;
 }

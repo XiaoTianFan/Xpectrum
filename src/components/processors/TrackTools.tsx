@@ -11,6 +11,7 @@ import type { Effect } from '../../lib/processors/model';
 import { StemControls } from './Stems';
 import { separated, useSeparation } from '../../lib/stems/session';
 import { LevelPhase } from './LevelPhase';
+import { Mixing } from './Mixing';
 import { Additional } from './Additional';
 import { usePreview } from './usePreview';
 import { applyEffect } from '../../lib/processors/render';
@@ -21,7 +22,7 @@ import { EQCurve, Equalizer } from './Equalizer';
 import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
-  Scaling, Orbit, Layers,
+  Scaling, Orbit, Layers, SlidersVertical, Mic,
   Bandage,
   Wind,
   Activity,
@@ -45,6 +46,7 @@ const toolGroups = [
       ['clipper', Scissors],
       ['gate', AudioLines],
       ['fade', ChartSpline],
+      ['mixing', SlidersVertical],
     ],
   },
   {
@@ -55,6 +57,7 @@ const toolGroups = [
       ['declick', Activity],
       ['declip', ScissorsLineDashed],
       ['deess', AudioWaveform],
+      ['deplosive', Mic],
       ['repair', Bandage],
     ],
   },
@@ -66,7 +69,7 @@ const toolGroups = [
     ],
   },
   {
-    label: 'Mixing',
+    label: 'Stereo and stems',
     tools: [
       ['image', FoldHorizontal],
       ['phase', Orbit],
@@ -218,7 +221,7 @@ export function TrackTools({ close }: { close: () => void }) {
   const actions = (
     <div className="fx-actions">
       {prepared?.note && <p className="fx-listening">{prepared.note}</p>}
-      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'clipper', 'declip'].includes(page) && (
+      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'deplosive', 'clipper', 'declip'].includes(page) && (
         <Removed audio={audio} prepared={prepared} />
       )}
       {report && <Report report={report} target={loudness} />}
@@ -285,7 +288,10 @@ export function TrackTools({ close }: { close: () => void }) {
             <fieldset disabled={processing}>
               {effect.kind === 'phase' || effect.kind === 'normalize' ? (
                 <LevelPhase effect={effect} channels={sourceChannels(audio)?audio.sourcePeaks.channels:audio.numberOfChannels} angles={prepared?.angles}/>
-              ) : effect.kind === 'deess' ||
+              ) : effect.kind === 'mixing' ? (
+                <Mixing value={effect} rate={rate} mono={audio.numberOfChannels === 1} />
+              ) : effect.kind === 'deplosive' ||
+              effect.kind === 'deess' ||
               effect.kind === 'clipper' ||
               effect.kind === 'declip' ||
               effect.kind === 'image' ||

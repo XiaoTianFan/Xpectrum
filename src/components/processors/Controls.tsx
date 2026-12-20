@@ -54,9 +54,9 @@ export function Choice<T extends string | number>({ name, value, neutral, option
   </div>;
 }
 
-export function Slider({ name, value, neutral, min, max, unit, step = 1, change, log = false, disabled = false }: {
+export function Slider({ name, value, neutral, min, max, unit, step = 1, change, log = false, disabled = false, numberOnly = false }: {
   name: string; value: number; neutral: number; min: number; max: number; unit?: string; step?: number;
-  change: (n: number) => void; log?: boolean; disabled?: boolean;
+  change: (n: number) => void; log?: boolean; disabled?: boolean; numberOnly?: boolean;
 }) {
   const [draft, setDraft] = useState<string>(null);
   const digits = step < .01 ? 3 : step < .1 ? 2 : step < 1 ? 1 : 0;
@@ -81,10 +81,10 @@ export function Slider({ name, value, neutral, min, max, unit, step = 1, change,
         }} />
       {unit && <small>{unit}</small>}
     </label>
-    <input type="range" aria-label={name + ' slider'} aria-valuetext={value + (unit ? ' ' + unit : '')}
+    {!numberOnly && <input type="range" aria-label={name + ' slider'} aria-valuetext={value + (unit ? ' ' + unit : '')}
       disabled={disabled} min={log ? Math.log(min) : min} max={log ? Math.log(max) : max}
       step={log ? .001 : step} value={log ? Math.log(value) : value}
-      onChange={e => update(log ? Math.exp(e.target.valueAsNumber) : e.target.valueAsNumber)} />
+      onChange={e => update(log ? Math.exp(e.target.valueAsNumber) : e.target.valueAsNumber)} />}
   </div>;
 }
 

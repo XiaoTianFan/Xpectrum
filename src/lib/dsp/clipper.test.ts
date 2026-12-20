@@ -1,3 +1,4 @@
+import { mixChannels } from '../processors/mixing';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clip } from '../processors/clipper';
@@ -14,15 +15,15 @@ test('each channel can flip polarity independently, exactly and before the mono 
   const b = Float32Array.of(0.1, -0.5, -1.75, -0.6);
   for (const invertLeft of [false, true])
     for (const invertRight of [false, true]) {
-      const opt = { ...tools.image, invertLeft, invertRight };
-      const [left, right] = image([a.slice(), b.slice()], rate, opt);
+      const opt = { ...tools.mixing, invertLeft, invertRight };
+      const [left, right] = mixChannels([a.slice(), b.slice()], rate, opt).planes;
       assert.deepEqual(left, invertLeft ? a.map((v) => -v) : a);
       assert.deepEqual(right, invertRight ? b.map((v) => -v) : b);
-      assert.deepEqual(image([left, right], rate, opt), [a, b]);
+      assert.deepEqual(mixChannels([left, right], rate, opt).planes, [a, b]);
     }
-  const corrected = image([a.slice(), a.map((v) => -v)], rate, {
+  const mixed = mixChannels([a.slice(), a.map((v) => -v)], rate, { ...tools.mixing, invertRight: true });
+  const corrected = image(mixed.planes, rate, {
     ...tools.image,
-    invertRight: true,
     width: 0,
     advanced: true,
     bands: [{ hz: 0, initialHz: 0, width: 0 }, { hz: 120, initialHz: 120, width: 100 }],

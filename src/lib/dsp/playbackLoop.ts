@@ -51,25 +51,46 @@ export function auditionSpans(selections: SelectionArea[], length: number, mode:
 // the edit is confined to one channel or a narrow range of frequencies.
 export function selectionSpans(selections: SelectionArea[], length: number) {
   if (length <= 0) return [];
-  const spans = selections.map(selection => {
-    let left = Math.min(selection.startX, selection.endX);
-    let right = Math.max(selection.startX, selection.endX);
-    if (selection.type === 'frequency') return { start: 0, end: length };
-    for (const point of selection.points ?? []) {
-      left = Math.min(left, point.x);
-      right = Math.max(right, point.x);
-    }
-    const radius = selection.type === 'brush' ? (selection.brushSizeXNorm ?? 0) / 2 : 0;
-    const from = Math.max(0, left - radius);
-    const to = Math.min(1, right + radius);
-    if (!(from < to)) return { start: 0, end: 0 };
-    // Even a sub-sample sliver at maximum zoom should play one sample,
-    // instead of vanishing and accidentally enabling a whole-file loop.
-    const start = Math.min(length - 1, Math.round(from * length));
-    return { start, end: Math.max(start + 1, Math.round(to * length)) };
-  }).filter(span => span.end > span.start).sort((a, b) => a.start - b.start);
-
+  const spans = selections.map(selection => selectionSpan(selection, length))
+    .filter(span => span.end > span.start).sort((a, b) => a.start - b.start);
   return mergeSpans(spans, length);
+}
+
+export function selectionSpan(selection: SelectionArea, length: number) {
+  let left = Math.min(selection.startX, selection.endX);
+  let right = Math.max(selection.startX, selection.endX);
+  if (selection.type === 'frequency') return { start: 0, end: length };
+  for (const point of selection.points ?? []) {
+    left = Math.min(left, point.x);
+    right = Math.max(right, point.x);
+  }
+  const radius = selection.type === 'brush' ? (selection.brushSizeXNorm ?? 0) / 2 : 0;
+  const from = Math.max(0, left - radius);
+  const to = Math.min(1, right + radius);
+  if (!(from < to)) return { start: 0, end: 0 };
+  // Even a sub-sample sliver at maximum zoom should play one sample,
+  // instead of vanishing and accidentally enabling a whole-file loop.
+  const start = Math.min(length - 1, Math.round(from * length));
+  return { start, end: Math.max(start + 1, Math.round(to * length)) };
+}
+
+// Keep internal and touching boundaries even though playback joins the
+// corresponding ranges. Compare whole samples to avoid floating point drift.
+export function adjacentBoundary(selections: SelectionArea[], length: number, cursor: number, direction: -1 | 1) {
+  const position = Math.round(cursor);
+  let first = Infinity, last = -Infinity, target: number | undefined;
+  for (const selection of selections) {
+    const { start, end } = selectionSpan(selection, length);
+    if (end <= start) continue;
+    first = Math.min(first, start);
+    last = Math.max(last, end);
+    for (const edge of [start, end]) {
+      if (direction * (edge - position) > 0 && (target === undefined || direction * (edge - target) < 0))
+        target = edge;
+    }
+  }
+  if (!Number.isFinite(first)) return direction === 1 ? length : 0;
+  return target ?? (direction === 1 ? first : last);
 }
 
 function mergeSpans(spans: SampleSpan[], length: number) {

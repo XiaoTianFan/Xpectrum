@@ -1,5 +1,5 @@
 import { mapTime } from '../../lib/processors/warp';
-import { timelineMode } from '../../lib/dsp/audition';
+import { playbackRegions, timelineMode } from '../../lib/dsp/audition';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Mic, MonitorSpeaker, RotateCcw, Snowflake, SlidersHorizontal, Square, X } from 'lucide-react';
 import { useAppStore } from '../../store';
@@ -84,7 +84,7 @@ export default function Metering({ active }: { active: boolean }) {
   const pausedAt = useAppStore(state => !state.isPlaying && active && sources ? state.playheadProgress : null);
   const audition = useAppStore(timelineMode);
   const gainEdges = useAppStore(state => state.audition && state.previewGainEdges ? state.hardness : undefined);
-  const ranges = useAppStore(state => state.audition || state.isLooping ? state.loopOverride ?? state.selections : null);
+  const ranges = useAppStore(state => state.audition || state.isLooping ? playbackRegions(state) : null);
   const repeat = useAppStore(state => state.isLooping);
   // Keep the small circular image across view switches while paused. The
   // large display canvases are released whenever the grid is unmounted.

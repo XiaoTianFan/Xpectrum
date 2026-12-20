@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import type { SelectionArea } from '../../store';
 import { PAGE_SIZE, PcmAudio } from './pcm';
-import { PlaybackLoop, selectionSpans, sharesTimeline } from './playbackLoop';
+import { PlaybackLoop, adjacentBoundary, selectionSpans, sharesTimeline } from './playbackLoop';
 import { PlaybackWindow } from './playbackWindow';
 
 function region(startX: number, endX: number, options: Partial<SelectionArea> = {}): SelectionArea {
@@ -216,4 +216,23 @@ test('source channel peaks follow disjoint playback intervals and wrap without i
   assert.deepEqual([...out].map(n => n*16),[6,5,4,3,4,5]);
   pcm.sourcePeaks.read(loop,2050,2070,out);
   assert.deepEqual([...out].map(n => n*16),[0,1,2,3,4,5]);
+});
+
+test('transport visits distinct starts and exits in either direction and wraps, independent of loop merging', () => {
+  const areas = [
+    region(.85, .75), region(.15, .35, { type: 'rectangle' }), region(.2, .4),
+    region(.4, .43), region(.2, .4), region(.5, .6, { type: 'brush', brushSizeXNorm: .04 }),
+    region(.9, .9, { type: 'lasso', points: [{ x: .89, y: .1 }, { x: .99, y: .2 }] }),
+  ];
+  const jump = (from: number, dir: -1 | 1) => adjacentBoundary(areas, 1000, from, dir);
+  const stops = [150, 200, 350, 400, 430, 480, 620, 750, 850, 890, 990];
+  assert.deepEqual(stops.map(n => jump(n - 1e-9, 1)), [...stops.slice(1), 150]);
+  assert.deepEqual(stops.map(n => jump(n + 1e-9, -1)), [990, ...stops.slice(0, -1)]);
+  assert.equal(jump(0, 1), 150);
+  assert.equal(jump(1000, -1), 990);
+  assert.equal(jump(215, 1), 350);
+  assert.equal(jump(215, -1), 200);
+  assert.equal(adjacentBoundary([], 1000, 400, 1), 1000);
+  assert.equal(adjacentBoundary([], 1000, 400, -1), 0);
+  assert.equal(adjacentBoundary([region(.1,.3,{type:'frequency'}), ...areas], 1000, 990, 1), 1000);
 });

@@ -28,7 +28,7 @@ export function widthAt(bands: WidthBand[], frequency: number, rate: number) {
 
 // Fourth-order high pass in both directions. The resulting zero-phase
 // transition is half amplitude at the crossover and rolls off at 48 dB/oct.
-function highpass(x: Float32Array, rate: number, hz: number) {
+export function zeroPhaseHighpass(x: Float32Array, rate: number, hz: number) {
   const w = (2 * Math.PI * hz) / rate;
   const c = Math.cos(w);
   for (const direction of [1, -1]) {
@@ -104,7 +104,7 @@ export function applyWidths(
     const work = scratch.subarray(0, count + 2 * pad);
     for (const { hz, delta } of changes) {
       work.set(source.subarray(0, work.length));
-      highpass(work, rate, hz);
+      zeroPhaseHighpass(work, rate, hz);
       for (let i = 0; i < count; i++) right[start + i] += delta * work[pad + i];
     }
     for (let k = start; k < start + count; k++) {

@@ -1,4 +1,4 @@
-import { timelineMode } from '../lib/dsp/audition';
+import { playbackRegions, timelineMode } from '../lib/dsp/audition';
 import { type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GripHorizontal, VideoOff, X } from 'lucide-react';
 import { useAppStore } from '../store';
@@ -76,7 +76,7 @@ export default function VideoPreview({ source, metering }: { source: VideoSource
   const visible = useAppStore(s => s.videoVisible);
   const id = useAppStore(s => s.documentId);
   const audio = useAppStore(s => s.audioHistory[s.currentHistoryIndex]);
-  const loop = useAppStore(s => s.isLooping ? s.loopOverride ?? s.selections : null);
+  const loop = useAppStore(s => s.isLooping ? playbackRegions(s) : null);
   const audition = useAppStore(timelineMode);
   const gainPreview = useAppStore(s => !!s.audition && s.previewGainEdges);
   const framesFirst = useMemo(() => typeof VideoDecoder !== 'undefined' && loopsToVideoEnd(source, audio, loop, audition, gainPreview),

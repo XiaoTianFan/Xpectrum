@@ -1,16 +1,17 @@
 import { activeAlignment, alignedAudio, playbackMap as previewWarp } from './processors/alignedPlayback';
 import { offsetBetween } from './processors/alignment';
 import { mapRegions, mapTime } from './processors/warp';
+import { getViewSpan, panTimeView } from './spectrogramView';
 import { playbackDb } from './loudnessMatch';
 import { amplitude } from './playbackGain';
-import { timelineMode } from './dsp/audition';
+import { playbackRegions, timelineMode } from './dsp/audition';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './audioSession';
 import { PcmAudio, playbackUpdate } from './dsp/pcm';
 import { RateWindow, sourceSample, type Speed } from './dsp/playbackRate';
 import { needsPlaybackWindow, PlaybackWindow } from './dsp/playbackWindow';
-import { PlaybackLoop, selectionSpans, sharesTimeline, type PlaybackSource } from './dsp/playbackLoop';
+import { PlaybackLoop, adjacentBoundary, selectionSpan, sharesTimeline, type PlaybackSource } from './dsp/playbackLoop';
 import { useEffect, useMemo, useRef } from 'react';
-import { useAppStore, type AppState } from '../store';
+import { useAppStore, type AppState, type SelectionArea } from '../store';
 import { coefficients } from './processors/eq';
 
 let audioCtx: AudioContext | null = null;
@@ -99,7 +100,7 @@ export function useAudioPlayback() {
   const repeat = useAppStore(state => state.isLooping);
   const audition = useAppStore(timelineMode);
   const gainEdges = useAppStore(state => state.audition && state.previewGainEdges ? state.hardness : undefined);
-  const loopSelections = useAppStore(state => state.isLooping || state.audition ? state.loopOverride ?? state.selections : null);
+  const loopSelections = useAppStore(state => state.isLooping || state.audition ? playbackRegions(state) : null);
   const documentId = useAppStore(state => state.documentId);
   const continued = useRef(false);
   const { setIsPlaying, setPlayheadProgress } = useAppStore.getState();
@@ -153,7 +154,11 @@ export function useAudioPlayback() {
       pauseOffsetSeconds=mapTime(warp,source.duration*state.playheadProgress/100);
       previousWarp.current=warp;
     }
-    pauseOffsetSeconds = playbackPosition(pauseOffsetSeconds, currentBuffer);
+    // A paused search can inspect an exact boundary even when Invert
+    // excludes that sample. Starting playback still uses playable ranges.
+    const state = useAppStore.getState();
+    if (state.isPlaying || !state.findingSimilar || !state.candidatePreview?.focused)
+      pauseOffsetSeconds = playbackPosition(pauseOffsetSeconds, currentBuffer);
     latestWorkletPositionSeconds = pauseOffsetSeconds;
     setPlayheadProgress(secondsToProgress(pauseOffsetSeconds, currentBuffer.duration));
 
@@ -203,23 +208,47 @@ export function useAudioPlayback() {
     }
   }, [documentId, currentBuffer, isPlaying, loop, speed, stretch, setPlayheadProgress]);
 
-  const jumpToStart = () => {
+  const jump = (direction: -1 | 1) => {
     if (!currentBuffer) return;
-    const spans = loop?.ranges ?? selectionSpans(previewRegions(), currentBuffer.length);
-    const start = spans[0]?.start ?? 0;
-    seekToSeconds(start / currentBuffer.sampleRate, currentBuffer.duration, currentBuffer.sampleRate);
-    if (isPlaying) void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
+    const state = useAppStore.getState();
+    const { length, sampleRate, duration } = currentBuffer;
+    const regions = state.loopOverride ?? state.selections;
+    const cursor = mapTime(warp, state.audioHistory[state.currentHistoryIndex].duration * state.playheadProgress / 100);
+    const target = adjacentBoundary(warp ? mapRegions(regions, warp) : regions, length, cursor * sampleRate, direction);
+    // A loop exit isn't playable (ranges are half-open). Park exactly on
+    // that sample rather than letting offsetAt rewind it to the first cut.
+    seekToSeconds(target / sampleRate, duration, sampleRate);
+    revealPosition(state.monitor?.kind === 'rendered' && state.monitor.listen && state.monitor.map
+      ? target / length : useAppStore.getState().playheadProgress / 100);
+    if (state.isPlaying) {
+      if (target === length || (loop && !loop.ranges.some(r => target >= r.start && target < r.end))) setIsPlaying(false);
+      else void startWorkletPlayback(currentBuffer, pauseOffsetSeconds);
+    }
   };
 
-  const jumpToEnd = () => {
-    if (!currentBuffer) return;
-    const spans = loop?.ranges ?? selectionSpans(previewRegions(), currentBuffer.length);
-    const end = spans.at(-1)?.end ?? currentBuffer.length;
-    seekToSeconds(end / currentBuffer.sampleRate, currentBuffer.duration, currentBuffer.sampleRate);
-    if (isPlaying) setIsPlaying(false);
-  };
+  return { jumpPrevious: () => jump(-1), jumpNext: () => jump(1), jumpToProgress: seekPlaybackToProgress };
+}
 
-  return { jumpToStart, jumpToEnd, jumpToProgress: seekPlaybackToProgress };
+function revealPosition(start: number, end = start) {
+  const { spectrogramView: view, setSpectrogramView } = useAppStore.getState();
+  const span = getViewSpan(view);
+  if (start >= view.startX && end <= view.endX) return;
+  const anchor = start + Math.min(end - start, span * 0.8) / 2;
+  setSpectrogramView(panTimeView(view, anchor - span / 2 - view.startX));
+}
+
+export function seekCandidate(region: SelectionArea) {
+  const state = useAppStore.getState();
+  const audio = state.audioHistory[state.currentHistoryIndex]?.audioBuffer;
+  const buffer = monitorBuffer(state);
+  if (!audio || !buffer) return;
+  const { start, end } = selectionSpan(region, audio.length);
+  revealPosition(start / audio.length, end / audio.length);
+  const position = mapTime(previewWarp(state), start / audio.sampleRate);
+  seekToSeconds(position, buffer.duration, buffer.sampleRate);
+  // A new loop or solo projection restarts playback in useAudioPlayback.
+  if (state.isPlaying && ((!state.isLooping && !state.audition) || state.candidatePreview?.focused?.[0] === region))
+    void startWorkletPlayback(buffer, position);
 }
 
 // The paused comparison uses the same projection and timeline as playback.
@@ -515,10 +544,6 @@ function seekToSeconds(seconds: number, duration: number, sampleRate: number) {
   });
 }
 
-function previewRegions() {
-  const state=useAppStore.getState(), warp=previewWarp(state);
-  return warp ? mapRegions(state.selections,warp) : state.selections;
-}
 function monitorBuffer(state: AppState) {
   const monitor = state.monitor;
   if (!state.alignmentPreview && monitor?.kind === 'rendered' && monitor.listen) {

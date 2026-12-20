@@ -1,3 +1,5 @@
+import { defaultMixing, type Mixing } from './mixing';
+import { defaultDeplosive, type Deplosive } from './deplosive';
 import type { Normalize, Phase } from './levelPhase';
 import { noiseBands, type NoiseReading } from './noiseCurve';
 import { flatMix, type StemMix } from '../stems/mix';
@@ -22,6 +24,8 @@ export type Effect =
   | Dehum
   | Pitch
   | Stretch
+  | Mixing
+  | Deplosive
   | DeEss
   | DeClip
   | StemMix
@@ -36,6 +40,8 @@ export const toolsFor = (rate: number): Tools => ({
   eq: defaultEQ(rate),
   stems: flatMix(),
   gate: defaultGate,
+  mixing: defaultMixing,
+  deplosive: defaultDeplosive,
   deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
   clipper: { kind: 'clipper', ceiling: -1, truePeak: false, soft: false, knee: 3, oversample: true },
   declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },
@@ -44,10 +50,6 @@ export const toolsFor = (rate: number): Tools => ({
   fade: { kind: 'fade', direction: 'in', curve: 'smooth' },
   image: {
     kind: 'image',
-    left: 0,
-    right: 0,
-    invertLeft: false,
-    invertRight: false,
     pan: 0,
     width: 100,
     advanced: false,

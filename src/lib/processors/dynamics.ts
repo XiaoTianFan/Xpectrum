@@ -8,10 +8,6 @@ export type DeClip = { kind: 'declip'; threshold: number; strength: number; maxM
 export type Fade = { kind: 'fade'; direction: 'in' | 'out'; bend?: number; curve: 'linear' | 'power' | 'smooth' | 'slow' };
 export type Image = {
   kind: 'image';
-  left: number;
-  right: number;
-  invertLeft: boolean;
-  invertRight: boolean;
   pan: number;
   width: number;
   advanced: boolean;
@@ -189,23 +185,16 @@ export function fade(planes: Float32Array[], spans: SampleSpan[], opt: Fade) {
 export function image(planes: Float32Array[], rate: number, opt: Image, progress?: (n: number) => void) {
   const mono = planes.length === 1;
   const [l, r] = mono ? [planes[0], new Float32Array(planes[0].length)] : planes;
-  // Correct polarity before summing channels for width, panning or mono bass.
-  const gl = db(opt.left) * (opt.invertLeft ? -1 : 1),
-    gr = db(opt.right) * (opt.invertRight ? -1 : 1),
-    width = opt.advanced ? 100 : opt.width,
+  const width = opt.advanced ? 100 : opt.width,
     side = width / 200,
     pan = opt.pan / 90;
   if (mono) {
     const angle = ((pan + 1) * Math.PI) / 4;
     for (let i = 0; i < l.length; i++) {
-      r[i] = l[i] * Math.sin(angle) * gr;
-      l[i] *= Math.cos(angle) * gl;
+      r[i] = l[i] * Math.sin(angle);
+      l[i] *= Math.cos(angle);
     }
-  } else if (width === 100 && pan === 0) {
-    // Preserve every sample exactly for a polarity-only edit.
-    if (gl !== 1) for (let i = 0; i < l.length; i++) l[i] *= gl;
-    if (gr !== 1) for (let i = 0; i < r.length; i++) r[i] *= gr;
-  } else {
+  } else if (width !== 100 || pan !== 0) {
     const a = (Math.max(0, pan) * Math.PI) / 2,
       b = (Math.min(0, pan) * Math.PI) / 2;
     const ll = Math.cos(a),
@@ -213,8 +202,8 @@ export function image(planes: Float32Array[], rate: number, opt: Image, progress
       rl = -Math.sin(b),
       rr = Math.cos(b);
     for (let i = 0; i < l.length; i++) {
-      const left = l[i] * gl,
-        right = r[i] * gr,
+      const left = l[i],
+        right = r[i],
         m = (left + right) * 0.5,
         s = (left - right) * side;
       l[i] = (m + s) * ll + (m - s) * rl;

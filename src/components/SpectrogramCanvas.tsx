@@ -1,4 +1,3 @@
-import { useCandidates } from './FindSimilar';
 import {hitSelection,resizeSelection,type ResizeHit} from '../lib/resizeSelection';
 import { useEditorHistory } from './EditorHistory';
 import { PlacementBar, RegionGhost } from './RegionPlacement';
@@ -11,7 +10,7 @@ import { LevelGuides, beginLevelDrag, moveLevelDrag, finishLevelDrag, cancelLeve
 import { waveformY } from '../lib/analysis/levelOverlay';
 import { RepairLayer } from './processors/RepairLayer';
 import { GateLayer } from './processors/Gate';
-import { timelineMode } from '../lib/dsp/audition';
+import { playbackRegions, timelineMode } from '../lib/dsp/audition';
 import { PlaybackMeter } from './PlaybackMeter';
 import { LayerStrip, Waveform, layerOpacity, SelectionLayer } from './EditorLayers';
 import { useAnalysis } from '../lib/analysis/session';
@@ -59,7 +58,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const activeTool = useAppStore(state => editTimeline || state.activeTab === 'analysis' ? null : selectionTool(state));
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
-  const loopSelections = useAppStore(state => state.loopOverride ?? state.selections);
+  const loopSelections = useAppStore(playbackRegions);
   const isProcessing = useAppStore(state => state.isProcessing);
   const editMode = useAppStore(state => state.processorPanel || state.findingSimilar ? 'manual' : state.editMode);
   const gain = useAppStore(state => state.gain);
@@ -101,7 +100,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const spectralTraces = useAnalysis(currentAudioState?.audioBuffer, s => s.visible.some(id => id !== 'onsets' && id !== 'tempo'));
   const length = currentAudioState?.audioBuffer.length ?? 0;
   const projectTime = placing && blend === 100;
-  const matches=useCandidates(s=>s.matches);
+  const candidates = useAppStore(s => s.candidatePreview);
   const displayed = useMemo(() => projectTime ? timeRanges(graph.selections, length) : graph.selections,
     [projectTime, graph.selections, length]);
   const amplitudeScale = blend === 100 && !spectralTraces && !displayed.some(s => s.type !== 'time') &&
@@ -607,8 +606,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         .filter((selection): selection is SelectionArea => selection !== null)
         .map((selection) => renderSelection(selection, canvasSize))}
       </div>
-      {!!matches.length && !currentSelection && <div className="similar-preview" aria-label="Similar regions preview">
-        {matches.map(s=>renderSelectionCopies(s,channelCount,canvasSize,spectrogramView))}
+      {!!candidates?.matches.length && !currentSelection && <div className="similar-preview" aria-label="Similar regions preview">
+        {candidates.matches.map(s => <div key={s.id} className={s === candidates.focused?.[0] ? 'match-shape focused' : 'match-shape'}>
+          {renderSelectionCopies(s,channelCount,canvasSize,spectrogramView)}
+        </div>)}
       </div>}
       {currentSelection ? renderSelectionCopies(currentSelection, channelCount, canvasSize, spectrogramView) : null}
 
@@ -645,11 +646,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 function Playhead({ view, displayX }: { view: SpectrogramTimeView; displayX:(x:number)=>number }) {
   const progress = useAppStore(state => state.playheadProgress);
   const x = worldXToDisplayX(displayX(progress / 100), view);
-  if (x < 0 || x > 1) return null;
+  if (x < -1e-8 || x > 1 + 1e-8) return null;
   return (
     <div
-      className="absolute top-0 bottom-0 w-px bg-stone-800 z-20 shadow-[0_0_8px_rgba(41,37,36,0.35)] pointer-events-none"
-      style={{ left: `${x * 100}%` }}
+      className="editor-playhead absolute inset-y-0 w-px bg-stone-900 pointer-events-none"
+      style={{ left: `clamp(0px, ${x * 100}%, 100% - 1px)` }}
     >
       <div className="absolute top-0 left-1/2 -translate-x-1/2 w-0 h-0 border-l-4 border-r-4 border-t-[6px] border-l-transparent border-r-transparent border-t-stone-800" />
     </div>

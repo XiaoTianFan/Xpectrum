@@ -1,3 +1,5 @@
+import { mixChannels } from './mixing';
+import { deplosive } from './deplosive';
 import { normalize, rotate } from './levelPhase';
 import type { NoiseReading } from './noiseCurve';
 import { loadDetector } from './trueCeiling';
@@ -46,6 +48,12 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         if (effect.trim) ({ planes, map, note } = trimGate(planes, rate, envelope, effect));
         break;
       }
+      case 'mixing':
+        ({ planes, note } = mixChannels(planes, rate, effect));
+        break;
+      case 'deplosive':
+        ({ trace, note } = deplosive(planes, rate, effect, progress));
+        break;
       case 'deess':
         trace = deess(planes, rate, effect);
         break;
