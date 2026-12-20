@@ -16,6 +16,8 @@ fn f32x4_sqrt(x: v128) -> v128 {
 }
 use std::cell::RefCell;
 mod fourier;
+#[cfg(target_feature = "simd128")]
+mod rhythm;
 use fourier::*;
 #[derive(Clone, Copy, Default)]
 struct Z {

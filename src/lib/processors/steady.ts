@@ -70,7 +70,7 @@ export function joinSignals(wet: Float32Array[], dry: Float32Array[], fromDry: b
 // section after a pin. Keep short crossfades only at the joins.
 export function passThrough(
   src: PcmAudio,
-  effect: Pitch | Stretch,
+  effect: Pitch | Stretch | undefined,
   map: Point[],
   size: number,
   render: (job: Job) => void,
@@ -84,7 +84,7 @@ export function passThrough(
     if (tail && tail.end === start && tail.shift === shift) tail.end = end;
     else if (end > start) dry.push({ start, end, shift });
   };
-  if (effect.kind === 'pitch') {
+  if (effect?.kind === 'pitch') {
     const base = effect.semitones + effect.cents / 100;
     if (effect.automate)
       for (let i = 1; i < effect.line.length; i++) {

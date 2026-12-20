@@ -2,10 +2,10 @@ import { passThrough } from './steady';
 import { elasticReader } from './elastic';
 import { tapeReader, loadRate, type Converter } from './varispeed';
 import { createStretch } from '../dsp/stretch';
-import { bestLag } from '../dsp/playbackRate';
+import { rhythmReader } from './rhythm';
 import type { SampleSpan } from '../dsp/audition';
 import type { Progress } from './repair';
-import { makeWarp, neutralTime, mapTime, type Pitch, type Stretch, type Point } from './warp';
+import { makeWarp, neutralTime, type Pitch, type Stretch, type Point } from './warp';
 
 import { PcmAudio } from '../dsp/pcm';
 
@@ -19,38 +19,6 @@ export type TimeBlock = {
   end: number;
   progress: Progress;
 };
-
-// Short linked waveform overlaps avoid smearing percussive hits over an FFT
-// window. Reuse the transport's normalized cross-correlation lag search.
-function rhythmReader(src: PcmAudio) {
-  const hop = Math.round(src.sampleRate * 0.012);
-  const tail = src.planes.map(() => new Float32Array(hop));
-  const work = src.planes.map(() => new Float32Array(hop * 3));
-  const mix = Float32Array.from({ length: hop }, (_, j) => 0.5 - 0.5 * Math.cos((Math.PI * j) / hop));
-  let next = -1;
-  return ({ out, offset, map, rate, start, end, progress }: TimeBlock) => {
-    for (let p = start; p < end; p += hop) {
-      const center = Math.round(mapTime(map, p / rate, true) * rate);
-      const first = Math.max(0, center - Math.floor(hop / 2));
-      const limit = Math.min(hop, Math.max(0, src.length - first - hop));
-      for (let c = 0; c < out.length; c++) src.read(c, first, hop * 3, work[c]);
-      const lag =
-        p !== next
-          ? center - first
-          : bestLag(tail, work, Math.min(limit, center - first), limit, Math.max(1, Math.round(rate / 8000)));
-      const count = Math.min(hop, end - p);
-      for (let c = 0; c < out.length; c++) {
-        for (let j = 0; j < count; j++) {
-          const a = p !== next ? 1 : mix[j];
-          out[c][p - offset + j] = work[c][lag + j] * a + tail[c][j] * (1 - a);
-        }
-        tail[c].set(work[c].subarray(lag + count, lag + count + hop));
-      }
-      next = p + count;
-      if ((p - start) % (hop * 32) === 0) progress((p - start) / (end - start));
-    }
-  };
-}
 
 // Both live monitoring and the offline worker use this same renderer.
 // The preview only materializes a bounded ring of blocks that playback requests.
@@ -82,20 +50,21 @@ export async function timeReader(
   const start = span.start,
     end = size - (length - span.end);
   const fade = Math.min(Math.round(rate * 0.005), Math.floor(Math.min(end - start, span.end - start) / 2));
+  // Rhythm also serves synchronous A/B playback. The portable loops
+  // give the same samples when its optional SIMD accelerator is absent.
   const draw: (job: TimeBlock) => void =
     opt.kind === 'stretch' && !opt.preserve
       ? tapeReader(src, map, converter ?? (await loadRate()))
-      : opt.kind === 'stretch' && opt.algorithm === 'rhythm'
-        ? rhythmReader(src)
-        : passThrough(
-            src,
-            opt,
-            map,
-            size,
-            await elasticReader(src, map, opt.kind === 'pitch' ? opt : undefined, init, converter),
-          );
-  const chunk =
-    opt.kind === 'stretch' && opt.preserve && opt.algorithm === 'rhythm' ? 8 * Math.round(rate * 0.012) : 4096;
+      : passThrough(
+          src,
+          opt,
+          map,
+          size,
+          opt.kind === 'stretch' && opt.algorithm === 'rhythm'
+            ? rhythmReader(src, await init().catch(() => undefined))
+            : await elasticReader(src, map, opt.kind === 'pitch' ? opt : undefined, init, converter),
+        );
+  const chunk = 4096;
   function read(offset: number, count: number, progress: Progress = () => {}) {
     const out = src.planes.map(() => new Float32Array(count));
     const first = Math.max(offset, start),
@@ -148,12 +117,12 @@ export async function retime(
 }
 
 // Match Recordings uses absolute seconds, without normalizing pins to the
-// duration sliders. Chunk boundaries must land on whole synthesis hops.
+// duration sliders. Overlaps persist across page boundaries.
 export function alignedStream(src: PcmAudio, map: Point[]) {
   const rate = src.sampleRate;
   const length = Math.round(map.at(-1).y * rate);
-  const draw = rhythmReader(src);
-  const chunk = 8 * Math.round(rate * 0.012);
+  const draw = passThrough(src, undefined, map, length, rhythmReader(src));
+  const chunk = 4096;
   return PcmAudio.stream(
     rate,
     src.numberOfChannels,

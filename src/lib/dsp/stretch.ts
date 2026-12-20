@@ -17,6 +17,12 @@ export function compileStretch() {
     }));
 }
 
+// A Rhythm preview may have compiled the module already. Apply can reuse
+// it without making a network round trip mandatory for this algorithm.
+export function cachedStretch() {
+  return compiled?.catch(() => undefined);
+}
+
 export async function createStretch() {
   return WebAssembly.instantiate(await compileStretch());
 }
