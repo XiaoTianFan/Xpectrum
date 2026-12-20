@@ -1,5 +1,6 @@
+import { preserveImage } from './coherence';
 import type { Acceleration } from './recurrent';
-import { BINS, FFT_SIZE as N, HOP } from './segments';
+import { BINS, FFT_SIZE as N, HOP, MODEL_RATE } from './segments';
 import { estimated } from './mix';
 
 // The two networks use different training conventions. Both expect a
@@ -44,5 +45,8 @@ export async function inferFast(planes: Float32Array[], infer: Infer, dsp: Accel
       magnitude[c * count + j] = Math.sqrt(spectrum[k] ** 2 + spectrum[k + count] ** 2);
     }
   const channels = dsp.refine(spectrum, await infer(magnitude, frames), frames);
-  return estimated.flatMap((_, i) => dsp.synthesise(channels.slice(2 * i, 2 * i + 2), planes.length, gain, length));
+  const results = estimated.flatMap((_, i) =>
+    dsp.synthesise(channels.slice(2 * i, 2 * i + 2), planes.length, gain, length),
+  );
+  return preserveImage(planes, results, MODEL_RATE);
 }

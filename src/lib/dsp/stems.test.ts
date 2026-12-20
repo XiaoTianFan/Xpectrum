@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
 import { acceleration, prepareLite, recurrentEngine } from '../stems/recurrent';
+import { preserveImage } from '../stems/coherence';
 import { stemOutput, transferablePieces } from '../stems/output';
 import assert from 'node:assert/strict';
 import { PcmAudio, PAGE_SIZE } from './pcm';
@@ -364,6 +365,42 @@ test('the compatibility engine matches SIMD Lite on mono and stereo', async () =
     const output = native(planes);
     for (const [i, x] of portable(planes).entries()) assert.equal(worst(x, output[i]), 0);
   }
+});
+
+test('all separation modes preserve local mono, polarity, hard pan, arbitrary pan and digital pauses', () => {
+  const span = 8000;
+  const states = [1, -1, 0, 0.35, null];
+  const left = tone(span * states.length + 3);
+  const right = left.map((v, i) => v * (states[Math.floor(i / span)] ?? 0));
+  left.fill(0, 4 * span);
+  // A deliberately biased model with unwanted stereo differences.
+  const estimates = Array.from({ length: 6 }, (_, i) => tone(left.length, 200 + i * 50));
+  preserveImage([left, right], estimates, 48000);
+  for (const [index, pan] of states.entries()) {
+    for (let i = index * span + 600; i < (index + 1) * span - 600; i++) {
+      for (let j = 0; j < estimates.length; j += 2) {
+        const l = estimates[j][i],
+          r = estimates[j + 1][i];
+        if (pan === null) assert.ok(l === 0 && r === 0);
+        else if (pan === 0.35) assert.ok(Math.abs(r - l * pan) < 5e-8);
+        else assert.ok(r === l * pan);
+      }
+    }
+  }
+  const mono = [tone(left.length, 300)];
+  preserveImage([left], mono, 48000);
+  assert.equal(worst(mono[0].subarray(0, 4 * span), tone(4 * span, 300)), 0);
+  assert.ok(mono[0].subarray(4 * span + 600).every((v) => v === 0));
+});
+
+test('quiet independent stereo detail passes through the coherence check unchanged', () => {
+  const l = tone(8219, 523.25),
+    side = tone(l.length, 1100);
+  const r = l.map((v, i) => v + 0.02 * side[i]);
+  const planes = [l.slice(), side.slice()];
+  preserveImage([l, r], planes, 44100);
+  assert.equal(worst(planes[0], l), 0);
+  assert.equal(worst(planes[1], side), 0);
 });
 
 test('Lite keeps a hard pan inside a stereo section and clears every output on the next silent page', async () => {

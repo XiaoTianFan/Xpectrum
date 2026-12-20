@@ -1,7 +1,8 @@
 import layout from './weights/scnet.json';
 import { calibration, silence } from './network';
 import { audioBridge, type AudioKernel } from './recurrent';
-import { HOP } from './segments';
+import { HOP, MODEL_RATE } from './segments';
+import { preserveImage } from './coherence';
 
 // Do not import values from the worker entry in this lazy chunk. WebKit
 // can evaluate that entry twice and replace the worker's message handler.
@@ -97,7 +98,7 @@ export async function detail(engine: Uint8Array, weights: Uint8Array, step: (fra
       step((i + 1) / 25);
     }
     const result = kernel.sc_synthesise(planes.length, gain);
-    return dsp.read(result, 3 * planes.length, length);
+    return preserveImage(planes, dsp.read(result, 3 * planes.length, length), MODEL_RATE);
   }
   return { dsp, run };
 }

@@ -1,4 +1,5 @@
 import offsets from './weights/umx.json';
+import { preserveImage } from './coherence';
 import { parts } from './mix';
 import { BINS, nativeHop } from './segments';
 
@@ -120,10 +121,11 @@ export async function prepareLite(engine: Uint8Array, weights: Uint8Array, rate:
     const pcm = new Float32Array(kernel.memory.buffer, addr, input.length * length);
     for (let i = 0; i < input.length; i++) pcm.set(input[i], length * i);
     const result = kernel.lite(nativeHop(rate), rate, input.length);
-    return Array.from({ length: input.length * 3 }, (_, i) => {
+    const stems = Array.from({ length: input.length * 3 }, (_, i) => {
       const plane = new Float32Array(kernel.memory.buffer, result + i * length * 4, length);
       return borrow ? plane : plane.slice();
     });
+    return preserveImage(input, stems, rate);
   };
 }
 
