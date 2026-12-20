@@ -1,3 +1,4 @@
+import { GapPredictor } from './inpaint';
 import { BINS as B, HOP_SIZE as H } from '../dsp/kernel';
 import { analyze, addDifference, spectrum, type Progress } from './repair';
 import { noisePlan, noiseReading, reduction, type NoiseReading } from './noiseCurve';
@@ -107,44 +108,174 @@ export function denoise(
 // only short defects, leaving sustained attacks alone.
 export function declick(x: Float32Array, rate: number, opt: Declick) {
   const limit = Math.max(1, Math.round(opt.width * 0.001 * rate));
-  const block = Math.max(12, Math.round(0.001 * rate));
+  const short = Math.min(limit, Math.ceil(rate * 0.00055));
+  const block = Math.max(12, Math.round(rate * 0.001));
+  const flank = Math.max(8, Math.round(rate * 0.00045));
   const y = x.slice();
+  const q = (j: number) => x[j] - 0.5 * (x[j - 1] + x[j + 1]);
+  const edge = (j: number) => q(j) - q(j - 1);
+  const power = new Float64Array(Math.ceil(x.length / block));
+  const max = new Float64Array(power.length);
   let count = 0;
-  for (const pass of opt.crackle ? [0, 1] : [0]) {
-    const span = pass ? Math.min(limit, Math.ceil(rate * 0.00055)) : limit;
-    const scale = (pass ? 2.8 : 5) * 2 ** ((100 - opt.sensitivity) / 35);
-    const curve = (j: number) => Math.abs(y[j] - 0.5 * (y[j - 1] + y[j + 1]));
-    const energy = new Float64Array(Math.ceil(x.length / block));
-    for (let j = 1; j < x.length - 1; j++) energy[Math.floor(j / block)] += curve(j) / block;
-    const bg = energy.map((_, i) => {
-      const left = energy[Math.max(0, i - 2)],
-        right = energy[Math.min(energy.length - 1, i + 2)];
-      return Math.max(1e-6, left, right) * scale;
-    });
-    const hit = (j: number) => curve(j) > bg[Math.floor(j / block)];
-    for (let j = 2; j < x.length - 3; j++) {
-      if (!hit(j)) continue;
-      const a = j;
-      let last = j;
-      while (j < x.length - 3 && j <= last + Math.max(2, Math.round(span * 0.25))) {
-        if (hit(j)) last = j;
-        j++;
-      }
-      const b = last;
-      if (b - a > span + 1) continue;
-      const len = b - a + 2;
-      const l = y[a - 1],
-        r = y[b + 1];
-      const slope = Math.max(0.001, Math.abs(r - l) * 2);
-      const clip = (n: number) => Math.max(-slope, Math.min(slope, n));
-      const m1 = clip((l - y[a - 2]) * len),
-        m2 = clip((y[b + 2] - r) * len);
-      for (let h = a; h <= b; h++) {
-        const t = (h - a + 1) / len;
-        y[h] = l + (r - l) * t * t * (3 - 2 * t) + t * (1 - t) * ((1 - t) * m1 - t * m2);
-      }
-      count++;
+  for (let b = 0; b < power.length; b++) {
+    let energy = 0,
+      top = 0;
+    const end = Math.min(x.length - 1, (b + 1) * block);
+    for (let i = Math.max(1, b * block); i < end; i++) {
+      const v = q(i);
+      energy += v * v;
+      top = Math.max(top, Math.abs(v));
     }
+    power[b] = Math.sqrt(energy / block);
+    max[b] = top;
+  }
+  const sensitivity = 2 ** ((55 - opt.sensitivity) / 48);
+  const cut = (opt.crackle ? 3.5 : 5) * sensitivity;
+  const predictor = new GapPredictor(rate, Math.min(limit, 384));
+  const gates = power.map((_, b) => {
+    const left = power[b - 2] ?? power[b + 2] ?? 0,
+      right = power[b + 2] ?? left;
+    return Math.max(2e-6, Math.min(left, right), 0.15 * (left + right)) * cut;
+  });
+  const hit = (i: number) => Math.abs(q(i)) > gates[Math.floor(i / block)];
+  // Test one boundary against both neighbouring flanks before changing
+  // anything. Sudden transients often have just one "quiet" side.
+  const flanks = (start: number, end: number) => {
+    let left = 0,
+      right = 0,
+      background = 0,
+      peak = 0,
+      outer = 0,
+      near = 0;
+    for (let k = 1; k <= flank; k++) {
+      const a = start - 1 - k,
+        b = end + k;
+      const l = a > 0 ? q(a) : 0,
+        r = b < x.length - 1 ? q(b) : 0;
+      if (k > flank * 0.5) outer += l * l + r * r;
+      if (k <= 4) near = Math.max(near, Math.abs(l), Math.abs(r));
+      left += l * l;
+      right += r * r;
+      background = Math.max(background, Math.abs(l), Math.abs(r));
+      peak = Math.max(peak, Math.abs(x[Math.max(0, start - k)]), Math.abs(x[Math.min(x.length - 1, end + k - 1)]));
+    }
+    const rms = Math.sqrt(Math.max(left, right) / flank);
+    const strength = sensitivity * (opt.crackle && end - start <= short ? 0.7 : 1);
+    return { rms, background, peak, strength, near, floor: Math.sqrt(outer / flank) };
+  };
+  function fill(start: number, end: number, peak: number) {
+    const guess = predictor.predict(x, start, end);
+    const bound = 1.6 * peak + 1e-6;
+    const n = end - start;
+    for (let j = 0; j < n; j++) {
+      const t = (j + 1) / (n + 1);
+      const v = guess ? guess[j] : x[start - 1] + (x[end] - x[start - 1]) * t;
+      y[start + j] = Math.min(bound, Math.max(-bound, v));
+    }
+    count++;
+    return end + 1;
+  }
+  function pair(first: number) {
+    const start = Math.abs(edge(first)) > Math.abs(edge(first + 1)) ? first : first + 1;
+    const d = edge(start),
+      magnitude = Math.abs(d);
+    if (!magnitude || magnitude < Math.abs(edge(start - 1)) || magnitude < 0.72 * Math.abs(edge(start + 1))) return 0;
+    let end = start + 1;
+    const boundEnd = Math.min(x.length - 3, start + limit);
+    while (end <= boundEnd && Math.abs(edge(end)) < 0.66 * magnitude) end++;
+    if (end > boundEnd) return 0;
+    const n = end - start;
+    const e = -edge(end),
+      jump = Math.min(magnitude, Math.abs(e));
+    if (Math.abs(e) > 1.52 * magnitude || d * e <= 0) return 0;
+    const { rms, background, peak, strength, near, floor } = flanks(start, end);
+    if (jump < Math.max(2e-5, background * 2.65, rms * 9) * strength) return 0;
+    if (n <= 2 && (Math.abs(d - e) > Math.max(0.075 * jump, 5 * floor) || near > Math.max(jump * 0.043, 3.3 * floor)))
+      return 0;
+    if (n >= 3) {
+      let max = 0;
+      for (let j = start + 1; j < end - 1; j++) max = Math.max(max, Math.abs(q(j)));
+      if (max > jump * 0.12 || Math.abs(d - e) > 0.25 * jump) return 0;
+      if (max > rms * 0.07 || !rms) {
+        const mean = 0.5 * (d + e);
+        const estimate = predictor.offset(x, start, end);
+        const offset = Math.abs(estimate - mean) < 0.2 * jump ? estimate : mean;
+        for (let j = start; j < end; j++) y[j] -= offset;
+        count++;
+        return end + 1;
+      }
+    }
+    return fill(start, end, peak);
+  }
+  for (let i = 3; i < x.length - 4; ) {
+    const bin = Math.floor(i / block);
+    if (max[bin] <= gates[bin]) {
+      i = (bin + 1) * block;
+      continue;
+    }
+    if (!hit(i)) {
+      i++;
+      continue;
+    }
+    const repaired = pair(i);
+    if (repaired) {
+      i = repaired;
+      continue;
+    }
+    let first = i++;
+    let last = first,
+      peakQ = Math.abs(q(first)),
+      at = first;
+    while (i < x.length - 4 && i <= last + 4) {
+      const v = Math.abs(q(i));
+      if (hit(i) && v > 0.012 * peakQ) {
+        last = i;
+        if (v > peakQ) {
+          peakQ = v;
+          at = i;
+        }
+      }
+      i++;
+    }
+    i = last + 1;
+    const strongest = pair(at) || (at > 3 ? pair(at - 1) : 0);
+    if (strongest) {
+      i = strongest;
+      continue;
+    }
+    while (first < at && Math.abs(q(first)) < peakQ * 0.025) first++;
+    while (last > at && Math.abs(q(last)) < peakQ * 0.025) last--;
+    if (last - first > limit + 1) continue;
+    // A hard glitch carries much more energy in higher-order differences
+    // than an ordinary pitched attack with a similar peak amplitude.
+    let a = 0,
+      b = 0;
+    for (let j = first; j <= last; j++) {
+      const v = q(j),
+        h = v - 0.5 * (q(j - 1) + q(j + 1));
+      a += v * v;
+      b += h * h;
+    }
+    if (b < a * 0.85) continue;
+    const { rms, background, peak, strength } = flanks(first, last + 1);
+    if (peakQ < Math.max(4e-5, background * 4, rms * 12) * strength) continue;
+    // A sustained step has one isolated edge with no decaying tail.
+    // Do not turn it into a click merely because its far edge is outside
+    // the maximum width. Keep dropouts with more than one edge eligible.
+    if (last - first === 1 && Math.abs(q(first) + q(last)) < 0.075 * peakQ) continue;
+    let end = Math.min(first + limit, last + 2);
+    if (
+      at <= first + 2 &&
+      last - first <= 4 &&
+      end < x.length - 4 &&
+      Math.abs(x[end] - x[first - 1]) > peakQ * 0.18 &&
+      Math.abs(q(at + 1)) < peakQ * 0.18
+    ) {
+      // Let an isolated exponentially decaying spike settle before
+      // sampling the right context.
+      end = Math.min(x.length - 2, first + limit, first + Math.round(0.00064 * rate));
+    }
+    i = fill(first, end, peak);
   }
   return { samples: y, count };
 }

@@ -200,7 +200,7 @@ export function Restoration({ value: v, audio, toggle }: { value: Restore; audio
               checked={v.crackle}
               onChange={(e) => setEffect({ ...v, crackle: e.target.checked })}
             />
-            De-crackle · second pass
+            De-crackle · smaller clicks
           </label>
         </>
       );

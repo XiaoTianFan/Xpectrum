@@ -79,7 +79,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'declip':
-        ({ trace, note } = declip(planes, rate, effect));
+        ({ trace, note } = declip(planes, rate, effect, progress));
         break;
       case 'image':
         planes = image(planes, rate, effect, progress);

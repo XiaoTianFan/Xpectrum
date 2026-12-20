@@ -1,3 +1,4 @@
+import { GapPredictor } from './inpaint';
 import { applyWidths, type WidthBand } from './stereoWidth';
 import type { SampleSpan } from '../dsp/audition';
 import type { Point } from './warp';
@@ -97,72 +98,168 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss): Trace {
   return trace;
 }
 
-// Restore short same-polarity plateaus from both shoulders. Fit a cubic
-// through the intact boundary samples with their incoming/outgoing slopes.
-// Reject unbounded estimates on long plateaus or isolated transients.
-export function declip(planes: Float32Array[], rate: number, opt: DeClip) {
+// A very coherent local sinusoid obeys (x[n-1]+x[n+1])/2 = cos(w)*x[n].
+// Fit only intact triples and require the residual to be close to the
+// quantization floor. This also covers notes with several nearby clips.
+function harmonic(x: Float32Array, start: number, end: number, peak: number) {
+  let xx = 0,
+    xy = 0,
+    yy = 0,
+    good = 0;
+  const left = Math.max(1, start - 40),
+    right = Math.min(x.length - 1, end + 40);
+  for (let i = left; i < right; i++) {
+    if (i >= start - 1 && i <= end) continue;
+    const v = x[i],
+      l = x[i - 1],
+      r = x[i + 1];
+    if (Math.max(Math.abs(v), Math.abs(l), Math.abs(r)) >= peak * 0.999999) continue;
+    const u = (l + r) * 0.5;
+    xx += v * v;
+    xy += v * u;
+    yy += u * u;
+    good++;
+  }
+  if (good < 6 || xx < peak * peak * 0.02) return 0;
+  const cos = xy / xx;
+  if (cos >= 1 || cos <= 0 || yy - xy * cos > xx * 2e-9) return 0;
+  const omega = Math.acos(cos);
+  return omega * (end - start + 1) < 2.9 ? omega : 0;
+}
+
+// Find flat tops themselves. The threshold selects eligible peaks, not
+// the width to reconstruct. Leave intact shoulders and floating overs alone.
+export function declip(planes: Float32Array[], rate: number, opt: DeClip, progress?: (n: number) => void) {
   const threshold = db(opt.threshold),
     limit = Math.max(2, Math.round((rate * opt.maxMs) / 1000));
   const trace = peakTrace(planes, rate);
   let count = 0,
     skipped = 0;
-  for (const [channel, x] of planes.entries()) {
+  const predictor = new GapPredictor(rate, Math.min(limit, 256));
+  const short = new GapPredictor(rate, 6, 12);
+  const pad = 2 * limit + 300;
+  const block = Math.max(65536, pad),
+    capacity = Math.min(planes[0].length, block + 2 * pad);
+  const raw = new Float32Array(capacity),
+    prior = new Float32Array(capacity);
+  for (const [channel, samples] of planes.entries()) {
     const values = channel === 0 ? trace.values : trace.right;
-    for (let j = 0; j < x.length; ) {
-      if (Math.abs(x[j]) < threshold) {
-        j++;
-        continue;
+    let top = 0,
+      bottom = 0,
+      positive = 0,
+      negative = 0;
+    for (let i = 0; i < samples.length; i++) {
+      const v = samples[i];
+      if (v > top) {
+        top = v;
+        positive = 0;
       }
-      const sign = Math.sign(x[j]),
-        start = j;
-      while (j < x.length && x[j] * sign >= threshold) j++;
-      const width = j - start;
-      if (width < 2) continue;
-      if (width > limit || start < 2 || j + 1 >= x.length) {
-        skipped++;
-        continue;
+      if (v < bottom) {
+        bottom = v;
+        negative = 0;
       }
-      // A high, rounded maximum (including a healthy floating-point over)
-      // is not evidence of lost samples. Look for consecutive flat samples near the top.
-      let peak = 0,
-        flat = 0,
-        run = 0;
-      for (let i = start; i < j; i++) {
-        peak = Math.max(peak, Math.abs(x[i]));
-        run = i > start && Math.abs(x[i] - x[i - 1]) < 0.0002 ? run + 1 : 0;
-        if (run >= 2 || (run === 1 && Math.abs(Math.abs(x[i]) - 1) < 0.00005)) flat = Math.max(flat, Math.abs(x[i]));
+      if (v === top && samples[i - 1] === v) positive++;
+      if (v === bottom && samples[i - 1] === v) negative++;
+    }
+    if (Math.max(top, -bottom) < threshold || !opt.strength) continue;
+    const starts: number[] = [];
+    // Retain a bounded, unmodified context. Predict every affected
+    // interval from the same provisional fit regardless of traversal
+    // order, including when a plateau straddles a block boundary.
+    let previousLeft = 0;
+    for (let base = 0; base < samples.length; base += block) {
+      progress?.((channel + base / samples.length) / planes.length);
+      const left = Math.min(base, pad),
+        length = Math.min(block, samples.length - base);
+      const total = left + Math.min(block + pad, samples.length - base);
+      if (base) raw.copyWithin(0, previousLeft + block - left, previousLeft + block);
+      previousLeft = left;
+      raw.set(samples.subarray(base, base + total - left), left);
+      const x = raw.subarray(0, total),
+        y = prior.subarray(0, total);
+      starts.length = 0;
+      for (let j = 2; j < x.length - 2; ) {
+        const start = j,
+          value = x[j++],
+          peak = Math.abs(value);
+        if (peak < threshold) continue;
+        const sign = Math.sign(value);
+        if (sign * x[start - 1] >= peak) continue;
+        while (j < x.length && Math.abs(x[j] - value) <= peak * 1e-7) j++;
+        // Dithered files may have a few LSBs of jitter on a real plateau.
+        // Require a clear edge on each side before accepting that wider band.
+        if (j - start < 3 && positive < 3 && negative < 3 && peak - sign * x[start - 1] > 0.0002) {
+          const tolerance = Math.min(peak * 0.001, 3.25 / 32768);
+          let end = j;
+          while (end < x.length && Math.abs(x[end] - value) <= tolerance) end++;
+          if (end - start >= 3 && peak - sign * x[end] > 0.0002) j = end;
+        }
+        const width = j - start;
+        if (j + 1 >= x.length || sign * x[j] >= peak) continue;
+        const repeated = (value === top && positive >= 3) || (value === bottom && negative >= 3);
+        if (width < 2 && !repeated) continue;
+        if (width > limit) {
+          if (start >= left && start < left + length) skipped++;
+          continue;
+        }
+        const l = sign * x[start - 1],
+          r = sign * x[j];
+        const rise = Math.max(0, l - sign * x[start - 2]),
+          fall = Math.max(0, r - sign * x[j + 1]);
+        if (!rise && !fall) {
+          if (start >= left && start < left + length) skipped++;
+          continue;
+        }
+        const span = width + 1;
+        if (Math.max(rise, fall) * span < 0.0006 * peak) continue;
+        // The cubic establishes a conservative prior for the AR model.
+        // Dispersive or noisy contexts can otherwise predict silence inside
+        // a loud, clipped interval.
+        if (!starts.length) y.set(x);
+        for (let i = start; i < j; i++) {
+          const t = (i - start + 1) / span,
+            u = 1 - t;
+          const h = (1 + 2 * t) * u * u * l + (1 + 2 * u) * t * t * r + t * u * span * (rise * u + fall * t);
+          y[i] = sign * Math.max(peak, Math.min(h, 2 * peak));
+        }
+        starts.push(start, j);
       }
-      if (flat < peak - 0.0004) continue;
-      const l = sign * x[start - 1],
-        r = sign * x[j];
-      const rise = Math.max(0, l - sign * x[start - 2]),
-        fall = Math.max(0, r - sign * x[j + 1]);
-      if (!rise || !fall) {
-        skipped++;
-        continue;
-      }
-      let fixed = false;
-      for (let i = start; i < j; i++) {
-        const t = (i - start + 1) / (width + 1),
-          u = 1 - t;
-        const fit = (1 + 2 * t) * u * u * l + (1 + 2 * u) * t * t * r + t * u * (width + 1) * (rise * u + fall * t);
-        const delta = (Math.max(0, Math.min(fit, threshold * 2) - sign * x[i]) * opt.strength) / 100;
-        if (delta) {
+      for (let k = 0; k < starts.length; k += 2) {
+        const start = starts[k],
+          end = starts[k + 1],
+          width = end - start;
+        if (end <= left || start >= left + length) continue;
+        const sign = Math.sign(x[start]),
+          peak = Math.abs(x[start]);
+        const omega = harmonic(x, start, end, peak);
+        const fitted = omega ? null : (width <= 6 ? short : predictor).predict(y, start, end);
+        const scale = omega ? 1 / Math.sin(omega * (width + 1)) : 0;
+        let fixed = false;
+        for (let i = Math.max(start, left); i < Math.min(end, left + length); i++) {
           const original = x[i];
-          x[i] += sign * delta;
-          if (x[i] === original) continue;
-          const bin = Math.floor(i / trace.step);
-          values[bin] = Math.max(values[bin], 20 * Math.log10(x[i] / original));
+          const guess = omega
+            ? scale * (Math.sin((end - i) * omega) * x[start - 1] + Math.sin((i - start + 1) * omega) * x[end])
+            : fitted
+              ? sign * Math.max(sign * fitted[i - start], peak + 0.7 * (sign * y[i] - peak))
+              : y[i];
+          // Ease into a bounded shoulder on uncertain, severe damage rather
+          // than introducing another flat top at the safety limit.
+          const over = omega ? 0 : Math.max(0, (sign * guess) / peak - 1.75);
+          const bounded = over ? peak * (1.75 + (0.5 * over) / (0.5 + over)) : sign * guess;
+          const restored = Math.max(sign * original, Math.min(2.25 * peak, bounded));
+          const index = base + i - left;
+          const delta = (sign * (restored - sign * original) * opt.strength) / 100;
+          if (Math.abs(delta) < peak * 1e-6) continue;
+          samples[index] = original + delta;
+          const bin = Math.floor(index / trace.step);
+          values[bin] = Math.max(values[bin], 20 * Math.log10(samples[index] / original));
           fixed = true;
         }
+        if (fixed && start >= left) count++;
       }
-      if (fixed) count++;
     }
   }
-  return {
-    trace,
-    note: count + ' peaks restored' + (skipped ? ' · ' + skipped + ' left unchanged' : ''),
-  };
+  return { trace, note: count + ' peaks restored' + (skipped ? ' · ' + skipped + ' left unchanged' : '') };
 }
 
 function fadeCurve(t: number, curve: Fade['curve'], warp: number) {
