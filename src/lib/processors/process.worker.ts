@@ -1,3 +1,4 @@
+import { loadKernel } from '../dsp/kernel';
 import { colorize } from './coloration';
 import { dereverb } from './envelope';
 import { dewind } from './dewind';
@@ -27,6 +28,7 @@ type Job = {
   region: Region;
   span: SampleSpan;
   measured?: number;
+  kernel?: WebAssembly.Module | null;
 };
 
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
@@ -105,9 +107,11 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       case 'loudness':
         report = reachTarget(planes, rate, effect, progress, await loadDetector());
         break;
-      case 'repair':
-        planes = planes.map((x, c) => repair(x, rate, effect, region, partial(c)));
+      case 'repair': {
+        const fft = await loadKernel(data.kernel);
+        planes = planes.map((x, c) => repair(x, rate, effect, region, partial(c), fft));
         break;
+      }
       case 'denoise': {
         noise = [];
         const settings = { ...effect };

@@ -260,10 +260,10 @@ impl Kernel {
         }
     }
 
-    // The watermark worker needs complex values only through its upper
-    // carrier bin. Reuse the PCM staging buffers for 64 short spectra.
+    // Offline restoration also needs the Nyquist bin. The watermark
+    // worker requests only the carrier band. Both fit 64 frames.
     fn read_band(&mut self, frames: usize, width: usize) {
-        assert!(frames <= 64 && width <= M);
+        assert!(frames <= 64 && width <= M + 1);
         for f in (0..frames).step_by(4) {
             self.plan.forward(&self.input[f * HOP..]);
             for k in 0..width {
@@ -280,7 +280,7 @@ impl Kernel {
     }
 
     fn inverse_band(&mut self, frames: usize, width: usize) {
-        assert!(frames > 0 && frames <= 64 && width <= M);
+        assert!(frames > 0 && frames <= 64 && width <= M + 1);
         let padded = frames.next_multiple_of(4);
         self.input[frames * 2 * width..padded * 2 * width].fill(0.);
         self.output[..(padded - 1) * HOP + N].fill(0.);

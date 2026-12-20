@@ -1,3 +1,4 @@
+import { compileKernel } from '../dsp/kernel';
 import { sourceChannels } from '../importAudio';
 import { amplitudes, renderMix } from '../stems/mix';
 import { knownSpectrum, separated } from '../stems/session';
@@ -43,6 +44,8 @@ export async function processEffect(
   )
     throw Error('Source channels changed. Reopen the file or rotate the stereo mix.');
   const mode = effect.kind === 'normalize' && effect.truePeak ? 'truePeak' : 'sample';
+  const kernel = effect.kind === 'repair' ? await compileKernel() : undefined;
+  signal.throwIfAborted();
   const worker = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<Rendered>((resolve, reject) => {
@@ -85,6 +88,7 @@ export async function processEffect(
       worker.postMessage(
         {
           planes,
+          kernel,
           rate: audio.sampleRate,
           effect: settings,
           measured: peaks.get(audio)?.[mode],
