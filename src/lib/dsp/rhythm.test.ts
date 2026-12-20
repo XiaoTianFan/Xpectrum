@@ -5,6 +5,7 @@ import { PcmAudio } from './pcm';
 import { toolsFor } from '../processors/model';
 import { alignedStream, retime, timeReader } from '../processors/retime';
 import { mapTime, type Stretch } from '../processors/warp';
+import { attacks } from '../processors/attacks';
 
 const full = (x: Float32Array[]) => ({ start: 0, end: x[0].length });
 const options = (sr: number, changes: Partial<Stretch>): Stretch => ({
@@ -174,4 +175,32 @@ test('A Rhythm seek analyzes bounded nearby pages and supports sub-window source
       `${n} samples`,
     );
   }
+});
+
+test('Rhythm keeps source attacks across pin changes and analyzes new audio after an edit', (t) => {
+  const rate = 44100;
+  const x = new Float32Array(rate * 2);
+  const hit = Math.round(rate * 0.78);
+  x[hit] = 1;
+  const audio = PcmAudio.fromChannels([x], rate);
+  const copy = t.mock.method(audio, 'copyTo');
+  const events = (src: PcmAudio, duration: number) =>
+    attacks(src)(
+      [
+        { x: 0, y: 0 },
+        { x: 2, y: duration },
+      ],
+      0,
+      x.length,
+    );
+  assert.ok(events(audio, 2).some((a) => a.sample === hit && a.time === hit));
+  const reads = copy.mock.callCount();
+  assert.ok(reads > 0);
+  assert.ok(events(audio, 3).some((a) => a.sample === hit && a.time === Math.round(hit * 1.5)));
+  assert.equal(copy.mock.callCount(), reads);
+  const edited = audio.withPatches([{ start: hit, samples: [new Float32Array(1)] }]);
+  assert.deepEqual(events(edited, 3), [
+    { sample: 0, time: 0 },
+    { sample: x.length, time: 3 * rate },
+  ]);
 });

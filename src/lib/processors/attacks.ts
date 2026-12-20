@@ -1,6 +1,9 @@
 import type { PcmAudio } from '../dsp/pcm';
 import { mapTime, type Point } from './warp';
 
+// Source-time attacks survive pin and speed changes. Only store event
+// indices. They are mapped to the new output clock on each request.
+const sources = new WeakMap<PcmAudio, Map<number, number[]>>();
 type Attack = { sample: number; time: number };
 // Read only pages near the current playback position. A 1 ms energy
 // envelope and its high-frequency counterpart find new attacks. Include
@@ -10,27 +13,34 @@ export function attacks(src: PcmAudio) {
     unit = Math.max(4, Math.round(rate / 1000)),
     cells = 256,
     block = unit * cells;
-  const cache = new Map<number, number[]>();
+  const cache = sources.get(src) ?? new Map<number, number[]>();
+  if (!src.streaming) sources.set(src, cache);
+  const left = 28,
+    right = 16,
+    n = cells + left + right;
+  const energy = new Float64Array(n),
+    flux = new Float64Array(n),
+    peak = new Float64Array(n),
+    where = new Int32Array(n),
+    scores = new Float64Array(n),
+    x = new Float32Array(n * unit);
   function read(page: number) {
     const known = cache.get(page);
     if (known) return known;
-    const left = 28,
-      right = 16,
-      n = cells + left + right;
     const base = page * block;
-    const energy = new Float64Array(n),
-      flux = new Float64Array(n),
-      peak = new Float64Array(n),
-      where = new Int32Array(n);
+    energy.fill(0);
+    flux.fill(0);
+    peak.fill(0);
+    where.fill(0);
     const origin = base - left * unit;
     const start = Math.max(0, origin),
       stop = Math.min(src.length, origin + unit * n);
     for (let c = 0; c < src.numberOfChannels; c++) {
-      const x = src.read(c, start, stop - start);
+      src.copyTo(x, 0, c, start, stop - start);
       let prev = 0;
-      for (let j = 0; j < x.length; ) {
+      for (let j = 0; j < stop - start; ) {
         const k = Math.floor((j + start - origin) / unit);
-        const last = Math.min(x.length, origin + (k + 1) * unit - start);
+        const last = Math.min(stop - start, origin + (k + 1) * unit - start);
         let e = 0,
           d = 0;
         let best = peak[k];
@@ -50,7 +60,7 @@ export function attacks(src: PcmAudio) {
         flux[k] += d;
       }
     }
-    const scores = new Float64Array(n);
+
     for (let k = 16; k < n - 1; k++) {
       let a = 1e-10 * unit,
         b = 1e-12 * unit;
@@ -77,7 +87,7 @@ export function attacks(src: PcmAudio) {
       for (let j = k + 1; j < k + 4; j++) if (peak[j] > peak[best] * 1.1) best = j;
       if (where[best] > 0 && where[best] < src.length) events.push(where[best]);
     }
-    if (cache.size >= 16) cache.delete(cache.keys().next().value);
+    if (cache.size >= 64) cache.delete(cache.keys().next().value);
     cache.set(page, events);
     return events;
   }

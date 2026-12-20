@@ -17,19 +17,19 @@ type Acceleration = {
     hop: number,
   ) => void;
   fractional: (x: number, h: number, y: number, size: number, src: number) => void;
-  similarities: (
+  best_lag: (
     x: number,
     y: number,
-    out: number,
-    count: number,
+    center: number,
+    limit: number,
     step: number,
     stride: number,
     channels: number,
     row: number,
     n: number,
-    power: number,
+    hop: number,
     scratch: number,
-  ) => void;
+  ) => number;
   memory: WebAssembly.Memory;
 };
 
@@ -39,7 +39,7 @@ type Acceleration = {
 // anywhere, including between an attack and its nearest regular centre.
 export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
   const api = instance?.exports as unknown as Acceleration;
-  const wasm = api?.rhythm_buffer ? api : undefined;
+  const wasm = api?.best_lag ? api : undefined;
   const rate = src.sampleRate;
   const hop = Math.max(24, Math.round(rate * 0.012)),
     radius = Math.round(rate * 0.027);
@@ -51,16 +51,15 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
   // at a time. Reserve the tail lanes even on a short, final overlap.
   const row = width * 2 + 4 * hop + 8;
   const step = Math.max(1, Math.floor(rate / 12000));
-  const scores = Math.ceil((2 * radius) / step) + 9;
-  const doubles = margin * 2 + scores + 2 * hop;
+  const doubles = margin * 2 + 2 * hop;
   const scratch = doubles + Math.ceil((src.numberOfChannels * row) / 2);
   // Search and interpolation share temporary double-precision rows.
-  // Reserve one more hop for the offset table after the search data.
-  const words = scratch + src.numberOfChannels * row + hop;
+  // A row covers the coarse grid (including tail lanes), plus a hop
+  // for the sampled overlap per channel and a shared hop for offsets.
+  const words = scratch + src.numberOfChannels * (row + hop) + hop;
   const base = wasm?.rhythm_buffer(words) ?? 0;
   const memory = wasm?.memory.buffer ?? new ArrayBuffer(scratch * 8);
   const taps = new Float64Array(memory, base, margin * 2);
-  const results = new Float64Array(memory, base + 8 * margin * 2, scores);
   const rows = (offset: number, n: number) =>
     src.planes.map((_, c) => new Float32Array(memory, base + 8 * doubles + 4 * (row * c + offset), n));
   const work = rows(0, 2 * width);
@@ -87,6 +86,22 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
   // nearly periodic signals. A strong penalty can pull bass notes out of tune.
   function search(center: number, limit: number, n: number) {
     const stride = Math.max(1, Math.round(rate / 4500));
+    if (wasm) {
+      const index = wasm.best_lag(
+        work[0].byteOffset + 4 * margin,
+        tail[0].byteOffset,
+        center,
+        limit,
+        step,
+        stride,
+        tail.length,
+        row,
+        n,
+        hop,
+        base + 8 * scratch,
+      );
+      return index < 0 ? center + margin : refine(index, n);
+    }
     let best = -Infinity,
       index = center;
     let power = 0;
@@ -114,23 +129,7 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
       scoreAt(at, (2 * cross) / (power + energy));
     };
     test(center);
-    if (wasm) {
-      const count = Math.floor(limit / step) + 1;
-      wasm.similarities(
-        work[0].byteOffset + 4 * margin,
-        tail[0].byteOffset,
-        results.byteOffset,
-        count,
-        step,
-        stride,
-        tail.length,
-        row,
-        n,
-        power,
-        base + 8 * scratch,
-      );
-      for (let i = 0; i < count; i++) scoreAt(i * step, results[i]);
-    } else for (let i = 0; i <= limit; i += step) test(i);
+    for (let i = 0; i <= limit; i += step) test(i);
     const guess = index;
     for (let j = Math.max(0, guess - step); j <= Math.min(guess + step, limit); j++) test(j);
     return refine(index, n);

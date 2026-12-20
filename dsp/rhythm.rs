@@ -55,21 +55,68 @@ pub unsafe fn fractional(x: *const f32, h: *const f64, y: *mut f32, size: usize,
 // Score neighbouring coarse candidates in parallel. Vary the spacing of
 // time probes slightly so an integer period can't hide on their zeros.
 #[no_mangle]
-pub unsafe fn similarities(
+pub unsafe fn best_lag(
     x: *const f32,
     y: *const f32,
-    result: *mut f64,
-    count: usize,
+    center: usize,
+    limit: usize,
     step: usize,
     stride: usize,
     channels: usize,
     row: usize,
     n: usize,
-    energy: f64,
+    hop: usize,
     scratch: *mut f64,
-) {
+) -> i32 {
+    let count = limit / step + 1;
     let length = count.next_multiple_of(8) + n.div_ceil(step);
     let track = length * step;
+    let offsets = scratch.add(track * channels).cast::<usize>();
+    let targets = scratch.add(track * channels + hop);
+    // After the packed search region, reserve a hop for offsets and
+    // one hop per channel for the sampled overlap. The host reserves at
+    // least this much regardless of how small the search window is.
+    let mut energy = 0.;
+    let mut taps = 0;
+    for c in 0..channels {
+        let mut j = 0;
+        taps = 0;
+        while j < n {
+            if c == 0 {
+                *offsets.add(taps) = j % step * length + j / step;
+            }
+            let v = *y.add(c * row + j) as f64;
+            energy += v * v;
+            *targets.add(c * hop + taps) = v;
+            j += stride + (taps & 1);
+            taps += 1;
+        }
+    }
+    if energy < 1e-18 {
+        return -1;
+    }
+    // Test the centre first, then the coarse grid in sample order, then
+    // the neighbourhood of the winning lag. Keep ties and accumulation
+    // order identical to the portable reader so seeks stay reproducible.
+    let score = |at: usize, similarity: f64| {
+        let cost = 0.00002 + f64::min(0.055, 0.8 * (1. - similarity));
+        similarity - cost * at.abs_diff(center) as f64 / hop as f64
+    };
+    let single = |at: usize| {
+        let (mut cross, mut power) = (0., 0.);
+        for c in 0..channels {
+            let mut j = 0;
+            for t in 0..taps {
+                let v = *x.add(c * row + at + j) as f64;
+                cross += v * *targets.add(c * hop + t);
+                power += v * v;
+                j += stride + (t & 1);
+            }
+        }
+        score(at, 2. * cross / (energy + power))
+    };
+    let mut best = single(center);
+    let mut index = center;
     // The search grid is strided. Split it by residue once so neighbouring
     // candidates are a vector load, regardless of the audio sample rate.
     for c in 0..channels {
@@ -81,30 +128,20 @@ pub unsafe fn similarities(
             }
         }
     }
-    let mut taps = 0;
-    let offsets = scratch.add(track * channels).cast::<usize>();
-    let mut j = 0;
-    while j < n {
-        *offsets.add(taps) = j % step * length + j / step;
-        j += stride + (taps & 1);
-        taps += 1;
-    }
     for i in (0..count).step_by(8) {
         let mut cross = [f64x2_splat(0.); 4];
         let mut power = cross;
         for c in 0..channels {
             let a = scratch.add(c * track + i);
-            let b = y.add(c * row);
-            let mut j = 0;
+            let b = targets.add(c * hop);
             for t in 0..taps {
-                let target = f64x2_splat(*b.add(j) as f64);
+                let target = f64x2_splat(*b.add(t));
                 let at = a.add(*offsets.add(t));
                 for k in 0..4 {
                     let v = v128_load(at.add(2 * k).cast());
                     cross[k] = f64x2_add(cross[k], f64x2_mul(target, v));
                     power[k] = f64x2_add(power[k], f64x2_mul(v, v));
                 }
-                j += stride + (t & 1);
             }
         }
         for k in 0..4 {
@@ -112,9 +149,29 @@ pub unsafe fn similarities(
                 f64x2_add(cross[k], cross[k]),
                 f64x2_add(f64x2_splat(energy), power[k]),
             );
-            v128_store(result.add(i + 2 * k).cast(), norm);
+            for (at, value) in [
+                (i + 2 * k, f64x2_extract_lane::<0>(norm)),
+                (i + 2 * k + 1, f64x2_extract_lane::<1>(norm)),
+            ] {
+                // The distance penalty cannot increase the score.
+                if at < count && value > best {
+                    let here = score(at * step, value);
+                    if here > best {
+                        best = here;
+                        index = at * step;
+                    }
+                }
+            }
         }
     }
+    for at in index.saturating_sub(step)..=(index + step).min(limit) {
+        let value = single(at);
+        if value > best {
+            best = value;
+            index = at;
+        }
+    }
+    index as i32
 }
 
 // Perform the power-compensated crossfade in double precision. The

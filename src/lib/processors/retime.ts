@@ -67,8 +67,12 @@ export async function timeReader(
   // Limit first-touch work on a seek. The spectral reader primes
   // overlapping windows around this page before returning any samples.
   const chunk = opt.kind === 'pitch' || (opt.preserve && opt.algorithm === 'music') ? 2048 : 4096;
-  function read(offset: number, count: number, progress: Progress = () => {}) {
-    const out = src.planes.map(() => new Float32Array(count));
+  function read(
+    offset: number,
+    count: number,
+    progress: Progress = () => {},
+    out: Float32Array[] = src.planes.map(() => new Float32Array(count)),
+  ) {
     const first = Math.max(offset, start),
       last = Math.min(offset + count, end);
     if (last > first) draw({ src, out, offset, map, rate, start: first, end: last, progress });
@@ -112,8 +116,15 @@ export async function retime(
   // the same absolute phase clock, independent of this batch size.
   const stride = 4096;
   for (let i = 0; i < reader.size; i += stride) {
-    const part = reader.read(i, Math.min(stride, reader.size - i));
-    part.forEach((channel, c) => output[c].set(channel, i));
+    // Render into the destination pages. Allocating and then copying
+    // every page used another full track of buffers over the course of Apply.
+    const count = Math.min(stride, reader.size - i);
+    reader.read(
+      i,
+      count,
+      undefined,
+      output.map((x) => x.subarray(i, i + count)),
+    );
     if (i + stride >= reader.size || !(i % (stride * 16))) progress(Math.min(1, (i + stride) / reader.size));
   }
   return { planes: output, map: reader.map };
