@@ -19,7 +19,17 @@ npm run build
 
 Commit the source and binary together. To check reproducibility, rebuild and
 run `git diff --exit-code -- src/lib/dsp/*.wasm` against a clean checkout.
-See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurements.
+See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurements
+and [the processing guide](../docs/WHOLE-TRACK.md) for the 22 editor tools.
+
+## Filtering and sample-rate conversion
+
+`convolution.rs` supplies double-precision FFT convolution for linear-phase EQ
+and Hilbert phase rotation. `oversample.rs` shares polyphase antialias filters
+between Clipper and Coloration. It returns the filtered change to the dry
+signal. `varispeed.rs` handles band-limited variable-speed playback for time
+edits and the pitch shifter. Each has a TypeScript fallback and numerical
+comparisons in the DSP suite.
 
 ## Time and pitch
 
@@ -27,8 +37,10 @@ See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurement
 its phase and overlap history and consumes one bounded input slice per call. Its
 `init` export returns the planar input address, with a stride of window length
 plus eight hops. `run` receives the three offsets relative to the first position
-and a discontinuity flag. It returns four synthesis hops per channel. Use the
+and a discontinuity flag. It returns four synthesis hops per channel and four periodicity values. Use the
 same scalar and SIMD builds as in `dsp/stretch.mjs` when testing in Node.
+`periodic.rs` checks for stable harmonics. `rhythm.rs` accelerates the transient
+alignment search and overlap-add for the rhythm path.
 
 Both builds share `fourier.rs` with the stem engine, now including 16,384-point
 windows for 192 kHz recordings. The quadrature weights for the two lowest bins
@@ -43,7 +55,8 @@ Lite and Fast. The two builds share all model dimensions and parameters.
 The scalar module uses `lanes.rs` for browsers without SIMD. Only the selected
 module is downloaded. `fourier.rs` supplies the common four-frame transform,
 `lite.rs` handles native-rate prediction, and `spectral.rs` and `resample.rs`
-handle the Open-Unmix transform and sample clock.
+handle the Open-Unmix transform and sample clock. The Detail engine also uses these
+transform and resampling routines.
 
 Detail uses `scnet.rs`. Its 24 steps expose each encoder, recurrent operation, domain
 transform and decoder to worker progress reporting. The three models share
@@ -58,21 +71,21 @@ requirements, training instructions and measurements.
 
 ## True-peak ceiling
 
-`ceiling.rs` implements the SIMD polyphase filter bank for the Clipper. `trueCeiling.ts`
+`ceiling.rs` implements the shared SIMD polyphase filter bank for Loudness, Normalize and Clipper. `trueCeiling.ts`
 supplies the coefficients, the scalar fallback and the gain correction. Measurements
 cover the [BS.1770-5 Annex 2](https://www.itu.int/rec/R-REC-BS.1770) example interpolator,
 the editor's 4× meter, and five 16× reconstruction filters of different lengths
 and bandwidths. Check the original sample grid, zero-padded tails and reflected file edges too.
 
-The detector works in 16-sample groups. It can skip an interpolation only when
-a bound using the two center samples and first differences proves that every
-filter output lies below the known sample peak and correction threshold. For
-each filter, sum the left and right coefficients inward from the ends. The
-absolute sums at the two centers bound the central contribution. The sum of
-absolute intermediate sums multiplies the largest adjacent sample difference.
-The bound includes extra rounding room for the single-precision SIMD path.
+The detector works in 16-sample groups. Summing each reconstruction filter
+by parts twice expresses its output as a combination of the two center
+samples and weighted second differences. Bound the first term with the local
+sample maximum and the residual with the largest absolute second difference
+in the full filter halo. This lets the detector skip intervals that cannot
+raise the relevant maximum or trigger a correction. Include a rounding margin
+for the single-precision SIMD path.
 
-Only neighborhoods of overs are attenuated, with a flat span covering the
+The true-peak Clipper starts by attenuating the neighborhoods of overs, with a flat span covering the
 longest filter, short ramps and 0.075 dB of correction margin. Remeasure on
 the actual returned float samples. If local correction exposes another over,
 repeat locally and then fall back to a channel trim if necessary. A failed
@@ -132,5 +145,13 @@ The fixed workspace accepts 268 frames including overlap and SIMD padding.
 | `mix` | Deltas, source PCM, normalization table, frame and owned sample bounds | Updated PCM at the start of input, clipped sample count |
 | `read_band` | PCM, up to 64 frames and requested width | Real then imaginary values for each frame |
 | `inverse_band` | Real and imaginary differences in the same layout | Windowed overlap-add deltas |
+| `peak_survey` | PCM chunk with one neighbour each side and a candidate budget | Extrema, counts of equal adjacent samples at each extreme and candidate plateau starts |
+| `peak_pair` | Two gap boundaries, full neighbouring samples and prediction order | Success flag and two double-precision Burg polynomials at `peak_models` |
+| `peak_projection` | Four overlapping frames, lag count and spectral floor | Overlap-added gradient and four correlation rows for De-clip |
+| `room_covariance` | Real, imaginary and weight planes with lag and tap spacing | Complex normal equations for De-reverb |
+
+Band reads and writes accept widths up to 1,025 for full real spectra
+including the Nyquist coefficient. The display can still request a smaller
+range.
 
 Job ranges are half-open. Dirty ranges in history metadata are inclusive.

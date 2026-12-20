@@ -1,5 +1,7 @@
 # Browser performance
 
+For the 22 editor tools, see [whole-track processing and benchmarks](WHOLE-TRACK.md).
+
 The largest speedup is in editing a small region of a long recording. The
 previous gain command copied the complex spectrum for the full document,
 resynthesized both channels, and rendered a new spectrogram and PNG after
