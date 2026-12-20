@@ -1,0 +1,61 @@
+import { readFile } from 'node:fs/promises';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { declip } from '../processors/dynamics';
+import { toolsFor } from '../processors/model';
+import { wasmKernel } from './kernel';
+
+const kernel = wasmKernel(
+  (await WebAssembly.instantiate(await readFile(new URL('./kernel.wasm', import.meta.url)))).instance,
+);
+const rate = 48000;
+const options = toolsFor(rate).declip;
+const flatten = (x: Float32Array) => x.map((v) => Math.min(1, Math.max(-1, v)));
+const loss = (x: Float32Array, y: Float32Array) => x.reduce((a, v, i) => a + (v - y[i]) ** 2, 0);
+
+test('spectral peak reconstruction keeps intact samples, block boundaries and the portable path consistent', () => {
+  const original = Float32Array.from({ length: 98304 }, (_, j) => {
+    const i = j - 65536;
+    return (
+      0.883 * Math.cos(i * 0.02314) +
+      0.31 * Math.cos(3.14 * i * 0.02314) +
+      0.16 * Math.cos(12.15 * i * 0.02314) +
+      0.093 * Math.cos(0.344 * i) +
+      0.025 * Math.sin(i * i * 0.01)
+    );
+  });
+  const clipped = flatten(original);
+  const restored = clipped.slice(),
+    portable = clipped.slice(),
+    shifted = clipped.slice(32768);
+  declip([restored], rate, options, undefined, undefined, kernel);
+  declip([portable], rate, options);
+  declip([shifted], rate, options, undefined, undefined, kernel);
+  assert.ok(loss(original, restored) < 0.09 * loss(original, clipped));
+  assert.ok(restored.every((v, i) => Math.abs(clipped[i]) === 1 || v === original[i]));
+  assert.ok(restored.every((v, i) => Math.abs(v - portable[i]) < 0.00004));
+  assert.deepEqual(restored.subarray(49152, 81920), shifted.subarray(16384, 49152));
+});
+
+test('an intact correlated stereo channel can supply the missing peak without importing unrelated material', () => {
+  const original = Float32Array.from({ length: 9000 }, (_, j) => {
+    const i = j - 4096;
+    return 0.07 * Math.cos(0.035 * i) + 0.08 * Math.sin(0.22 * i) + 1.47 * Math.exp((-i * i) / 510);
+  });
+  const clipped = flatten(original);
+  const reference = clipped.slice();
+  declip([reference], rate, options, undefined, undefined, kernel);
+  for (const c of [0, 1])
+    for (const factor of [0.55, -0.5]) {
+      const guide = original.map((v) => v * factor);
+      const channels = c ? [guide.slice(), clipped.slice()] : [clipped.slice(), guide.slice()];
+      const { trace } = declip(channels, rate, options, undefined, undefined, kernel);
+      assert.ok(channels[c].every((v, i) => Math.abs(v - original[i]) < 2e-6));
+      assert.deepEqual(channels[1 - c], guide);
+      assert.ok(!(c ? trace.values : trace.right).some(Boolean));
+    }
+  const unrelated = original.map((_, i) => 0.43 * Math.sin(0.038 * i));
+  const out = clipped.slice();
+  declip([out, unrelated], rate, options, undefined, undefined, kernel);
+  assert.deepEqual(out, reference);
+});

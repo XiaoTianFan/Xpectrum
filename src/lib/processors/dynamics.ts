@@ -1,3 +1,5 @@
+import { PeakProjection, spectralMargin } from './peakProjection';
+import { WINDOW_SIZE, type Kernel } from '../dsp/kernel';
 import type { Mark } from './changes';
 import { GapPredictor } from './inpaint';
 import { applyWidths, type WidthBand } from './stereoWidth';
@@ -206,9 +208,78 @@ function harmonic(x: Float32Array, start: number, end: number, peak: number) {
   return omega * (end - start + 1) < 2.9 ? omega : 0;
 }
 
+// If the other microphone is an exceptionally close, quieter copy,
+// an observed peak is a better constraint than extrapolation. Do not
+// import unrelated stereo content or learn from already repaired samples.
+function partnerGain(
+  x: Float32Array,
+  other: Float32Array,
+  delta: number,
+  start: number,
+  end: number,
+  threshold: number,
+) {
+  const from = Math.max(0, start - 192),
+    to = Math.min(x.length, end + 192);
+  if (from > start - 6 || to < end + 6) return 0;
+  for (let i = start - 1; i <= end; i++) {
+    const b = other[i + delta];
+    if (Math.abs(b) >= threshold || b === other[i + delta - 1]) return 0;
+  }
+  let xx = 0,
+    yy = 0,
+    xy = 0,
+    n = 0,
+    left = 0,
+    right = 0;
+  for (let i = from; i < to; i++) {
+    if (i >= start && i < end) continue;
+    const a = x[i],
+      b = other[i + delta];
+    if (Math.abs(a) >= threshold || Math.abs(b) >= threshold) continue;
+    xx += a * a;
+    yy += b * b;
+    xy += a * b;
+    n++;
+    if (i < start) left++;
+    else right++;
+  }
+  if (
+    left < 8 ||
+    right < 8 ||
+    n < 48 ||
+    xx < 0.1 * threshold * threshold ||
+    yy < xx * 0.0001 ||
+    xy * xy < 0.99999 * xx * yy
+  )
+    return 0;
+  const gain = xy / yy;
+  for (let i = 1; i <= 4; i++) {
+    const l = start - i,
+      r = end + i - 1;
+    if ((i === 1 || Math.abs(x[l]) < threshold) && Math.abs(x[l] - gain * other[l + delta]) > 0.003 * threshold)
+      return 0;
+    if ((i === 1 || Math.abs(x[r]) < threshold) && Math.abs(x[r] - gain * other[r + delta]) > 0.003 * threshold)
+      return 0;
+  }
+  const sign = Math.sign(x[start]);
+  for (let i = start; i < end; i++) {
+    const estimate = sign * gain * other[i + delta];
+    if (estimate < sign * x[i] - 0.003 * threshold || estimate > 2.25 * sign * x[i]) return 0;
+  }
+  return gain;
+}
+
 // Find flat tops themselves. The threshold selects eligible peaks, not
 // the width to reconstruct. Leave intact shoulders and floating overs alone.
-export function declip(planes: Float32Array[], rate: number, opt: DeClip, progress?: (n: number) => void, mark?: Mark) {
+export function declip(
+  planes: Float32Array[],
+  rate: number,
+  opt: DeClip,
+  progress?: (n: number) => void,
+  mark?: Mark,
+  kernel?: Kernel,
+) {
   const threshold = db(opt.threshold),
     limit = Math.max(2, Math.round((rate * opt.maxMs) / 1000));
   const trace = peakTrace(planes, rate);
@@ -216,11 +287,16 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip, progre
     skipped = 0;
   const predictor = new GapPredictor(rate, Math.min(limit, 256));
   const short = new GapPredictor(rate, 6, 12);
-  const pad = 2 * limit + 300;
+  // Keep the STFT grid and all predictor context continuous across
+  // work blocks, including the second pass over an adjacent repair.
+  const pad = Math.ceil((2 * limit + 300 + spectralMargin) / WINDOW_SIZE) * WINDOW_SIZE;
   const block = Math.max(65536, pad),
     capacity = Math.min(planes[0].length, block + 2 * pad);
   const raw = new Float32Array(capacity),
-    prior = new Float32Array(capacity);
+    prior = new Float32Array(capacity),
+    proposal = new Float32Array(capacity);
+  const refine = new PeakProjection(capacity, kernel);
+  const damaged: number[] = [];
   for (const [channel, samples] of planes.entries()) {
     const values = channel === 0 ? trace.values : trace.right;
     let top = 0,
@@ -303,18 +379,28 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip, progre
         }
         starts.push(start, j);
       }
+      if (!starts.length) continue;
+      damaged.length = 0;
+      const z = proposal.subarray(0, total);
+      z.set(x);
       for (let k = 0; k < starts.length; k += 2) {
         const start = starts[k],
           end = starts[k + 1],
           width = end - start;
-        if (end <= left || start >= left + length) continue;
+        if (end <= left - spectralMargin || start >= left + length + spectralMargin) continue;
         const sign = Math.sign(x[start]),
           peak = Math.abs(x[start]);
+        const partner = planes.length === 2 ? planes[1 - channel] : null;
+        const gain = partner ? partnerGain(x, partner, base - left, start, end, threshold) : 0;
+        if (gain && partner) {
+          for (let i = start; i < end; i++) z[i] = sign * Math.max(sign * x[i], sign * gain * partner[base - left + i]);
+          continue;
+        }
         const omega = harmonic(x, start, end, peak);
         const fitted = omega ? null : (width <= 6 ? short : predictor).predict(y, start, end);
         const scale = omega ? 1 / Math.sin(omega * (width + 1)) : 0;
-        let fixed = false;
-        for (let i = Math.max(start, left); i < Math.min(end, left + length); i++) {
+        if (!omega) damaged.push(start, end);
+        for (let i = start; i < end; i++) {
           const original = x[i];
           const guess = omega
             ? scale * (Math.sin((end - i) * omega) * x[start - 1] + Math.sin((i - start + 1) * omega) * x[end])
@@ -325,9 +411,20 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip, progre
           // than introducing another flat top at the safety limit.
           const over = omega ? 0 : Math.max(0, (sign * guess) / peak - 1.75);
           const bounded = over ? peak * (1.75 + (0.5 * over) / (0.5 + over)) : sign * guess;
-          const restored = Math.max(sign * original, Math.min(2.25 * peak, bounded));
+          z[i] = sign * Math.max(sign * original, Math.min(2.25 * peak, bounded));
+        }
+      }
+      if (damaged.length) refine.refine(x, z, damaged, y);
+      for (let k = 0; k < starts.length; k += 2) {
+        const start = starts[k],
+          end = starts[k + 1];
+        if (end <= left || start >= left + length) continue;
+        const peak = Math.abs(x[start]);
+        let fixed = false;
+        for (let i = Math.max(start, left); i < Math.min(end, left + length); i++) {
+          const original = x[i];
           const index = base + i - left;
-          const delta = (sign * (restored - sign * original) * opt.strength) / 100;
+          const delta = ((z[i] - original) * opt.strength) / 100;
           if (Math.abs(delta) < peak * 1e-6) continue;
           samples[index] = original + delta;
           mark?.(index);

@@ -89,7 +89,7 @@ async function runEffect(
     throw Error('Source channels changed. Reopen the file or rotate the stereo mix.');
   const mode = effect.kind === 'normalize' && effect.truePeak ? 'truePeak' : 'sample';
   const needsFFT =
-    ['repair', 'denoise', 'dereverb'].includes(effect.kind) ||
+    ['repair', 'denoise', 'dereverb', 'declip'].includes(effect.kind) ||
     (effect.kind === 'coloration' && effect.formant.on && !!effect.formant.shift);
   const needsStretch =
     effect.kind === 'pitch' || (effect.kind === 'stretch' && effect.preserve && effect.algorithm === 'music');

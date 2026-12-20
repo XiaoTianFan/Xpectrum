@@ -115,7 +115,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'declip':
-        ({ trace, note } = declip(planes, rate, effect, progress, changes?.mark));
+        ({ trace, note } = declip(planes, rate, effect, progress, changes?.mark, await fftWorkspace(data.kernel)));
         break;
       case 'image':
         planes = image(planes, rate, effect, progress);

@@ -81,31 +81,46 @@ export class GapPredictor {
       for (let i = 0; i <= p - j; i++) v += a[i] * a[i + j];
       r[j] = v;
     }
-    let error = r[0] * (1 + 1e-10);
-    b[0] = 1;
     for (let i = 0; i < n; i++) {
-      let rhs = 0,
-        cross = 0;
+      let rhs = 0;
       for (let j = 1; j <= p; j++) {
-        rhs -= r[j] * (i < j ? x[start + i - j] : z[i - j]);
+        if (i < j) rhs -= r[j] * x[start + i - j];
         if (i + j >= n) rhs -= r[j] * x[start + i + j];
-        if (i >= j) cross += r[j] * b[i - j];
       }
-      if (i) {
-        const alpha = -cross / error;
-        error *= 1 - alpha * alpha;
-        if (!(error > 1e-14)) return null;
-        for (let j = 1; j <= i / 2; j++) {
-          const temp = b[j];
-          b[j] += alpha * b[i - j];
-          if (j !== i - j) b[i - j] += alpha * temp;
-        }
-        b[i] = alpha;
-      }
-      const next = rhs / error;
-      for (let j = 0; j < i; j++) z[j] += next * b[i - j];
-      z[i] = next;
+      z[i] = rhs;
     }
-    return z;
+    return solveToeplitz(r, z, b, n, p, 1e-10);
   }
+}
+
+// Solve the symmetric Toeplitz system in-place by Levinson recursion.
+// Reflection coefficients, residual power and the solution stay in double
+// precision even when narrow-band contexts are very ill-conditioned.
+export function solveToeplitz(r: Float64Array, z: Float64Array, b: Float64Array, n: number, p: number, ridge: number) {
+  let error = r[0] * (1 + ridge);
+  if (!(error > 1e-14)) return null;
+  b[0] = 1;
+  for (let i = 0; i < n; i++) {
+    let rhs = z[i],
+      cross = 0;
+    for (let j = 1; j <= Math.min(i, p); j++) {
+      rhs -= r[j] * z[i - j];
+      cross += r[j] * b[i - j];
+    }
+    if (i) {
+      const alpha = -cross / error;
+      error *= 1 - alpha * alpha;
+      if (!(error > 1e-14)) return null;
+      for (let j = 1; j <= i / 2; j++) {
+        const temp = b[j];
+        b[j] += alpha * b[i - j];
+        if (j !== i - j) b[i - j] += alpha * temp;
+      }
+      b[i] = alpha;
+    }
+    const next = rhs / error;
+    for (let j = 0; j < i; j++) z[j] += next * b[i - j];
+    z[i] = next;
+  }
+  return z;
 }

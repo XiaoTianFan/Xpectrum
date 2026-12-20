@@ -18,20 +18,20 @@ export function burg(
     a.fill(0);
     a[0] = 1;
   }
-  let order = 0;
-  for (let k = 1; k <= p; k++) {
-    let cross = 0,
-      energy = 0;
-    for (let s = 0; s <= (r ? 1 : 0); s++) {
-      const begin = s ? l + k : k,
-        stop = s ? l + r : l;
-      for (let j = begin; j < stop; j++) {
-        const u = f[j],
-          v = b[j - 1];
-        cross += u * v;
-        energy += u * u + v * v;
-      }
+  let order = 0,
+    cross = 0,
+    energy = 0;
+  for (let s = 0; s <= (r ? 1 : 0); s++) {
+    const begin = s ? l + 1 : 1,
+      stop = s ? l + r : l;
+    for (let j = begin; j < stop; j++) {
+      const u = f[j],
+        v = b[j - 1];
+      cross += u * v;
+      energy += u * u + v * v;
     }
+  }
+  for (let k = 1; k <= p; k++) {
     if (energy < power * 1e-10) break;
     const alpha = (-2 * cross) / (energy + power * 1e-8);
     if (state) state[k - 1] = b[l - 1];
@@ -42,17 +42,32 @@ export function burg(
         if (j !== k - j) a[k - j] += alpha * t;
       }
     a[k] = alpha;
+    order = k;
+    if (k === p) break;
+    cross = energy = 0;
+    // Fold the next correlation scan into this lattice update. Read the
+    // old backward error before replacing it. Each side starts afresh.
     for (let s = 0; s <= (r ? 1 : 0); s++) {
       const begin = s ? l + k : k,
         stop = s ? l + r : l;
-      for (let j = stop - 1; j >= begin; j--) {
+      let v = b[begin - 1],
+        prev = v + alpha * f[begin];
+      const next = b[begin];
+      f[begin] += alpha * v;
+      b[begin] = prev;
+      v = next;
+      for (let j = begin + 1; j < stop; j++) {
         const u = f[j],
-          v = b[j - 1];
-        f[j] = u + alpha * v;
-        b[j] = v + alpha * u;
+          w = u + alpha * v,
+          t = v + alpha * u;
+        v = b[j];
+        f[j] = w;
+        b[j] = t;
+        cross += w * prev;
+        energy += w * w + prev * prev;
+        prev = t;
       }
     }
-    order = k;
   }
   return order;
 }

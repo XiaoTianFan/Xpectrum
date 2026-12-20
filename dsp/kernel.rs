@@ -177,7 +177,7 @@ impl Plan {
         }
     }
 
-    fn inverse(&mut self, sums: &mut [f32]) {
+    fn inverse_raw(&mut self) {
         let half = f32x4_splat(0.5);
         for k in 0..=M / 2 {
             let a = self.bins[k];
@@ -195,6 +195,9 @@ impl Plan {
             }
         }
         self.transform();
+    }
+    fn inverse(&mut self, sums: &mut [f32]) {
+        self.inverse_raw();
         for j in 0..N {
             let z = self.fft[j / 2];
             let sample = if j % 2 == 0 { z.r } else { f32x4_neg(z.i) };
@@ -447,6 +450,62 @@ pub fn read_band(frames: usize, width: usize) {
 #[no_mangle]
 pub fn inverse_band(frames: usize, width: usize) {
     KERNEL.with_borrow_mut(|k| k.inverse_band(frames, width));
+}
+
+// For four overlapping frames, evaluate the gradient and the first
+// lags of the normal equations of the weighted spectral fit. Layout:
+// overlap-added gradient followed by four independent correlation rows.
+// A five-bin maximum keeps leakage around narrow harmonics together.
+#[no_mangle]
+pub fn peak_projection(lags: usize, floor: f32) {
+    assert!(lags <= HOP);
+    KERNEL.with_borrow_mut(|k| {
+        let plan = &mut k.plan;
+        plan.forward(&k.input);
+        let zero = f32x4_splat(0.);
+        let mut power = [zero; M + 5];
+        let mut average = zero;
+        for j in 0..=M {
+            let p = plan.bins[j].power();
+            power[j + 2] = p;
+            average = f32x4_add(average, p);
+        }
+        let t = f32x4_add(
+            f32x4_splat(1e-15),
+            f32x4_mul(average, f32x4_splat(floor / ((M + 1) as f32))),
+        );
+        let mut weight = [zero; M + 1];
+        for j in 0..=M {
+            let p = power[j + 2];
+            let left = f32x4_pmax(power[j], power[j + 1]);
+            let right = f32x4_pmax(power[j + 3], power[j + 4]);
+            let high = f32x4_pmax(f32x4_pmax(left, right), p);
+            let q = f32x4_div(t, f32x4_add(t, f32x4_sqrt(f32x4_mul(p, high))));
+            weight[j] = q;
+            let bin = &mut plan.bins[j];
+            bin.r = f32x4_mul(bin.r, q);
+            bin.i = f32x4_mul(bin.i, q);
+        }
+        let offset = N + 3 * HOP;
+        k.output[..offset].fill(0.);
+        plan.inverse(&mut k.output);
+        for j in 0..=M {
+            plan.bins[j] = Complex {
+                r: weight[j],
+                i: zero,
+            };
+        }
+        plan.inverse_raw();
+        for j in 0..lags {
+            let z = plan.fft[j / 2];
+            let v = if j % 2 == 0 { z.r } else { f32x4_neg(z.i) };
+            let q = f32x4_mul(v, f32x4_splat(1. / M as f32));
+            k.output[offset + j] = f32x4_extract_lane::<0>(q);
+            k.output[offset + lags + j] = f32x4_extract_lane::<1>(q);
+            k.output[offset + 2 * lags + j] = f32x4_extract_lane::<2>(q);
+            k.output[offset + 3 * lags + j] = f32x4_extract_lane::<3>(q);
+        }
+    });
 }
 
 // Weighted complex correlations for delayed room prediction. Reuse the
