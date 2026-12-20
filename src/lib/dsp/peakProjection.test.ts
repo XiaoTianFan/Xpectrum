@@ -61,7 +61,7 @@ test('an intact correlated stereo channel can supply the missing peak without im
   assert.deepEqual(out, reference);
 });
 
-test('De-clip strength reuses only the same detection settings and recording and honours the cache cap', () => {
+test('De-clip strength reuses only equivalent fits from the same recording and honours the cache cap', () => {
   const a = Float32Array.from(
     { length: 24000 },
     (_, j) => 0.91 * Math.sin(0.104 * j) + 0.29 * Math.cos(0.32 * j) + 0.22 * Math.sin(0.039 * j),
@@ -96,7 +96,7 @@ test('De-clip strength reuses only the same detection settings and recording and
   process(cache, 1, -0.3, 1, true);
   process(cache, 1, -0.3, 0, true);
   process(cache, 1, -0.3, 100, true);
-  process(cache, 1, -2, 70, false);
+  process(cache, 1, -2, 70, true);
   process(cache, 2, -2, 70, false);
   cache.clear();
   process(cache, 2, -2, 70, false);
@@ -121,5 +121,101 @@ test('the pruned inverse keeps the complete correlation prefix at every radix bo
         start = size + j * lags;
       assert.deepEqual(kernel.output.subarray(start, start + lags), full.subarray(source, source + lags));
     }
+  }
+});
+
+test('threshold and plateau previews refresh just the affected blocks, including their overlap', () => {
+  const size = 65536;
+  const original = Float32Array.from(
+    { length: 4 * size + 33 },
+    (_, i) => 0.94 * Math.cos(0.092 * (i - size)) + 0.36 * Math.cos(0.21 * (i - size)) + 0.13 * Math.sin(0.48 * i),
+  );
+  const left = flatten(original);
+  // Change the clip level only in the interior of one block.
+  for (let i = 2 * size + 16000; i < 3 * size - 16000; i++) left[i] = Math.max(-0.83, Math.min(0.83, left[i]));
+  const right = flatten(original.map((v, i) => v * 0.83 + 0.32 * Math.sin(i * 0.375)));
+  let calls = 0;
+  const counted = {
+    ...kernel,
+    peakProjection(lags: number, floor: number) {
+      calls++;
+      kernel.peakProjection(lags, floor);
+    },
+  };
+  for (const pages of [128, 1]) {
+    const cache = new PeakCache(pages);
+    const verify = (threshold: number, maxMs: number, strength: number) => {
+      const settings = { ...options, threshold, maxMs, strength };
+      const fresh = [left.slice(), right.slice()],
+        cached = [left.slice(), right.slice()];
+      const ref = declip(fresh, rate, settings, undefined, undefined, kernel);
+      calls = 0;
+      const out = cache.process(738, cached, rate, settings, undefined, undefined, counted);
+      assert.equal(loss(cached[0], fresh[0]) + loss(cached[1], fresh[1]), 0);
+      assert.deepEqual(out, ref);
+      return calls;
+    };
+    const initial = verify(-0.2, 4, 100);
+    const changed = verify(-2.1, 4, 74);
+    assert.ok(changed > 0);
+    const repeat = verify(-2.1, 4, 35);
+    if (pages === 128) {
+      assert.equal(repeat, 0);
+      assert.ok(changed < initial);
+      assert.equal(verify(-2.1, 14, 70), 0);
+    } else assert.ok(repeat > 0);
+    verify(-2.1, 0.1, 31);
+    verify(-10, 0.4, 85);
+    verify(-0.2, 4, 45);
+  }
+  const a = [left.slice(), right.slice()],
+    b = [right.slice(), left.slice()];
+  const settings = { ...options, threshold: -2.1 };
+  declip(a, rate, settings, undefined, undefined, kernel);
+  declip(b, rate, settings, undefined, undefined, kernel);
+  assert.equal(loss(a[0], b[1]) + loss(a[1], b[0]), 0);
+});
+
+test('an indexed preview keeps dithered plateaus, single-sample hits and the last partial block', () => {
+  const cache = new PeakCache();
+  let seed = 341;
+  const jitter = () => (((seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5) * 2) / 32768;
+  const dry = Float32Array.from(
+    { length: 65536 + 819 },
+    (_, i) => Math.sin(0.18 * i) * 1.29 + 0.11 * Math.sin(0.0991 * i),
+  );
+  const base = flatten(dry);
+  for (let source = 1; source <= 2; source++) {
+    const x = source === 1 ? base : base.map((v) => v + jitter());
+    for (const threshold of [0, -0.01, -0.25, -1, -18, 0]) {
+      const a = x.slice(),
+        b = x.slice(),
+        opt = { ...options, threshold };
+      const ref = declip([a], rate, opt, undefined, undefined, kernel);
+      const out = cache.process(source, [b], rate, opt, undefined, undefined, kernel);
+      assert.equal(loss(a, b), 0);
+      assert.deepEqual(out, ref);
+    }
+  }
+  assert.throws(() => cache.process(3, [dry, dry.subarray(1)], rate, options), /same length/);
+});
+
+test('changing the guide eligibility invalidates a cached estimate even with the same plateau locations', () => {
+  const original = Float32Array.from(
+    { length: 12000 },
+    (_, i) => 0.95 * Math.sin(0.032 * i) + 0.32 * Math.cos(0.22 * i) + 0.112 * Math.cos(0.359 * i),
+  );
+  const left = flatten(original),
+    right = original.map((v) => -0.58 * v);
+  const cache = new PeakCache();
+  for (const threshold of [-0.25, -6, -6, -0.1]) {
+    const opt = { ...options, threshold };
+    const fresh = [left.slice(), right.slice()],
+      cached = [left.slice(), right.slice()];
+    declip(fresh, rate, opt, undefined, undefined, kernel);
+    cache.process(3, cached, rate, opt, undefined, undefined, kernel);
+    assert.equal(loss(fresh[0], cached[0]) + loss(fresh[1], cached[1]), 0);
+    if (threshold === -6) assert.ok(loss(original, cached[0]) > 0.00001);
+    else assert.ok(loss(original, cached[0]) < 0.000001);
   }
 });
