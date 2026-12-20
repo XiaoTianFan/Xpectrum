@@ -6,7 +6,17 @@ import { audioMargins } from './prediction';
 
 type Acceleration = {
   rhythm_buffer: (size: number) => number;
-  fractional: (x: number, h: number, y: number, size: number) => void;
+  rhythm_blend: (
+    tail: number,
+    fresh: number,
+    segment: number,
+    mix: number,
+    channels: number,
+    row: number,
+    n: number,
+    hop: number,
+  ) => void;
+  fractional: (x: number, h: number, y: number, size: number, src: number) => void;
   similarities: (
     x: number,
     y: number,
@@ -18,6 +28,7 @@ type Acceleration = {
     row: number,
     n: number,
     power: number,
+    scratch: number,
   ) => void;
   memory: WebAssembly.Memory;
 };
@@ -36,15 +47,18 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
   const pad = audioMargins(src, 2 * hop, 2 * hop);
   const width = hop + radius + 48;
   const margin = 24;
-  // The vectorized loops process eight outputs and four search candidates
+  // The vectorized loops process eight outputs and eight search candidates
   // at a time. Reserve the tail lanes even on a short, final overlap.
-  const row = width * 2 + 3 * hop + 8;
+  const row = width * 2 + 4 * hop + 8;
   const step = Math.max(1, Math.floor(rate / 12000));
-  const scores = Math.ceil((2 * radius) / step) + 5;
-  const doubles = margin * 2 + scores;
-  const words = doubles + Math.ceil((src.numberOfChannels * row) / 2);
+  const scores = Math.ceil((2 * radius) / step) + 9;
+  const doubles = margin * 2 + scores + 2 * hop;
+  const scratch = doubles + Math.ceil((src.numberOfChannels * row) / 2);
+  // Search and interpolation share temporary double-precision rows.
+  // Reserve one more hop for the offset table after the search data.
+  const words = scratch + src.numberOfChannels * row + hop;
   const base = wasm?.rhythm_buffer(words) ?? 0;
-  const memory = wasm?.memory.buffer ?? new ArrayBuffer(words * 8);
+  const memory = wasm?.memory.buffer ?? new ArrayBuffer(scratch * 8);
   const taps = new Float64Array(memory, base, margin * 2);
   const results = new Float64Array(memory, base + 8 * margin * 2, scores);
   const rows = (offset: number, n: number) =>
@@ -52,7 +66,13 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
   const work = rows(0, 2 * width);
   const tail = rows(width * 2, hop);
   const fresh = rows(width * 2 + hop, 2 * hop + 8);
-  const mix = Float64Array.from({ length: hop }, (_, j) => 0.5 - 0.5 * Math.cos((Math.PI * j) / hop));
+  const mix = new Float64Array(memory, base + 8 * (doubles - 2 * hop), hop);
+  const shorter = new Float64Array(memory, base + 8 * (doubles - hop), hop);
+  function weights(x: Float64Array, n: number) {
+    for (let j = 0; j < n; j++) x[j] = 0.5 - 0.5 * Math.cos((Math.PI * j) / n);
+  }
+  weights(mix, hop);
+  let lastLength = hop;
   function load(from: number, to: number) {
     const a = Math.max(0, from),
       b = Math.min(src.length, to);
@@ -107,6 +127,7 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
         row,
         n,
         power,
+        base + 8 * scratch,
       );
       for (let i = 0; i < count; i++) scoreAt(i * step, results[i]);
     } else for (let i = 0; i <= limit; i += step) test(i);
@@ -167,7 +188,7 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
       const y = fresh[c],
         x = work[c];
       if (wasm) {
-        wasm.fractional(x.byteOffset + first * 4, taps.byteOffset, y.byteOffset, n);
+        wasm.fractional(x.byteOffset + first * 4, taps.byteOffset, y.byteOffset, n, base + 8 * scratch);
         continue;
       }
       for (let i = 0; i < n; i++) {
@@ -183,7 +204,7 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
 
   let next = -1,
     pos = -1;
-  const segment = src.planes.map(() => new Float32Array(hop));
+  const segment = rows(2 * width + 3 * hop + 8, hop);
   let segmentEnd = -1;
   return ({ out, offset, start, end, map }: TimeBlock) => {
     const at = (p: number) => Math.round(mapTime(map, p / rate, true) * rate);
@@ -257,28 +278,46 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
         choose(q, n);
         // Preserve power in decorrelated overlaps. Limit the correction
         // when the levels differ or a strong transient occupies one side.
-        let xx = 0,
-          yy = 0,
-          xy = 0;
-        for (let c = 0; c < tail.length; c++) {
-          const x = tail[c],
-            y = fresh[c];
-          for (let j = 0; j < n; j++) {
-            xx += x[j] * x[j];
-            yy += y[j] * y[j];
-            xy += x[j] * y[j];
-          }
+        const curve = n === hop ? mix : shorter;
+        if (n !== hop && lastLength !== n) {
+          weights(curve, n);
+          lastLength = n;
         }
-        const factor = (4 * Math.max(0, Math.sqrt(xx * yy) - Math.max(0, xy))) / (xx + yy + 1e-30);
-        for (let j = 0; j < n; j++) {
-          const w = n === hop ? mix[j] : 0.5 - 0.5 * Math.cos((Math.PI * j) / n);
-          const gain = 1 / Math.sqrt(1 - factor * w * (1 - w));
+        if (wasm) {
+          wasm.rhythm_blend(
+            tail[0].byteOffset,
+            fresh[0].byteOffset,
+            segment[0].byteOffset,
+            curve.byteOffset,
+            tail.length,
+            row,
+            n,
+            hop,
+          );
+        } else {
+          let xx = 0,
+            yy = 0,
+            xy = 0;
           for (let c = 0; c < tail.length; c++) {
-            const t = tail[c][j];
-            segment[c][j] = (t + (fresh[c][j] - t) * w) * gain;
+            const x = tail[c],
+              y = fresh[c];
+            for (let j = 0; j < n; j++) {
+              xx += x[j] * x[j];
+              yy += y[j] * y[j];
+              xy += x[j] * y[j];
+            }
           }
+          const factor = (4 * Math.max(0, Math.sqrt(xx * yy) - Math.max(0, xy))) / (xx + yy + 1e-30);
+          for (let j = 0; j < n; j++) {
+            const w = curve[j];
+            const gain = 1 / Math.sqrt(1 - factor * w * (1 - w));
+            for (let c = 0; c < tail.length; c++) {
+              const t = tail[c][j];
+              segment[c][j] = (t + (fresh[c][j] - t) * w) * gain;
+            }
+          }
+          for (let c = 0; c < tail.length; c++) tail[c].set(fresh[c].subarray(n, n + hop));
         }
-        for (let c = 0; c < tail.length; c++) tail[c].set(fresh[c].subarray(n, n + hop));
         segmentEnd = q;
       }
       const to = Math.min(end, segmentEnd);
