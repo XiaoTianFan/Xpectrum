@@ -80,21 +80,23 @@ function staged(input: Clock, output: Clock) {
 }
 
 // A four-octave edit can have several stages. Only the overlap and
-// neighboring pages are resident, regardless of the recording length.
-function intermediate(src: PcmAudio, duration: number, draw: Draw, block: number) {
+// neighboring PCM pages are resident, regardless of recording length.
+// Keep the pre-roll and lookahead plus three offline batches cached
+// when the reader switches channels or measures the input envelope.
+function intermediate(src: PcmAudio, duration: number, draw: Draw, block: number, page: number) {
   const length = Math.max(1, Math.round(duration * src.sampleRate));
   return PcmAudio.stream(
     src.sampleRate,
     src.numberOfChannels,
     length,
-    4096,
+    page,
     (start, n) => {
       const out = src.planes.map(() => new Float32Array(n));
       draw({ out, offset: start, start, end: start + n, progress: () => {} });
       return out;
     },
     'continuous',
-    Math.max(8, Math.ceil((block * 8) / 4096) + 4),
+    Math.max(8, Math.ceil((block * 8 + 3 * 4096) / page) + 4),
   );
 }
 
@@ -119,7 +121,7 @@ export async function elasticReader(
       { x: 0, y: 0 },
       { x: audio.duration, y: span },
     ];
-    src = intermediate(audio, span, tapeReader(audio, map, (converter ??= await loadRate())), block);
+    src = intermediate(audio, span, tapeReader(audio, map, (converter ??= await loadRate())), block, 1024);
   }
   const post = pitch && output.some((p) => Math.abs(p.x - p.y) > 1e-12 || p.logSpeedRatio);
   for (let j = 1; j < clocks.length; j++) {
@@ -130,10 +132,12 @@ export async function elasticReader(
     const hop = (block * 5) / 32;
     const confidence = new Uint8Array(Math.ceil((duration * src.sampleRate) / hop) + 1);
     const raw = spectralReader(src, engines[j - 1], a, b, block, hop, confidence);
-    const wet = intermediate(src, duration, raw, block);
+    // Read half a four-hop batch per page. Preparing the envelope
+    // after a seek can otherwise trigger a whole extra FFT batch.
+    const wet = intermediate(src, duration, raw, block, 2 * hop);
     const draw = matchEnvelope(src, wet, a, b, block, hop, confidence);
     if (j === clocks.length - 1 && !post) return draw;
-    src = intermediate(src, duration, draw, block);
+    src = intermediate(src, duration, draw, block, 2048);
   }
   return tapeReader(src, output, converter ?? (await loadRate()));
 }

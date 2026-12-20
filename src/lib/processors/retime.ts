@@ -64,7 +64,9 @@ export async function timeReader(
             ? rhythmReader(src, await init().catch(() => undefined))
             : await elasticReader(src, map, opt.kind === 'pitch' ? opt : undefined, init, converter),
         );
-  const chunk = 4096;
+  // Limit first-touch work on a seek. The spectral reader primes
+  // overlapping windows around this page before returning any samples.
+  const chunk = opt.kind === 'pitch' || (opt.preserve && opt.algorithm === 'music') ? 2048 : 4096;
   function read(offset: number, count: number, progress: Progress = () => {}) {
     const out = src.planes.map(() => new Float32Array(count));
     const first = Math.max(offset, start),
@@ -106,8 +108,9 @@ export async function retime(
   const reader = await timeReader(PcmAudio.fromChannels(planes, rate), opt, span, init, converter);
   // Bound the resampling scratch space even for a multi-hour varispeed edit.
   const output = planes.map(() => new Float32Array(reader.size));
-  // Keep synthesis boundaries identical to uninterrupted preview playback.
-  const stride = reader.chunk;
+  // Offline calls can batch multiple preview pages. Both paths use
+  // the same absolute phase clock, independent of this batch size.
+  const stride = 4096;
   for (let i = 0; i < reader.size; i += stride) {
     const part = reader.read(i, Math.min(stride, reader.size - i));
     part.forEach((channel, c) => output[c].set(channel, i));

@@ -22,25 +22,48 @@ export function matchEnvelope(
   );
   const rate = src.sampleRate;
   const at = (p: number) => mapTime(input, mapTime(output, p / rate), true) * rate;
-  function profile(x: PcmAudio, first: number, last: number) {
-    const base = Math.floor(first / step) - long - 2,
-      end = Math.ceil(last / step) + long + 2;
-    const origin = base * step;
-    const start = Math.max(0, origin),
-      stop = Math.min(x.length, end * step);
-    const energy = new Float64Array(end - base);
-    const y = new Float32Array(stop - start);
-    for (let c = 0; c < x.numberOfChannels; c++) {
-      x.copyTo(y, 0, c, start, y.length);
-      for (let i = 0; i < y.length; ) {
-        const k = Math.floor((i + start - origin) / step);
-        const e = Math.min(y.length, origin + (k + 1) * step - start);
-        let p = 0;
-        for (; i < e; i++) p += y[i] * y[i];
-        energy[k] += p;
+  let next = -1;
+  function profile(x: PcmAudio) {
+    let energy = new Float64Array(0);
+    const scratch = new Float32Array(4096);
+    let base = 0,
+      end = 0;
+    // Consecutive chunks share almost a whole analysis window.
+    // Keep only energies we measured on this uninterrupted read.
+    function update(first: number, last: number, continuing: boolean) {
+      const from = Math.floor(first / step) - long - 2;
+      const to = Math.ceil(last / step) + long + 2;
+      const total = to - from;
+      const overlap = continuing && from >= base ? Math.max(0, Math.min(to, end) - from) : 0;
+      if (total > energy.length) {
+        const target = new Float64Array(total * 2);
+        if (overlap) target.set(energy.subarray(from - base, from - base + overlap));
+        energy = target;
+      } else if (overlap) energy.copyWithin(0, from - base, from - base + overlap);
+      energy.fill(0, overlap, total);
+      base = from;
+      end = to;
+      const start = Math.max(0, (from + overlap) * step);
+      const stop = Math.min(x.length, end * step);
+      const count = stop - start;
+      if (count <= 0) return;
+      // Keep the scratch space bounded even on a long request.
+      // This size is divisible by every supported analysis step.
+      for (let pos = start; pos < stop; pos += scratch.length) {
+        const size = Math.min(scratch.length, stop - pos);
+        for (let c = 0; c < x.numberOfChannels; c++) {
+          x.copyTo(scratch, 0, c, pos, size);
+          let k = pos / step - base;
+          for (let i = 0; i < size; ) {
+            const until = Math.min(size, i + step);
+            let value = 0;
+            for (; i < until; i++) value += scratch[i] * scratch[i];
+            energy[k++] += value;
+          }
+        }
       }
     }
-    return (time: number) => {
+    function evaluate(time: number) {
       const p = time / step - base,
         i = Math.floor(p),
         f = p - i;
@@ -55,8 +78,11 @@ export function matchEnvelope(
       let peak = 0;
       for (let j = i - long; j < i + long; j++) peak = Math.max(peak, energy[j]);
       return { short: mean(windows[0]), long: mean(windows[1]), peak };
-    };
+    }
+    return { update, evaluate };
   }
+  const estimate = profile(wet),
+    source = profile(src);
   // Sustained harmonics can have a high crest factor even at a
   // constant level. Follow the detector on its original frame grid.
   const fractionalCenter = (block / (2 * hop)) % 1;
@@ -72,13 +98,14 @@ export function matchEnvelope(
     const grid = step * 2;
     const a = (Math.floor(start / grid) - 2) * grid,
       b = (Math.ceil(end / grid) + 2) * grid;
-    const estimate = profile(wet, a, b);
-    const source = profile(src, at(a), at(b));
+    estimate.update(a, b, next === start);
+    source.update(at(a), at(b), next === start);
+    next = end;
     const gains = new Float64Array((b - a) / grid + 1);
     for (let i = 0, p = a; p <= b; i++, p += grid) {
       const position = at(p),
-        ref = source(position),
-        v = estimate(p);
+        ref = source.evaluate(position),
+        v = estimate.evaluate(p);
       const floor = ref.long * 1e-3 + 1e-23;
       const weight = Math.min(1, Math.max(0, (ref.peak / (ref.long + floor) - 2.5) / 2));
       const gain = (w: number, s: number) => {

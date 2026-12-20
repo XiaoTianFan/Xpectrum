@@ -114,3 +114,21 @@ test('sample-aligned unity regions and constant file edges survive the rate conv
     assert.ok(out.every((v) => Math.abs(v - 0.25) < 2e-6));
   }
 });
+
+test('fractional tape speeds preserve exact samples across pages with different left margins', async () => {
+  const source = tone(36000, 0.81);
+  const effect = { ...opts, percent: 120 };
+  for (const converter of [fast, portable]) {
+    const reader = await timeReader(
+      PcmAudio.fromChannels([source], rate),
+      effect,
+      { start: 0, end: source.length },
+      init,
+      converter,
+    );
+    const whole = reader.read(0, 4096)[0];
+    for (const offset of [1, 59, 172, 420, 504, 1061]) {
+      assert.deepEqual(reader.read(offset, 768)[0], whole.subarray(offset, offset + 768));
+    }
+  }
+});

@@ -164,7 +164,12 @@ test('pitch and stretch stream stereo pages at the cursor without rendering earl
       return reader.read(offset, n);
     });
     const x = preview.read(0, 23999, 4096);
-    assert.ok(power(x) > 0.1 && seen.length <= 2 && seen[0] > 0);
+    // Ask for exactly the intersecting pages and no earlier audio.
+    // Spectral previews use smaller pages for faster cursor seeks.
+    const expected: number[] = [];
+    for (let i = 23999 - (23999 % reader.chunk); i < 23999 + x.length; i += reader.chunk) expected.push(i);
+    assert.deepEqual(seen, expected);
+    assert.ok(power(x) > 0.1 && seen[0] > 0 && seen.length * reader.chunk <= 8192);
     const pages = seen.length;
     assert.ok(power(preview.read(1, 23999, 4096)) > 0.01 && pages === seen.length);
     const result = await retime(planes, rate, effect, span, () => {}, factory);

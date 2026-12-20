@@ -223,6 +223,12 @@ function protect(widths: Float64Array, n: number, margin: number, queue: Int32Ar
 }
 
 const precision = 2 ** 24;
+// A page can start before time zero when the interpolator needs its
+// left margin. Adding that margin to a fractional position can change
+// which side of an exact phase it rounds to. Keep 32 fractional bits
+// on the absolute clock, then shift into a page without losing any.
+const subframe = 2 ** 32;
+const samplePosition = (frame: number) => Math.round(frame * subframe) / subframe;
 export function tapeReader(audio: PcmAudio, map: Point[], convert: Converter) {
   const rate = audio.sampleRate;
   const cuts = intervals(map, rate);
@@ -253,47 +259,61 @@ export function tapeReader(audio: PcmAudio, map: Point[], convert: Converter) {
       const count = Math.min(max, end - base);
       const lo = base - padding,
         hi = base + count + padding;
-      let x = 0,
-        y = cuts.length - 1;
-      while (x < y) {
-        const mid = (x + y) >>> 1;
-        if (cuts[mid].stop <= lo) x = mid + 1;
-        else y = mid;
-      }
-      let k = x,
-        blend = false;
-      for (let frame = lo; frame < hi; frame++) {
-        while (k + 1 < cuts.length && frame >= cuts[k].stop) k++;
-        const { start, stop, source, speed, bend } = cuts[k];
-        const t = Math.min(stop - start, Math.max(0, frame - start));
-        const v = bend ? Math.expm1(t * bend) : 0;
-        const ratio = speed * (1 + v);
-        current[frame - lo] = Math.round(Math.max(1, Math.min(9, ratio)) * precision);
-        if (frame >= base && frame < base + count) {
-          const pos = source + speed * (bend ? v / bend : t);
-          const i = frame - base;
-          positions[i] = pos;
-          spread[i] = bend ? -1 : current[frame - lo];
-          dry[i] = 0;
-          if (!bend && Math.abs(speed - 1) < 1e-10 && Math.abs(pos - Math.round(pos)) < 1e-6) {
-            // Unity, sample-aligned spans use the source verbatim, with a
-            // short transition to the filtered signal near changed speeds.
-            const distance = Math.min(k ? frame - start : Infinity, k + 1 < cuts.length ? stop - frame : Infinity);
-            if (distance >= padding * 2) spread[i] = 0;
-            else if (distance > padding) {
-              dry[i] = 0.5 - 0.5 * Math.cos((Math.PI * (distance - padding)) / padding);
-              blend = true;
+      let blend = false,
+        maxWidth = 1;
+      const first = cuts[0];
+      if (cuts.length === 1 && !first.bend && Math.abs(first.speed - 1) >= 1e-10) {
+        // Constant-rate pitch conversion needs one cutoff for the
+        // entire span. The maximum and both running means of a
+        // constant are that same constant, including at file edges.
+        const { source, speed, start, stop } = first;
+        maxWidth = Math.round(Math.max(1, Math.min(9, speed)) * precision) / precision;
+        spread.fill(maxWidth, 0, count);
+        for (let i = 0; i < count; i++) {
+          positions[i] = samplePosition(source + speed * Math.min(stop - start, Math.max(0, base + i - start)));
+        }
+      } else {
+        let x = 0,
+          y = cuts.length - 1;
+        while (x < y) {
+          const mid = (x + y) >>> 1;
+          if (cuts[mid].stop <= lo) x = mid + 1;
+          else y = mid;
+        }
+        let k = x;
+        for (let frame = lo; frame < hi; frame++) {
+          while (k + 1 < cuts.length && frame >= cuts[k].stop) k++;
+          const { start, stop, source, speed, bend } = cuts[k];
+          const t = Math.min(stop - start, Math.max(0, frame - start));
+          const v = bend ? Math.expm1(t * bend) : 0;
+          const ratio = speed * (1 + v);
+          current[frame - lo] = Math.round(Math.max(1, Math.min(9, ratio)) * precision);
+          if (frame >= base && frame < base + count) {
+            const pos = source + speed * (bend ? v / bend : t);
+            const i = frame - base;
+            positions[i] = samplePosition(pos);
+            spread[i] = bend ? -1 : current[frame - lo];
+            dry[i] = 0;
+            if (!bend && Math.abs(speed - 1) < 1e-10 && Math.abs(pos - Math.round(pos)) < 1e-6) {
+              // Unity, sample-aligned spans use the source verbatim, with a
+              // short transition to the filtered signal near changed speeds.
+              const distance = Math.min(k ? frame - start : Infinity, k + 1 < cuts.length ? stop - frame : Infinity);
+              if (distance >= padding * 2) spread[i] = 0;
+              else if (distance > padding) {
+                dry[i] = 0.5 - 0.5 * Math.cos((Math.PI * (distance - padding)) / padding);
+                blend = true;
+              }
             }
           }
         }
-      }
-      protect(current, hi - lo, margin, queue);
-      const divisor = precision * (margin + 1) ** 2;
-      let maxWidth = 1;
-      for (let i = 0; i < count; i++) {
-        const width = current[i] / divisor;
-        if (width > 1 || spread[i]) spread[i] = width === 1 || width === spread[i] / precision ? width : -width;
-        if (width > maxWidth) maxWidth = width;
+        protect(current, hi - lo, margin, queue);
+        const divisor = precision * (margin + 1) ** 2;
+
+        for (let i = 0; i < count; i++) {
+          const width = current[i] / divisor;
+          if (width > 1 || spread[i]) spread[i] = width === 1 || width === spread[i] / precision ? width : -width;
+          if (width > maxWidth) maxWidth = width;
+        }
       }
       const pad = Math.ceil(maxWidth * radius) + 8;
       const origin = Math.floor(positions[0]) - pad;
