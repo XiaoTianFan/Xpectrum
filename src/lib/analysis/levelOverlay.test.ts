@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PAGE_SIZE, PcmAudio } from '../dsp/pcm';
 import { declip } from '../processors/dynamics';
 import { toolsFor } from '../processors/model';
-import { guideDb, guideRows, levelGuide, levelLimits, withLevel, peakEdits, waveformY } from './levelOverlay';
+import { grabbedRow, guideDb, guideRows, levelGuide, levelLimits, withLevel, peakEdits, waveformY } from './levelOverlay';
 
 const rate = 48000;
 const tools = toolsFor(rate);
@@ -127,4 +127,19 @@ test('dragging either polarity follows the slider scale, bounds and precision', 
       assert.equal(guideDb(above, range, kind), -1 + step);
     }
   }
+});
+
+test('a value tag covering both lines does not pull a quiet upper guide through the center', () => {
+  const height = 119;
+  const rows = guideRows(-30, 1, height);
+  assert.equal(rows.length, 2);
+  assert.ok((rows[1] - rows[0]) * height < 8);
+  for (const y of rows) {
+    const target = y < 0.5 ? 0.18 : 0.82;
+    const end = grabbedRow(rows, y) + (target - y);
+    assert.equal(guideDb(end, 1, 'deess'), guideDb(target, 1, 'deess'));
+  }
+  const merged = guideRows(-60, 1, height);
+  assert.equal(grabbedRow(merged, 0.53), 0.5);
+  assert.equal(grabbedRow(merged, 0.47), 0.5);
 });

@@ -2,6 +2,7 @@ import { ChevronsUpDown } from 'lucide-react';
 import { useAppStore, type AppState } from '../../store';
 import {
   guideDb,
+  grabbedRow,
   guideRows,
   levelGuide,
   levelLimits,
@@ -34,7 +35,7 @@ export function beginLevelDrag(target: EventTarget, clientY: number, range: numb
   if (!pane || !original) return null;
   const { top, height } = pane.getBoundingClientRect();
   const rows = guideRows(levelGuide(original).db, range, height);
-  const row = target instanceof HTMLSpanElement || clientY > top + height / 2 ? rows.at(-1) : rows[0];
+  const row = grabbedRow(rows, (clientY - top) / height);
   return {
     kind: 'level',
     original,

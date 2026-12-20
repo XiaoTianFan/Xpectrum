@@ -56,6 +56,13 @@ export function guideRows(db: number, range: number, paneHeight: number) {
   return (1 - 2 * y) * paneHeight < 2 ? [0.5] : [y, 1 - y];
 }
 
+// On a small channel pane the value tag on the lower line can cover
+// the upper line as well. Pick the nearest of the two symmetric lines
+// even if the pointer landed on the tag or the other line's touch area.
+export function grabbedRow(rows: number[], y: number) {
+  return y < 0.5 ? rows[0] : rows[rows.length - 1];
+}
+
 // Keep both ends of a cap from the SAME sample. Comparing the maximum
 // before/after independently misses a repair beside a louder unchanged peak.
 // Store just two page-local offsets per 128 samples, keyed by the disposable
