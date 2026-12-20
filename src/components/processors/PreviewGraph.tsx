@@ -1,3 +1,4 @@
+import { sampleLevels } from '../../lib/dsp/sampleLevels';
 import { useEffect, useMemo, useState } from 'react';
 import { type AudioHistoryState, useAppStore } from '../../store';
 import { type Spectrogram } from '../../lib/audioEngine';
@@ -81,7 +82,7 @@ export function usePreviewGraph(audio: AudioHistoryState) {
     let warp = timed ? m?.map : undefined;
     if (drag && audio && edit.kind === 'stretch') {
       const length = audio.audioBuffer.length;
-      warp = makeWarp(edit, {start: 0, end: length}, audio.sampleRate, length);
+      warp = makeWarp(edit, { start: 0, end: length }, audio.sampleRate, length);
     }
     const output = m?.removed ? m.difference : m?.buffer;
     // The de-clipper draws the reconstructed portion over the original
@@ -90,10 +91,12 @@ export function usePreviewGraph(audio: AudioHistoryState) {
       timed ||
       (m?.trace && (edit.kind !== 'declip' || m.removed)) ||
       m?.hum ||
-      edit?.kind === 'normalize' || edit?.kind === 'phase' ||
+      edit?.kind === 'normalize' ||
+      edit?.kind === 'phase' ||
       edit?.kind === 'mixing' ||
       edit?.kind === 'coloration' ||
       edit?.kind === 'fade' ||
+      edit?.kind === 'repair' ||
       edit?.kind === 'stems' ||
       edit?.kind === 'loudness';
     const buffer = !drag && output && !output.streaming && showOutput ? output : null;
@@ -132,46 +135,19 @@ export function usePreviewGraph(audio: AudioHistoryState) {
   }, [audio, monitor, drag, selections, sourceOvers, range]);
 }
 
-// Reuse the overload scan for the waveform range, including after Apply
-// and Undo. The same immutable page can appear in many history entries.
-type SampleLevels = { count: number; range: number };
-const levels = new WeakMap<Float32Array, SampleLevels>();
 function useSampleLevels(audio: AudioHistoryState | undefined) {
-  const [result, set] = useState<SampleLevels & { audio: AudioHistoryState }>();
+  const [result, set] = useState<{ count: number; range: number; audio: AudioHistoryState }>();
   useEffect(() => {
     if (!audio) return;
-    let timeout = 0;
-    const pages = audio.audioBuffer.planes.flat();
-    let i = 0,
-      count = 0,
-      range = 1;
-    function scan() {
-      const stop = performance.now() + 4;
-      while (i < pages.length) {
-        const page = pages[i++];
-        let level = levels.get(page);
-        if (!level) {
-          level = { count: 0, range: 1 };
-          for (let j = 0; j < page.length; j++) {
-            const value = Math.abs(page[j]);
-            if (value > 1) {
-              level.count++;
-              level.range = Math.max(level.range, value);
-            }
-          }
-          levels.set(page, level);
-        }
-        count += level.count;
-        range = Math.max(range, level.range);
-        if (performance.now() > stop) {
-          timeout = window.setTimeout(scan, 5);
-          return;
-        }
-      }
-      set({ audio, count, range });
-    }
-    scan();
-    return () => clearTimeout(timeout);
+    const controller = new AbortController();
+    sampleLevels(audio.audioBuffer, controller.signal)
+      .then(({ peak, count }) => {
+        if (!controller.signal.aborted) set({ audio, count, range: Math.max(1, peak) });
+      })
+      .catch((error) => {
+        if (!controller.signal.aborted) console.error(error);
+      });
+    return () => controller.abort();
   }, [audio]);
   return result && result.audio === audio ? result : { count: audio?.operation?.clippedSamples, range: 1 };
 }

@@ -5,7 +5,7 @@ import { frequencyToNormalized } from '../../lib/spectrogramView';
 import { drawPeakEdits } from './peakEdits';
 import { fadeGain, type Fade } from '../../lib/processors/dynamics';
 import type { HumTrace } from '../../lib/processors/restore';
-import { selectionSpans } from '../../lib/dsp/playbackLoop';
+import { fadeSpans } from '../../lib/processors/localEdit';
 import type { SelectionArea } from '../../store';
 
 function drawHum(
@@ -55,6 +55,7 @@ function drawFade(
   ctx: CanvasRenderingContext2D,
   effect: Fade,
   selections: SelectionArea[],
+  inverted: boolean,
   { audio, view }: Omit<PlotProps, 'size'>,
   dpr: number,
 ) {
@@ -64,7 +65,7 @@ function drawFade(
   const length = audio.audioBuffer.length;
   const color = '#007559';
   ctx.fillStyle = color;
-  for (const { start, end } of selectionSpans(selections, length)) {
+  for (const { start, end } of fadeSpans({ selections, inverted }, length)) {
     const left = scale * (start / length - view.startX),
       right = scale * (end / length - view.startX);
     ctx.beginPath();
@@ -97,6 +98,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
   const wave = useAppStore((s) => s.blend > -100);
   const spectrum = useAppStore((s) => s.blend < 100);
   const selections = useAppStore((s) => (s.processorPanel === 'fade' ? s.selections : null));
+  const inverted = useAppStore((s) => s.processorPanel === 'fade' && s.selectionInverted);
   const result =
     monitor?.kind === 'rendered' &&
     monitor.listen &&
@@ -112,7 +114,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
     const h = (canvas.height = Math.round(size.height * dpr));
     const ctx = canvas.getContext('2d');
     if (result.hum && effect.kind === 'dehum') return drawHum(ctx, result.hum, effect.harmonics, { audio, view }, dpr);
-    if (effect.kind === 'fade') return drawFade(ctx, effect, selections ?? [], { audio, view }, dpr);
+    if (effect.kind === 'fade') return drawFade(ctx, effect, selections ?? [], inverted, { audio, view }, dpr);
     if (!trace) return;
     if (effect.kind === 'declip' || effect.kind === 'clipper') {
       if (result.removed && wave) return;
@@ -158,7 +160,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
         ctx.fillRect(x, c * pane, clicks ? 3 * dpr : 1, (2 + 13 * level) * dpr);
       }
     }
-  }, [result, view, size, audio, wave, spectrum, selections, range]);
+  }, [result, view, size, audio, wave, spectrum, selections, inverted, range]);
   if (!result) return null;
   const label = {
     deess: 'Sibilance reduction',

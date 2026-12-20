@@ -3,8 +3,7 @@ import { useEffect, useState } from 'react';
 import { useAppStore } from '../../store';
 import type { Effect, Rendered } from '../../lib/processors/model';
 import { PcmAudio } from '../../lib/dsp/pcm';
-import { processEffect } from '../../lib/processors/render';
-import { processAudioToSpectrogram } from '../../lib/audioEngine';
+import { analyzeEffect, processEffect } from '../../lib/processors/render';
 import { timeReader } from '../../lib/processors/retime';
 import { previewMix } from '../../lib/stems/mix';
 import { separated } from '../../lib/stems/session';
@@ -45,7 +44,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
   const moving = effect !== committed;
   const scoped = effect.kind === 'repair' || effect.kind === 'fade';
   const selections = useAppStore((s) => (scoped ? s.selections : null));
-  const inverted = useAppStore((s) => effect.kind === 'repair' && s.selectionInverted);
+  const inverted = useAppStore((s) => scoped && s.selectionInverted);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
   const [percent, setPercent] = useState(0);
@@ -76,6 +75,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         s.trackTools[effect.kind] === committed &&
         (s.processorPanel ?? 'eq') === effect.kind &&
         (!scoped || s.selections === selections) &&
+        (!scoped || s.selectionInverted === inverted) &&
         s.activeTab === 'edit'
       );
     };
@@ -147,9 +147,21 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         }
         const result: Rendered = { ...ready, listen: true, removed: false };
         setMonitor(result);
-        if ((timed || effect.kind === 'coloration' || effect.kind === 'stems' || (effect.kind === 'mixing' && effect.delay)) && !result.spectrum) {
+        if (
+          (result.changed ||
+            timed ||
+            effect.kind === 'coloration' ||
+            effect.kind === 'stems' ||
+            (effect.kind === 'mixing' && effect.delay)) &&
+          !result.spectrum
+        ) {
           // Analysis runs independently, so a canvas failure cannot mute audio.
-          const analysis = await processAudioToSpectrogram(result.buffer, { signal, update: () => {} });
+          const state = useAppStore.getState();
+          const analysis = await analyzeEffect(
+            result,
+            { signal, update: () => {} },
+            state.audioHistory[state.currentHistoryIndex],
+          );
           if (valid() && useAppStore.getState().monitor === result)
             setMonitor({ ...result, spectrum: analysis.spectrogram });
         }
@@ -161,9 +173,18 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         setError(e instanceof Error ? e.message : 'Unable to update preview.');
       }
     };
+    // Coalesce continuous drags. A short local edit or pointwise change
+    // can be heard after about one frame of quiet on the input control.
+    const fast =
+      effect.kind === 'fade' ||
+      (audio?.duration <= 90 &&
+        (effect.kind === 'normalize' ||
+          effect.kind === 'gate' ||
+          effect.kind === 'mixing' ||
+          (effect.kind === 'image' && !effect.advanced)));
     const timer = moving
       ? 0
-      : window.setTimeout(finish, ready ? 0 : timed || effect.kind === 'stems' ? 200 : live ? 280 : 65);
+      : window.setTimeout(finish, ready ? 0 : timed || effect.kind === 'stems' ? 200 : live ? 280 : fast ? 22 : 65);
     return () => {
       clearTimeout(timer);
       controller.abort();

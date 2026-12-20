@@ -1,3 +1,4 @@
+import { fadeSpans, localSpans, type LocalEdit } from './localEdit';
 import { loadKernel } from '../dsp/kernel';
 import { colorize } from './coloration';
 import { dereverb } from './envelope';
@@ -10,7 +11,6 @@ import { loadDetector } from './trueCeiling';
 import { loadOversampler } from './oversample';
 import { clip } from './clipper';
 import { deess, declip, fade, image, peakTrace, trimGate, type Trace } from './dynamics';
-import { selectionSpans } from '../dsp/playbackLoop';
 import { equalize } from './eq';
 import { loadConvolution } from './convolution';
 import { applyGate } from './gate';
@@ -29,9 +29,25 @@ type Job = {
   effect: Exclude<Effect, { kind: 'stems' }>;
   region: Region;
   span: SampleSpan;
+  plan?: LocalEdit;
   measured?: number;
   kernel?: WebAssembly.Module | null;
 };
+
+// A leased worker handles one render at a time. The helpers only retain
+// filter tables and scratch space. Phase, overlap and envelope state are
+// per edit, including when the preceding job had the same settings.
+function once<T>(load: () => Promise<T>) {
+  let ready: Promise<T>;
+  return () => (ready ??= load());
+}
+const convolution = once(loadConvolution);
+const oversampler = once(loadOversampler);
+const detectorBank = once(loadDetector);
+let workspace: ReturnType<typeof loadKernel>;
+function fftWorkspace(kernel: WebAssembly.Module | null) {
+  return (workspace ??= loadKernel(kernel));
+}
 
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
   const { rate, effect, region, span } = data;
@@ -49,7 +65,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
     switch (effect.kind) {
       case 'eq':
-        equalize(planes, rate, effect, effect.phase === 'linear' ? await loadConvolution() : undefined);
+        equalize(planes, rate, effect, effect.phase === 'linear' ? await convolution() : undefined);
         break;
       case 'gate': {
         const envelope = applyGate(planes, rate, effect);
@@ -65,12 +81,12 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
           rate,
           effect,
           progress,
-          await loadOversampler(),
-          data.kernel === undefined ? undefined : await loadKernel(data.kernel),
+          await oversampler(),
+          data.kernel === undefined ? undefined : await fftWorkspace(data.kernel),
         );
         break;
       case 'dereverb':
-        ({ planes, trace, note } = dereverb(planes, rate, effect, progress, await loadKernel(data.kernel)));
+        ({ planes, trace, note } = dereverb(planes, rate, effect, progress, await fftWorkspace(data.kernel)));
         break;
       case 'dewind':
         ({ trace, note } = dewind(planes, rate, effect, progress));
@@ -83,8 +99,8 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       case 'clipper': {
         const [detector, sampler] = await Promise.all([
-          effect.truePeak ? loadDetector() : undefined,
-          effect.truePeak || effect.oversample ? loadOversampler() : undefined,
+          effect.truePeak ? detectorBank() : undefined,
+          effect.truePeak || effect.oversample ? oversampler() : undefined,
         ]);
         ({ trace, note } = clip(planes, rate, effect, detector, progress, sampler));
         break;
@@ -99,7 +115,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ measured, note } = normalize(
           planes,
           effect,
-          effect.truePeak && data.measured === undefined ? await loadDetector() : undefined,
+          effect.truePeak && data.measured === undefined ? await detectorBank() : undefined,
           progress,
           data.measured,
         ));
@@ -110,25 +126,28 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
           rate,
           effect,
           progress,
-          effect.auto || effect.angles.some(Boolean) ? await loadConvolution() : undefined,
+          effect.auto || effect.angles.some(Boolean) ? await convolution() : undefined,
         ));
         note =
           (effect.linked ? 'Linked rotation ' : 'Rotation ') +
           (effect.linked ? angles.slice(0, 1) : angles).map((a) => a.toFixed(1) + '°').join(' / ');
         break;
-      case 'fade':
-        fade(planes, selectionSpans(region.selections, planes[0].length), effect);
+      case 'fade': {
+        const ranges = data.plan ? localSpans(data.plan) : fadeSpans(region, planes[0].length);
+        if (!ranges.length) throw Error('No time left to fade. Select a smaller range or turn off Invert.');
+        fade(planes, ranges, effect);
         break;
+      }
       case 'loudness':
-        report = reachTarget(planes, rate, effect, progress, await loadDetector());
+        report = reachTarget(planes, rate, effect, progress, await detectorBank());
         break;
       case 'repair': {
-        const fft = await loadKernel(data.kernel);
-        planes = planes.map((x, c) => repair(x, rate, effect, region, partial(c), fft));
+        const fft = await fftWorkspace(data.kernel);
+        planes = planes.map((x, c) => repair(x, rate, effect, region, partial(c), fft, data.plan));
         break;
       }
       case 'denoise': {
-        const fft = await loadKernel(data.kernel);
+        const fft = await fftWorkspace(data.kernel);
         noise = [];
         const settings = { ...effect };
         if (!settings.profile) {

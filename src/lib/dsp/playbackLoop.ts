@@ -37,6 +37,10 @@ export function auditionSpans(selections: SelectionArea[], length: number, mode:
   if (gainPreview || !selections.every(s => s.type === 'time')) {
     return repeat ? selected : [{ start: 0, end: length }];
   }
+  return complementSpans(selected, length);
+}
+
+export function complementSpans(selected: SampleSpan[], length: number) {
   const remaining: SampleSpan[] = [];
   let cursor = 0;
   for (const { start, end } of selected) {

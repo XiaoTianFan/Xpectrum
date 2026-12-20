@@ -1,10 +1,10 @@
 import { repairTime } from './timeRepair';
-import { auditionSpans } from '../dsp/playbackLoop';
+import { localSpans, repairContext, repairFrames, timeSpans, type LocalEdit } from './localEdit';
 import { batchSize, Frames } from './frames';
 import { javascriptKernel, type Kernel } from '../dsp/kernel';
 import type { SelectionArea } from '../../store';
 import { BINS as B, HOP_SIZE as H, WINDOW_SIZE as N, hann } from '../dsp/kernel';
-import { fillMask, melMap, editSpans } from '../dsp/mask';
+import { fillMask, melMap } from '../dsp/mask';
 import { fft } from '../fft';
 
 export type Repair = { kind: 'repair'; direction: 'both' | 'time' | 'frequency'; strength: number };
@@ -39,21 +39,32 @@ function advance(a: Spectrum, b: Spectrum, k: number, distance: number) {
   return phase + distance * (phase - Math.atan2(b.i[k], b.r[k]));
 }
 
-function spectral(x: Float32Array, rate: number, opt: Repair, region: Region, progress: Progress, kernel: Kernel) {
+function spectral(
+  x: Float32Array,
+  rate: number,
+  opt: Repair,
+  region: Region,
+  progress: Progress,
+  kernel: Kernel,
+  plan?: LocalEdit,
+) {
   const { selections, inverted } = region;
-  const count = Math.ceil(x.length / H);
-  const spans = inverted ? [{ start: 0, end: count }] : editSpans(selections, count, 1);
+  const count = Math.ceil((plan?.length ?? x.length) / H);
+  const spans = repairFrames(region, count);
   const rows = melMap(rate, B).rows;
   const source = new Frames(kernel),
     delta = new Frames(kernel);
-  const context = 80;
+  const context = repairContext;
   const mask = new Uint8Array(B * (batchSize + 2 * context));
   const previous = new Int32Array(B),
     next = new Int32Array(B);
   const scratch = new Float64Array(5);
   const y = x.slice();
   let changed = false;
+  let window = 0;
   for (const span of spans) {
+    if (plan) while (window + 1 < plan.input.length && plan.input[window].end <= span.start * H) window++;
+    const shift = plan ? plan.input[window].start - plan.input[window].at : 0;
     // Include every synthesis window touching a file edge. Replicate
     // only the edge mask, never the damaged PCM.
     const last = span.end === count ? count + 2 : span.end;
@@ -64,14 +75,14 @@ function spectral(x: Float32Array, rate: number, opt: Repair, region: Region, pr
       const total = high - low;
       fillMask(selections, low, total, count, rows, mask);
       if (inverted) for (let i = 0; i < total * B; i++) mask[i] = 255 - mask[i];
-      source.read(x, base * H, size);
+      source.read(x, base * H - shift, size);
       const cache = new Map<number, Spectrum>();
       const get = (p: number) => {
         if (p >= base && p < base + size) return source.bins[p - base];
         let frame = cache.get(p);
         if (!frame) {
           frame = spectrum();
-          analyze(x, p * H, frame);
+          analyze(x, p * H - shift, frame);
           cache.set(p, frame);
         }
         return frame;
@@ -151,7 +162,7 @@ function spectral(x: Float32Array, rate: number, opt: Repair, region: Region, pr
           }
         }
       }
-      if (active) delta.add(y, base * H, size);
+      if (active) delta.add(y, base * H - shift, size);
       progress(Math.min(1, (base + size) / count));
     }
   }
@@ -166,24 +177,12 @@ export function repair(
   region: Region,
   progress: Progress,
   kernel?: Kernel,
+  plan?: LocalEdit,
 ) {
-  const { selections, inverted } = region;
+  const { selections } = region;
   if (!selections.length) throw Error('Draw a region on the spectrogram first.');
   if (!opt.strength) return x;
-  if (
-    selections.every(
-      (s) =>
-        s.type === 'time' ||
-        (s.type === 'rectangle' && Math.min(s.startY, s.endY) <= 0 && Math.max(s.startY, s.endY) >= 1),
-    )
-  ) {
-    const spans = auditionSpans(
-      selections.map((s) => ({ ...s, type: 'time' })),
-      x.length,
-      inverted ? 'invert' : 'solo',
-      false,
-    );
-    return repairTime(x, rate, spans, opt.strength, progress, kernel);
-  }
-  return spectral(x, rate, opt, region, progress, kernel ?? javascriptKernel());
+  const spans = timeSpans(region, plan?.length ?? x.length);
+  if (spans) return repairTime(x, rate, plan ? localSpans(plan) : spans, opt.strength, progress, kernel);
+  return spectral(x, rate, opt, region, progress, kernel ?? javascriptKernel(), plan);
 }

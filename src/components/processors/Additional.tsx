@@ -11,12 +11,13 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
   const set = useAppStore.getState().setEffect;
   const defaults = useAppStore.getInitialState().trackTools;
   const selected = useAppStore((s) => s.selections.length);
+  const inverted = useAppStore((s) => s.selectionInverted);
   if (v.kind === 'fade')
     return (
       <>
         <p>
           {selected
-            ? 'Fade each selected time range separately.'
+            ? inverted ? 'Fade the time ranges outside the selection.' : 'Fade each selected time range separately.'
             : 'Fade the full recording, or draw a time range first.'}
         </p>
         <div className="fx-segment" {...parameterReset(() => set({ ...v, direction: 'in' }))}>

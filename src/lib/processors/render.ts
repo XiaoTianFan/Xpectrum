@@ -2,11 +2,18 @@ import { cachedStretch, compileStretch } from '../dsp/stretch';
 import { compileKernel } from '../dsp/kernel';
 import { sourceChannels } from '../importAudio';
 import { amplitudes, renderMix } from '../stems/mix';
-import { knownSpectrum, separated } from '../stems/session';
-import { useAppStore } from '../../store';
-import { processAudioToSpectrogram } from '../audioEngine';
+import { knownSpectrum, separated, useSeparation } from '../stems/session';
+import { useAppStore, type AudioHistoryState } from '../../store';
+import { processAudioToSpectrogram, refreshRegions } from '../audioEngine';
 import { PcmAudio } from '../dsp/pcm';
 import { joinWarps } from './warp';
+import type { Region } from './repair';
+import type { JobProgress } from '../dsp/pool';
+import { shareRender } from './renderTask';
+import { localEdit, installEdit } from './localEdit';
+import { cachedLevels, sampleLevels } from '../dsp/sampleLevels';
+import { copyForWorker } from './transfer';
+import { takeProcessor, releaseProcessor } from './workerLease';
 import type { Effect, Rendered } from './model';
 
 // Auto-learning depends only on the immutable source revision.
@@ -23,11 +30,46 @@ export function learnedProfile(audio: PcmAudio) {
   return prints.get(audio);
 }
 
-export async function processEffect(
+type Request = { effect: Effect; region?: Region; separation?: number };
+const render = shareRender<PcmAudio, Request, Rendered>(
+  (a, b) =>
+    a.effect === b.effect &&
+    a.region?.selections === b.region?.selections &&
+    a.region?.inverted === b.region?.inverted &&
+    a.separation === b.separation,
+  runEffect,
+);
+export function processEffect(audio: PcmAudio, effect: Effect, signal: AbortSignal, progress: (n: number) => void) {
+  const { selections, selectionInverted: inverted } = useAppStore.getState();
+  // Snapshot the selected region before any asynchronous compilation or
+  // decoding. Edits in other tools are independent of the selection.
+  const region = effect.kind === 'repair' || effect.kind === 'fade' ? { selections, inverted } : undefined;
+  const separation = effect.kind === 'stems' ? useSeparation.getState().revision : undefined;
+  return render(audio, { effect, region, separation }, { signal, update: progress });
+}
+
+type PartialAnalysis = { source: AudioHistoryState; changed: Rendered['changed'] };
+const analyze = shareRender(
+  () => true,
+  async (buffer: PcmAudio, local: PartialAnalysis | undefined, job: JobProgress) => {
+    if (!local) return processAudioToSpectrogram(buffer, job);
+    const { source, changed } = local;
+    const result = await refreshRegions(source, buffer, changed, job);
+    return { ...result, channels: source.channels, frames: source.frames, duration: source.duration };
+  },
+  // The current monitor owns the finished spectrum. Don't link a new
+  // history revision back to the entire previous one through the cache.
+  false,
+);
+export function analyzeEffect(rendered: Rendered, job: JobProgress, source: AudioHistoryState) {
+  const { buffer, changed } = rendered;
+  return analyze(buffer, changed && source ? { source, changed } : undefined, job);
+}
+
+async function runEffect(
   audio: PcmAudio,
-  effect: Effect,
-  signal: AbortSignal,
-  progress: (n: number) => void,
+  { effect, region }: Request,
+  { signal, update: progress }: JobProgress,
 ): Promise<Rendered> {
   if (effect.kind === 'stems') {
     const data = separated(audio, effect.model);
@@ -48,7 +90,8 @@ export async function processEffect(
   const needsFFT =
     ['repair', 'denoise', 'dereverb'].includes(effect.kind) ||
     (effect.kind === 'coloration' && effect.formant.on && !!effect.formant.shift);
-  const needsStretch = effect.kind === 'pitch' || (effect.kind === 'stretch' && effect.preserve && effect.algorithm === 'music');
+  const needsStretch =
+    effect.kind === 'pitch' || (effect.kind === 'stretch' && effect.preserve && effect.algorithm === 'music');
   const kernel = needsFFT
     ? await compileKernel()
     : needsStretch
@@ -57,42 +100,54 @@ export async function processEffect(
         ? await cachedStretch()
         : undefined;
   signal.throwIfAborted();
-  const worker = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
+  const plan =
+    effect.kind === 'fade' || effect.kind === 'repair'
+      ? localEdit(effect.kind, region, source.length, source.sampleRate)
+      : undefined;
+  const planes = await copyForWorker(source, signal, plan);
+  signal.throwIfAborted();
+  const worker = takeProcessor();
+  let reusable = false;
+  let abort: () => void;
   try {
-    return await new Promise<Rendered>((resolve, reject) => {
-      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    const rendered = await new Promise<Rendered>((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
       worker.onerror = worker.onmessageerror = () =>
         reject(new Error('Audio processor unavailable. Try a shorter recording or reload the app.'));
       worker.onmessage = ({ data }) => {
-        if (data.progress !== undefined) return progress(decode ? 0.2 + 0.8 * data.progress : data.progress);
-        if (data.error) return reject(new Error(data.error));
-        if (data.print) {
-          prints.set(audio, data.print);
-          observers.forEach((fn) => fn());
-          return;
+        try {
+          if (data.progress !== undefined) return progress(decode ? 0.2 + 0.8 * data.progress : data.progress);
+          if (data.error) return reject(new Error(data.error));
+          if (data.print) {
+            prints.set(audio, data.print);
+            observers.forEach((fn) => fn());
+            return;
+          }
+          if (data.measured !== undefined) peaks.set(audio, { ...peaks.get(audio), [mode]: data.measured });
+          const buffer = plan
+            ? installEdit(source, plan, data.planes)
+            : PcmAudio.fromChannels(data.planes, audio.sampleRate, data.map ? undefined : audio.sourcePeaks);
+          reusable = true;
+          resolve({
+            kind: 'rendered',
+            buffer,
+            effect,
+            angles: data.angles,
+            report: data.report,
+            map: data.map,
+            note: data.note,
+            peak: data.peak,
+            overs: data.overs,
+            trace: data.trace,
+            hum: data.hum,
+            noise: data.noise,
+            listen: false,
+          });
+        } catch (error) {
+          reject(error);
         }
-        if (data.measured !== undefined) peaks.set(audio, { ...peaks.get(audio), [mode]: data.measured });
-        const buffer = PcmAudio.fromChannels(data.planes, audio.sampleRate, data.map ? undefined : audio.sourcePeaks);
-        resolve({
-          kind: 'rendered',
-          buffer,
-          effect,
-          angles: data.angles,
-          report: data.report,
-          map: data.map,
-          note: data.note,
-          peak: data.peak,
-          overs: data.overs,
-          trace: data.trace,
-          hum: data.hum,
-          noise: data.noise,
-          listen: false,
-        });
       };
-      // Transfer one owned copy. A duration edit can return new planes,
-      // while undo always references the intact source pages.
-      const planes = source.planes.map((_, c) => source.read(c));
-      const { selections, selectionInverted: inverted } = useAppStore.getState();
       const span = { start: 0, end: audio.length };
       const print = effect.kind === 'denoise' && !effect.profile && prints.get(audio);
       const settings = print ? { ...effect, profile: { seconds: 0, power: print } } : effect;
@@ -102,15 +157,24 @@ export async function processEffect(
           kernel,
           rate: audio.sampleRate,
           effect: settings,
-          measured: peaks.get(audio)?.[mode],
-          region: { selections, inverted },
+          measured: peaks.get(audio)?.[mode] ?? (mode === 'sample' ? cachedLevels(audio)?.peak : undefined),
+          plan,
+          region,
           span,
         },
         planes.map((p) => p.buffer),
       );
     });
+    if (plan) {
+      const levels = await sampleLevels(rendered.buffer, signal);
+      rendered.peak = levels.peak;
+      rendered.overs = levels.count;
+      rendered.changed = plan.output.map(({ start, end }) => ({ start, end }));
+    }
+    return rendered;
   } finally {
-    worker.terminate();
+    signal.removeEventListener('abort', abort);
+    releaseProcessor(worker, reusable && !signal.aborted);
   }
 }
 
@@ -150,10 +214,14 @@ export async function applyEffect(effect: Effect, signal: AbortSignal, progress:
           frames: spectrum.frames,
           channels: buffer.numberOfChannels,
         }
-      : await processAudioToSpectrogram(buffer, {
-          signal,
-          update: (n) => progress(0.75 + 0.25 * n),
-        });
+      : await analyzeEffect(
+          result,
+          {
+            signal,
+            update: (n) => progress(0.75 + 0.25 * n),
+          },
+          source,
+        );
     check();
     state.pushAudioHistory(
       {

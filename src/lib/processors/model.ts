@@ -8,6 +8,7 @@ import { noiseBands, type NoiseReading } from './noiseCurve';
 import { flatMix, type StemMix } from '../stems/mix';
 import type { Clipper } from './clipper';
 import type { DeEss, DeClip, Fade, Image, Trace } from './dynamics';
+import type { SampleSpan } from '../dsp/audition';
 import type { Spectrogram } from '../audioEngine';
 import type { PcmAudio } from '../dsp/pcm';
 import { defaultEQ, type EQ } from './eq';
@@ -84,6 +85,7 @@ export type Rendered = {
   hum?: HumTrace;
   noise?: NoiseReading[];
   spectrum?: Spectrogram;
+  changed?: SampleSpan[];
   firstPage?: { from: number; part: Float32Array[] };
   listen: boolean;
   note?: string;
