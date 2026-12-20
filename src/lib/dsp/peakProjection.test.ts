@@ -104,3 +104,22 @@ test('De-clip strength reuses only the same detection settings and recording and
   process(small, 2, -2, 70, false);
   process(small, 2, -2, 80, false);
 });
+
+test('the pruned inverse keeps the complete correlation prefix at every radix boundary', () => {
+  const hop = 512,
+    size = 2048 + 3 * hop;
+  for (let i = 0; i < size; i++)
+    kernel.input[i] = Math.cos(i * i * 0.017) * 0.045 + Math.sin(i * 0.182 + Math.sin(i * 0.07));
+  kernel.peakProjection(hop, 0.000025);
+  const full = kernel.output.slice(0, size + 4 * hop);
+  for (const lags of [1, 2, 7, 8, 9, 31, 32, 33, 127, 128, 129, 192, 511]) {
+    kernel.output.fill(NaN, 0, full.length);
+    kernel.peakProjection(lags, 0.000025);
+    assert.deepEqual(kernel.output.subarray(0, size), full.subarray(0, size));
+    for (let j = 0; j < 4; j++) {
+      const source = size + j * hop,
+        start = size + j * lags;
+      assert.deepEqual(kernel.output.subarray(start, start + lags), full.subarray(source, source + lags));
+    }
+  }
+});

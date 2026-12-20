@@ -200,6 +200,9 @@ function harmonic(x: Float32Array, start: number, end: number, peak: number) {
     xy += v * u;
     yy += u * u;
     good++;
+    // The least-squares residual can only grow on more observations.
+    // At most 80 intact triples can contribute and |v| is below peak.
+    if (good === 8 && yy * xx - xy * xy > 2.01e-9 * 80 * peak * peak * xx) return 0;
   }
   if (good < 6 || xx < peak * peak * 0.02) return 0;
   const cos = xy / xx;
@@ -241,6 +244,10 @@ function partnerGain(
     yy += b * b;
     xy += a * b;
     n++;
+    // Reject a mismatched pair as soon as the residual on just these
+    // samples exceeds even the largest possible full-context allowance.
+    // Every remaining intact sample contributes less than threshold².
+    if (n === 12 && xx * yy - xy * xy > 1.001e-5 * (to - from - (end - start)) * threshold * threshold * yy) return 0;
     if (i < start) left++;
     else right++;
   }

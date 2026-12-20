@@ -177,6 +177,57 @@ impl Plan {
         }
     }
 
+    // For the inverse correlation only the first few lags are used.
+    // Once the required prefix fits in one radix branch, every higher
+    // stage needs only that prefix from each of its four children.
+    #[inline(always)]
+    fn prefix<const Q: usize>(&mut self, take: usize) {
+        if take > Q {
+            self.radix4::<Q>();
+            return;
+        }
+        for block in self.fft.chunks_exact_mut(4 * Q) {
+            for j in 0..take {
+                let k = j * (M / (4 * Q));
+                let even = block[j].add(block[j + Q].mul(self.roots[2 * k]));
+                let odd = block[j + 2 * Q]
+                    .mul(self.roots[k])
+                    .add(block[j + 3 * Q].mul(self.roots[3 * k]));
+                block[j] = even.add(odd);
+            }
+        }
+    }
+
+    // Real and even spectrum. Pack pairs of correlation samples
+    // directly, without first materializing a complex spectrum.
+    fn correlation(&mut self, weight: &[v128; M + 1], lags: usize) {
+        let half = f32x4_splat(0.5);
+        for k in 0..=M / 2 {
+            let (a, b) = (weight[k], weight[M - k]);
+            let even = f32x4_mul(f32x4_add(a, b), half);
+            let delta = f32x4_sub(a, b);
+            let (r, i) = self.split[k];
+            let odd = f32x4_mul(delta, f32x4_splat(r));
+            let i = f32x4_mul(delta, f32x4_splat(i));
+            self.fft[self.reverse[k]] = Complex {
+                r: f32x4_add(even, odd),
+                i,
+            };
+            if k > 0 {
+                self.fft[self.reverse[M - k]] = Complex {
+                    r: f32x4_sub(even, odd),
+                    i,
+                };
+            }
+        }
+        let take = lags.div_ceil(2);
+        self.radix4::<1>();
+        self.prefix::<4>(take);
+        self.prefix::<16>(take);
+        self.prefix::<64>(take);
+        self.prefix::<256>(take);
+    }
+
     fn inverse_raw(&mut self) {
         let half = f32x4_splat(0.5);
         for k in 0..=M / 2 {
@@ -489,13 +540,7 @@ pub fn peak_projection(lags: usize, floor: f32) {
         let offset = N + 3 * HOP;
         k.output[..offset].fill(0.);
         plan.inverse(&mut k.output);
-        for j in 0..=M {
-            plan.bins[j] = Complex {
-                r: weight[j],
-                i: zero,
-            };
-        }
-        plan.inverse_raw();
+        plan.correlation(&weight, lags);
         for j in 0..lags {
             let z = plan.fft[j / 2];
             let v = if j % 2 == 0 { z.r } else { f32x4_neg(z.i) };
