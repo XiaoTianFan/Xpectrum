@@ -76,7 +76,7 @@ export function reflect(index: number, length: number) {
   return Math.min(n, period - n);
 }
 
-export function converters(rate: number, model: StemModel = 'umx', accelerator?: Acceleration) {
+export function converters(rate: number, model: StemModel = 'umx', accelerator?: Pick<Acceleration, 'convert'>) {
   if (model === 'lite') rate = MODEL_RATE; // use a 1:1 clock in both directions
   const input = new Resampler(rate / MODEL_RATE);
   const output = new Resampler(MODEL_RATE / rate);

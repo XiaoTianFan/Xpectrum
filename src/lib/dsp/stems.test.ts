@@ -6,7 +6,8 @@ import { stemOutput, transferablePieces } from '../stems/output';
 import assert from 'node:assert/strict';
 import { PcmAudio, PAGE_SIZE } from './pcm';
 import { estimated, amplitudes, flatMix, mixReader, previewMix, renderMix, type Separation } from '../stems/mix';
-import { inferSegment, refine, type Infer } from '../stems/network';
+import { inferSegment, refine, transform } from './stemReference';
+import { calibration, inferFast, type Infer } from '../stems/network';
 import { BINS, converters, joinSegment, segments, HOP, nativeHop } from '../stems/segments';
 
 const modes = ['umx', 'scnet'] as const;
@@ -19,7 +20,7 @@ const worst = (x: Float32Array, target: Float32Array, edge = 0) => {
   return delta;
 };
 
-test('the model transforms round-trip stereo, mono and anti-phase without a gain or timing change', async () => {
+test('the reference transforms round-trip stereo, mono and anti-phase without a gain or timing change', async () => {
   const a = tone(HOP * 12, 44100 / 64),
     b = tone(HOP * 12, 44100 / 16);
   for (const model of modes)
@@ -45,10 +46,11 @@ test('the model transforms round-trip stereo, mono and anti-phase without a gain
 });
 
 test('skip silence and keep separate transferable planes for each estimate', async () => {
+  const dsp = acceleration(await recurrentEngine(wasm));
   for (const mode of modes) {
-    const y = await inferSegment([new Float32Array(HOP * 8), new Float32Array(HOP * 8)], mode, async () =>
-      assert.fail(),
-    );
+    const channels = [new Float32Array(HOP * 8), new Float32Array(HOP * 8)];
+    const fail = async (): Promise<never> => assert.fail();
+    const y = mode === 'umx' ? await inferFast(channels, fail, dsp) : await inferSegment(channels, mode, fail);
     assert.equal(y.length, 6);
     assert.equal(new Set(y.map((x) => x.buffer)).size, 6);
     assert.ok(y.every((x) => x.every((v) => v === 0)));
@@ -206,7 +208,7 @@ test('accelerated Fast analysis and synthesis preserve polarity, level, timing a
   const b = tone(a.length, 4709);
   const identity: Infer = async (x) => [x, ...Array.from({ length: 3 }, () => new Float32Array(x.length))];
   for (const planes of [[a], [a, b], [a, a.map((x) => -x)]]) {
-    const stems = await inferSegment(planes, 'umx', identity, dsp);
+    const stems = await inferFast(planes, identity, dsp);
     assert.equal(stems.length, planes.length * 3);
     for (const [i, x] of planes.entries()) assert.ok(worst(x, stems[i]) < 1e-5);
     for (const y of stems.slice(planes.length)) assert.ok(y.every((v) => Math.abs(v) < 1e-6));
@@ -245,6 +247,31 @@ test('Fast stereo refinement preserves hard pans and matches the portable solver
         }
       }
     }
+  }
+});
+
+test('Detail uses a reflected rectangular transform and preserves SCNet training scale and stereo order', async () => {
+  const bytes = readFileSync(new URL('./scnet.wasm', import.meta.url));
+  const { instance } = await WebAssembly.instantiate(bytes);
+  const engine = instance.exports as unknown as {
+    memory: WebAssembly.Memory;
+    input(length: number): number;
+    sc_analyse(channels: number, mean: number, gain: number): number;
+  };
+  const left = tone(191 * HOP, 900).map((v) => v + 0.2);
+  const right = tone(left.length, 1105);
+  for (const pair of [[left], [left, right], [left, left.map((v) => -v)]]) {
+    const expected = transform(pair, 'scnet');
+    const { mean, gain } = calibration(pair, false);
+    const length = left.length * pair.length;
+    const ptr = engine.input(length);
+    const pcm = new Float32Array(engine.memory.buffer, ptr, length);
+    pair.forEach((x, c) => pcm.set(x, c * x.length));
+    const result = engine.sc_analyse(pair.length, mean, gain);
+    const spectrum = new Float32Array(engine.memory.buffer, result, expected.spectrum.length);
+    assert.equal(gain, expected.gain);
+    const error = worst(spectrum, expected.spectrum);
+    assert.ok(error < 0.0001, 'SCNet transform error ' + error);
   }
 });
 

@@ -9,7 +9,7 @@ import { prepareLite } from '../src/lib/stems/recurrent.ts';
 import { prepareGroup } from '../src/lib/stems/unmix.ts';
 import { stemOutput, transferablePieces } from '../src/lib/stems/output.ts';
 import { converters, segments, MODEL_RATE as rate } from '../src/lib/stems/segments.ts';
-import { inferSegment } from '../src/lib/stems/network.ts';
+import { inferFast } from '../src/lib/stems/network.ts';
 import { mixReader, parts } from '../src/lib/stems/mix.ts';
 import { PcmAudio } from '../src/lib/dsp/pcm.ts';
 
@@ -77,12 +77,11 @@ async function prepare(model) {
   if (model === 'umx') {
     const files = parts.map((name) => new Uint8Array(weights(name.toLowerCase() + '0.onnx')).buffer);
     const { predict, dsp } = await prepareGroup(wasm, 0, files, false);
-    return { dsp, run: (src) => inferSegment(src, model, predict, dsp) };
+    return { dsp, run: (src) => inferFast(src, predict, dsp) };
   }
   const graph = gunzipSync(Buffer.concat([weights('scnet0.onnx'), weights('scnet1.onnx')]));
   const scnet = readFileSync(new URL('../src/lib/dsp/scnet.wasm', import.meta.url));
-  const predict = await detail(scnet, graph, () => {});
-  return { run: (src) => inferSegment(src, model, predict) };
+  return detail(scnet, graph, () => {});
 }
 
 const input = file ? decode(0) : fixture();
@@ -103,6 +102,7 @@ for (const model of ['lite', 'umx', 'scnet']) {
     const estimates = await run(src);
     for (const piece of transferablePieces(convert.write(estimates, job), job)) output.append(piece.samples, piece);
   }
+  const elapsed = performance.now() - start;
   const separation = output.finish(model);
   const sum = input.map(() => new Float64Array(length));
   const scores = parts.map((part, i) => {
@@ -125,6 +125,12 @@ for (const model of ['lite', 'umx', 'scnet']) {
   });
   for (const [c, x] of sum.entries()) assert.ok(x.every((v, i) => Math.abs(v - input[c][i]) < 1e-6));
   if (!reference) {
+    // Reuse the warm engine so stale activations and non-zero biases cannot
+    // fill a silent window following an active one.
+    const quiet = new Float32Array(segments(length, rate, model)[0].size);
+    const rest = await run([quiet, quiet]);
+    assert.equal(rest.length, 6);
+    for (const plane of rest) assert.ok(plane.every((v) => v === 0), model + ' silence');
     // The synthetic signal tests channel/source order and scale. It isn't a
     // quality benchmark. Allow for floating point variation across CPUs.
     const expected = {
@@ -138,7 +144,7 @@ for (const model of ['lite', 'umx', 'scnet']) {
   }
   console.log(
     model,
-    Math.round(performance.now() - start) + ' ms',
+    Math.round(elapsed) + ' ms',
     reference ? 'signal/error (dB)' : 'fixture RMS (dBFS)',
     Object.fromEntries(parts.map((name, i) => [name, Number(scores[i].toFixed(3))])),
   );

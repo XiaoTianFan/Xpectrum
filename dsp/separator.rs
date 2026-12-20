@@ -125,5 +125,29 @@ mod fourier;
 mod lanes;
 mod lite;
 mod resample;
-mod spectral;
 mod spatial;
+mod spectral;
+
+#[no_mangle]
+pub fn analyse(channels: usize, gain: f32) -> *const f32 {
+    STATE.with_borrow_mut(|s| {
+        let plan = s
+            .plan
+            .get_or_insert_with(|| fourier::Plan::new(spectral::N));
+        spectral::analyse::<true>(plan, &s.input, &mut s.output, channels, gain);
+        s.output.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub fn synthesise(channels: usize, gain: f32) -> *const f32 {
+    STATE.with_borrow_mut(|s| {
+        let frames = s.input.len() / (4 * spectral::B);
+        let plan = s
+            .plan
+            .get_or_insert_with(|| fourier::Plan::new(spectral::N));
+        s.output.resize((frames - 1) * spectral::H * channels, 0.);
+        spectral::synthesise::<true>(plan, &s.input, &mut s.output, channels, gain);
+        s.output.as_ptr()
+    })
+}

@@ -3,7 +3,7 @@ import { transferablePieces } from './output';
 import { unmix } from './ensemble';
 import { prepareLite } from './recurrent';
 import { converters, type Segment } from './segments';
-import { inferSegment } from './network';
+import { inferFast } from './network';
 import type { StemModel } from './mix';
 
 type Request =
@@ -27,7 +27,7 @@ async function start(model: StemModel, threads: number, files: ArrayBuffer[], co
     starting();
     const { infer, dsp } = await unmix(runtime, weights, threads, compat, progress, step);
     convert = converters(rate, model, dsp);
-    return (planes: Float32Array[]) => inferSegment(planes, model, infer, dsp);
+    return (planes: Float32Array[]) => inferFast(planes, infer, dsp);
   }
   const [runtime, network, { detail }] = await Promise.all([
     inflate([engine], compat),
@@ -35,8 +35,9 @@ async function start(model: StemModel, threads: number, files: ArrayBuffer[], co
     import('./detail'),
   ]);
   starting();
-  const infer = await detail(runtime, network, step);
-  return (planes: Float32Array[]) => inferSegment(planes, model, infer);
+  const { run, dsp } = await detail(runtime, network, step);
+  convert = converters(rate, model, dsp);
+  return run;
 }
 
 let infer: Awaited<ReturnType<typeof start>>, convert: ReturnType<typeof converters>;

@@ -1,12 +1,14 @@
 import layout from './weights/scnet.json';
-import type { Infer } from './network';
+import { calibration, silence } from './network';
+import { audioBridge, type AudioKernel } from './recurrent';
+import { HOP } from './segments';
 
 // Do not import values from the worker entry in this lazy chunk. WebKit
 // can evaluate that entry twice and replace the worker's message handler.
-interface DetailEngine {
-  memory: WebAssembly.Memory;
+interface DetailEngine extends AudioKernel {
   model(bytes: number): number;
-  input(length: number): number;
+  sc_analyse(channels: number, mean: number, gain: number): number;
+  sc_synthesise(channels: number, gain: number): number;
   sc_step(step: number): number;
 }
 
@@ -74,27 +76,28 @@ function pack(onnx: Uint8Array, output: Uint8Array) {
   if (p !== layout.bytes) throw Error('Unexpected SCNet weights.');
 }
 
-export async function detail(
-  engine: Uint8Array,
-  weights: Uint8Array,
-  step: (fraction: number) => void,
-): Promise<Infer> {
+export async function detail(engine: Uint8Array, weights: Uint8Array, step: (fraction: number) => void) {
   const { instance } = await WebAssembly.instantiate(engine as BufferSource);
   const kernel = instance.exports as unknown as DetailEngine;
   const dest = kernel.model(layout.bytes);
   pack(weights, new Uint8Array(kernel.memory.buffer, dest, layout.bytes));
-  return async (input, frames) => {
-    if (frames !== 192 || input.length !== 4 * 2049 * frames) throw Error('Unexpected SCNet dimensions.');
-    const source = kernel.input(input.length);
-    new Float32Array(kernel.memory.buffer, source, input.length).set(input);
-    let result = 0;
+  const dsp = audioBridge(kernel);
+  async function run(planes: Float32Array[]) {
+    const length = 191 * HOP;
+    if (planes.length < 1 || planes.length > 2 || planes.some((x) => x.length !== length))
+      throw Error('Unexpected SCNet dimensions.');
+    const { mean, gain, silent } = calibration(planes, false);
+    if (silent) return silence(planes);
+    dsp.write(planes);
+    kernel.sc_analyse(planes.length, mean, gain);
     // 3 encoders, 3 cycles × 6 operations, 3 decoders. Leave one step
     // for reconstruction and the final rate conversion.
     for (let i = 0; i < 24; i++) {
-      result = kernel.sc_step(i);
+      kernel.sc_step(i);
       step((i + 1) / 25);
     }
-    // The caller consumes this view before starting the next section.
-    return [new Float32Array(kernel.memory.buffer, result, input.length * 4)];
-  };
+    const result = kernel.sc_synthesise(planes.length, gain);
+    return dsp.read(result, 3 * planes.length, length);
+  }
+  return { dsp, run };
 }

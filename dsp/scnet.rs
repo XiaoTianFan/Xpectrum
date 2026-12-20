@@ -6,8 +6,13 @@
 //! parts stored in four planes. It returns four sources in the same format.
 // The SCNet path batches both LSTM directions, including recurrent state.
 #[allow(dead_code)]
+mod fourier;
+#[allow(dead_code)]
 mod matrix;
+mod resample;
 mod simd;
+mod spectral;
+
 use matrix::{Matrix, Params};
 use std::cell::RefCell;
 
@@ -23,6 +28,8 @@ struct Engine {
     skip: Vec<Vec<f32>>,
     offset: usize,
     table: usize,
+    plan: Option<fourier::Plan>,
+    banks: [resample::Bank; 2],
 }
 
 thread_local! { static STATE:RefCell<Engine> = RefCell::default(); }
@@ -41,6 +48,51 @@ pub fn input(n: usize) -> *mut f32 {
     STATE.with_borrow_mut(|s| {
         s.input.resize(n, 0.);
         s.input.as_mut_ptr()
+    })
+}
+
+// The model reads its spectrum from input and writes four estimates
+// into output. Keep those tensors in one heap throughout the 24 steps.
+#[no_mangle]
+pub fn sc_analyse(channels: usize, mean: f64, gain: f64) -> *const f32 {
+    STATE.with_borrow_mut(|s| {
+        assert_eq!(s.input.len(), channels * (T - 1) * spectral::H);
+        let plan = s
+            .plan
+            .get_or_insert_with(|| fourier::Plan::new(spectral::N));
+        s.output.resize(s.input.len(), 0.);
+        for (v, &a) in s.output.iter_mut().zip(&s.input) {
+            *v = ((a as f64 - mean) * gain) as f32;
+        }
+        spectral::analyse::<false>(plan, &s.output, &mut s.input, channels, 1.);
+        s.input.as_ptr()
+    })
+}
+
+#[no_mangle]
+pub fn sc_synthesise(channels: usize, gain: f32) -> *const f32 {
+    STATE.with_borrow_mut(|s| {
+        let count = 4 * spectral::B * T;
+        assert_eq!(s.input.len(), count);
+        assert_eq!(s.output.len(), count * 4);
+        let plan = s.plan.as_ref().unwrap();
+        // Orthogonal projection onto the original mixture. Only three
+        // sources are stored. Other is the residual at the source rate.
+        let [a, b, c, d] = s.output.as_chunks_mut::<{ 4 * spectral::B * T }>().0 else {
+            unreachable!()
+        };
+        for i in 0..count {
+            let diff =
+                (s.input[i] as f64 - a[i] as f64 - b[i] as f64 - c[i] as f64 - d[i] as f64) * 0.25;
+            a[i] = (a[i] as f64 + diff) as f32;
+            b[i] = (b[i] as f64 + diff) as f32;
+            d[i] = (d[i] as f64 + diff) as f32;
+        }
+        let width = (T - 1) * spectral::H * channels;
+        for (src, pcm) in [a, b, d].into_iter().zip(s.input.chunks_exact_mut(width)) {
+            spectral::synthesise::<false>(plan, src, pcm, channels, gain);
+        }
+        s.input.as_ptr()
     })
 }
 

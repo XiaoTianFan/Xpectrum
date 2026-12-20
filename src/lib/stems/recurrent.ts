@@ -128,7 +128,8 @@ export async function prepareLite(engine: Uint8Array, weights: Uint8Array, rate:
 }
 
 export type Acceleration = ReturnType<typeof acceleration>;
-export function acceleration(engine: Kernel) {
+export type AudioKernel = Pick<Kernel, 'input' | 'resample' | 'memory'>;
+export function audioBridge(engine: AudioKernel) {
   function write(planes: Float32Array[]) {
     const length = planes[0].length;
     const ptr = engine.input(length * planes.length);
@@ -138,6 +139,19 @@ export function acceleration(engine: Kernel) {
   const read = (ptr: number, channels: number, n: number) =>
     Array.from({ length: channels }, (_, c) => new Float32Array(engine.memory.buffer, ptr + c * n * 4, n).slice());
   return {
+    write,
+    read,
+    convert(planes: Float32Array[], ratio: number, start: number, offset: number, count: number) {
+      write(planes);
+      return read(engine.resample(ratio, planes.length, start, offset, count), planes.length, count);
+    },
+  };
+}
+
+export function acceleration(engine: Kernel) {
+  const { write, read, convert } = audioBridge(engine);
+  return {
+    convert,
     spectrum(planes: Float32Array[], gain: number, count: number) {
       write(planes);
       const ptr = engine.analyse(planes.length, gain);
@@ -166,10 +180,6 @@ export function acceleration(engine: Kernel) {
     synthesise(spectrum: Float32Array[], channels: number, gain: number, length: number) {
       write(spectrum);
       return read(engine.synthesise(channels, gain), channels, length);
-    },
-    convert(planes: Float32Array[], ratio: number, start: number, offset: number, count: number) {
-      write(planes);
-      return read(engine.resample(ratio, planes.length, start, offset, count), planes.length, count);
     },
   };
 }
