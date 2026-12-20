@@ -41,23 +41,29 @@ const bank = [
   ...phases(taps, 9),
 ];
 
-// Summation by parts bounds a filter using the two centre samples plus
-// first differences on either side. This is much tighter on music than
-// max(abs(x)) * sum(abs(h)). Skip only when every reconstruction would be
-// below BOTH a known peak and the threshold for gain correction.
+// Sum by parts twice. Each FIR is exactly a line through the centre
+// samples plus weighted second differences. For example, x[-1] is
+// 2*x[0] - x[1] + (x[1] - 2*x[0] + x[-1]). Sum the absolute weights
+// to bound the residual with the maximum curvature in the entire halo.
+// This is particularly tight on bass and smooth, loud passages.
 let centreWeight = 0,
-  differenceWeight = 0;
+  curvatureWeight = 0;
 for (const kernel of bank) {
   let left = 0,
     right = 0,
-    gradient = 0;
+    lMoment = 0,
+    rMoment = 0,
+    weight = 0;
   for (let i = 0; i < kernel.length / 2; i++) {
-    gradient += Math.abs(left) + Math.abs(right);
+    lMoment += left;
+    rMoment += right;
+    weight += Math.abs(lMoment) + Math.abs(rMoment);
     left += kernel[i];
     right += kernel[kernel.length - 1 - i];
   }
-  centreWeight = Math.max(centreWeight, Math.abs(left) + Math.abs(right));
-  differenceWeight = Math.max(differenceWeight, gradient);
+  const shift = lMoment - rMoment;
+  centreWeight = Math.max(centreWeight, Math.abs(left + shift) + Math.abs(right - shift));
+  curvatureWeight = Math.max(curvatureWeight, weight);
 }
 
 type Exports = {
@@ -143,6 +149,21 @@ export function scalarDetector(): Detector {
   };
 }
 
+// Loudness needs a linked maximum per control interval, whereas the
+// clipper needs each over. The optional profile is local to one search
+// on unmodified PCM. A second scan can reuse fully verified intervals.
+type PeakGroups = { step: number; peaks: Float32Array; verifiedAt?: number };
+
+function includePeaks(groups: PeakGroups, peaks: Float32Array) {
+  const stride = groups.step / step;
+  for (let j = 0, b = 0; j < groups.peaks.length; j++) {
+    let peak = groups.peaks[j];
+    const end = Math.min(peaks.length, b + stride);
+    for (; b < end; b++) peak = Math.max(peak, peaks[b]);
+    groups.peaks[j] = peak;
+  }
+}
+
 export function inspect(
   x: Float32Array,
   detector: Detector,
@@ -153,25 +174,33 @@ export function inspect(
   // For a linked maximum, retain bins that can beat any earlier channel
   // or cross the processing threshold, whichever is lower.
   knownPeak = 0,
+  groups?: PeakGroups,
 ) {
   const { samples, skip, detail } = detector;
   const n = x.length;
-  const slopes = target ? new Float32Array(peaks.length) : null;
+  const curvature = target ? new Float32Array(peaks.length) : null;
   let sampleMax = 0,
-    previous = 0;
+    previous = 0,
+    before = 0;
   for (let b = 0; b < peaks.length; b++) {
     let max = 0,
-      slope = 0;
+      bend = 0;
     for (let i = b * step; i < Math.min(n, (b + 1) * step); i++) {
       max = Math.max(max, Math.abs(x[i]));
-      slope = Math.max(slope, Math.abs(x[i] - previous));
+      bend = Math.max(bend, Math.abs(x[i] - 2 * previous + before));
+      before = previous;
       previous = x[i];
     }
     peaks[b] = max;
     sampleMax = Math.max(sampleMax, max);
-    if (slopes) slopes[b] = b === peaks.length - 1 ? Math.max(slope, Math.abs(previous)) : slope;
+    if (curvature)
+      curvature[b] =
+        b === peaks.length - 1 ? Math.max(bend, Math.abs(before - 2 * previous), Math.abs(previous)) : bend;
   }
   if (sampleMax === 0) return knownPeak;
+  const stride = groups ? groups.step / step : 0;
+  const verifiedAt = groups?.verifiedAt ?? Infinity;
+  if (groups) includePeaks(groups, peaks);
   // Leave ample rounding room for 144 single-precision multiply-adds.
   let top = Math.max(sampleMax, knownPeak);
   const halo = Math.ceil(taps / 2 / step);
@@ -183,12 +212,16 @@ export function inspect(
     let needed = false;
     for (let i = 0; i < count; i++) {
       const b = start / step + i;
-      let slope = 0;
-      if (slopes)
+      let bend = 0;
+      if (curvature)
         for (let j = Math.max(0, b - halo); j <= Math.min(peaks.length - 1, b + halo); j++)
-          slope = Math.max(slope, slopes[j]);
-      const bound = centreWeight * Math.max(peaks[b], peaks[b + 1] ?? 0) + differenceWeight * slope;
-      skip[i] = +(bound < cutoff);
+          bend = Math.max(bend, curvature[j]);
+      const centre = Math.max(peaks[b], Math.abs(x[(b + 1) * step] ?? 0));
+      const bound = centreWeight * centre + curvatureWeight * bend;
+      // A bin below a known sample in its own group cannot change
+      // that group's maximum, even if it crosses the global threshold.
+      const local = groups ? groups.peaks[Math.floor(b / stride)] : 0;
+      skip[i] = +(bound < cutoff || bound < 0.999 * local || local >= verifiedAt);
       if (!skip[i]) needed = true;
     }
     if (!needed) continue;
@@ -234,6 +267,7 @@ export function inspect(
   edge(n, n + taps / 2, false);
   edge(0, Math.min(n, halo * step), true);
   if (n > halo * step) edge(n - taps / 2, n, true);
+  if (groups) includePeaks(groups, peaks);
   for (let j = 0; j < peaks.length; j++) top = Math.max(peaks[j], top);
   return top;
 }

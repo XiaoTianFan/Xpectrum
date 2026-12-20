@@ -11,7 +11,7 @@ export type TargetReport = {
   reduction: number;
   trials: number;
 };
-type Profile = { energy: Float64Array; peaks: Float32Array; step: number };
+type Profile = { energy: Float64Array; peaks: Float32Array; step: number; verifiedAt?: number };
 const linear = (db: number) => 10 ** (db / 20);
 const db = (peak: number) => 20 * Math.log10(peak);
 
@@ -33,14 +33,9 @@ function linkedPeak(
   const bins = new Float32Array(Math.ceil(planes[0].length / 16));
   let top = 0;
   for (const [c, x] of planes.entries()) {
-    top = inspect(x, detector, bins, threshold, (n) => progress?.((c + n) / planes.length), undefined, top);
-    if (!profile) continue;
-    const stride = profile.step / 16;
-    for (let i = 0; i < bins.length; i++) {
-      const j = Math.floor(i / stride);
-      profile.peaks[j] = Math.max(profile.peaks[j], bins[i]);
-    }
+    top = inspect(x, detector, bins, threshold, (n) => progress?.((c + n) / planes.length), undefined, top, profile);
   }
+  if (profile) profile.verifiedAt = threshold;
   return db(top);
 }
 

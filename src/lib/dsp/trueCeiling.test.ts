@@ -118,3 +118,36 @@ test('a known linked peak avoids redundant reconstruction but retains all lower 
     }
   }
 });
+
+test('curvature bounds keep every linked envelope peak across staggered blocks and a tighter second scan', () => {
+  const length = 2 * 16384 + 59;
+  const planes = [0, 1].map((c) =>
+    Float32Array.from({ length }, (_, i) => {
+      if ([0, 16382, 16385, length - 2].includes(i)) return c ? -0.932 : 0.904;
+      if (i > 21000 && i < 27235) return 0;
+      return i < 4000 ? 0.47 * Math.cos(i * 0.003) : (c ? 0.33 : 0.27) * Math.sin(1e-4 * i * i);
+    }),
+  );
+  const full = planes.map((x) => {
+    const bins = bounds(x);
+    inspect(x, detector, bins);
+    return bins;
+  });
+  for (const stride of [1, 3, 6, 24]) {
+    const groups = {
+      step: stride * 16,
+      peaks: new Float32Array(Math.ceil(length / (16 * stride))),
+      verifiedAt: Infinity,
+    };
+    for (const threshold of [0.8, 0.4, 0.1, 0]) {
+      for (const x of planes) inspect(x, detector, bounds(x), threshold, undefined, undefined, 0, groups);
+      groups.verifiedAt = threshold;
+      groups.peaks.forEach((v, i) => {
+        let expected = 0;
+        for (let j = stride * i; j < Math.min(full[0].length, stride * (i + 1)); j++)
+          expected = Math.max(expected, full[0][j], full[1][j]);
+        if (expected >= threshold) assert.equal(v, expected);
+      });
+    }
+  }
+});
