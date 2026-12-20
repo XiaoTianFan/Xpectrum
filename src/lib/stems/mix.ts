@@ -55,23 +55,49 @@ export function amplitudes(mix: StemMix) {
 
 export function mixReader(source: PcmAudio, stems: Separation, gains: number[]) {
   const dry = gains[2];
-  const levels = estimated.map((i) => gains[i] - dry);
+  // Mix the three differences and the full-rate recording in one pass.
+  // Keep the sum in double precision until the final PCM write, especially
+  // for Other, where cancellation of much louder estimates is expected.
+  const terms = [
+    { audio: source, gain: dry },
+    ...estimated.map((i, k) => ({ audio: stems.tracks[k], gain: gains[i] - dry })),
+  ].filter((t) => t.gain !== 0);
+  const [a, b, c, d] = terms.map((t) => t.gain);
   return (start: number, count: number) =>
     source.planes.map((_, channel) => {
-      const out = dry ? source.read(channel, start, count) : new Float32Array(count);
-      if (dry && dry !== 1) for (let i = 0; i < count; i++) out[i] *= dry;
-      for (let k = 0; k < levels.length; k++) {
-        const gain = levels[k];
-        if (!gain) continue;
-        const pages = stems.tracks[k].planes[channel];
-        for (let n = 0; n < count; ) {
-          const at = start + n;
-          const page = pages[Math.floor(at / PAGE_SIZE)];
-          const first = at % PAGE_SIZE;
-          const length = Math.min(page.length - first, count - n);
-          for (let j = 0; j < length; j++) out[n + j] += page[first + j] * gain;
-          n += length;
-        }
+      if (terms.length === 1 && a === 1) return terms[0].audio.read(channel, start, count);
+      const out = new Float32Array(count);
+      if (!terms.length) return out;
+      const stop = Math.min(source.length, start + count);
+      for (let pos = start; pos < stop; ) {
+        const index = Math.floor(pos / PAGE_SIZE);
+        const first = pos % PAGE_SIZE,
+          n = Math.min(stop - pos, PAGE_SIZE - first),
+          offset = pos - start;
+        const page = (k: number) => {
+          const { audio } = terms[k];
+          return audio.streaming ? audio.read(channel, index * PAGE_SIZE, first + n) : audio.planes[channel][index];
+        };
+        // Branch once per page, outside the sample loop. Solo and a
+        // single fader move need only one or two planes respectively.
+        const x = page(0),
+          y = terms.length > 1 ? page(1) : null;
+        const z = terms.length > 2 ? page(2) : null,
+          w = terms.length > 3 ? page(3) : null;
+        if (w) {
+          for (let j = 0; j < n; j++) {
+            const k = first + j;
+            out[offset + j] = x[k] * a + y[k] * b + z[k] * c + w[k] * d;
+          }
+        } else if (z) {
+          for (let j = 0; j < n; j++) {
+            const k = first + j;
+            out[offset + j] = x[k] * a + y[k] * b + z[k] * c;
+          }
+        } else if (y) {
+          for (let j = 0; j < n; j++) out[offset + j] = x[first + j] * a + y[first + j] * b;
+        } else for (let j = 0; j < n; j++) out[offset + j] = x[first + j] * a;
+        pos += n;
       }
       return out;
     });
@@ -106,7 +132,10 @@ export async function renderMix(
     deadline = performance.now() + 6;
   for (let p = 0, start = 0; start < source.length; p++, start += PAGE_SIZE) {
     signal.throwIfAborted();
-    const block = direct ? direct.planes.map((ch) => ch[p]) : read(start, Math.min(PAGE_SIZE, source.length - start));
+    const block =
+      direct && !direct.streaming
+        ? direct.planes.map((ch) => ch[p])
+        : read(start, Math.min(PAGE_SIZE, source.length - start));
     for (const [c, plane] of block.entries()) {
       pages[c].push(plane);
       for (let i = 0; i < plane.length; i++) {

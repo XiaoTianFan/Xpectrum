@@ -145,6 +145,36 @@ test('gain, mute, multiple solos and Other agree for streamed previews, applied 
   }
 });
 
+test('stem differences and nearly cancelling solos round once per output sample', async () => {
+  const rate = 48000;
+  const n = PAGE_SIZE + 33;
+  const channels = Array.from({ length: 4 }, (_, i) => tone(n, 100.1 * (i + 1), rate));
+  // In the first sample, subtracting the two much larger estimates in
+  // float would erase the small residue that belongs to Other.
+  channels[0][0] = 1;
+  channels[1][0] = 2 ** -27;
+  channels[2][0] = 1;
+  channels[3][0] = 0;
+  const [original, ...estimates] = channels.map((x) => PcmAudio.fromChannels([x], rate));
+  const stems: Separation = { model: 'lite', tracks: estimates };
+  for (const gains of [
+    [0, 0, 1, 0],
+    [0.2, 0.4, 0.6, 0.8],
+    [0.25, 0, 0, 0.61],
+    [0, 0, 0, 0],
+  ]) {
+    const [a, b, c, d] = gains;
+    const expected = channels[0].map(
+      (v, i) => v * c + channels[1][i] * (a - c) + channels[2][i] * (b - c) + channels[3][i] * (d - c),
+    );
+    const read = mixReader(original, stems, gains);
+    assert.equal(worst(read(0, n)[0], expected), 0);
+    assert.equal(worst(read(71, n - 71)[0], expected.subarray(71)), 0);
+    const rendered = await renderMix(original, stems, gains, new AbortController().signal, () => {});
+    assert.equal(worst(rendered.buffer.read(0), expected), 0);
+  }
+});
+
 const wasm = readFileSync(new URL('./separator.wasm', import.meta.url));
 test('accelerated Fast analysis and synthesis preserve polarity, level, timing and stereo order', async () => {
   const dsp = acceleration(await recurrentEngine(wasm));
