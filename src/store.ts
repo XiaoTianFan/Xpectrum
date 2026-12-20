@@ -1,5 +1,5 @@
 import type { Alignment } from './lib/processors/alignment';
-import { mapRegions, mapTime, type Point } from './lib/processors/warp';
+import { mapRegions, mapTime, rebaseStretch, type Stretch, type Point } from './lib/processors/warp';
 import { toolsFor, type Panel, type Effect, type Monitor, type Tools } from './lib/processors/model';
 import type { TargetReport } from './lib/processors/target';
 import { adjustGain, resetGain, type LoudnessMatch } from './lib/loudnessMatch';
@@ -41,8 +41,10 @@ export interface SelectionArea {
 
 export interface EditOperationMetadata {
   id: string;
-  type: 'load' | 'gain' | 'watermark-embed' | 'band-cut' | 'copy' | 'move' | Effect['kind'];
+  type: 'load' | 'match-time' | 'match-level' | 'gain' | 'watermark-embed' | 'band-cut' | 'copy' | 'move' | Effect['kind'];
   effect?: Effect;
+  anchors?: { before: Stretch; after: Stretch };
+  previousVolume?: number;
   report?: TargetReport;
   bandCut?: import('./lib/dsp/bandCut').BandCut;
   createdAt: number;
@@ -101,9 +103,12 @@ export interface FingerprintDetectionResult {
 function timeHistory(state: AppState, step:number) {
   const before=state.audioHistory[state.currentHistoryIndex];
   const after=state.audioHistory[state.currentHistoryIndex+step];
-  if (before.timeMap===after.timeMap) return {};
+  const op = (step > 0 ? after : before).operation;
+  const tools = op?.anchors ? {trackTools:{...state.trackTools, stretch:step>0 ? op.anchors.after : op.anchors.before}} : {};
+  if (op?.type==='match-level') return {volumeDb: step>0 ? 0 : op.previousVolume, loudnessMatch:null};
+  if (before.timeMap===after.timeMap) return tools;
   const seconds=mapTime(before.timeMap,before.duration*state.playheadProgress/100,true);
-  return { alignment:null, alignmentPreview:null, documentId:state.documentId+1,
+  return { ...tools, alignment:null, alignmentPreview:null, documentId:state.documentId+1,
     playheadProgress:100*clamp01(mapTime(after.timeMap,seconds)/after.duration),
   };
 }
@@ -317,11 +322,18 @@ export const useAppStore = create<AppState>((set) => ({
     const old=state.audioHistory[state.currentHistoryIndex];
     if (old?.timeMap && !audioState.timeMap) audioState={...audioState,timeMap:old.timeMap};
     const warp=options?.warp;
+    let trackTools=state.trackTools;
+    if (warp && audioState.operation?.type==='stretch') {
+      const before=state.trackTools.stretch;
+      const after=rebaseStretch(before,warp,audioState.duration);
+      audioState={...audioState,operation:{...audioState.operation,anchors:{before,after}}};
+      trackTools={...trackTools,stretch:after};
+    }
     newHistory.push(audioState);
     if (newHistory.length > 50) newHistory.shift(); // Keep bounded while leaving enough room for editing sessions.
     
     return {
-      audioHistory: newHistory, monitor: null, gatePreview: false,
+      trackTools, audioHistory: newHistory, monitor: null, gatePreview: false,
       currentHistoryIndex: newHistory.length - 1,
       addingSelection: !!options?.preserveSelections && state.addingSelection,
       selectionInverted: !!options?.preserveSelections && state.selectionInverted,

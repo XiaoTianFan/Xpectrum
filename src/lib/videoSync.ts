@@ -1,3 +1,4 @@
+import { playbackMap } from './processors/alignedPlayback';
 import { mapTime, segment } from './processors/warp';
 import type { VideoSource } from './importAudio';
 import { useAppStore, type AudioHistoryState, type SelectionArea } from '../store';
@@ -27,7 +28,7 @@ export function followCursor(update: (seconds: number, moving: boolean, jump: bo
     if (!file) return;
     const cursor = file.duration * state.playheadProgress / 100;
     const time = mapTime(file.timeMap,cursor,true);
-    const preview=state.monitor?.kind==='rendered' && state.monitor.listen ? state.monitor.map : undefined;
+    const preview = playbackMap(state);
     let speed=Number(state.speed);
     for (const map of [file.timeMap,preview]) if (map) {
       const k=map===preview ? segment(map,cursor) : segment(map,cursor,true);
@@ -43,7 +44,7 @@ export function followCursor(update: (seconds: number, moving: boolean, jump: bo
     update(time, moving, jump, speed);
   };
   const unsubscribe = useAppStore.subscribe((state, previous) => {
-    if (state.speed !== previous.speed || state.monitor !== previous.monitor || state.currentHistoryIndex!==previous.currentHistoryIndex) refresh(true);
+    if (state.speed !== previous.speed || state.monitor !== previous.monitor || playbackMap(state) !== playbackMap(previous) || state.currentHistoryIndex!==previous.currentHistoryIndex) refresh(true);
     else if (state.playheadProgress !== previous.playheadProgress || state.isPlaying !== previous.isPlaying) refresh();
   });
   const visibility = () => refresh(true);

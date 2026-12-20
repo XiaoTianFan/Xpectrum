@@ -1,4 +1,4 @@
-import { offsetBetween } from './processors/alignment';
+import { correspondingTime } from './processors/alignment';
 import { toolsFor } from './processors/model';
 import type { AppState, AudioHistoryState, SelectionArea } from '../store';
 import type { AudioTracks, VideoSource } from './importAudio';
@@ -89,11 +89,10 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
 
 // Share loop boundaries in seconds while A/B switching, independent of each
 // file's edit selection and zoom level. Never copy a spectral mask to a mix.
-function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistoryState, offset: number): SelectionArea[] {
+function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistoryState, convert: (seconds: number) => number): SelectionArea[] {
   if (state.loopOverride) {
-    const ratio = from.duration / to.duration;
     return state.loopOverride.map(range => ({
-      ...range, startX: range.startX * ratio + offset/to.duration, endX: range.endX * ratio + offset/to.duration,
+      ...range, startX: convert(range.startX * from.duration) / to.duration, endX: convert(range.endX * from.duration) / to.duration,
     }));
   }
   if (!state.selections.length) return [];
@@ -102,8 +101,8 @@ function mappedLoop(state: AppState, from: AudioHistoryState, to: AudioHistorySt
   const intervals = auditionSpans(state.selections, from.audioBuffer.length, timelineMode(state), true, !!state.audition && state.previewGainEdges);
   return intervals.map(({ start, end }, i) => ({
     id: 'loop-' + i, type: 'time', startY: 0, endY: 1,
-    startX: (start / from.sampleRate + offset) / to.duration,
-    endX: (end / from.sampleRate + offset) / to.duration,
+    startX: convert(start / from.sampleRate) / to.duration,
+    endX: convert(end / from.sampleRate) / to.duration,
   }));
 }
 
@@ -113,8 +112,8 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   const from = state.audioHistory[state.currentHistoryIndex];
   const doc = target.parked;
   const to = doc.audioHistory[doc.currentHistoryIndex];
-  const offset = offsetBetween(state.alignmentPreview ?? state.alignment,state.activeRecording,id);
-  const seconds = Math.max(0,from.duration * state.playheadProgress / 100 + offset);
+  const convert = (t: number) => correspondingTime(state.alignmentPreview ?? state.alignment, state.activeRecording, id, t);
+  const seconds = Math.max(0, convert(from.duration * state.playheadProgress / 100));
   const recordings = state.recordings.filter(r => !closing || r.id !== state.activeRecording).map(r => {
     if (r.id === state.activeRecording) return { ...r, parked: park(state) };
     if (r.id === id) return { ...r, parked: undefined };
@@ -122,7 +121,7 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   });
   const comparison = state.comparison.filter(value => !closing || value !== state.activeRecording);
   if (comparison.length && !comparison.includes(id)) comparison.push(id);
-  const loopOverride = state.isLooping ? mappedLoop(state, from, to,offset) : null;
+  const loopOverride = state.isLooping ? mappedLoop(state, from, to, convert) : null;
   const isLooping = loopOverride !== null && (!loopOverride.length || loopOverride.some(r => r.startX < 1 && r.endX>0));
   const pastEnd = seconds >= to.duration && !isLooping;
   return {

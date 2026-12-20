@@ -348,3 +348,11 @@
 .width-tabs button[aria-pressed=true] { background:var(--ink); border-color:var(--ink); color:white; }
 .width-range { font-size:12px; }
 .width-range button { min-height:32px; color:var(--ink); }
+
+.spectrum-key {
+  display:inline-flex; align-items:center; gap:4px; color:#a53513; font-size:11px; font-weight:650;
+  white-space:nowrap; font-variant-numeric:tabular-nums; margin-left:auto;
+}
+.spectrum-key::before { content:""; width:12px; height:8px; background:#eb642338; border-top:2px solid #bc4823; }
+.eq-dialog .spectrum-key { margin-left:0; }
+@media (max-width:360px) { .spectrum-key { font-size:10px; } }

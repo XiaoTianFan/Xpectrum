@@ -64,3 +64,56 @@
 .match-listen [aria-pressed=true] {background:var(--color-brand-blue);color:white;}
 .match-listen button:disabled {opacity:.45;}
 .match-list label > span:last-child {overflow-wrap:anywhere;}
+
+.time-fields { min-width:0; padding:10px 12px; border:1px solid #d4d1cb; border-radius:8px; background:#faf9f6; }
+.time-fields .match-views { background:#edece9; margin:0; }
+.time-fields .match-views button { min-height:36px; }
+.time-fields .match-views button[aria-pressed=true] { color:white; background:var(--color-brand-blue); }
+.time-fields label, .time-fields summary { font-size:12px; font-weight:700; }
+.time-stretch, .time-result { display:flex; align-items:center; gap:10px; }
+.time-stretch { min-height:40px; }
+.time-stretch input { min-width:0; flex:1; accent-color:var(--color-brand-blue); height:34px; }
+.time-stretch output { min-width:44px; font-size:14px; font-weight:750; text-align:right; color:var(--color-brand-blue); }
+.time-fields details { border-top:1px solid #dfdcd6; margin-top:8px; }
+.time-fields summary { list-style:none; }
+.time-fields summary::-webkit-details-marker { display:none; }
+.time-fields summary::before { content:""; display:inline-block; width:7px; height:7px; border:solid currentColor; border-width:0 1.5px 1.5px 0; transform:rotate(-45deg); margin-right:8px; }
+.time-fields details[open] summary::before { transform:translateY(-2px) rotate(45deg); }
+.time-fields summary { color:var(--color-brand-blue); cursor:pointer; padding:9px 0 0; }
+.time-search { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px; margin:10px 0; }
+.time-search input, .time-search select, .time-result select {
+  display:block; width:100%; background:white; color:#292624; font-size:14px; font-weight:600;
+  min-height:36px; border:1px solid #ccc7c0; border-radius:5px; padding:4px 6px; margin-top:3px;
+}
+.time-result { margin-top:7px; font-size:12px; flex-wrap:wrap; gap:4px 8px; padding-inline:5px; }
+.time-result select { width:auto; max-width:90%; margin:0; font-size:12px; }
+.time-result span { color:#57534e; }
+@media (pointer:coarse) {
+  .time-search input, .time-search select, .time-result select { font-size:16px; min-height:42px; }
+}
+.time-result button { min-height:32px; padding:0 4px; font-weight:700; color:var(--color-brand-blue); }
+.match-dialog .match-actions { position:sticky; bottom:-1px; padding:8px 0; margin-top:6px; background:var(--color-surface-main); }
+.match-dialog > div { padding-bottom:2px; }
+.match-dialog:has(.time-fields) {width:min(95vw,620px);}
+.time-content {min-width:0;}
+.match-dialog .match-actions {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;z-index:1;}
+.match-actions p {grid-column:1/-1;color:#ad3214;}
+.match-actions .utility-button {white-space:normal;line-height:1.25;padding:5px;font-size:clamp(12px,3vw,14px);}
+.match-off {font-weight:700;min-height:36px;font-size:13px;color:var(--color-brand-blue);}
+.match-waveforms {margin:12px 0 6px;background:white;border:1px solid var(--color-surface-border);border-radius:7px;padding:7px 9px 9px;}
+.match-waveforms figcaption {display:flex;gap:10px;align-items:center;font-size:11px;flex-wrap:wrap;line-height:1.25;font-weight:650;margin-bottom:6px;}
+.match-waveforms figcaption span::before {content:"";display:inline-block;vertical-align:middle;margin-right:4px;background:#c8ddff;width:10px;height:10px;border-radius:2px;}
+.match-waveforms figcaption span + span::before {background:#b53f08;clip-path:polygon(0 0, 100% 0, 50% 100%);}
+.match-waveforms strong {margin-left:auto;font-variant-numeric:tabular-nums;}
+.match-lanes {position:relative;display:grid;gap:3px;margin-left:21px;}
+.match-lanes > div:has(canvas) {position:relative;}
+.match-lanes b {position:absolute;left:-22px;top:50%;transform:translateY(-50%);font-size:12px;}
+.match-lanes canvas {display:block;width:100%;height:clamp(38px,5.6vh,64px);border-radius:3px;background:#faf9f6;}
+.match-lanes .match-cursor {position:absolute;top:0;bottom:0;width:1.5px;background:#231e1a;box-shadow:0 0 0 .7px #fff;}
+.match-lanes input[type=range] {position:absolute;top:0;bottom:0;width:100%;height:100%;cursor:crosshair;opacity:0;}
+.match-lanes:focus-within {outline:1px solid var(--color-brand-blue);}
+.match-dialog {scroll-padding-block:52px 64px;}
+.match-dialog header {position:sticky;top:0;z-index:2;background:var(--color-surface-main);}
+.match-dialog header button {flex:none;}
+.match-dialog fieldset:disabled {opacity:.72;}
+.match-dialog .time-content:disabled .time-fields {opacity:1;}

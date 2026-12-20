@@ -23,7 +23,7 @@ The project is built as a client-side React application. Users can open an audio
 - [EQ, loudness, noise gate, spectral repair, de-noise, de-click and de-hum](#whole-track-processing) with previews
 - [Local stem separation](docs/STEM-SEPARATION.md) with four independent gains, solo, mute and editable tabs
 - [Pitch automation and time stretching](#pitch-and-time) with independent playback speed
-- [Automatic time alignment](#matching-time) for comparing mixes with different lead-ins
+- [Automatic time alignment](#matching-time) for comparing mixes and vocal takes
 - [Manual and instant gain edits with adjustable edge hardness](#adjusting-gain)
 - Undo and redo history for audio operations
 - Playback transport with [Solo and Invert](#listening-to-a-selection), [selection looping](#looping-a-selection) and volume control
@@ -168,6 +168,8 @@ In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. T
 
 ### Equalizer
 
+During playback, the amber trace shows the current output spectrum from −90 to 0 dBFS. It shares the frequency axis with the EQ curve. The same trace appears in **Stereo image → Advanced width**. Xpectrum combines the power of both playback channels so opposite polarities remain visible. Spectrum updates stop when the plot is hidden or playback pauses.
+
 Drag a numbered point horizontally for frequency and vertically for gain. Select the band to change shape, frequency, gain or Q numerically. Low cut, high cut and notch use frequency and Q. Add up to eight bands and bypass individual ones with their checkboxes. Drag the **Amount** dial up or right, or focus it and use the arrow keys. At 0% the signal passes unchanged. At 100% each band has its configured response. The dial scales shelf and bell gains in dB and blends each cut or notch with unity.
 
 - **Low latency** uses a cascade of biquads. Play while adjusting. The player crossfades filter changes. The real-time filter runs after playback speed and selection processing. Audition at 1× without Solo to hear the full-track response.
@@ -228,15 +230,25 @@ Run `node --import tsx bench/time-preview.mjs 180` to compare preparation of 4,0
 - **Music** preserves pitch using the [Signalsmith Stretch](https://github.com/Signalsmith-Audio/signalsmith-stretch) spectral engine ([MIT license](public/signalsmith-stretch-LICENSE.txt)). **Rhythm** preserves pitch using short, correlated waveform overlaps. **Varispeed** links pitch to local speed with bandlimited resampling. Extreme shifts and short intervals can introduce artifacts.
 - The player renders audio near the cursor first. While you drag, the graph projects the source spectrum and waveform onto the new timeline. The completed render replaces the estimate with measured samples and a new spectrogram. The cursor follows output time on the graph. The transport retains the original recording position until you apply the edit. Footer speed runs independently and never changes exports. Applying updates the selection, playhead and waveform, and retimes video preview and picture export. Video retiming requires browser support for decoding and encoding the picture.
 
+After you apply a stretch, reopen **Time stretch** to refine it. Pins follow the sounds to their rendered positions. Duration and curve values return to 100% so you can make a new adjustment from the current timing. Pinch to zoom in when pins are close together. Undo and redo recall the corresponding anchors for that recording during the session.
+
 ## Matching time
 
-Choose **Match → Time alignment**, pick a reference and select **Find offsets**. Xpectrum compares transients and refines the delay with waveform correlation. The result is one offset per recording. This works best for versions of the same performance with different lead-ins. **Fit** shows correlation strength. Repeated patterns can have several plausible matches. The tool does not correct clock drift or different tempos.
+Open two or more recordings, choose **Match → Time alignment** and select a reference letter.
 
-Enable **Preview**, play, and switch between letter buttons to compare. **Apply alignment** keeps the offsets for switching, loops and meter overlays in this session. Unmatched takes retain their original timing. Turning off alignment leaves loudness matching intact. A time stretch clears the old alignment. Both matching tools affect monitoring only.
+- For two mixes of the same performance, use **Fixed offset → Find offsets**. The search compares transients and refines the delay using waveform correlation.
+- For separate recordings of a vocal phrase, try **Vocal takes → Find matches**. The search compares changes in spectral energy across frequency bands at several tempos. It then adjusts local timing along the best paths, using pitch-preserving waveform overlaps. **Max stretch** limits the duration change of each interval. The default ±20% allows 80–120% of the original interval. Set the limit to zero for a fixed offset.
+- Open **Search settings** to narrow a search around an expected delay. If B sings the phrase about two seconds later than A, try an expected offset of 2 s with a search radius of 0.5 s. A radius of zero searches the entire recording. Raise minimum overlap or fit to reject weaker matches. Overlap is measured against the shorter take. Smaller anchor spacing follows individual syllables more closely.
+
+The waveform overview shows the complete aligned takes. Blue highlights mark matching passages, orange ticks show stretch pins and the vertical cursor follows the active take. Tap to seek. If a phrase repeats, choose an alternative offset beside the take. Fit is a similarity score. Check the result by ear with **Preview**, **Play** and the letter buttons before rendering.
+
+**Match playback to A** keeps the alignment for A/B switching, loops and meter overlays in this session. The files and exports retain their original timing. **Turn off alignment** leaves any linked loudness gains intact.
+
+**Render match to A** writes the timing into the editor. The shared timeline runs from the earliest aligned start through the latest aligned end. Xpectrum adds silence where necessary, keeping every lead-in and tail. Each file keeps its own sample rate. Unmatched takes stay unchanged. Open **Time stretch → Interval** to adjust the generated pins. Undo applies to the current take. Export each edited take to save it.
 
 ## Matching playback levels
 
-With two or more recordings open, select **Match → Loudness** in the recording bar, pick a reference and check the proposed gains. Choose **Match to A** (or the selected letter) to apply. The button now shows the reference. Reopen it to change the reference or **Turn off** to recover each take’s manual setting. The playback gain dialog also opens **Match loudness**.
+With two or more recordings open, select **Match → Loudness** in the recording bar, pick a reference and check the proposed gains. **Match playback to A** links the faders in this session. Reopen the dialog and choose **Turn off matching** to recover the manual settings. **Render match to A** writes the displayed gains into the matched audio, including any common trim. The matched faders return to 0 dB, and each take has its own undo step. The button labels follow the selected reference letter.
 
 The target is the reference’s full-track integrated LUFS plus its manual playback gain. For example, a −14 LUFS reference at −2 dB sets a −16 LUFS target. A −21 LUFS take receives +5 dB. If a take would exceed +12 dB gain or 0 dBFS sample peak, Xpectrum lowers the whole group by the same amount and shows the reduction. This check covers source samples only. Intersample peaks, Solo and speed processing can still exceed full scale.
 
@@ -352,7 +364,7 @@ Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet
 
 ## Metering
 
-Choose **Metering** to see the signal before the playback volume control. Drag a meter’s title to preview its placement. Drag the lower-right corner to resize continuously. Green guides show alignment with neighboring cards. See [arranging meters](docs/METERING.md#arranging-meters). Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
+Choose **Metering** to see the signal before the playback volume control. Drag a meter’s title to preview its placement. Drop onto the upper or lower half of another chart to stack two meters within the row. Drag the lower-right corner to resize continuously. Green guides show alignment with neighboring cards. See [arranging meters](docs/METERING.md#arranging-meters). Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
 
 The **Pitch** meter shows the current notes in blue and recent changes in gray. Choose **Single note** in its settings for a tuner or **Chords** to estimate up to six simultaneous pitches. Pause to inspect a chord, change the A4 reference or switch between sharps and flats.
 

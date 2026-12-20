@@ -118,14 +118,42 @@ export function joinWarps(previous: Point[] | undefined, warp: Point[]) {
     .map((t) => ({ x: t, y: mapTime(warp, mapTime(previous, t)) }));
 }
 
-export function mapRegions(areas: SelectionArea[], map: Point[]) {
+export function mapRegions(areas: SelectionArea[], map: Point[], duration = map.at(-1).y) {
   const end = map.at(-1);
-  const convert = (x: number) => mapTime(map, x * end.x) / end.y;
+  const convert = (x: number) => mapTime(map, x * end.x) / duration;
   return areas.map((s) => ({
     ...s,
     startX: convert(s.startX),
     endX: convert(s.endX),
-    brushSizeXNorm: s.brushSizeXNorm && (s.brushSizeXNorm * end.x) / end.y,
+    brushSizeXNorm: s.brushSizeXNorm && (s.brushSizeXNorm * end.x) / duration,
     points: s.points?.map((p) => ({ ...p, x: convert(p.x) })),
   }));
+}
+
+// Anchors follow the rendered sound. A fresh edit starts at unity so reopening
+// the tool cannot stretch the same intervals a second time. Keep both modes.
+export function rebaseStretch(tool: Stretch, warp: Point[], duration: number, automatic = false): Stretch {
+  const source = warp.at(-1).x;
+  const at = (x: number) => Math.min(1, Math.max(0, mapTime(warp, x * source) / duration));
+  const points = tool.pins.map((p) => at(p.x));
+  if (automatic) for (const p of warp) points.push(p.y / duration);
+  const anchors = [0, ...points.filter((x) => x > 0 && x < 1 - 1e-10).sort((a, b) => a - b), 1].filter(
+    (x, i, list) => !i || x - list[i - 1] > 1e-10,
+  );
+  const pins = anchors.map((x) => ({ x, y: x }));
+  const curve = tool.curve
+    .map((p, i) => ({
+      x: i === 0 ? 0 : i === tool.curve.length - 1 ? 1 : tool.mode === 'curve' && !automatic ? p.x : at(p.x),
+      y: 0,
+    }))
+    .filter((p, i, list) => !i || p.x > list[i - 1].x);
+  return {
+    ...tool,
+    percent: 100,
+    pins,
+    curve,
+    ...(automatic && warp.length > 2
+      ? { mode: 'interval' as const, algorithm: 'rhythm' as const, preserve: true }
+      : {}),
+  };
 }

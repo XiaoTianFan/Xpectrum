@@ -222,6 +222,11 @@ export function TimeLayer({ audio, view, size }: PlotProps) {
       ? [-1, 0, 1]
       : [0.5, 0.75, 1, 1.5, 2].map(Math.log2);
   const stroke = '#007359';
+  // Vocal matches can have several pins per syllable. Keep every pin
+  // selectable, reserving space for the selected label when zoomed out.
+  const handles: { j: number; b: number; box: number; color: string }[] = [];
+  let lastLabel = -Infinity,
+    lastLine = -Infinity;
   const focus = active ? x(envelope ? active.x : active.y) : -1;
   const duration = pitch
     ? audio.duration
@@ -287,7 +292,15 @@ export function TimeLayer({ audio, view, size }: PlotProps) {
                 b = x(q.y),
                 locked = j === 0 || j === points.length - 1;
               if (Math.max(a, b) < 0 || Math.min(a, b) > w) return null;
-              const color = j === index ? '#172e86' : stroke;
+              const chosen = j === index;
+              const box = j >= 1000 ? 42 : j >= 100 ? 34 : 26;
+              const labelled = chosen || (!locked && b - lastLabel > box + 5 && Math.abs(b - focus) > box + 5);
+              if (labelled) lastLabel = b;
+              const sparse = chosen || locked || Math.abs(b - a) > 2 || (b - lastLine > 3 && Math.abs(b - focus) > 3);
+              if (!sparse) return null;
+              lastLine = b;
+              const color = chosen ? '#172e86' : stroke;
+              if (!locked && labelled) handles.push({ j, b, box, color });
               const arrow = Math.sign(b - a);
               const d = 'M' + a + ' 0V' + h;
               return (
@@ -301,19 +314,20 @@ export function TimeLayer({ audio, view, size }: PlotProps) {
                       <path d={'M' + b + ' ' + h * 0.42 + 'l' + -8 * arrow + ' -5v10Z'} fill={color} />
                     </>
                   )}
-                  <path d={'M' + b + ' 0V' + h} stroke="white" strokeWidth="5" />
-                  <path d={'M' + b + ' 0V' + h} stroke={color} strokeWidth="2.5" />
-                  {!locked && (
-                    <g transform={'translate(' + b + ' ' + h * 0.5 + ')'}>
-                      <rect x="-13" y="-14" width="26" height="28" fill={color} rx="6" stroke="white" strokeWidth="2" />
-                      <text y="4" textAnchor="middle" style={{ fill: 'white' }}>
-                        {j}
-                      </text>
-                    </g>
-                  )}
+                  <path d={'M' + b + ' 0V' + h} stroke="white" strokeWidth={labelled ? 5 : 2} />
+                  <path d={'M' + b + ' 0V' + h} stroke={color} strokeWidth={labelled ? 2.5 : 1} />
+                  {!locked && !labelled && <circle cx={b} cy={h * 0.5} r="2.5" fill={color} />}
                 </g>
               );
             })}
+            {handles.map(({ j, b, box, color }) => (
+              <g key={j} transform={'translate(' + b + ' ' + h * 0.5 + ')'}>
+                <rect x={-box / 2} y="-14" width={box} height="28" fill={color} rx="6" stroke="white" strokeWidth="2" />
+                <text y="4" textAnchor="middle" style={{ fill: 'white', fontSize: 11 }}>
+                  {j}
+                </text>
+              </g>
+            ))}
           </>
         )}
       </svg>

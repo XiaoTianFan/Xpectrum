@@ -4,6 +4,7 @@ import { useAppStore } from '../../store';
 import { parameterReset } from '../parameterReset';
 import type { Image } from '../../lib/processors/dynamics';
 import { crossoverLimits, defaultWidths, widthAt, type WidthBand } from '../../lib/processors/stereoWidth';
+import { LiveSpectrum, SpectrumKey } from './LiveSpectrum';
 import { Slider } from './Controls';
 
 type Handle = { index: number; field: 'hz' | 'width' };
@@ -57,7 +58,7 @@ function WidthGraph({
       viewBox="0 0 300 154"
       className="width-graph"
       role="img"
-      aria-label="Stereo width by frequency. Drag circles vertically for width and dividers horizontally for crossover frequency."
+      aria-label="Stereo width by frequency with live playback spectrum. Drag circles vertically for width and dividers horizontally for crossover frequency."
       {...parameterReset(() => {
         const handle = lastHandle.current;
         if (handle && bands[handle.index]) reset(handle);
@@ -124,6 +125,7 @@ function WidthGraph({
             </text>
           </g>
         ))}
+      <LiveSpectrum low={low} high={nyquist} x0={x0} x1={x1} y0={y0} y1={y1} />
       <polyline points={points} fill="none" stroke="#002fa7" strokeWidth="2.4" strokeLinejoin="round" />
       {bands.map(
         (b, i) =>
@@ -236,7 +238,7 @@ export function StereoWidth({ value, rate, mono }: { value: Image; rate: number;
         {...parameterReset(() => toggle(false))}
         onClick={() => toggle(!advanced)}
       >
-        Advanced width <ChevronDown size={16} />
+        Advanced width {advanced && <SpectrumKey />} <ChevronDown size={16} />
       </button>
       {advanced && (
         <>

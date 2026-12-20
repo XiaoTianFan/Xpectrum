@@ -1,3 +1,4 @@
+import { alignedAudio } from '../processors/alignedPlayback';
 import { offsetBetween, type Alignment } from '../processors/alignment';
 import { PlaybackLoop, type PlaybackSource } from '../dsp/playbackLoop';
 import { PcmAudio, sampleBuffer } from '../dsp/pcm';
@@ -19,8 +20,8 @@ export function meterSources(files: Recording[], ids: number[], active: AudioHis
   let primary: Reference;
   for (const { id, color, label, parked } of files) {
     if (!ids.includes(id)) continue;
-    if (!parked) primary = { color, label, audio: active.audioBuffer };
-    else references.push({ color, label, ...(match && {offset:offsetBetween(match,reference,id)}), audio: parked.audioHistory[parked.currentHistoryIndex].audioBuffer });
+    if (!parked) primary = { color, label, audio: alignedAudio(active.audioBuffer, match?.offsets[id]) };
+    else references.push({ color, label, ...(match && {offset:offsetBetween(match,reference,id)}), audio: alignedAudio(parked.audioHistory[parked.currentHistoryIndex].audioBuffer, match?.offsets[id]) });
   }
   if (primary && references.length) return { primary, references };
 }

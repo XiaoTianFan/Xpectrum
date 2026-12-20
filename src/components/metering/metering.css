@@ -55,8 +55,9 @@
 .meter-icon:hover { color:var(--color-brand-blue); background:#e3e0da; }
 .stop-input { color:#a43318; border-color:#bd9688; }
 .meter-scroll { flex:1; min-height:0; overflow:auto; overscroll-behavior:contain; overflow-anchor:none; }
-.meter-grid { display:flex; flex-wrap:wrap; align-items:flex-start; padding:6px calc(var(--gutter) - 5px); }
-[data-meter] { position:relative; flex:none; min-width:0; min-height:0; padding:5px; }
+.meter-grid { padding:6px calc(var(--gutter) - 5px); }
+.meter-plane { position:relative; }
+[data-meter] { position:absolute; min-width:0; min-height:0; padding:5px; }
 .meter-tile {
   display:flex;
   flex-direction:column;
@@ -154,6 +155,8 @@
   font-variant-numeric:tabular-nums;
   z-index:61;
 }
+[data-stack-target] .meter-tile { outline:2px solid #008573; outline-offset:-2px; }
+[data-stacked] .meter-grip svg { color:var(--color-brand-blue); }
 [data-snap-x] .meter-tile::after, [data-snap-y] .meter-tile::after {
   content:"";
   position:absolute;

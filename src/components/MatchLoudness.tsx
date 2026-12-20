@@ -5,6 +5,7 @@ import { useAppStore, type AppState } from '../store';
 import { measureLevels, trackLevels } from '../lib/analysis/measureLevels';
 import { eligible, matchedDb, planMatch, type MatchSource } from '../lib/loudnessMatch';
 import { gainLabel, muteDb } from '../lib/playbackGain';
+import { MatchActions } from './MatchActions';
 import { TimeMatch } from './TimeMatch';
 import './matchLoudness.css';
 
@@ -91,7 +92,7 @@ function MatchDialog({ progress, error }: { progress: number; error: boolean }) 
   const reference = ready && !valid.some(t => t.id === choice) ? valid[0]?.id : choice;
   const label = files.find(file => file.id === reference)?.label;
   const plan = ready ? planMatch(sources, reference, match) : null;
-  const same = !!match && match.reference === reference;
+  const busy = useAppStore(s=>s.isProcessing);
   useEffect(() => { dialog.current.showModal(); }, []);
   function close() { dialog.current.close(); }
   return <dialog ref={dialog} aria-labelledby="match-title" className="match-dialog"
@@ -102,8 +103,8 @@ function MatchDialog({ progress, error }: { progress: number; error: boolean }) 
         <button aria-label="Close matching" onClick={close}><X size={18}/></button>
       </header>
       <div className="match-views">
-        <button aria-pressed={!timing} onClick={()=>setTiming(false)}>Loudness</button>
-        <button aria-pressed={timing} onClick={()=>setTiming(true)}>Time alignment</button>
+        <button disabled={busy} aria-pressed={!timing} onClick={()=>setTiming(false)}>Loudness</button>
+        <button disabled={busy} aria-pressed={timing} onClick={()=>setTiming(true)}>Time alignment</button>
       </div>
       {timing?<TimeMatch close={close}/>:<>
       <p>Pick a reference. Its integrated LUFS and manual playback gain set the target for all takes.</p>
@@ -119,7 +120,7 @@ function MatchDialog({ progress, error }: { progress: number; error: boolean }) 
           return <label key={file.id} data-selected={checked && (usable || !ready)}
             style={{ '--track': file.color } as CSSProperties}>
             <span className="match-file">
-              <input type="radio" name="match-reference" disabled={excluded} checked={checked}
+              <input type="radio" name="match-reference" disabled={excluded || busy} checked={checked}
                 aria-label={'Reference ' + file.label + ' · ' + file.name} onChange={() => setChoice(file.id)} />
               <b>{file.label}</b><span title={file.name}>{file.name}</span>
             </span>
@@ -141,17 +142,9 @@ function MatchDialog({ progress, error }: { progress: number; error: boolean }) 
           </>}
       </div>
       {ready && valid.length < files.length && <p>Muted, silent and short takes keep their manual gains.</p>}
-      <p>Playback only. The slider adjusts matched takes together. Turn matching off to restore manual gains.</p>
-      <div className="match-actions">
-        <button className="utility-button" onClick={() => {
-          if (match) state.setLoudnessMatch(null);
-          close();
-        }}>{match ? 'Turn off' : 'Cancel'}</button>
-        <button className="utility-button primary" disabled={!plan} onClick={() => {
-          state.setLoudnessMatch(plan);
-          close();
-        }}>{same ? 'Done' : label ? 'Match to ' + label : 'Match'}</button>
-      </div>
+      <p>Match playback links the faders for comparison. Turn it off to restore your manual gains.</p>
+      <MatchActions label={label} plan={plan && {level:plan}} apply={()=>state.setLoudnessMatch(plan)}
+        turnOff={match ? ()=>state.setLoudnessMatch(null) : undefined} close={close}/>
       </>}
     </div>
   </dialog>;

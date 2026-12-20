@@ -1,3 +1,4 @@
+import { activeAlignment, alignedAudio, playbackMap as previewWarp } from './processors/alignedPlayback';
 import { offsetBetween } from './processors/alignment';
 import { mapRegions, mapTime } from './processors/warp';
 import { playbackDb } from './loudnessMatch';
@@ -36,6 +37,15 @@ const rangeListeners = new Set<PlayedRange>();
 export function observePlayback(listener: PlayedRange) {
   rangeListeners.add(listener);
   return () => { rangeListeners.delete(listener); };
+}
+
+// Tap the actual output after preview processing, rate changes and gain.
+// Use the existing position reports for timing, including after a new
+// worklet replaces the previous one on a sample-rate change.
+export function observePlaybackOutput(draw: (node: AudioWorkletNode, session: number) => void) {
+  return observePlayback(() => {
+    if (workletNode && useAppStore.getState().isPlaying) draw(workletNode, session);
+  });
 }
 
 // Mobile browsers may only unlock audio during the original click or key event.
@@ -115,7 +125,7 @@ export function useAudioPlayback() {
   useEffect(() => {
     const state = useAppStore.getState();
     const duration = state.audioHistory[state.currentHistoryIndex]?.duration ?? 0;
-    pauseOffsetSeconds = duration * state.playheadProgress / 100;
+    pauseOffsetSeconds = mapTime(warp, duration * state.playheadProgress / 100);
     latestWorkletPositionSeconds = pauseOffsetSeconds;
     endedPlayback = false;
     continued.current = !!currentBuffer && state.isPlaying && continueRecording(currentBuffer, loop);
@@ -504,17 +514,17 @@ function seekToSeconds(seconds: number, duration: number, sampleRate: number) {
   });
 }
 
-function previewWarp(s: AppState) {
-  return s.monitor?.kind==='rendered' && s.monitor.listen ? s.monitor.map : undefined;
-}
 function previewRegions() {
   const state=useAppStore.getState(), warp=previewWarp(state);
   return warp ? mapRegions(state.selections,warp) : state.selections;
 }
 function monitorBuffer(state: AppState) {
   const monitor = state.monitor;
-  if (monitor?.kind === 'rendered' && monitor.listen) return monitor.removed ? monitor.difference : monitor.buffer;
-  return state.audioHistory[state.currentHistoryIndex]?.audioBuffer ?? null;
+  if (!state.alignmentPreview && monitor?.kind === 'rendered' && monitor.listen) {
+    const audio = monitor.removed ? monitor.difference : monitor.buffer;
+    return monitor.map ? audio : alignedAudio(audio,activeAlignment(state));
+  }
+  return alignedAudio(state.audioHistory[state.currentHistoryIndex]?.audioBuffer, activeAlignment(state)) ?? null;
 }
 
 function getCurrentBuffer() {

@@ -45,9 +45,9 @@ During live input the system may use a separate communications volume. Selecting
 
 [Open two or more recordings](../README.md#comparing-recordings). Under **Listen**, select the recording to hear. Under **Overlay**, add or remove other takes to measure alongside it. Each letter uses the same color across all meters. The audible file is always included. Overlapping plots use transparency, and numeric readings use separate labels. The frequency probe gives the values at the same frequency on each layer. A track that has ended stops contributing readings.
 
-Xpectrum aligns the files by elapsed seconds. Each layer reads the corresponding samples at its own rate and keeps independent filter state. Changing which files are in the group starts a new comparison. Switching the audible file within that group at the same point preserves accumulated measurements. Resetting one meter clears its layers together.
+By default Xpectrum aligns the files by elapsed seconds. With [time alignment](../README.md#matching-time) enabled, overlays follow the chosen offsets and local stretches on a shared clock. Each layer reads the corresponding samples at its own rate and keeps independent filter state. Changing which files are in the group starts a new comparison. Switching the audible file within that group at the same point preserves accumulated measurements. Resetting one meter clears its layers together.
 
-When the sample rates and loop boundaries match, the playback worklet takes the next frame from the newly selected file. This prevents a switch from repeating the time between screen updates. At different rates the browser may pause briefly while it reopens the audio output at the new file’s native rate. Files with different lead-ins still need to be aligned before comparison.
+When the sample rates and loop boundaries match, the playback worklet takes the next frame from the newly selected file. This prevents a switch from repeating the time between screen updates. At different rates the browser may pause briefly while it reopens the audio output at the new file’s native rate. Choose **Match → Time alignment** to correct different lead-ins before comparison.
 
 Pause holds the current readings. Change the overlay group or scrub while paused to preview up to three seconds ending at the cursor. With a loop, the preview follows at most one pass through the selected intervals. **Preview** shows the window length. Playback starts a fresh measurement after a preview.
 
@@ -69,9 +69,13 @@ True peak already holds a maximum. Loudness and dynamics have program measuremen
 
 Drag a meter’s title to move it. A blue striped outline marks its destination and shows the position number. The other cards move to their proposed locations before you release. Drag near the top or bottom to scroll. Escape cancels a drag.
 
+To stack two meters beside a tall meter, drag the title of **Loudness** into the lower half of the **Dynamics** chart. Release when the striped preview says **Stack below Dynamics**. The column shares the row height with **Stereo spread**. Drop on the upper half to stack above. Add further meters the same way. A column grows if the meters would otherwise be too short to read.
+
+Drag an upper card’s lower-right corner to move the divider. The bottom card’s corner resizes the column. Width changes apply to the entire stack. To move a card back out, drop its title on another title or the side edge of a chart. Stacks are saved separately for wide, medium and narrow layouts.
+
 Drag the lower-right corner to change width and height. The badge shows the card’s dimensions in pixels. Green guides mark nearby matching sizes and edges. Hold Alt to bypass snapping. Automatic neighbors fill spare space and wrap onto another row. On phones, shrink a card far enough to fit another beside it when space permits.
 
-With a keyboard, focus the title and use the arrow keys to reorder. Focus the resize handle and use the arrows for eight-pixel adjustments or Shift and arrows for one pixel.
+With a keyboard, focus the title and use the arrow keys to reorder or detach a meter. Shift and the up or down arrow stack it with the previous or next meter. Focus the resize handle and use the arrows for eight-pixel adjustments or Shift and arrows for one pixel.
 
 Tall cards stack the VU dials and turn Levels and True peak into vertical bars. Stereo spread places low frequencies at the bottom and mirrors the same side-energy value on both sides of the center line. A wider card restores the horizontal layout.
 

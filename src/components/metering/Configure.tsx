@@ -26,7 +26,7 @@ export function Configure({ layout, change, close }: Props) {
           <button aria-label="Close settings" className="meter-icon" onClick={close}><X size={20} /></button>
         </div>
         <div className="settings-content">
-          <p>Drag a title to move a meter or its lower corner to resize it. You can also focus either handle and use the arrow keys.</p>
+          <p>Drag a title onto the upper or lower half of another chart to stack meters. Drop on a title or side edge to move a meter out. Drag a lower corner to resize or adjust a split.</p>
           <div className="settings-count">
             <span>{meterIds.length - layout.hidden.length} of {meterIds.length} visible</span>
             <button disabled={!layout.hidden.length} onClick={() => change({ ...layout, hidden: [] })}>Show all</button>
@@ -45,7 +45,7 @@ export function Configure({ layout, change, close }: Props) {
               );
             })}
           </div>
-          <p>Use the sliders on each meter to adjust its settings. Restore defaults resets the layout, keeping your meter settings.</p>
+          <p>Arrow keys move or resize the focused handle. Shift + ↑ or ↓ on a title stacks with the previous or next meter. Restoring the layout keeps your meter settings.</p>
         </div>
         <div className="settings-actions">
           <button className="utility-button" onClick={() => change(defaultLayout())}><RotateCcw size={15} />Restore defaults</button>

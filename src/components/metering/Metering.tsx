@@ -1,3 +1,4 @@
+import { mapTime } from '../../lib/processors/warp';
 import { timelineMode } from '../../lib/dsp/audition';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, Mic, MonitorSpeaker, RotateCcw, Snowflake, SlidersHorizontal, Square, X } from 'lucide-react';
@@ -140,12 +141,13 @@ export default function Metering({ active }: { active: boolean }) {
     // needs analysis, and active playback supplies its own clock.
     let cancelled = false;
     previewTimer.current = window.setTimeout(async () => {
-      const pcm = file.audioBuffer;
+      const pcm = sources.primary.audio;
       const source = playbackSource(pcm);
       if (source instanceof PlaybackLoop) await source.prepare();
       const state = useAppStore.getState();
       if (cancelled || state.isPlaying || state.audioHistory[state.currentHistoryIndex] !== file) return;
-      setPreview(engine.previewComparison(source, Math.round(pcm.length * pausedAt / 100)));
+      const seconds = mapTime(match?.offsets[state.activeRecording]?.map, file.duration * pausedAt / 100);
+      setPreview(engine.previewComparison(source, Math.round(pcm.sampleRate * seconds)));
     }, 130);
     return () => { cancelled = true; window.clearTimeout(previewTimer.current); };
   }, [engine, file, sources, pausedAt, audition, gainEdges, ranges, repeat]);

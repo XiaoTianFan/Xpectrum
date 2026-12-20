@@ -247,3 +247,17 @@ export async function retime(
   }
   return { planes: output, map: reader.map };
 }
+
+// Match Recordings uses absolute seconds, without normalizing pins to the
+// duration sliders. Chunk boundaries must land on whole synthesis hops.
+export function alignedStream(src: PcmAudio, map: Point[]) {
+  const rate = src.sampleRate;
+  const length = Math.round(map.at(-1).y * rate);
+  const draw = rhythmReader(src);
+  const chunk = 8 * Math.round(rate * .012);
+  return PcmAudio.stream(rate, src.numberOfChannels, length, chunk, (start, count) => {
+    const out = src.planes.map(() => new Float32Array(count));
+    draw({ src, out, offset: start, map, rate, start, end: start + count, progress: () => {} });
+    return out;
+  });
+}

@@ -1,8 +1,11 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Check, GripVertical, RotateCcw, SlidersHorizontal } from 'lucide-react';
 import { MeterId, meters } from '../../lib/metering/catalog';
 import type { MeterEngine } from '../../lib/metering/engine';
-import { arrange, geometry, Layout, meterSize, reorder, resize, snapSize, Size } from '../../lib/metering/layout';
+import {
+  dropZone, geometry, meterSize, placeMeter, planMeters, sizeMeter, snapSize,
+  type Drop, type Layout, type MeterBox, type Plan, type Size,
+} from '../../lib/metering/layout';
 import { MeterCanvas } from './MeterCanvas';
 import type { Waterfall } from './charts';
 import { defaults, type Settings } from '../../lib/metering/settings';
@@ -27,10 +30,18 @@ type Gesture = {
   finish: (commit: boolean) => void;
 };
 
-// Flex bases are rounded to subpixels by browsers. Leave one rounding unit
-// of slack so a complete row cannot wrap its final card by accident.
-function basis(w: number, columns: number) {
-  return 'calc(' + 100 * w / columns + '% - 0.02px)';
+// Both the live preview and committed layout use exactly these bounds.
+function boundsFor(box: MeterBox, grid: ReturnType<typeof geometry>) {
+  return {
+    left: 100 * box.x / grid.columns + '%',
+    top: box.y * grid.step + 'px',
+    width: 100 * box.w / grid.columns + '%',
+    height: box.h * grid.step + 'px',
+  };
+}
+
+function gridHeight(plan: Plan, step: number) {
+  return Math.max(0, ...Array.from(plan.values(), box => box.y + box.h)) * step + 'px';
 }
 
 function MeterButtons({ id, reset, configure, custom }: {
@@ -70,7 +81,8 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
   const [grid, setGrid] = useState(() => geometry(window.innerWidth, window.innerHeight));
   const [announcement, announce] = useState('');
   const [selected, setSelected] = useState<MeterId | null>(null);
-  const sizes = arrange(layout, grid);
+  const plane = useRef<HTMLDivElement>(null);
+  const sizes = useMemo(() => planMeters(layout, grid), [layout, grid]);
   const enabled = [...sizes.keys()];
 
   function end(commit: boolean) {
@@ -96,19 +108,18 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
     };
   }, []);
 
-  function move(id: MeterId, target: MeterId) {
+  function move(id: MeterId, target: MeterId, drop: Drop) {
     if (!target || id === target) return;
-    change({ ...layout, order: reorder(layout.order, id, target) });
-    announce(`${meters[id].name} moved to position ${enabled.indexOf(target) + 1} of ${enabled.length}`);
-  }
-
-  function sizedLayout(id: MeterId, next: Size) {
-    return { ...layout, sizes: { ...layout.sizes, [grid.mode]: { ...layout.sizes[grid.mode], [id]: next } } };
+    change(placeMeter(layout, grid, sizes, id, target, drop));
+    announce(drop === 'move' ? `${meters[id].name} moved to position ${enabled.indexOf(target) + 1} of ${enabled.length}`
+      : `${meters[id].name} stacked ${drop} ${meters[target].name}`);
   }
 
   function size(id: MeterId, next: Size) {
-    change(sizedLayout(id, next));
-    announce(`${meters[id].name} resized to ${Math.round(next.w * grid.unit)} by ${Math.round(next.h * grid.step)} pixels`);
+    const changed = sizeMeter(layout, grid, sizes, id, next);
+    const box = planMeters(changed, grid).get(id);
+    change(changed);
+    announce(`${meters[id].name} resized to ${Math.round(box.w * grid.unit)} by ${Math.round(box.h * grid.step)} pixels`);
   }
 
   function key(e: KeyboardEvent, id: MeterId, action: Action) {
@@ -116,12 +127,14 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
     if (arrow < 0) return;
     e.preventDefault();
     const step = arrow % 2 ? 1 : -1;
-    if (action === 'move') move(id, enabled[enabled.indexOf(id) + step]);
-    else {
+    if (action === 'move') {
+      const drop = e.shiftKey && arrow >= 2 ? (step < 0 ? 'below' : 'above') : 'move';
+      move(id, enabled[enabled.indexOf(id) + step], drop);
+    } else {
       const prev = sizes.get(id);
       const pixels = step * (e.shiftKey ? 1 : 8);
-      size(id, resize({ w: prev.w + (arrow < 2 ? pixels / grid.unit : 0),
-        h: prev.h + (arrow >= 2 ? pixels / grid.step : 0) }, grid.columns, grid.minWidth));
+      size(id, { w: prev.w + (arrow < 2 ? pixels / grid.unit : 0),
+        h: prev.h + (arrow >= 2 ? pixels / grid.step : 0) });
     }
   }
 
@@ -136,6 +149,7 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
     const start = slot.getBoundingClientRect();
     const cards = Array.from(gridRef.current.querySelectorAll<HTMLElement>('[data-meter]'), (el: HTMLElement) => ({
       el, id: el.dataset.meter as MeterId, box: el.getBoundingClientRect(),
+      chart: el.querySelector('canvas').getBoundingClientRect(),
     }));
     const targets = cards.filter(card => card.id !== id).map(card => ({
       id: card.id, ...sizes.get(card.id),
@@ -145,19 +159,15 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
     }));
     let x = origin.x, y = origin.y, free = e.altKey;
     let target: MeterId = id;
-    let next = initial;
+    let drop: Drop = 'move';
+    let next: Size = initial;
     let animation = 0;
     let moved = false;
     e.currentTarget.setPointerCapture(e.pointerId);
 
-    const preview = (plan: Map<MeterId, Size>) => {
-      const order = [...plan.keys()];
-      for (const { el, id: key } of cards) {
-        const { w, h } = plan.get(key);
-        el.style.order = String(order.indexOf(key));
-        el.style.width = basis(w, grid.columns);
-        el.style.height = h * grid.step + 'px';
-      }
+    const preview = (plan: Plan) => {
+      plane.current.style.height = gridHeight(plan, grid.step);
+      for (const { el, id: key } of cards) Object.assign(el.style, boundsFor(plan.get(key), grid));
     };
     const update = (scrollPage = true) => {
       animation = 0;
@@ -181,16 +191,22 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
           const distance = Math.hypot(Math.max(b.left - x, x - b.right, 0), Math.max(b.top - py, py - b.bottom, 0));
           if (distance < best) { best = distance; nearest = card.id; }
         }
-        if (target !== nearest) {
+        const chart = cards.find(card => card.id === nearest).chart;
+        const zone = nearest === id || free ? 'move' :
+          dropZone((x - chart.left) / chart.width, (py - chart.top) / chart.height);
+        if (target !== nearest || drop !== zone) {
           target = nearest;
-          preview(arrange({ ...layout, order: reorder(layout.order, id, target) }, grid));
+          drop = zone;
+          preview(planMeters(placeMeter(layout, grid, sizes, id, target, drop), grid));
+          for (const card of cards) card.el.toggleAttribute('data-stack-target', drop !== 'move' && card.id === target);
         }
-        slot.dataset.placement = meters[id].name + ' · ' + (enabled.indexOf(target) + 1);
+        slot.dataset.placement = drop === 'move' ? meters[id].name + ' · ' + (enabled.indexOf(target) + 1)
+          : 'Stack ' + drop + ' ' + meters[target].name;
       } else {
         const { size: targetSize, width, height } = snapSize({
           w: initial.w + (x - origin.x) / grid.unit,
           h: initial.h + (y - origin.y + host.scrollTop - origin.scroll) / grid.step,
-        }, targets, grid, free ? 0 : 6);
+        }, targets, grid, free ? 0 : 6, initial.stack.length > 1);
         // Preserve the untouched dimension on a purely horizontal or vertical drag.
         const adjustX = x !== origin.x;
         const adjustY = y + host.scrollTop !== origin.y + origin.scroll;
@@ -200,11 +216,13 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
           card.el.toggleAttribute('data-snap-x', adjustX && !!width && (card.id === width || card.id === id));
           card.el.toggleAttribute('data-snap-y', adjustY && !!height && (card.id === height || card.id === id));
         }
-        slot.dataset.placement = Math.round(targetSize.w * grid.unit - (start.width - bounds.width)) + ' × ' +
-          Math.round(targetSize.h * grid.step - (start.height - bounds.height));
-        if (next.w !== targetSize.w || next.h !== targetSize.h) {
+        if (next.w !== targetSize.w || next.h !== targetSize.h || !slot.dataset.placement) {
           next = targetSize;
-          preview(arrange(sizedLayout(id, next), grid));
+          const plan = planMeters(sizeMeter(layout, grid, sizes, id, next), grid);
+          const actual = plan.get(id);
+          slot.dataset.placement = Math.round(actual.w * grid.unit - (start.width - bounds.width)) + ' × ' +
+            Math.round(actual.h * grid.step - (start.height - bounds.height));
+          preview(plan);
         }
       }
     };
@@ -232,12 +250,12 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
         if (animation) cancelAnimationFrame(animation);
         if (moved && commit) {
           update(false);
-          if (action === 'move') move(id, target);
+          if (action === 'move') move(id, target, drop);
           else if (next.w !== initial.w || next.h !== initial.h) size(id, next);
           else preview(sizes);
         } else if (moved) preview(sizes);
         for (const { el } of cards) {
-          el.style.removeProperty('order');
+          delete el.dataset.stackTarget;
           delete el.dataset.snapX;
           delete el.dataset.snapY;
         }
@@ -273,41 +291,49 @@ export function MeterGrid({ layout, change, engine, waterfall, rate, mono, setti
         </div>
       )}
       <div className="meter-grid" ref={gridRef}>
-        {enabled.map(id => {
-          const { w, h } = sizes.get(id);
-          const meter = meters[id];
-          const options = settings[id];
-          const average = 'cumulative' in options && options.cumulative === 'on';
-          return (
-            <section key={id} data-meter={id} aria-label={meter.name}
-              style={{ width: basis(w, grid.columns), height: h * grid.step }}>
-              <div className="meter-tile">
-                <div className="tile-heading">
-                  <button className="meter-grip" aria-label={'Move ' + meter.name}
-                    title={meter.description + '. Drag or use arrow keys to move.'} {...events(id, 'move')}>
-                    <GripVertical size={17} /><span>{meter.name}</span>
+        <div className="meter-plane" ref={plane} style={{ height: gridHeight(sizes, grid.step) }}>
+          {enabled.map(id => {
+            const box = sizes.get(id);
+            const stacked = box.stack.length > 1;
+            const internal = stacked && box.stack.at(-1) !== id;
+            const meter = meters[id];
+            const options = settings[id];
+            const average = 'cumulative' in options && options.cumulative === 'on';
+            return (
+              <section key={id} data-meter={id} aria-label={meter.name}
+                data-stacked={stacked ? box.stack.indexOf(id) + 1 : undefined}
+                style={boundsFor(box, grid)}>
+                <div className="meter-tile">
+                  <div className="tile-heading">
+                    <button className="meter-grip" aria-label={'Move ' + meter.name}
+                      title={meter.description + '. Drop on a title to move or on a chart to stack. Arrow keys move. Shift + ↑ or ↓ stacks.'}
+                      aria-description={stacked ? 'Stacked meter. Use arrows to detach or Shift plus up or down to stack.' :
+                        'Use arrows to move or Shift plus up or down to stack.'} {...events(id, 'move')}>
+                      <GripVertical size={17} /><span>{meter.name}</span>
+                    </button>
+                    {average && <span className="meter-average" title="Cumulative since reset"
+                      data-point={['levels', 'vu', 'balance'].includes(id) || (id === 'correlation' && settings.correlation.mode === 'wide')}>
+                      Avg
+                    </span>}
+                    <MeterButtons id={id}
+                      custom={Object.keys(settings[id]).some(key => settings[id][key] !== defaults[id][key])}
+                      reset={() => { engine.resetMeter(id); announce(meter.name + ' readings cleared'); }}
+                      configure={() => setSelected(id)} />
+                  </div>
+                  <MeterCanvas id={id} engine={engine} rate={rate} mono={mono} settings={settings}
+                    waterfall={id === 'waterfall' ? waterfall : undefined} />
+                  <button className="meter-resize" aria-label={'Resize ' + meter.name}
+                    title={internal ? 'Drag to adjust the split and column width. Use arrows to resize, Shift for one pixel.' :
+                      'Drag to resize. Hold Alt to skip snapping. Use arrows to resize, Shift for one pixel.'} {...events(id, 'resize')}>
+                    <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                      <path d="M3 15 15 3M9 15l6-6" stroke="currentColor" strokeWidth="1.3" />
+                    </svg>
                   </button>
-                  {average && <span className="meter-average" title="Cumulative since reset"
-                    data-point={['levels', 'vu', 'balance'].includes(id) || (id === 'correlation' && settings.correlation.mode === 'wide')}>
-                    Avg
-                  </span>}
-                  <MeterButtons id={id}
-                    custom={Object.keys(settings[id]).some(key => settings[id][key] !== defaults[id][key])}
-                    reset={() => { engine.resetMeter(id); announce(meter.name + ' readings cleared'); }}
-                    configure={() => setSelected(id)} />
                 </div>
-                <MeterCanvas id={id} engine={engine} rate={rate} mono={mono} settings={settings}
-                  waterfall={id === 'waterfall' ? waterfall : undefined} />
-                <button className="meter-resize" aria-label={'Resize ' + meter.name}
-                  title="Drag to resize. Hold Alt to skip snapping. Use arrows to resize, Shift for one pixel." {...events(id, 'resize')}>
-                  <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
-                    <path d="M3 15 15 3M9 15l6-6" stroke="currentColor" strokeWidth="1.3" />
-                  </svg>
-                </button>
-              </div>
-            </section>
-          );
-        })}
+              </section>
+            );
+          })}
+        </div>
       </div>
       {selected && <MeterOptions id={selected} engine={engine} settings={settings} mono={mono} rate={rate}
         apply={apply} close={() => setSelected(null)} />}

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { arrange, defaultLayout, geometry, meterSize, readLayout, reorder, resize, snapSize } from './layout';
+import { dropZone, placeMeter, planMeters, sizeMeter, arrange, defaultLayout, geometry, meterSize, readLayout, reorder, resize, snapSize } from './layout';
 import { meterIds } from './catalog';
 
 test('automatic widths fill open space without changing stored sizes or order', () => {
@@ -106,4 +106,46 @@ test('width and height align independently to nearby dimensions and edges in pix
   assert.deepEqual(snapSize({ w: 6.72, h: 24.1 }, sizes, grid).size, { w: 6.7, h: 24 });
   assert.deepEqual(snapSize({ w: 3.49, h: 26.5 }, sizes, grid).size, { w: 3.49, h: 26.5 });
   assert.deepEqual(snapSize({ w: 20, h: 2 }, [], grid).size, { w: 12, h: 21 });
+});
+
+test('meter stacks fit a tall neighbor, split, resize, hide, persist and detach independently', t => {
+  const prev = Object.getOwnPropertyDescriptor(globalThis,'localStorage');
+  t.after(() => {
+    if (prev) Object.defineProperty(globalThis,'localStorage',prev);
+    else Reflect.deleteProperty(globalThis,'localStorage');
+  });
+  const grid = geometry(1280,525);
+  let layout = defaultLayout();
+  const first = ['spread','dynamics','history','loudness','vu'] as const;
+  const hidden = meterIds.filter(id => !first.some(f=>f===id));
+  layout.order = [...first,...hidden];
+  layout.hidden = hidden;
+  layout.sizes.wide = {spread:{w:2.55,h:56},dynamics:{w:3.7,h:29},history:{w:5.75,h:56}};
+  const plan = () => planMeters(layout,grid);
+  assert.equal(dropZone(.15,.25),'move');
+  assert.equal(dropZone(.5,.25),'above');
+  assert.equal(dropZone(.55,.75),'below');
+  const original = plan().get('spread');
+  layout = placeMeter(layout,grid,plan(),'loudness','dynamics','below');
+  assert.deepEqual(plan().get('spread'),original);
+  assert.equal(plan().get('loudness').y,28);
+  assert.equal(plan().get('dynamics').h,28);
+  assert.equal(plan().get('history').y,0);
+  assert.equal(planMeters(layout,geometry(390,700)).get('loudness').stack.length,1);
+  layout = sizeMeter(layout,grid,plan(),'dynamics',{w:3.25,h:24});
+  assert.equal(plan().get('loudness').w,3.25);
+  assert.equal(plan().get('loudness').h,32);
+  layout = sizeMeter(layout,grid,plan(),'loudness',{w:3.25,h:42});
+  assert.equal(plan().get('dynamics').h,24);
+  layout = placeMeter(layout,grid,plan(),'vu','loudness','above');
+  assert.deepEqual(plan().get('loudness').stack,['dynamics','vu','loudness']);
+  Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{getItem:()=>JSON.stringify(layout)}});
+  assert.deepEqual(readLayout().stacks,layout.stacks);
+  layout.hidden = [...hidden,'vu'];
+  assert.equal(plan().get('loudness').stack.length,2);
+  assert.ok(Math.abs(plan().get('loudness').h+plan().get('dynamics').h-66)<1e-7);
+  layout.hidden = hidden;
+  layout = placeMeter(layout,grid,plan(),'loudness','history','move');
+  assert.equal(plan().get('loudness').stack.length,1);
+  assert.deepEqual(plan().get('vu').stack,['dynamics','vu']);
 });
