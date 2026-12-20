@@ -1,3 +1,4 @@
+import { CrossoverBlocks } from './prediction';
 import { fft, inverseFft } from '../fft';
 import { zeroPhaseHighpass } from './stereoWidth';
 
@@ -8,17 +9,26 @@ export const lowStride = (rate: number, limit: number) => Math.max(1, Math.floor
 export function lowBand(input: Float32Array, rate: number, limit: number, hop: number) {
   const stride = lowStride(rate, limit);
   const step = stride * hop;
-  const high = input.slice();
-  zeroPhaseHighpass(high, rate, Math.min(limit, 0.43 * rate));
+  const hz = Math.min(limit, 0.43 * rate);
   const low = new Float32Array(Math.ceil(input.length / stride));
   const frames = Math.ceil(input.length / step);
   const upper = new Float64Array(frames);
-  for (let j = 0; j < low.length; j++) low[j] = input[j * stride] - high[j * stride];
-  for (let j = 0; j < frames; j++) {
-    const end = Math.min(input.length, (j + 1) * step);
-    let power = 0;
-    for (let i = j * step; i < end; i++) power += high[i] * high[i];
-    upper[j] = power / (end - j * step);
+  const windows = new CrossoverBlocks(rate, input.length, Math.min(hz, rate * 0.5 - hz), step);
+  const { pad, block } = windows;
+  const scratch = new Float32Array(windows.size);
+  for (let start = 0; start < input.length; start += block) {
+    const source = windows.read(input, start);
+    const high = scratch.subarray(0, source.length);
+    high.set(source);
+    zeroPhaseHighpass(high, rate, hz);
+    const end = Math.min(input.length, start + block);
+    for (let i = start; i < end; i += stride) low[i / stride] = input[i] - high[pad + i - start];
+    for (let j = start; j < end; j += step) {
+      const stop = Math.min(end, j + step);
+      let power = 0;
+      for (let i = j; i < stop; i++) power += high[pad + i - start] ** 2;
+      upper[j / step] = power / (stop - j);
+    }
   }
   return { low, upper, step, stride, sr: rate / stride };
 }

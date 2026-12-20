@@ -1,3 +1,4 @@
+import { edgePeriod } from './prediction';
 import { foldChannel } from '../dsp/surround';
 import { portableConvolution, type Convolution } from './convolution';
 import { inspect, type Detector } from './trueCeiling';
@@ -43,48 +44,6 @@ export function normalize(
   };
 }
 
-// Only extrapolate a repeating edge if whole cycles match in the
-// neighboring audio. The left and right searches are independent.
-function extension(x: Float32Array, rate: number, right: boolean, dc: number) {
-  const limit = Math.min(Math.floor(rate * 0.08), Math.floor(x.length / 2));
-  const count = Math.min(limit, Math.ceil(rate * 0.055)),
-    min = Math.ceil(rate * 0.004);
-  if (count < min || count < 48) return 0;
-  const base = right ? x.length - count : 0,
-    sign = right ? -1 : 1;
-  const probes = Array.from(
-    { length: 32 },
-    (_, j) => Math.floor(((j + 0.5 + 0.4 * Math.sin(15 * j)) * count) / 32) + base,
-  );
-  let power = 0;
-  for (const k of probes) power += (x[k] - dc) * (x[k] - dc);
-  let error = power * 0.00015,
-    best = 0;
-  if (error < 1e-24) return 0;
-  for (let d = min; d <= limit; d++) {
-    let e = 0;
-    for (let i = 0; i < probes.length && e < error; i++) {
-      const k = probes[i],
-        delta = x[k] - x[k + sign * d];
-      e += delta * delta;
-    }
-    if (e < error) {
-      best = d;
-      error = e;
-    }
-  }
-  if (!best) return 0;
-  let diff = 0,
-    energy = 0;
-  for (let j = 0; j < Math.max(best, count); j++) {
-    const k = right ? x.length - 1 - j : j;
-    const delta = x[k] - x[k + sign * best];
-    diff += delta * delta;
-    energy += (x[k] - dc) * (x[k] - dc);
-  }
-  return diff < energy * 0.0001 ? best : 0;
-}
-
 // A longer, odd, Blackman-Harris tapered Hilbert transform covers four
 // cycles at 20 Hz. Process independent channels as a complex pair.
 function hilbert(rate: number, planner: Convolution) {
@@ -103,7 +62,7 @@ function hilbert(rate: number, planner: Convolution) {
     work = [filter.re, filter.im];
   return (data: Float32Array[], means: number[], progress: (n: number) => void) => {
     const out = data.map((x) => new Float32Array(x.length));
-    const pad = data.map((x, j) => [extension(x, rate, false, means[j]), extension(x, rate, true, means[j])]);
+    const pad = data.map((x, j) => [edgePeriod(x, rate, false, means[j]), edgePeriod(x, rate, true, means[j])]);
     const length = data[0].length;
     for (let start = 0; start < length; start += step) {
       const a = start - radius,

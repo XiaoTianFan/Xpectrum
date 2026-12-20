@@ -372,32 +372,32 @@ export function fade(planes: Float32Array[], spans: SampleSpan[], opt: Fade) {
 export function image(planes: Float32Array[], rate: number, opt: Image, progress?: (n: number) => void) {
   const mono = planes.length === 1;
   const [l, r] = mono ? [planes[0], new Float32Array(planes[0].length)] : planes;
-  const width = opt.advanced ? 100 : opt.width,
-    side = width / 200,
-    pan = opt.pan / 90;
+  const pan = opt.pan / 90;
   if (mono) {
     const angle = ((pan + 1) * Math.PI) / 4;
+    const gl = pan === 1 ? 0 : Math.cos(angle),
+      gr = Math.sin(angle);
     for (let i = 0; i < l.length; i++) {
-      r[i] = l[i] * Math.sin(angle);
-      l[i] *= Math.cos(angle);
+      r[i] = l[i] * gr;
+      l[i] *= gl;
     }
-  } else if (width !== 100 || pan !== 0) {
-    const a = (Math.max(0, pan) * Math.PI) / 2,
-      b = (Math.min(0, pan) * Math.PI) / 2;
-    const ll = Math.cos(a),
-      lr = Math.sin(a),
-      rl = -Math.sin(b),
-      rr = Math.cos(b);
-    for (let i = 0; i < l.length; i++) {
-      const left = l[i],
-        right = r[i],
-        m = (left + right) * 0.5,
-        s = (left - right) * side;
-      l[i] = (m + s) * ll + (m - s) * rl;
-      r[i] = (m + s) * lr + (m - s) * rr;
+  } else if (pan) {
+    // Equal-power crossfeed on the speaker moving toward the other.
+    // Exact zero at the extremes also keeps silent channels silent.
+    const from = pan > 0 ? l : r,
+      to = pan > 0 ? r : l;
+    const angle = (Math.abs(pan) * Math.PI) / 2;
+    const keep = Math.abs(pan) === 1 ? 0 : Math.cos(angle),
+      send = Math.sin(angle);
+    for (let i = 0; i < from.length; i++) {
+      to[i] += from[i] * send;
+      from[i] *= keep;
     }
   }
+  // Both controls refer to the same post-pan Side signal. Identical
+  // band settings must give the same result as one broadband control.
   if (opt.advanced) applyWidths(l, r, rate, opt.bands, progress);
+  else if (!mono && opt.width !== 100) applyWidths(l, r, rate, [{ hz: 0, initialHz: 0, width: opt.width }], progress);
   return [l, r];
 }
 

@@ -1,3 +1,5 @@
+import { burg } from './prediction';
+
 // Local two-sided AR interpolation (Janssen-style prediction-error
 // minimization). No prediction is trained across a missing interval.
 // All scratch buffers are reused between events, including the Toeplitz solve.
@@ -37,44 +39,7 @@ export class GapPredictor {
       f[i] = b[i] = v;
       power += v * v;
     }
-    if (!power) return 0;
-    a.fill(0);
-    a[0] = 1;
-    let order = 0;
-    for (let k = 1; k <= p; k++) {
-      let cross = 0,
-        energy = 0;
-      for (let s = 0; s <= 1; s++) {
-        const begin = s ? l + k : k,
-          stop = s ? l + r : l;
-        for (let j = begin; j < stop; j++) {
-          const u = f[j],
-            v = b[j - 1];
-          cross += u * v;
-          energy += u * u + v * v;
-        }
-      }
-      if (energy < power * 1e-10) break;
-      const alpha = (-2 * cross) / (energy + power * 1e-8);
-      for (let j = 1; j <= k / 2; j++) {
-        const t = a[j];
-        a[j] += alpha * a[k - j];
-        if (j !== k - j) a[k - j] += alpha * t;
-      }
-      a[k] = alpha;
-      for (let s = 0; s <= 1; s++) {
-        const begin = s ? l + k : k,
-          stop = s ? l + r : l;
-        for (let j = stop - 1; j >= begin; j--) {
-          const u = f[j],
-            v = b[j - 1];
-          f[j] = u + alpha * v;
-          b[j] = v + alpha * u;
-        }
-      }
-      order = k;
-    }
-    return order;
+    return burg(f, b, l, r, p, power, a);
   }
 
   // A rectangular pop still contains useful audio. Estimate the one
