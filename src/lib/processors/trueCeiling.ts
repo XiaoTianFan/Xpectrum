@@ -65,6 +65,7 @@ type Exports = {
   skip(): number;
   input(): number;
   output(): number;
+  detail(): number;
   filters(): number;
   padding(): number;
   detect(bins: number, phases: number): void;
@@ -72,6 +73,8 @@ type Exports = {
 export type Detector = {
   samples: Float32Array;
   skip: Uint8Array;
+  // Current detector batch only, indexed by source sample.
+  detail: Float32Array;
   measure(bins: number): Float32Array;
 };
 
@@ -90,6 +93,7 @@ export function simdDetector(instance: WebAssembly.Instance): Detector {
   return {
     samples,
     skip,
+    detail: new Float32Array(memory, wasm.detail(), block),
     measure(bins) {
       wasm.detect(bins, bank.length);
       return maxima;
@@ -121,15 +125,17 @@ function at(input: Float32Array, offset: number) {
 export function scalarDetector(): Detector {
   const samples = new Float32Array(block + taps),
     maxima = new Float32Array(block / step);
-  const skip = new Uint8Array(block / step);
+  const skip = new Uint8Array(block / step),
+    detail = new Float32Array(block);
   return {
     samples,
     skip,
+    detail,
     measure(bins) {
       for (let b = 0; b < bins; b++) {
         if (skip[b]) continue;
         let max = 0;
-        for (let i = b * step; i < (b + 1) * step; i++) max = Math.max(max, at(samples, i));
+        for (let i = b * step; i < (b + 1) * step; i++) max = Math.max(max, (detail[i] = at(samples, i)));
         maxima[b] = max;
       }
       return maxima;
@@ -143,8 +149,9 @@ export function inspect(
   peaks: Float32Array,
   target = 0,
   progress?: (n: number) => void,
+  events?: Corrections,
 ) {
-  const { samples, skip } = detector;
+  const { samples, skip, detail } = detector;
   const n = x.length;
   const slopes = target ? new Float32Array(peaks.length) : null;
   let sampleMax = 0,
@@ -185,7 +192,15 @@ export function inspect(
     samples.set(x.subarray(Math.max(0, start - pad), end + taps / 2), Math.max(0, pad - start));
     const measured = detector.measure(count);
     for (let b = 0; b < count; b++) {
-      if (!skip[b]) peaks[start / step + b] = Math.max(peaks[start / step + b], measured[b]);
+      if (skip[b]) continue;
+      const j = start / step + b;
+      peaks[j] = Math.max(peaks[j], measured[b]);
+      if (events && peaks[j] > target) {
+        for (let k = b * step; k < (b + 1) * step && k + start < n; k++) {
+          const p = Math.max(detail[k], Math.abs(x[start + k]));
+          if (p > target) events.add(start + k, p);
+        }
+      }
     }
   }
   // A meter may start with silence or mirror the edge like libswresample.
@@ -219,9 +234,119 @@ export function inspect(
   return top;
 }
 
-// Correct only the neighbourhood of overshoots. Five bins of flat gain
-// protect the longest FIR, with short, linear ramps to/from unity. Check the
-// resulting float samples again: modulating gain can expose a new peak.
+// Retain the exact onset of an over independently of the SIMD batch
+// boundaries. At most one entry per 16 samples, even in sustained clipping.
+class Corrections {
+  start: Int32Array;
+  span: Uint8Array;
+  top: Float32Array;
+  count = 0;
+  constructor(size: number) {
+    this.start = new Int32Array(size);
+    this.span = new Uint8Array(size);
+    this.top = new Float32Array(size);
+  }
+  add(i: number, v: number) {
+    let j = this.count - 1;
+    if (j < 0 || i - this.start[j] >= step) {
+      j = this.count++;
+      this.start[j] = i;
+      this.top[j] = v;
+    } else this.top[j] = Math.max(this.top[j], v);
+    this.span[j] = i - this.start[j];
+  }
+  reader(peaks: Float32Array, n: number, rate: number) {
+    // Reconstruction filters respond differently to the *phase* of a
+    // sustained tone. A shallow ripple in their maximum would otherwise
+    // modulate the gain. Hold just the upper edge of a stable plateau.
+    const spread = 10 ** (0.28 / 20);
+    const gap = Math.max(step, Math.round(rate * 0.0016));
+    for (let a = 0, b = 0; a < this.count; a = b) {
+      let lo = this.top[a],
+        hi = lo;
+      for (b = a + 1; b < this.count && this.start[b] - (this.start[b - 1] + this.span[b - 1]) <= gap; b++) {
+        const v = this.top[b];
+        if (Math.max(hi, v) > Math.min(lo, v) * spread) break;
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+      if (b - a > 1) this.top.fill(hi, a, b);
+    }
+    // The outside zero-padded and mirrored filter evaluations also
+    // contribute at the file edges, beyond the original sample grid.
+    let j = 0;
+    const edge = Math.ceil(taps / 2 / step) * step;
+    return (i: number) => {
+      if (j < this.count && i > this.start[j] + this.span[j]) j++;
+      const peak = j < this.count && i >= this.start[j] ? this.top[j] : 0;
+      return i < edge || i >= n - edge ? Math.max(peak, peaks[Math.floor(i / step)]) : peak;
+    };
+  }
+}
+
+// Expand before smoothing. Every term in the triangular average then
+// covers the original over and, for true peak, the entire detector FIR.
+// A sliding maximum and two box filters keep scratch independent of length.
+export function smoothCeiling(
+  x: Float32Array,
+  ceiling: number,
+  rate: number,
+  peakAt: (j: number) => number,
+  trace: Float32Array,
+  stride: number,
+  guard = 0,
+) {
+  const w = Math.max(3, Math.round(rate * (guard ? 0.0013 : 0.00088)));
+  const radius = w - 1 + guard,
+    size = 2 * radius + 1;
+  const queue = new Int32Array(size),
+    amplitude = new Float32Array(size);
+  const first = new Float64Array(w),
+    second = new Float64Array(w);
+  let a = 0,
+    b = 0,
+    top = 0,
+    head = 0,
+    tail = 0,
+    last = -Infinity,
+    bin = -1,
+    previous = 1;
+  for (let j = 0; j < x.length + 2 * radius - guard; j++) {
+    const i = j - 2 * radius + guard;
+    if (head < tail && queue[head % size] < i - guard) head++;
+    const peak = j < x.length ? peakAt(j) : 0;
+    if (peak > ceiling) {
+      while (head < tail && amplitude[(tail - 1) % size] <= peak) tail--;
+      last = j;
+      amplitude[tail % size] = peak;
+      queue[tail++ % size] = j;
+    }
+    const e = head < tail ? 1 - ceiling / amplitude[head % size] : 0;
+    const slot = j % w;
+    a += e - first[slot];
+    first[slot] = e;
+    b += a - second[slot];
+    second[slot] = a;
+    // Reset roundoff once both box filters have fully drained. Do not
+    // even rewrite clean samples beyond the support of a correction.
+    if (i > last + 2 * radius - guard) a = b = 0;
+    if (i >= 0) {
+      if (b > 0 && x[i]) {
+        const gain = 1 - b / (w * w);
+        x[i] = Math.max(-ceiling, Math.min(ceiling, x[i] * gain));
+        const next = Math.floor(i / stride);
+        if (next !== bin) {
+          bin = next;
+          previous = Math.max(1, trace[bin]);
+        }
+        trace[bin] = Math.max(trace[bin], previous / gain);
+      }
+      top = Math.max(top, Math.abs(x[i]));
+    }
+  }
+  return top;
+}
+
 export function constrain(
   x: Float32Array,
   rate: number,
@@ -232,43 +357,19 @@ export function constrain(
   progress?: (n: number) => void,
 ) {
   const peaks = new Float32Array(Math.ceil(x.length / step));
+  const events = new Corrections(peaks.length);
   const target = limit * 10 ** (-0.075 / 20);
-  let peak = inspect(x, detector, peaks, target, (n) => progress?.(n * 0.45));
+  const measure = (start: number, span: number) => {
+    events.count = 0;
+    return inspect(x, detector, peaks, target, (n) => progress?.(start + span * n), events);
+  };
+  let peak = measure(0, 0.45);
+  // A change of gain can expose a new intersample peak. Verify on the
+  // actual stored PCM; retain the uniform final guard for pathological inputs.
   for (let pass = 0; peak > limit && pass < 3; pass++) {
-    const gains = new Float32Array(peaks.length + 1).fill(1);
-    if (pass === 2) gains.fill(target / peak);
-    else {
-      for (let b = 0; b < peaks.length; b++) {
-        if (peaks[b] <= target) continue;
-        const gain = target / peaks[b];
-        for (let i = Math.max(0, b - 5); i <= Math.min(peaks.length, b + 6); i++) gains[i] = Math.min(gains[i], gain);
-      }
-      const slope = step / Math.max(step, rate * 0.002);
-      for (let j = 1; j < gains.length; j++) gains[j] = Math.min(gains[j], gains[j - 1] + slope);
-      for (let j = gains.length - 2; j >= 0; j--) gains[j] = Math.min(gains[j], gains[j + 1] + slope);
-    }
-    // Add each pass's change to the existing oversampled clipping trace.
-    let bin = -1,
-      previous = 1;
-    for (let b = 0; b < peaks.length; b++) {
-      const start = b * step,
-        delta = (gains[b + 1] - gains[b]) / step;
-      if (gains[b] === 1 && delta === 0) continue;
-      for (let i = start; i < Math.min(x.length, start + step); i++) {
-        const gain = gains[b] + delta * (i - start);
-        if (!x[i] || gain === 1) continue;
-        x[i] *= gain;
-        const next = Math.floor(i / stride);
-        if (next !== bin) {
-          bin = next;
-          previous = Math.max(1, trace[bin]);
-        }
-        trace[bin] = Math.max(trace[bin], previous / gain);
-      }
-    }
-    const start = [0.45, 0.9, 0.98][pass],
-      span = [0.45, 0.08, 0.02][pass];
-    peak = inspect(x, detector, peaks, target, (n) => progress?.(start + span * n));
+    const read = pass === 2 ? () => peak : events.reader(peaks, x.length, rate);
+    smoothCeiling(x, target, rate, read, trace, stride, taps / 2);
+    peak = measure([0.45, 0.9, 0.98][pass], [0.45, 0.08, 0.02][pass]);
   }
   if (!(peak <= limit)) throw Error('The rendered true peak could not be verified.');
   return peak;

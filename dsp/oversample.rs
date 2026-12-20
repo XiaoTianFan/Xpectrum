@@ -3,13 +3,13 @@
 use std::arch::wasm32::*;
 
 const BLOCK: usize = 4096;
-const UP: usize = 48;
+const UP: usize = 160;
 const DOWN: usize = 80;
 const WIDTH: usize = BLOCK + DOWN;
 static mut SOURCE: [f32; WIDTH + UP] = [0.; WIDTH + UP];
 static mut PHASES: [f32; WIDTH * 4] = [0.; WIDTH * 4];
 static mut RESULT: [f32; BLOCK] = [0.; BLOCK];
-static mut FILTER: [f32; 3 * UP + 4 * DOWN] = [0.; 3 * UP + 4 * DOWN];
+static mut FILTER: [f32; UP + 4 * DOWN] = [0.; UP + 4 * DOWN];
 
 #[no_mangle]
 pub fn input() -> *mut f32 {
@@ -28,40 +28,56 @@ pub fn kernels() -> *mut f32 {
     std::ptr::addr_of_mut!(FILTER).cast()
 }
 
-// Sixteen consecutive samples per coefficient load. Independent sums
-// across phases limit rounding error during decimation.
-#[inline(always)]
-unsafe fn convolve<const N: usize>(x: *const f32, h: *const f32) -> [v128; 4] {
-    let mut z = [f32x4_splat(0.); 4];
-    for j in 0..N {
-        let weight = f32x4_splat(*h.add(j));
-        for (k, v) in z.iter_mut().enumerate() {
-            *v = f32x4_add(*v, f32x4_mul(weight, v128_load(x.add(j + 4 * k).cast())));
-        }
-    }
-    z
-}
+static mut HALVES: [f32; WIDTH + 16] = [0.; WIDTH + 16];
 
 #[no_mangle]
 pub unsafe fn expand(n: usize) {
     assert!(n <= BLOCK);
-    std::ptr::copy_nonoverlapping(input().add(UP / 2), phases(), n + DOWN);
-    for p in 0..3 {
-        let to = phases().add((p + 1) * WIDTH);
-        let filter = kernels().add(p * UP);
-        for j in (0..n + DOWN).step_by(16) {
-            let z = if p == 1 {
-                pairs::<{ UP / 2 }>(input().add(j + 1), input().add(j + UP), filter)
-            } else {
-                convolve::<UP>(input().add(j + 1), filter)
-            };
-            for k in 0..4 {
-                v128_store(to.add(j + 4 * k).cast(), z[k]);
+    let half = std::ptr::addr_of_mut!(HALVES).cast::<f32>();
+    // Only the first doubling needs a long reconstruction filter. The
+    // signal now occupies at most half the band, leaving ample room for
+    // a short symmetric interpolator at the two quarter positions.
+    for j in (0..n + DOWN + 16).step_by(16) {
+        let z = pairs::<{ UP / 2 - 8 }>(input().add(j + 1), input().add(j + UP - 16), kernels());
+        for k in 0..4 {
+            v128_store(half.add(j + 4 * k).cast(), z[k]);
+        }
+    }
+    let dry = input().add(UP / 2);
+    let wet = half.add(8);
+    std::ptr::copy_nonoverlapping(dry, phases(), n + DOWN);
+    std::ptr::copy_nonoverlapping(wet, phases().add(2 * WIDTH), n + DOWN);
+    for j in (0..n + DOWN).step_by(8) {
+        let mut left = [f32x4_splat(0.); 2];
+        let mut right = left;
+        for i in 0..8 {
+            let a = f32x4_splat(*kernels().add(UP - 16 + 2 * i));
+            let b = f32x4_splat(*kernels().add(UP - 15 + 2 * i));
+            for k in 0..2 {
+                let x = dry.add(j + 4 * k);
+                let y = wet.add(j + 4 * k);
+                let lo = v128_load(x.sub(i).cast());
+                let hi = v128_load(x.add(i + 1).cast());
+                let before = v128_load(y.sub(i).cast());
+                let after = v128_load(y.add(i).cast());
+                left[k] = f32x4_add(left[k], f32x4_mul(a, f32x4_add(lo, after)));
+                left[k] = f32x4_add(
+                    left[k],
+                    f32x4_mul(b, f32x4_add(hi, v128_load(y.sub(i + 1).cast()))),
+                );
+                right[k] = f32x4_add(right[k], f32x4_mul(a, f32x4_add(before, hi)));
+                right[k] = f32x4_add(
+                    right[k],
+                    f32x4_mul(b, f32x4_add(lo, v128_load(y.add(i + 1).cast()))),
+                );
             }
+        }
+        for k in 0..2 {
+            v128_store(phases().add(WIDTH + j + 4 * k).cast(), left[k]);
+            v128_store(phases().add(3 * WIDTH + j + 4 * k).cast(), right[k]);
         }
     }
 }
-
 // Phase 2 is symmetric. Phases 1 and 3 are mirror images. Phase 0
 // has its centre on an integer sample with a single unpaired outer tap.
 #[inline(always)]
@@ -81,7 +97,7 @@ unsafe fn pairs<const COUNT: usize>(a: *const f32, b: *const f32, h: *const f32)
 #[no_mangle]
 pub unsafe fn reduce(n: usize) {
     assert!(n <= BLOCK);
-    let h = kernels().add(3 * UP);
+    let h = kernels().add(UP);
     for j in (0..n).step_by(16) {
         let src = phases().add(j);
         let mid = DOWN / 2;
@@ -336,4 +352,53 @@ pub unsafe fn shape_curve(n: usize, depth: usize, mode: usize, gain: f64, mix: f
         };
         run(src, (4 * (n + DOWN + 16)) << depth);
     }
+}
+
+// Keep 16x processing local to possible overs. The output scratch holds
+// the largest reduction ratio in each original sample interval until
+// reduce() replaces it with the filtered excess.
+#[no_mangle]
+pub unsafe fn clip_excess(n: usize, onset: f64, ceiling: f64) -> bool {
+    let fine = cascade(n, 2);
+    let width = ceiling - onset;
+    let mut affected = false;
+    let limit = f32x4_splat((onset * 0.9999999) as f32);
+    let skip = DOWN / 2 + 8;
+    for j in 0..n + DOWN + 16 {
+        let frame = fine.add(j * 16);
+        let mut top = f32x4_splat(0.);
+        for k in 0..4 {
+            top = f32x4_pmax(top, f32x4_abs(v128_load(frame.add(4 * k).cast())));
+        }
+        let mut peak = 0.0_f64;
+        if v128_any_true(f32x4_gt(top, limit)) {
+            for k in 0..16 {
+                let v = *frame.add(k) as f64;
+                let a = v.abs();
+                if a <= onset {
+                    *frame.add(k) = 0.;
+                    continue;
+                }
+                let cut = if a >= ceiling + width {
+                    a - ceiling
+                } else {
+                    (a - onset) * (a - onset) / (4. * width)
+                };
+                *frame.add(k) = cut.copysign(v) as f32;
+                peak = peak.max(a / (a - cut));
+                affected = true;
+            }
+        } else {
+            for k in 0..4 {
+                v128_store(frame.add(4 * k).cast(), f32x4_splat(0.));
+            }
+        }
+        if j >= skip && j < skip + n {
+            *output().add(j - skip) = peak as f32;
+        }
+    }
+    if affected {
+        collapse(n, 2, 0.);
+    }
+    affected
 }

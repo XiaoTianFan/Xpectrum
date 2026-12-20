@@ -1,5 +1,5 @@
-import { portableOversampler, residual, type Oversampler } from './oversample';
-import { constrain, scalarDetector, type Detector } from './trueCeiling';
+import { clippingPeaks, portableOversampler, residual, type Oversampler } from './oversample';
+import { smoothCeiling, constrain, scalarDetector, type Detector } from './trueCeiling';
 import { peakTrace } from './dynamics';
 
 export type Clipper = {
@@ -48,7 +48,13 @@ export function clip(
     const values = channel === 0 ? trace.values : trace.right;
     const partial = (n: number) => progress?.((channel + n) / planes.length);
 
+    // Store one bit per oversampled event on the source grid. Coupling
+    // the correction to display bins could change audio with track offset.
+    const active = oversample && !opt.truePeak ? new Uint32Array(Math.ceil(samples.length / 32)) : null;
+    let clipped = false;
     function record(i: number, ratio: number) {
+      if (active) active[i >>> 5] |= 1 << (i & 31);
+      clipped = true;
       const bin = Math.floor(i / trace.step);
       values[bin] = Math.max(values[bin], ratio);
     }
@@ -56,7 +62,7 @@ export function clip(
     if (!opt.truePeak) for (let i = 0; i < samples.length; i++) peakIn = Math.max(peakIn, Math.abs(samples[i]));
     if (oversample) {
       residual(samples, engine, excess, {
-        clip: { onset, record, progress: (n) => partial(n * (opt.truePeak ? 0.15 : 1)) },
+        clip: { onset, ceiling, record, progress: (n) => partial(n * (opt.truePeak ? 0.15 : 1)) },
       });
     } else {
       for (let i = 0; i < samples.length; i++) {
@@ -68,10 +74,12 @@ export function clip(
       }
     }
     if (!opt.truePeak) {
-      let reconstructed = 0;
-      for (let i = 0; i < samples.length; i++) reconstructed = Math.max(reconstructed, Math.abs(samples[i]));
-      const actual = oversample && reconstructed > ceiling ? smoothCeiling(samples, ceiling, rate) : reconstructed;
-      peakOut = Math.max(peakOut, actual);
+      if (active && clipped) {
+        const peakAt = clippingPeaks(samples, engine, ceiling, active);
+        peakOut = Math.max(peakOut, smoothCeiling(samples, ceiling, rate, peakAt, values, trace.step));
+      } else {
+        for (let i = 0; i < samples.length; i++) peakOut = Math.max(peakOut, Math.abs(samples[i]));
+      }
     }
     if (opt.truePeak)
       verified = Math.max(
@@ -100,47 +108,4 @@ export function clip(
     return { trace, peak, note: 'Verified ' + (verified ? peak.toFixed(2) : '−∞') + ' dBTP · ' + change };
   }
   return { trace, note, peak: db(peakOut) };
-}
-
-// A sharp sample clamp after downsampling would alias all over again.
-// Expand the required attenuation by the support of a short triangular
-// kernel before smoothing. Every term in the average then covers the
-// original over, so the smoothed envelope still guarantees the ceiling.
-// A sliding maximum and two box filters use constant storage per track.
-function smoothCeiling(x: Float32Array, ceiling: number, rate: number) {
-  const w = Math.max(3, Math.round(rate * 0.00088));
-  const radius = w - 1,
-    size = 2 * w;
-  const queue = new Int32Array(size);
-  const first = new Float64Array(w),
-    second = new Float64Array(w);
-  let a = 0,
-    b = 0,
-    top = 0,
-    head = 0,
-    tail = 0,
-    last = -Infinity;
-  for (let j = 0; j < x.length + 2 * radius; j++) {
-    const i = j - 2 * radius;
-    if (head < tail && queue[head % size] < i) head++;
-    if (j < x.length && Math.abs(x[j]) > ceiling) {
-      while (head < tail && Math.abs(x[queue[(tail - 1) % size]]) <= Math.abs(x[j])) tail--;
-      last = j;
-      queue[tail++ % size] = j;
-    }
-    const e = head < tail ? 1 - ceiling / Math.abs(x[queue[head % size]]) : 0;
-    const slot = j % w;
-    a += e - first[slot];
-    first[slot] = e;
-    b += a - second[slot];
-    second[slot] = a;
-    // Reset roundoff once both box filters have fully drained. Do not
-    // even rewrite clean samples beyond the support of a correction.
-    if (i > last + 2 * radius) a = b = 0;
-    if (i >= 0) {
-      if (b > 0) x[i] = Math.max(-ceiling, Math.min(ceiling, x[i] * (1 - b / (w * w))));
-      top = Math.max(top, Math.abs(x[i]));
-    }
-  }
-  return top;
 }

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { readFile } from 'node:fs/promises';
 import { portableOversampler, simdOversampler, residual } from '../processors/oversample';
+import { simdDetector } from '../processors/trueCeiling';
 import { clip } from '../processors/clipper';
 import { colorize, defaultColoration } from '../processors/coloration';
 
@@ -60,19 +61,44 @@ function spurious(x: Float32Array, hz: number) {
   const carrier = (2 * (a * a + b * b)) / n;
   return 10 * Math.log10(Math.max(1e-16, (total - carrier) / carrier));
 }
-test('oversampled clipping avoids a second wideband hard clip after filtering', () => {
-  const hz = 10025;
-  const x = Float32Array.from({ length: rate }, (_, i) => 0.97 * Math.sin((2 * Math.PI * hz * i) / rate + 0.1));
-  clip(
-    [x],
-    rate,
-    { kind: 'clipper', soft: false, knee: 3, oversample: true, truePeak: false, ceiling: -6 },
-    undefined,
-    undefined,
-    engine,
-  );
-  assert.ok(x.every((v) => Math.abs(v) <= 10 ** (-6 / 20) + 1e-7));
-  assert.ok(spurious(x, hz) < -40);
+const detector = simdDetector(
+  (await WebAssembly.instantiate(await readFile(new URL('./ceiling.wasm', import.meta.url)))).instance,
+);
+const hard = { kind: 'clipper', soft: false, knee: 3, oversample: true, ceiling: -6 } as const;
+
+test('oversampled clipping avoids clock beats, folded harmonics and a second hard clamp after filtering', () => {
+  for (const truePeak of [false, true])
+    for (const hz of [8030, 10025, 12005, 22005, 23035]) {
+      const x = Float32Array.from({ length: rate }, (_, i) => 0.97 * Math.sin((2 * Math.PI * hz * i) / rate + 0.1));
+      const result = clip([x], rate, { ...hard, truePeak }, detector, undefined, engine);
+      assert.ok(x.every((v) => Math.abs(v) <= 10 ** (-6 / 20) + 1e-7));
+      assert.ok(result.peak <= -6 + 1e-6);
+      assert.ok(spurious(x, hz) < (hz > 23000 ? -56 : -64), String(hz));
+    }
+});
+
+test('both clipping modes follow a transient independent of filter blocks, detector batches and display bins', () => {
+  const source = Float32Array.from({ length: 3000 }, (_, i) => {
+    const j = i - 1500;
+    return 0.03 * Math.cos(0.82 * j + 0.7) + 1.05 * Math.exp((-j * j) / 1100) * Math.cos(1.65 * j);
+  });
+  for (const truePeak of [false, true]) {
+    let reference: Float32Array | undefined;
+    for (const shift of [0, 1, 13, 27, 47, 48, 49, 136, 515]) {
+      const x = new Float32Array(source.length + shift);
+      x.set(source, shift);
+      const y = x.map((v) => -v);
+      clip([x, y], rate, { ...hard, truePeak }, detector, undefined, engine);
+      const output = x.subarray(shift);
+      assert.ok(output.every((v, i) => v === -y[i + shift]));
+      assert.ok(output.every((v, i) => Math.abs(i - 1500) < 300 || v === source[i]));
+      if (reference) assert.deepEqual(output, reference);
+      else reference = output.slice();
+    }
+    const portable = source.slice();
+    clip([portable], rate, { ...hard, truePeak }, detector);
+    assert.ok(portable.every((v, i) => Math.abs(v - reference[i]) < 2e-6));
+  }
 });
 
 test('Wavefold suppresses high-order foldback at moderate and maximum drive', () => {

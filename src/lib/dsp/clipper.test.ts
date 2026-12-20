@@ -53,7 +53,7 @@ test('soft knee starts below the ceiling, bends monotonically and stays symmetri
   }
 });
 
-test('4x path avoids seams, preserves clean audio and detects intersample clipping', () => {
+test('16x path avoids seams, preserves clean audio and detects intersample clipping', () => {
   const run = (at: number) => {
     const x = new Float32Array(17000).fill(0.02);
     x[at] = 1;
@@ -74,7 +74,7 @@ test('4x path avoids seams, preserves clean audio and detects intersample clippi
   assert.deepEqual(quiet, copy);
 });
 
-test('4x clipping reduces the folded third harmonic of a 10 kHz sine', () => {
+test('16x clipping reduces the folded third harmonic of a 10 kHz sine', () => {
   function folded(oversample: boolean) {
     const x = Float32Array.from({ length: rate }, (_, i) => 0.97 * Math.sin((2 * Math.PI * 10000 * i) / rate));
     clip([x], rate, { ...hard, oversample });

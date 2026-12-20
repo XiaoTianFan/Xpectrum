@@ -7,6 +7,7 @@ const MAX: usize = 16384;
 const TAPS: usize = 144;
 const PHASES: usize = 96;
 static mut INPUT: [f32; MAX + TAPS] = [0.; MAX + TAPS];
+static mut DETAIL: [f32; MAX] = [0.; MAX];
 static mut OMIT: [u8; MAX / 16] = [0; MAX / 16];
 static mut OUTPUT: [f32; MAX / 16] = [0.; MAX / 16];
 static mut SKIP: [u8; PHASES] = [0; PHASES];
@@ -19,6 +20,10 @@ pub fn input() -> *mut f32 {
 #[no_mangle]
 pub fn skip() -> *mut u8 {
     std::ptr::addr_of_mut!(OMIT).cast()
+}
+#[no_mangle]
+pub fn detail() -> *mut f32 {
+    std::ptr::addr_of_mut!(DETAIL).cast()
 }
 #[no_mangle]
 pub fn output() -> *mut f32 {
@@ -41,7 +46,10 @@ pub unsafe fn detect(bins: usize, phases: usize) {
             continue;
         }
         let x = input().add(16 * b);
-        let mut peak = f32x4_splat(0.);
+        let mut m = f32x4_splat(0.);
+        let mut n = m;
+        let mut o = m;
+        let mut q = m;
         for p in 0..phases {
             let kernel = filters().add(p * TAPS);
             let mut a = f32x4_splat(0.);
@@ -56,10 +64,17 @@ pub unsafe fn detect(bins: usize, phases: usize) {
                 d = f32x4_add(d, f32x4_mul(h, v128_load(x.add(j + 8).cast())));
                 e = f32x4_add(e, f32x4_mul(h, v128_load(x.add(j + 12).cast())));
             }
-            let lo = f32x4_pmax(f32x4_abs(a), f32x4_abs(c));
-            let hi = f32x4_pmax(f32x4_abs(d), f32x4_abs(e));
-            peak = f32x4_pmax(peak, f32x4_pmax(lo, hi));
+            m = f32x4_pmax(m, f32x4_abs(a));
+            n = f32x4_pmax(n, f32x4_abs(c));
+            o = f32x4_pmax(o, f32x4_abs(d));
+            q = f32x4_pmax(q, f32x4_abs(e));
         }
+        let out = detail().add(16 * b);
+        v128_store(out.cast(), m);
+        v128_store(out.add(4).cast(), n);
+        v128_store(out.add(8).cast(), o);
+        v128_store(out.add(12).cast(), q);
+        let peak = f32x4_pmax(f32x4_pmax(m, n), f32x4_pmax(o, q));
         let hi = f32x4_extract_lane::<2>(peak).max(f32x4_extract_lane::<3>(peak));
         let lo = f32x4_extract_lane::<0>(peak).max(f32x4_extract_lane::<1>(peak));
         *output().add(b) = lo.max(hi);

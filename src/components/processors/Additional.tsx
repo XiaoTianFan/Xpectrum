@@ -171,7 +171,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
           gain.
         </p>
         {v.truePeak ? (
-          <p>4× clipping with a 16× true-peak check after filtering. Lossy export or resampling can change peaks.</p>
+          <p>16× clipping with a 16× true-peak check after filtering. Lossy export or resampling can change peaks.</p>
         ) : (
           <label className="gate-check" {...parameterReset(() => set({ ...v, oversample: d.oversample }))}>
             <input
@@ -179,7 +179,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
               checked={v.oversample}
               onChange={(e) => set({ ...v, oversample: e.target.checked })}
             />
-            4× oversampling
+            16× oversampling
           </label>
         )}
         <p>Drag either dashed line to set the ceiling. Red tips show how much each channel loses.</p>
