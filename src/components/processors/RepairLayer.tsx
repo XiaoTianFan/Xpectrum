@@ -126,7 +126,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
       effect.kind === 'deess' && spectrum
         ? pane * frequencyToNormalized(Math.min(effect.frequency, 0.45 * audio.sampleRate), audio.sampleRate)
         : null;
-    const bassEdge = effect.kind === 'deplosive' && spectrum
+    const bassEdge = (effect.kind === 'deplosive' || effect.kind === 'dewind') && spectrum
       ? frequencyToNormalized(effect.frequency, audio.sampleRate) * pane : null;
     const color = clicks ? '#8f2188' : '#008369';
     ctx.fillStyle = color;
@@ -163,6 +163,8 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
   const label = {
     deess: 'Sibilance reduction',
     deplosive: 'Plosive reduction',
+    dewind: 'Wind reduction',
+    dereverb: 'Late reflection reduction',
     declick: 'Repaired clicks',
     dehum: 'Tracked hum harmonics',
     clipper: 'Clipped peaks',

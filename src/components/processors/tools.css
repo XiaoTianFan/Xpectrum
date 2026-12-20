@@ -391,3 +391,20 @@ body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
 .fx-tools .eq-strip button:disabled,
 .fx-tools .fx-grid button:disabled { opacity: .66; cursor: default; }
 .fx-tools .fx-grid button:disabled:hover { color: inherit; border-color: var(--line); }
+
+.color-stage {
+  background:#f6f5f2; border:1px solid var(--line); border-radius:6px;
+}
+.color-stage > div { display:flex; align-items:stretch; }
+.color-stage > div button {
+  display:flex; align-items:center; justify-content:center; min-height:40px;
+  font-weight:700; color:#534f49;
+}
+.color-stage > div button:first-child { width:42px; border-right:1px solid var(--line); border-radius:5px 0 0 5px; }
+.color-stage > div button[aria-pressed=true] { color:var(--ink); background:#e0e8ff; }
+.color-stage > div button + button { flex:1; gap:8px; padding:0 10px; }
+.color-stage > div button span { margin-left:auto; font-size:11px; font-weight:600; }
+.color-stage > div button[aria-pressed=true] + button span { color:var(--ink); }
+.color-stage > div button[aria-expanded=true] svg { transform:rotate(180deg); }
+.color-stage fieldset { padding:9px; border-top:1px solid var(--line); }
+.color-stage fieldset:disabled { opacity:.6; }

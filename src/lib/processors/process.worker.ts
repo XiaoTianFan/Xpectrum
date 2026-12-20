@@ -1,3 +1,6 @@
+import { colorize } from './coloration';
+import { dereverb } from './envelope';
+import { dewind } from './dewind';
 import { mixChannels } from './mixing';
 import { deplosive } from './deplosive';
 import { normalize, rotate } from './levelPhase';
@@ -50,6 +53,15 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       }
       case 'mixing':
         ({ planes, note } = mixChannels(planes, rate, effect));
+        break;
+      case 'coloration':
+        planes = colorize(planes, rate, effect, progress);
+        break;
+      case 'dereverb':
+        ({ planes, trace, note } = dereverb(planes, rate, effect, progress));
+        break;
+      case 'dewind':
+        ({ trace, note } = dewind(planes, rate, effect, progress));
         break;
       case 'deplosive':
         ({ trace, note } = deplosive(planes, rate, effect, progress));

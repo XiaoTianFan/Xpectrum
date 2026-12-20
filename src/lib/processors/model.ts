@@ -1,3 +1,6 @@
+import { defaultColoration, type Coloration } from './coloration';
+import { defaultDereverb, type Dereverb } from './envelope';
+import { defaultDewind, type Dewind } from './dewind';
 import { defaultMixing, type Mixing } from './mixing';
 import { defaultDeplosive, type Deplosive } from './deplosive';
 import type { Normalize, Phase } from './levelPhase';
@@ -26,6 +29,9 @@ export type Effect =
   | Stretch
   | Mixing
   | Deplosive
+  | Dereverb
+  | Dewind
+  | Coloration
   | DeEss
   | DeClip
   | StemMix
@@ -42,6 +48,9 @@ export const toolsFor = (rate: number): Tools => ({
   gate: defaultGate,
   mixing: defaultMixing,
   deplosive: defaultDeplosive,
+  dereverb: defaultDereverb,
+  dewind: defaultDewind,
+  coloration: defaultColoration(rate),
   deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
   clipper: { kind: 'clipper', ceiling: -1, truePeak: false, soft: false, knee: 3, oversample: true },
   declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },

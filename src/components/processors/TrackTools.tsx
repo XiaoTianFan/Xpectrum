@@ -11,6 +11,9 @@ import type { Effect } from '../../lib/processors/model';
 import { StemControls } from './Stems';
 import { separated, useSeparation } from '../../lib/stems/session';
 import { LevelPhase } from './LevelPhase';
+import { ColorationControls } from './Coloration';
+import { Cleanup } from './Cleanup';
+import { neutralColoration } from '../../lib/processors/coloration';
 import { Mixing } from './Mixing';
 import { Additional } from './Additional';
 import { usePreview } from './usePreview';
@@ -22,7 +25,7 @@ import { EQCurve, Equalizer } from './Equalizer';
 import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
-  Scaling, Orbit, Layers, SlidersVertical, Mic,
+  Scaling, Orbit, Layers, SlidersVertical, Mic, Blend, RadioTower, ListFilter,
   Bandage,
   Wind,
   Activity,
@@ -52,20 +55,23 @@ const toolGroups = [
   {
     label: 'Cleanup and repair',
     tools: [
-      ['denoise', Wind],
+      ['denoise', ListFilter],
       ['dehum', Waves],
       ['declick', Activity],
       ['declip', ScissorsLineDashed],
       ['deess', AudioWaveform],
       ['deplosive', Mic],
+      ['dewind', Wind],
+      ['dereverb', RadioTower],
       ['repair', Bandage],
     ],
   },
   {
-    label: 'Pitch and time',
+    label: 'Pitch, time and coloration',
     tools: [
       ['pitch', Music2],
       ['stretch', StretchHorizontal],
+      ['coloration', Blend],
     ],
   },
   {
@@ -183,6 +189,8 @@ export function TrackTools({ close }: { close: () => void }) {
     !audio ||
     processing ||
     unchanged ||
+    (effect.kind === 'coloration' && neutralColoration(effect)) ||
+    ((effect.kind === 'dereverb' || effect.kind === 'dewind') && !effect.reduction) ||
     (effect.kind === 'stems' && !separated(audio, effect.model)) ||
     (page === 'repair' && !selected) ||
     (effect.kind === 'eq' && !hasEQ);
@@ -221,7 +229,7 @@ export function TrackTools({ close }: { close: () => void }) {
   const actions = (
     <div className="fx-actions">
       {prepared?.note && <p className="fx-listening">{prepared.note}</p>}
-      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'deplosive', 'clipper', 'declip'].includes(page) && (
+      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'deplosive', 'dewind', 'dereverb', 'clipper', 'declip'].includes(page) && (
         <Removed audio={audio} prepared={prepared} />
       )}
       {report && <Report report={report} target={loudness} />}
@@ -288,6 +296,10 @@ export function TrackTools({ close }: { close: () => void }) {
             <fieldset disabled={processing}>
               {effect.kind === 'phase' || effect.kind === 'normalize' ? (
                 <LevelPhase effect={effect} channels={sourceChannels(audio)?audio.sourcePeaks.channels:audio.numberOfChannels} angles={prepared?.angles}/>
+              ) : effect.kind === 'coloration' ? (
+                <ColorationControls value={effect} rate={rate} />
+              ) : effect.kind === 'dewind' || effect.kind === 'dereverb' ? (
+                <Cleanup value={effect} />
               ) : effect.kind === 'mixing' ? (
                 <Mixing value={effect} rate={rate} mono={audio.numberOfChannels === 1} />
               ) : effect.kind === 'deplosive' ||

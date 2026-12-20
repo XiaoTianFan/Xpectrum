@@ -148,7 +148,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         }
         const result: Rendered = { ...ready, listen: true, removed: false };
         setMonitor(result);
-        if ((timed || effect.kind === 'stems' || (effect.kind === 'mixing' && effect.delay)) && !result.spectrum) {
+        if ((timed || effect.kind === 'coloration' || effect.kind === 'stems' || (effect.kind === 'mixing' && effect.delay)) && !result.spectrum) {
           // Analysis runs independently, so a canvas failure cannot mute audio.
           const analysis = await processAudioToSpectrogram(result.buffer, { signal, update: () => {} });
           if (valid() && useAppStore.getState().monitor === result)

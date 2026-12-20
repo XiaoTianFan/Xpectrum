@@ -5,7 +5,7 @@ export const defaultWidths = (rate: number, width = 100): WidthBand[] =>
 
 // A third of an octave keeps neighboring transitions distinct. Reserve
 // headroom below Nyquist even for low-rate recordings.
-export function crossoverLimits(bands: WidthBand[], index: number, rate: number) {
+export function crossoverLimits(bands: { hz: number }[], index: number, rate: number) {
   const ratio = 2 ** (1 / 3);
   return {
     min: Math.max(20, Math.ceil(bands[index - 1].hz * ratio)),
@@ -13,17 +13,20 @@ export function crossoverLimits(bands: WidthBand[], index: number, rate: number)
   };
 }
 
-// Plot the actual forward/backward Butterworth response, including the
-// bilinear transform near Nyquist. Each crossover adds the change in width.
-export function widthAt(bands: WidthBand[], frequency: number, rate: number) {
-  if (!frequency) return bands[0].width;
+// Interpolate a band control with the zero-phase crossover response.
+export function bandValueAt<T extends { hz: number }>(bands: T[], frequency: number, rate: number, value: (b: T) => number) {
+  if (!frequency) return value(bands[0]);
   const f = Math.tan((Math.PI * frequency) / rate);
-  let width = bands[0].width;
+  let result = value(bands[0]);
   for (let i = 1; i < bands.length; i++) {
     const ratio = Math.tan((Math.PI * bands[i].hz) / rate) / f;
-    width += (bands[i].width - bands[i - 1].width) / (1 + ratio ** 8);
+    result += (value(bands[i]) - value(bands[i - 1])) / (1 + ratio ** 8);
   }
-  return width;
+  return result;
+}
+
+export function widthAt(bands: WidthBand[], frequency: number, rate: number) {
+  return bandValueAt(bands, frequency, rate, (b) => b.width);
 }
 
 // Fourth-order high pass in both directions. The resulting zero-phase
