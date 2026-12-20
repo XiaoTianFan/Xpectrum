@@ -18,7 +18,7 @@ import { loadConvolution } from './convolution';
 import { applyGate } from './gate';
 import { reachTarget, type TargetReport } from './target';
 import type { Effect } from './model';
-import { repair, type Region } from './repair';
+import { repairChannels, type Region } from './repair';
 import { denoiseChannels } from './denoise';
 import { declick, dehum, noiseProfile, type HumTrace } from './restore';
 import type { Point } from './warp';
@@ -164,7 +164,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       case 'repair': {
         const fft = await fftWorkspace(data.kernel);
-        planes = planes.map((x, c) => repair(x, rate, effect, region, partial(c), fft, data.plan));
+        planes = repairChannels(planes, rate, effect, region, progress, fft, data.plan);
         break;
       }
       case 'denoise': {

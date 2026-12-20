@@ -7,7 +7,7 @@ import { cachedLevels, sampleLevels } from './sampleLevels';
 import { selectionSpans } from './playbackLoop';
 import { processAudioToSpectrogram, refreshRegions } from '../audioEngine';
 import { fade } from '../processors/dynamics';
-import { repair, type Region } from '../processors/repair';
+import { repair, repairChannels, type Region } from '../processors/repair';
 import { toolsFor } from '../processors/model';
 import { fadeSpans, installEdit, localEdit, localSpans } from '../processors/localEdit';
 import { copyForWorker } from '../processors/transfer';
@@ -142,4 +142,39 @@ test('stereo fade across page and tile boundaries refreshes only affected tiles 
     );
   }
   assert.equal(localEdit('fade', { selections: [range(0, n * 0.7)], inverted: false }, n, rate), undefined);
+});
+
+test('sparse stereo repair keeps the channel balance, region edges and partial strength across adjacent gaps', async () => {
+  const x = fixture();
+  const y = x.map((v, i) => v * 0.7 + 0.0001 * Math.cos(i * 0.041));
+  const seed = [
+    [48000, 48104],
+    [51400, 52270],
+    [191810, 192356],
+    [298455, 301831],
+    [501123, 509714],
+  ];
+  const region = { selections: seed.map(([a, b]) => range(a, b)), inverted: false };
+  for (const [a, b] of seed) {
+    x.fill(0.9, a, b);
+    y.fill(-0.54, a, b);
+  }
+  const data = [x, y];
+  const source = PcmAudio.fromChannels(data, rate);
+  const plan = localEdit('repair', region, n, rate);
+  assert.ok(plan);
+  const work = await copyForWorker(source, signal, plan);
+  const opt = { ...options.repair, strength: 43 };
+  const full = repairChannels(data, rate, options.repair, region, () => {}, fft);
+  const partial = repairChannels(data, rate, opt, region, () => {}, fft);
+  const compact = repairChannels(work, rate, opt, region, () => {}, fft, plan);
+  const actual = installEdit(source, plan, compact);
+  for (const c of [0, 1]) {
+    exact(actual.read(c), partial[c]);
+    const expected = data[c].slice();
+    for (const [a, b] of seed) {
+      for (let j = a; j < b; j++) expected[j] += ((full[c][j] - expected[j]) * 43) / 100;
+    }
+    exact(expected, partial[c]);
+  }
 });

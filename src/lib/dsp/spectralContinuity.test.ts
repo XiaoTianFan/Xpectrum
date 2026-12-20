@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { wasmKernel, javascriptKernel, HOP_SIZE as H, BINS as B } from './kernel';
 import { Frames, batchSize } from '../processors/frames';
-import { repair } from '../processors/repair';
+import { repair, repairChannels } from '../processors/repair';
 import { frequencyToNormalized } from '../spectrogramView';
 import { toolsFor } from '../processors/model';
 import type { SelectionArea } from '../../store';
@@ -85,4 +85,56 @@ test('a narrow vertical repair suppresses a whistle across the file, leaving a d
   const power = y.reduce((sum, v, i) => sum + (v - ref[i]) ** 2, 0);
   assert.ok(power < 0.002 * whistle.reduce((sum, v) => sum + v * v, 0));
   assert.ok(y.every((v, i) => Math.abs(v - z[i]) < 1e-5));
+});
+
+test('time repair carries phase through pitch glides and respects the level and polarity of a stereo take', () => {
+  for (const sr of [8000, 44100, 48000, 96000, 192000]) {
+    const n = Math.round(sr * 0.025),
+      start = Math.round(sr * 0.1),
+      end = start + n;
+    const harmonics = [1, 0.6, 0.36, 0.12, 0.11, 0.13, 0.4, 0.11, 0.09, 0.06];
+    const ref = Float32Array.from({ length: 2 * start + n }, (_, j) => {
+      const t = (j - start - n * 0.5) / sr;
+      const q = 2 * Math.PI * (0.192 + 182 * (1 + 0.7 * t) * t);
+      return harmonics.reduce((sum, v, k) => sum + 0.25 * v * Math.sin((k + 1) * q + k), 0) * Math.exp(t * 2);
+    });
+    const region = { selections: [range((start * rate) / ref.length, (end * rate) / ref.length)], inverted: false };
+    const left = ref.slice().fill(0.9, start, end),
+      right = ref.map((v) => -0.41 * v).fill(0.71, start, end);
+    const [l, r] = repairChannels([left, right], sr, opt, region, noop, accelerated);
+    let power = 0,
+      error = 0;
+    for (let j = start; j < end; j++) {
+      power += ref[j] ** 2;
+      error += (l[j] - ref[j]) ** 2;
+      assert.ok(Math.abs(r[j] + 0.41 * l[j]) < 1e-5);
+    }
+    assert.ok(error < power * 0.005, sr + ' Hz error ' + error / power);
+    for (const [source, output] of [
+      [left, l],
+      [right, r],
+    ]) {
+      assert.deepEqual(source.subarray(0, start), output.subarray(0, start));
+      assert.deepEqual(source.subarray(end), output.subarray(end));
+    }
+  }
+});
+
+test('a short repair near a bass zero crossing retains the crest and a real pause stays silent', () => {
+  for (const hz of [20, 50, 110, 190, 260]) {
+    const ref = tone(hz);
+    const n = 96;
+    const start = Math.round(rate * 0.5),
+      end = start + n;
+    const region = { selections: [range(start, end)], inverted: false };
+    const x = ref.slice().fill(0, start, end);
+    const y = repair(x, rate, opt, region, noop, accelerated);
+    const peak = y.subarray(start, end).reduce((v, s, j) => Math.max(v, Math.abs(s - ref[start + j])), 0);
+    assert.ok(peak < 0.003, hz + ' Hz peak error ' + peak);
+  }
+  const x = tone(163).fill(0, 23000, 25000).fill(0.8, 23500, 24500);
+  const region = { selections: [range(23500, 24500)], inverted: false };
+  const [left, right] = repairChannels([x, new Float32Array(rate)], rate, opt, region, noop, accelerated);
+  assert.ok(left.subarray(23000, 25000).every((v) => v === 0));
+  assert.ok(right.every((v) => v === 0));
 });

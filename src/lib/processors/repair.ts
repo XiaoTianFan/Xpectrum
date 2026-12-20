@@ -179,10 +179,22 @@ export function repair(
   kernel?: Kernel,
   plan?: LocalEdit,
 ) {
-  const { selections } = region;
-  if (!selections.length) throw Error('Draw a region on the spectrogram first.');
-  if (!opt.strength) return x;
-  const spans = timeSpans(region, plan?.length ?? x.length);
-  if (spans) return repairTime(x, rate, plan ? localSpans(plan) : spans, opt.strength, progress, kernel);
-  return spectral(x, rate, opt, region, progress, kernel ?? javascriptKernel(), plan);
+  return repairChannels([x], rate, opt, region, progress, kernel, plan)[0];
+}
+
+export function repairChannels(
+  planes: Float32Array[],
+  rate: number,
+  opt: Repair,
+  region: Region,
+  progress: Progress,
+  kernel?: Kernel,
+  plan?: LocalEdit,
+) {
+  if (!region.selections.length) throw Error('Draw a region on the spectrogram first.');
+  if (!opt.strength) return planes;
+  const spans = timeSpans(region, plan?.length ?? planes[0].length);
+  if (spans) return repairTime(planes, rate, plan ? localSpans(plan) : spans, opt.strength, progress, kernel);
+  const fft = kernel ?? javascriptKernel();
+  return planes.map((x, c) => spectral(x, rate, opt, region, (v) => progress((c + v) / planes.length), fft, plan));
 }
