@@ -6,7 +6,7 @@ import { remapRows } from '../regionStamp';
 import { frequencyToNormalized, normalizedToFrequency } from '../spectrogramView';
 import { processAudioToSpectrogram } from '../audioEngine';
 import { mapTime } from '../processors/warp';
-import { beginPlacement, commitPlacement, jump, position, usePlacement } from '../placement';
+import { beginPlacement, commitPlacement, jump, position, travelPlacement, usePlacement } from '../placement';
 import { dragPlacement } from '../regionDrag';
 import { javascriptKernel, wasmKernel, WINDOW_SIZE } from './kernel';
 import { PAGE_SIZE, PcmAudio } from './pcm';
@@ -134,7 +134,17 @@ test('commit creates one reversible edit, updates the right tiles, and shifts th
   s.loadAudioDocument(initial);
   s.replaceSelections(area(0.05, 0.09));
   beginPlacement('copy');
-  position(place(usePlacement.getState().draft, rate, 0));
+  const origin = usePlacement.getState().draft;
+  // Live pointer-moves update the draft. Only release records the drag.
+  usePlacement.setState({ draft: place(origin, rate, 0) });
+  position(usePlacement.getState().draft, origin);
+  jump('after');
+  travelPlacement(-1);
+  assert.equal(usePlacement.getState().draft.offset, rate);
+  travelPlacement(-1);
+  assert.equal(usePlacement.getState().draft, origin);
+  travelPlacement(1);
+  assert.equal(usePlacement.getState().draft.offset, rate);
   assert.equal(await commitPlacement('paste'), true);
   const read = () => {
     const state = useAppStore.getState();
@@ -153,8 +163,14 @@ test('commit creates one reversible edit, updates the right tiles, and shifts th
   s.undo();
   assert.equal(read(), changed);
   assert.equal(useAppStore.getState().playheadProgress, 0);
-  s.undo();
+  assert.deepEqual(useAppStore.getState().selections, [area(0.25, 0.5)]);
+  s.undo(); // the second selection
+  assert.equal(read(), changed);
+  assert.deepEqual(useAppStore.getState().selections, []);
+  s.undo(); // the first paste
   assert.equal(read(), initial);
+  assert.deepEqual(useAppStore.getState().selections, [area(0.05, 0.09)]);
+  s.redo();
   s.redo();
   s.redo();
   assert.equal(read(), extended);

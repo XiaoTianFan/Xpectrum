@@ -61,6 +61,11 @@ test('render time alignment retains pre-roll and tails, remaps selections and ca
   assert.equal(current().duration, 1.85);
   assert.ok(Math.abs(s().playheadProgress * 0.0185 - 0.75) < 1e-8);
   assert.ok(Math.abs(s().selections[0].startX * 1.85 - 0.45) < 1e-8);
+  const mapped = s().selections;
+  s().undo();
+  assert.equal(s().selections[0].startX, 0.2);
+  s().redo();
+  assert.equal(s().selections, mapped);
   const padded = current().audioBuffer.read(0);
   assert.ok(padded.slice(0, 4000).every((v) => v === 0));
   assert.deepEqual(padded.slice(4000, 20000), a.audioBuffer.read(0));

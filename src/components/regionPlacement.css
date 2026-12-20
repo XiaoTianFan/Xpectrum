@@ -58,3 +58,7 @@
   .mobile-toolbar:has(.region-pick) { grid-template-columns:1fr 1fr; }
   .mobile-toolbar:has(.region-pick) > div:last-child { gap:1px; padding-inline:2px; }
 }
+
+.region-mobile .region-location { gap:4px; }
+.region-mobile .region-location output { min-width:0; }
+.region-mobile .editor-history button { width:36px; height:36px; }

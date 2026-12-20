@@ -1,3 +1,4 @@
+import { HistoryButtons } from './EditorHistory';
 import { PickRegion } from './RegionPlacement';
 import { parameterReset } from './parameterReset';
 import { TrackTools } from './processors/TrackTools';
@@ -8,7 +9,7 @@ import { applyGainEdit } from '../lib/gainEditCommand';
 import { detectFingerprintWatermark, embedFingerprintWatermark } from '../lib/watermarkCommand';
 import { generatePrivateEmbedKeyToken } from '../lib/watermarkEngine';
 import { useLayoutEffect, useRef, useState } from 'react';
-import { ChartNoAxesCombined, Fingerprint, Pencil, Redo2, SquarePlus, Undo2, X } from 'lucide-react';
+import { ChartNoAxesCombined, Fingerprint, Pencil, SquarePlus, X } from 'lucide-react';
 import { DownloadResult } from './analysis/DownloadResult';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
 import { tools } from './MobileToolbar';
@@ -43,8 +44,6 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
     toggleAddSelection,
     clearSelections,
     setBrushSize,
-    undo,
-    redo,
     setProcessingWarning,
     setFingerprintPayload,
     setFingerprintPrivateEmbedKey,
@@ -89,10 +88,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
     )}>
       <div className="panel-heading flex items-center gap-1 px-2">
         <div className="mr-auto text-brand-blue font-black text-xs uppercase tracking-widest">Tools</div>
-        <button aria-label="Undo" disabled={isProcessing || currentHistoryIndex <= 0} onClick={undo}
-          className="grid w-11 place-items-center disabled:opacity-40"><Undo2 size={18} /></button>
-        <button aria-label="Redo" disabled={isProcessing || currentHistoryIndex >= audioHistory.length - 1} onClick={redo}
-          className="grid w-11 place-items-center disabled:opacity-40"><Redo2 size={18} /></button>
+        <HistoryButtons />
         <button aria-label="Close panel" className="grid w-11 place-items-center lg:hidden" onClick={onClose}><X size={20} /></button>
       </div>
 

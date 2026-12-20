@@ -20,10 +20,7 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
   try {
     const { hardness } = store;
     const edit = await editAudio(current, { floating:true, selections, gainDb, hardness, channelStrategy, inverted: options.inverted });
-    if (!edit) {
-      store.clearSelections();
-      return false;
-    }
+    if (!edit) return false;
 
     const { audioBuffer, spectrogram, ...metadata } = edit;
     store.pushAudioHistory({

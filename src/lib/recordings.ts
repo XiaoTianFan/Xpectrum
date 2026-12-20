@@ -1,3 +1,4 @@
+import { emptyHistory, finishGesture, fingerprintLevels } from './editorHistory';
 import { correspondingTime } from './processors/alignment';
 import { toolsFor } from './processors/model';
 import type { AppState, AudioHistoryState, SelectionArea } from '../store';
@@ -11,8 +12,8 @@ export interface ImportedRecording {
   video?: VideoSource;
 }
 
-type Document = Pick<AppState, 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
-  'trackTools' | 'volumeDb' | 'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'>;
+type Document = Pick<AppState, 'gain' | 'hardness' | 'brushSize' | 'editMode' | 'editorHistory' | 'previewGainEdges' | 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
+  'trackTools' | 'volumeDb' | 'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'> & { fingerprint: ReturnType<typeof fingerprintLevels> };
 
 export interface Recording {
   id: number;
@@ -37,13 +38,17 @@ function label(index: number) {
 
 function park(s: Document): Document {
   const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, trackTools, volumeDb, addingSelection,
-    selections, selectionInverted, spectrogramView, detectionResult } = s;
+    selections, selectionInverted, spectrogramView, detectionResult, gain, hardness, brushSize, editMode,
+    editorHistory, previewGainEdges, fingerprint } = finishGesture(s);
   return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, trackTools, volumeDb, addingSelection,
-    selections, selectionInverted, spectrogramView, detectionResult };
+    selections, selectionInverted, spectrogramView, detectionResult, gain, hardness, brushSize, editMode,
+    editorHistory, previewGainEdges, fingerprint: fingerprintLevels(fingerprint) };
 }
 
-function documentFor(input?: ImportedRecording): Document {
+function documentFor(state: AppState, input?: ImportedRecording): Document {
   return {
+    gain: 0, hardness: 100, brushSize: 10, editMode: 'manual', previewGainEdges: false, editorHistory: emptyHistory(),
+    fingerprint: fingerprintLevels(state.fingerprint),
     audioHistory: input ? [input.audio] : [], currentHistoryIndex: input ? 0 : -1,
     audioTracks: input?.tracks ?? null, video: input?.video ?? null, videoVisible: !!input?.video,
     trackTools: toolsFor(input?.audio.sampleRate ?? 48000), volumeDb: 0, addingSelection: false, selectionInverted: false, selections: [], spectrogramView: { startX: 0, endX: 1 }, detectionResult: null,
@@ -57,12 +62,12 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
     ...(!inputs.length || mode === 'open' ? { loudnessMatch: null, matchDialogOpen: false } : {}),
     monitor: null, gatePreview: false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: 0, isLooping: false,
-    isPlaying: false, loopOverride: null, processingWarning: null, audition: null, previewGainEdges: false,
+    isPlaying: false, loopOverride: null, processingWarning: null, audition: null,
   };
   if (!inputs.length) return {
-    ...fresh, ...documentFor(), recordings: [], activeRecording: -1, comparison: [],
+    ...fresh, ...documentFor(state), fingerprint: state.fingerprint, recordings: [], activeRecording: -1, comparison: [],
   };
-  const doc = documentFor(inputs[0]);
+  const doc = documentFor(state, inputs[0]);
   if (doc.video?.file === state.video?.file) doc.videoVisible = !!doc.video && state.videoVisible;
   if (mode === 'track' && state.activeRecording >= 0) {
     const recordings = state.recordings.map(r => {
@@ -71,7 +76,7 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
       doc.volumeDb = soundtrackGains[doc.audioTracks?.selected ?? 0] ?? 0;
       return { ...r, name: inputs[0].audio.sourceFileName, soundtrackGains };
     });
-    return { ...fresh, ...doc, recordings, activeRecording: state.activeRecording, comparison: state.comparison };
+    return { ...fresh, ...doc, fingerprint: state.fingerprint, recordings, activeRecording: state.activeRecording, comparison: state.comparison };
   }
   const recordings = mode === 'append' ? state.recordings.map(r =>
     r.id === state.activeRecording ? { ...r, parked: park(state) } : r) : [];
@@ -81,10 +86,10 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
     recordings.push({
       id, label: label(id), name: input.audio.sourceFileName,
       color: colors[id] ?? 'hsl(' + (id * 137.508 % 360) + ', 66%, 36%)',
-      parked: i ? documentFor(input) : undefined,
+      parked: i ? documentFor(state, input) : undefined,
     });
   });
-  return { ...fresh, ...doc, recordings, activeRecording, comparison: [] };
+  return { ...fresh, ...doc, fingerprint: state.fingerprint, recordings, activeRecording, comparison: [] };
 }
 
 // Share loop boundaries in seconds while A/B switching, independent of each
@@ -130,11 +135,11 @@ export function switchRecording(state: AppState, id: number, closing = false): P
     ...(closing && state.alignment ? {alignment: recordings.length<2 || state.alignment.reference===state.activeRecording
       ? null : {...state.alignment, offsets:Object.fromEntries(Object.entries(state.alignment.offsets)
         .filter(([key])=>Number(key)!==state.activeRecording))}} : {}),
-    ...doc, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
+    ...doc, fingerprint: {...state.fingerprint, ...doc.fingerprint}, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
     monitor: null, gatePreview: false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),
     isPlaying: state.isPlaying && !pastEnd, isLooping, loopOverride: isLooping ? loopOverride : null,
-    audition: null, previewGainEdges: false,
+    audition: null,
     processingWarning: state.isLooping && !isLooping ? 'The loop starts beyond this recording. Loop is off.' : null,
   };
 }

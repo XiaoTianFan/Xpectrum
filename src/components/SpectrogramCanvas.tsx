@@ -1,3 +1,4 @@
+import { useEditorHistory } from './EditorHistory';
 import { PlacementBar, RegionGhost } from './RegionPlacement';
 import { cancelPlacement, placementKey, position, usePlacement } from '../lib/placement';
 import { timeRanges, type Placement } from '../lib/dsp/region';
@@ -66,8 +67,6 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     addSelection,
     replaceSelections,
     clearSelections,
-    undo,
-    redo,
     setSpectrogramView,
   } = useAppStore.getState();
 
@@ -141,6 +140,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     [channelCount],
   );
 
+  useEditorHistory();
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (document.querySelector('dialog[open]') ||
@@ -155,20 +155,6 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       if (e.key === 'Escape') {
         clearSelections();
       }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) {
-          redo();
-        } else {
-          undo();
-        }
-      }
-
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'y') {
-        e.preventDefault();
-        redo();
-      }
     };
 
     window.addEventListener('keydown', handleKeyDown);
@@ -176,7 +162,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       window.removeEventListener('keydown', handleKeyDown);
       cancelPlacement();
     };
-  }, [clearSelections, redo, undo]);
+  }, [clearSelections]);
 
   useEffect(() => {
     if (!containerRef.current) return;
@@ -433,7 +419,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       const p = usePlacement.getState().draft;
       if (p?.clip === gesture.origin.clip && !isProcessing) {
         position(gesture.dragged ? p : dragPlacement(p, gesture.start, gesture.start,
-          gesture.view.startX, getViewSpan(gesture.view), true));
+          gesture.view.startX, getViewSpan(gesture.view), true), gesture.origin);
       }
       gestureRef.current = null;
     }
@@ -450,6 +436,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     if (draft && isValidSelection(draft, getViewSpan(gesture.view))) {
       const committedSelection = normalizeSelection(draft as SelectionArea);
       if (editMode === 'instant') {
+        replaceSelections(committedSelection);
         void applyGainEdit({
           selections: [committedSelection],
           gainDb: gain,

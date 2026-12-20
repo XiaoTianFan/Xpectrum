@@ -1,3 +1,4 @@
+import { HistoryButtons } from '../EditorHistory';
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Expand, Pause, Play, RotateCcw, X } from 'lucide-react';
@@ -295,6 +296,7 @@ export function NoiseGraph({ value, audio, toggle }: { value: Denoise; audio: Pc
               <div>
                 <header>
                   <h2>Reduction EQ</h2>
+                  <HistoryButtons />
                   <button
                     className="fx-icon"
                     onClick={toggleAudioPlayback}

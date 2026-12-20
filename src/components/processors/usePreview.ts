@@ -14,7 +14,7 @@ let factory: Promise<typeof import('virtual:offline-stretch')>;
 const warm = () => (factory ??= import('virtual:offline-stretch'));
 const init = async () => (await warm()).default();
 
-// The monitor is disposable. Only Apply locks the editor or creates history.
+// The monitor is disposable. Only Apply locks the editor or creates an audio revision.
 // Every listener also checks its owning revision before publishing a result.
 export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean, armed: boolean) {
   // Audition even before pointer-up during playback. Coalesce long strokes

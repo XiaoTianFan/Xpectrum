@@ -25,7 +25,7 @@ The project is built as a client-side React application. Users can open an audio
 - [Pitch automation and time stretching](#pitch-and-time) with independent playback speed
 - [Automatic time alignment](#matching-time) for comparing mixes and vocal takes
 - [Manual and instant gain edits with adjustable edge hardness](#adjusting-gain)
-- Undo and redo history for audio operations
+- Per-recording undo and redo for selections, tool settings, graph gestures and rendered audio edits
 - Playback transport with [Solo and Invert](#listening-to-a-selection), [selection looping](#looping-a-selection) and volume control
 - [Audio and video export](#exporting-audio-and-video) for whole takes, time ranges, isolated regions or individual channels
 - Embedded fingerprint/watermark controls with payload, key generation, embed, and detect flows
@@ -267,6 +267,14 @@ For surround files, blue L/R bars show the audible stereo mix. Numbered green ba
 ## Changing speed
 
 Press **1×** beside **Loop** to choose 0.5×, 0.75×, 1×, 1.25×, 1.5× or 2×. **Preserve pitch** starts enabled. Turn it off to let the pitch follow the speed. The picture follows the same playback clock. Speed only affects what you hear and see during playback. Meters and exports use the timing and pitch of the edited source.
+
+## Undo and redo
+
+Choose **Undo** or **Redo** in Tools. The same controls are available inside the EQ dialogs and the mobile processor panel. Use **Ctrl/⌘ Z** to undo and **Ctrl/⌘ Shift Z** or **Ctrl Y** to redo. A slider drag, a numeric entry, a drawn curve or a pin move each counts as one change.
+
+For example, draw a region, adjust the gain and choose **Apply Gain**. The first undo restores the audio and keeps the region and gain setting. The next undo restores the slider. A third undo removes the region. While placing a copy or move, undo and redo step through draft positions until you paste, replace or cancel.
+
+Each open recording keeps up to 256 steps and 50 audio versions in memory for this session. Making a new edit after undo replaces the redo branch. Playback, zoom and panel navigation leave the history alone.
 
 ## Adjusting gain
 

@@ -1,3 +1,4 @@
+import { HistoryButtons } from './EditorHistory';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 import { ArrowLeftToLine, ArrowRightToLine, Copy, Crosshair, Move, MoveHorizontal, X } from 'lucide-react';
 import { type AudioHistoryState, useAppStore } from '../store';
@@ -121,6 +122,7 @@ export function PlacementBar({ mobile = false }: { mobile?: boolean }) {
           </button>
         )}
         <output ref={output} />
+        {mobile && <HistoryButtons />}
       </div>
       <div className="region-actions">
         <button aria-label="Before start" title="Place before start (Home)" onClick={() => jump('before')}>

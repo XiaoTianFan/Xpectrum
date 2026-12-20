@@ -6,7 +6,9 @@ import { renderRegion } from './dsp/regionRender';
 import { joinWarps } from './processors/warp';
 
 const current = (s: AppState) => s.audioHistory[s.currentHistoryIndex];
-const empty = { draft: null as Placement | null, before: 0, after: 0 };
+// Position changes stay local to the floating selection. All steps share
+// one clip. Paste / Replace then creates a single permanent document edit.
+const empty = { draft: null as Placement | null, before: 0, after: 0, past: [] as Placement[], future: [] as Placement[] };
 export const usePlacement = create(() => empty);
 export const cancelPlacement = () => usePlacement.setState(empty);
 let clipboard: Region | null = null;
@@ -38,7 +40,7 @@ useAppStore.subscribe((s, prev) => {
     cancelPlacement();
   else if ((s.blend === 100) !== (prev.blend === 100)) {
     const clip = region(current(s).audioBuffer, s.selections, s.selectionInverted, s.blend === 100);
-    if (clip) position({ ...p, clip, bins: 0 });
+    if (clip) showPosition({ ...p, clip, bins: 0 }, [], []);
     else cancelPlacement();
   }
 });
@@ -48,7 +50,7 @@ export function beginPlacement(mode: PickMode) {
   if (!eligible(s) || !s.selections.length) return false;
   const draft = usePlacement.getState().draft;
   if (draft) {
-    usePlacement.setState({ draft: { ...draft, mode } });
+    position({ ...draft, mode });
     return true;
   }
   const clip = region(current(s).audioBuffer, s.selections, s.selectionInverted, s.blend === 100);
@@ -61,7 +63,24 @@ export function beginPlacement(mode: PickMode) {
   return true;
 }
 
-export function position(p: Placement) {
+export function position(p: Placement, origin = usePlacement.getState().draft) {
+  const {past, future} = usePlacement.getState();
+  const changed = origin && (p.offset !== origin.offset || p.bins !== origin.bins || p.mode !== origin.mode);
+  showPosition(p, changed ? [...past.slice(-255), origin] : past, changed ? [] : future);
+}
+
+export function travelPlacement(direction: -1 | 1) {
+  const {draft, past, future} = usePlacement.getState();
+  if (!draft) return false;
+  if (useAppStore.getState().isProcessing) return true;
+  if (direction === -1) {
+    if (past.length) showPosition(past.at(-1), past.slice(0,-1), [...future, draft]);
+    else cancelPlacement();
+  } else if (future.length) showPosition(future.at(-1), [...past, draft], future.slice(0,-1));
+  return true;
+}
+
+function showPosition(p: Placement, past: Placement[], future: Placement[]) {
   const { before, after, start, end } = extent(p);
   const s = useAppStore.getState();
   const { startX, endX } = s.spectrogramView;
@@ -69,7 +88,7 @@ export function position(p: Placement) {
   // Fit extensions on release, keeping the pixel scale stable under the finger.
   if ((before || after || start >= endX * length || end <= startX * length) && (startX || endX !== 1))
     s.resetSpectrogramView();
-  usePlacement.setState({ draft: p, before, after });
+  usePlacement.setState({ draft: p, before, after, past, future });
 }
 
 export function jump(where: 'before' | 'after' | 'cursor') {

@@ -1,3 +1,4 @@
+import { appendRevision, beginGesture, change, emptyHistory, finishGesture, regionState, travel, type EditorHistory } from './lib/editorHistory';
 import type { Alignment } from './lib/processors/alignment';
 import { mapRegions, mapTime, rebaseStretch, type Stretch, type Point } from './lib/processors/warp';
 import { toolsFor, type Panel, type Effect, type Monitor, type Tools } from './lib/processors/model';
@@ -180,6 +181,9 @@ export interface AppState {
   loadAudioDocument: (state: AudioHistoryState, tracks?: AudioTracks, video?: VideoSource) => void;
   closeAudioDocument: () => void;
   pushAudioHistory: (state: AudioHistoryState, options?: { preserveSelections?: boolean; warp?: Point[]; placedAt?: number }) => void;
+  editorHistory: EditorHistory;
+  beginEdit: () => void;
+  endEdit: () => void;
   undo: () => void;
   redo: () => void;
   processingWarning: string | null;
@@ -237,9 +241,11 @@ export const useAppStore = create<AppState>((set) => ({
   monitor: null,
   setMonitor: monitor => set({ monitor }),
   setProcessorPanel: processorPanel => set({ processorPanel, gatePreview: processorPanel === 'gate', monitor: null }),
-  setGatePreview: gatePreview => set({ gatePreview }),
-  setEffect: effect => set(s => ({
+  setGatePreview: gatePreview => set(s => change(s, { gatePreview })),
+  setEffect: effect => set(s => change(s, {
     trackTools: { ...s.trackTools, [effect.kind]: effect },
+    ...(effect.kind === 'gate' && {gatePreview:true}),
+  }, {
     // Keep the current monitor sounding until the new settings are ready.
     monitor: s.monitor?.kind === 'rendered' && s.monitor.effect.kind === effect.kind ? s.monitor :
       effect.kind === 'eq' && effect.phase === 'low' && s.monitor?.kind === 'live' ? s.monitor : null,
@@ -250,18 +256,17 @@ export const useAppStore = create<AppState>((set) => ({
     blend, activeTool: blend === 100 && s.blend !== 100 ? s.activeTool ?? 'time' : s.activeTool,
   })),
   selectionInverted: false,
-  invertSelection: () => set(state => !state.selections.length || state.isProcessing ? state : {
-    monitor: selectionMonitor(state), selectionInverted: !state.selectionInverted, loopOverride: null,
-  }),
+  invertSelection: () => set(s => !s.selections.length || s.isProcessing ? s :
+    change(s, { selectionInverted: !s.selectionInverted }, {monitor: selectionMonitor(s), loopOverride: null})),
   setActiveTab: (tab) => set(s => tab === s.activeTab ? s : { activeTab: tab, monitor: null, processorPanel: null, gatePreview: false }),
   
   editMode: 'manual',
-  setEditMode: (mode) => set({ editMode: mode, addingSelection: false }),
+  setEditMode: (mode) => set(s => change(s, { editMode: mode, addingSelection: false })),
   
   hardness: 100,
-  setHardness: hardness => set({ hardness }),
+  setHardness: hardness => set(s => change(s, { hardness })),
   gain: 0,
-  setGain: (gain) => set({ gain }),
+  setGain: (gain) => set(s => change(s, { gain })),
   
   activeTool: 'rectangle',
   setActiveTool: (tool) => set({ activeTool: tool }),
@@ -277,18 +282,18 @@ export const useAppStore = create<AppState>((set) => ({
   })),
   
   brushSize: 10,
-  setBrushSize: (size) => set({ brushSize: size }),
+  setBrushSize: (size) => set(s => change(s, { brushSize: size })),
   
   addingSelection: false,
-  toggleAddSelection: () => set(state => ({
-    addingSelection: !state.addingSelection,
-    activeTool: state.activeTool ?? 'time',
-  })),
+  toggleAddSelection: () => set(s => change(s, {addingSelection: !s.addingSelection}, {activeTool: s.activeTool ?? 'time'})),
   selections: [],
-  addSelection: (sel) => set((state) => ({ monitor: selectionMonitor(state), selections: [...state.selections, sel], loopOverride: null })),
-  replaceSelections: (sel) => set(s=>({ monitor: selectionMonitor(s), selections: [sel], selectionInverted: false, loopOverride: null })),
-  clearSelections: () => set(s=>({ monitor: selectionMonitor(s), selections: [], selectionInverted: false, addingSelection: false, loopOverride: null, audition: null, previewGainEdges: false })),
-  
+  addSelection: sel => set(s => change(s, { selections: [...s.selections, sel] }, {monitor: selectionMonitor(s), loopOverride: null})),
+  replaceSelections: sel => set(s => change(s, { selections: [sel], selectionInverted: false }, {monitor: selectionMonitor(s), loopOverride: null})),
+  clearSelections: () => set(s => !s.selections.length && s.loopOverride
+    ? {loopOverride: null, addingSelection: false}
+    : change(s, { selections: [], selectionInverted: false, addingSelection: false, previewGainEdges: false },
+      {monitor: selectionMonitor(s), loopOverride: null, audition: null})),
+
   documentId: 0,
   recordings: [],
   activeRecording: -1,
@@ -318,7 +323,6 @@ export const useAppStore = create<AppState>((set) => ({
   loadAudioDocument: (audio, tracks, video) => set(state => openRecordings(state, [{ audio, tracks, video }], 'open')),
 
   pushAudioHistory: (audioState: AudioHistoryState, options) => set((state) => {
-    const newHistory = state.audioHistory.slice(0, state.currentHistoryIndex + 1);
     const old=state.audioHistory[state.currentHistoryIndex];
     if (old?.timeMap && !audioState.timeMap) audioState={...audioState,timeMap:old.timeMap};
     const warp=options?.warp;
@@ -329,18 +333,15 @@ export const useAppStore = create<AppState>((set) => ({
       audioState={...audioState,operation:{...audioState.operation,anchors:{before,after}}};
       trackTools={...trackTools,stretch:after};
     }
-    newHistory.push(audioState);
-    if (newHistory.length > 50) newHistory.shift(); // Keep bounded while leaving enough room for editing sessions.
-    
+    const region = options?.preserveSelections ? regionState(state) : {
+      selections: [], addingSelection: false, selectionInverted: false, previewGainEdges: false,
+    };
+    if (warp) region.selections = mapRegions(state.selections,warp);
     return {
-      trackTools, audioHistory: newHistory, monitor: null, gatePreview: false,
-      currentHistoryIndex: newHistory.length - 1,
-      addingSelection: !!options?.preserveSelections && state.addingSelection,
-      selectionInverted: !!options?.preserveSelections && state.selectionInverted,
+      ...appendRevision(state, audioState, region),
+      trackTools, monitor: null, gatePreview: false,
       audition: options?.preserveSelections ? state.audition : null,
-      previewGainEdges: !!options?.preserveSelections && state.previewGainEdges,
       loopOverride: options?.preserveSelections ? state.loopOverride : null,
-      selections: options?.preserveSelections ? state.selections : [],
       ...(options?.placedAt !== undefined && {
         playheadProgress: 100 * options.placedAt / audioState.audioBuffer.length,
         documentId: state.documentId + 1,
@@ -350,7 +351,6 @@ export const useAppStore = create<AppState>((set) => ({
       }),
       ...(warp && {
         alignment:null, alignmentPreview:null,
-        selections:mapRegions(state.selections,warp),
         loopOverride:state.loopOverride && mapRegions(state.loopOverride,warp),
         playheadProgress:100*mapTime(warp,old.duration*state.playheadProgress/100)/audioState.duration,
         documentId:state.documentId+1,
@@ -358,20 +358,11 @@ export const useAppStore = create<AppState>((set) => ({
     };
   }),
 
-  undo: () => set((state) => {
-    if (!state.isProcessing && state.currentHistoryIndex > 0) {
-      return { ...timeHistory(state,-1), monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex - 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
-        audition: null, previewGainEdges: false };
-    }
-    return state;
-  }),
-  redo: () => set((state) => {
-    if (!state.isProcessing && state.currentHistoryIndex < state.audioHistory.length - 1) {
-      return { ...timeHistory(state,1), monitor: null, gatePreview: false, processingWarning: null, currentHistoryIndex: state.currentHistoryIndex + 1, selections: [], selectionInverted: false, addingSelection: false, loopOverride: null,
-        audition: null, previewGainEdges: false };
-    }
-    return state;
-  }),
+  editorHistory: emptyHistory(),
+  beginEdit: () => set(beginGesture),
+  endEdit: () => set(finishGesture),
+  undo: () => set(s => travel(s, -1, timeHistory)),
+  redo: () => set(s => travel(s, 1, timeHistory)),
 
   processingWarning: null,
   setProcessingWarning: (warning) => set({ processingWarning: warning }),
@@ -394,18 +385,17 @@ export const useAppStore = create<AppState>((set) => ({
   setFingerprintPublicDetectorToken: (publicDetectorToken) => set((state) => ({
     fingerprint: { ...state.fingerprint, publicDetectorToken: publicDetectorToken.slice(0, 4096) },
   })),
-  setFingerprintStrength: (strength) => set((state) => ({
-    fingerprint: { ...state.fingerprint, strength: Math.max(60, Math.min(100, strength)) },
+  setFingerprintStrength: strength => set(s => change(s, {
+    fingerprint: { strength: Math.max(60, Math.min(100, strength)) },
   })),
-  setFingerprintFrequencyBand: (band) => set((state) => ({
+  setFingerprintFrequencyBand: band => set(s => change(s, {
     fingerprint: {
-      ...state.fingerprint,
       minFrequency: Math.max(80, Math.min(18000, band.minFrequency)),
       maxFrequency: Math.max(120, Math.min(20000, band.maxFrequency)),
     },
   })),
-  setFingerprintRedundancy: (redundancy) => set((state) => ({
-    fingerprint: { ...state.fingerprint, redundancy: Math.max(8, Math.min(32, Math.round(redundancy))) },
+  setFingerprintRedundancy: redundancy => set(s => change(s, {
+    fingerprint: { redundancy: Math.max(8, Math.min(32, Math.round(redundancy))) },
   })),
   detectionResult: null,
   setDetectionResult: (detectionResult) => set({ detectionResult }),
@@ -418,7 +408,7 @@ export const useAppStore = create<AppState>((set) => ({
     return { audition: mode, loopOverride: null };
   }),
   previewGainEdges: false,
-  setPreviewGainEdges: value => set(state => ({ previewGainEdges: !!state.selections.length && value })),
+  setPreviewGainEdges: value => set(s => change(s, { previewGainEdges: !!s.selections.length && value })),
   isLooping: false,
   toggleLoop: () => set(state => state.currentHistoryIndex < 0 || state.isProcessing
     ? state : { isLooping: !state.isLooping, loopOverride: null }),

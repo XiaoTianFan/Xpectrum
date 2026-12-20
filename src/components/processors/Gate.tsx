@@ -18,7 +18,6 @@ export function GateControls({ audio, gate }: { audio: PcmAudio; gate: NoiseGate
   const { setEffect, setGatePreview } = useAppStore.getState();
   const update = (patch: Partial<NoiseGate>) => {
     setEffect({ ...gate, ...patch });
-    setGatePreview(true);
   };
   useEffect(() => {
     const controller = new AbortController();

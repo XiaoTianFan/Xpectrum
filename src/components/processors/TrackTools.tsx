@@ -1,3 +1,4 @@
+import { HistoryButtons } from '../EditorHistory';
 import { neutralTime } from '../../lib/processors/warp';
 import { levelLimits } from '../../lib/analysis/levelOverlay';
 import { parameterReset } from '../parameterReset';
@@ -162,13 +163,9 @@ export function TrackTools({ close }: { close: () => void }) {
   const task = useRef<AbortController>(null);
   useEffect(() => () => task.current?.abort(), []);
   useEffect(() => setError(''), [audio, page, tools]);
-  const [armedEQ, arm] = useState<Effect>(null);
-  useEffect(() => {
-    if (page) arm(null);
-  }, [page]);
-  useEffect(() => {
-    if (modal) arm(eq);
-  }, [eq, modal]);
+  const [armedEQ, arm] = useState(false);
+  // Keep the EQ audible when undo restores a different set of bands.
+  useEffect(() => arm(false), [page, audio]);
 
   const rate = audio?.sampleRate ?? 48000;
   const effect: Effect = tools[page ?? 'eq'];
@@ -182,7 +179,7 @@ export function TrackTools({ close }: { close: () => void }) {
     (effect.kind === 'stems' && !separated(audio, effect.model)) ||
     (page === 'repair' && !selected) ||
     (effect.kind === 'eq' && !hasEQ);
-  const auto = usePreview(effect, audio, disabled, !!page || modal || armedEQ === eq);
+  const auto = usePreview(effect, audio, disabled, !!page || modal || armedEQ);
   const listening = auto.listen;
   if (!audio) return null;
   const working = progress !== null;
@@ -198,7 +195,7 @@ export function TrackTools({ close }: { close: () => void }) {
     try {
       await applyEffect(effect, controller.signal, (n) => setProgress(Math.round(n * 100)));
       if (!controller.signal.aborted) {
-        arm(null);
+        arm(false);
         setModal(false);
         setProcessorPanel(null);
         close();
@@ -211,7 +208,7 @@ export function TrackTools({ close }: { close: () => void }) {
     }
   };
   function preview() {
-    if (!page && !modal && armedEQ !== eq) arm(eq);
+    if (!page && !modal && !armedEQ) arm(true);
     auto.toggle();
   }
   const actions = (
@@ -269,6 +266,7 @@ export function TrackTools({ close }: { close: () => void }) {
             <ArrowLeft size={18} />
           </button>
           <h3>{title}</h3>
+          <HistoryButtons />
           <span>{page === 'repair' || (page === 'fade' && selected) ? 'Selection' : 'Whole track'}</span>
           <button className="fx-icon dock-close" aria-label="Close panel" onClick={close}>
             <ChevronDown size={18} />
@@ -309,7 +307,7 @@ export function TrackTools({ close }: { close: () => void }) {
           aria-haspopup="dialog"
           disabled={processing}
           onClick={() => {
-            arm(eq);
+            arm(true);
             setModal(true);
           }}
         >
@@ -323,7 +321,7 @@ export function TrackTools({ close }: { close: () => void }) {
           change={(amount) => {
             if (!processing) {
               const next = { ...eq, amount };
-              arm(next);
+              arm(true);
               setEffect(next);
             }
           }}

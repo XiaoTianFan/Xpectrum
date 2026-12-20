@@ -1,3 +1,4 @@
+import { appendRevision, regionState } from '../editorHistory';
 import { useAppStore, type AppState, type AudioHistoryState } from '../../store';
 import { processAudioToSpectrogram } from '../audioEngine';
 import { PcmAudio } from '../dsp/pcm';
@@ -51,20 +52,19 @@ function edited(doc: Document, item: AudioHistoryState, lane?: MatchLane): Docum
   const warp = lane && renderMap(lane);
   const before = doc.trackTools.stretch;
   const after = warp && rebaseStretch(before, warp, item.duration, true);
-  const history = doc.audioHistory.slice(0, doc.currentHistoryIndex + 1).slice(-49);
-  history.push({
+  const region = regionState(doc);
+  if (warp) region.selections = mapRegions(doc.selections, warp, item.duration);
+  const history = appendRevision(doc, {
     ...item,
     timeMap: warp ? joinWarps(item.timeMap, warp) : item.timeMap,
     operation: { ...item.operation, ...(warp ? { anchors: { before, after } } : { previousVolume: doc.volumeDb }) },
-  });
+  }, region);
   return {
     ...doc,
-    audioHistory: history,
-    currentHistoryIndex: history.length - 1,
+    ...history,
     detectionResult: null,
     ...(warp
       ? {
-          selections: mapRegions(doc.selections, warp, item.duration),
           trackTools: { ...doc.trackTools, stretch: after },
           spectrogramView: { startX: 0, endX: 1 },
         }
@@ -133,6 +133,7 @@ export async function renderMatch(plan: RenderMatch, signal: AbortSignal, progre
     const active = edits.get(state.activeRecording);
     useAppStore.setState({
       ...(active && {
+        editorHistory: active.editorHistory,
         audioHistory: active.audioHistory,
         currentHistoryIndex: active.currentHistoryIndex,
         trackTools: active.trackTools,

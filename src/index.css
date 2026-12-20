@@ -282,7 +282,7 @@
    still reserve the system inset. */
 .workspace:has(> .transport) { padding-bottom: 0; }
 .transport {
-  --transport-gap: 5px;
+  --transport-gap: 10px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items:center;

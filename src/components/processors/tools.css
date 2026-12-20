@@ -356,3 +356,21 @@
 .spectrum-key::before { content:""; width:12px; height:8px; background:#eb642338; border-top:2px solid #bc4823; }
 .eq-dialog .spectrum-key { margin-left:0; }
 @media (max-width:360px) { .spectrum-key { font-size:10px; } }
+
+.editor-history { display:flex; align-items:center; flex:none; }
+.editor-history button { display:grid; place-items:center; width:40px; height:40px; border-radius:6px; touch-action:manipulation; }
+.editor-history button:disabled { opacity:.4; }
+.editor-history button:enabled:hover { background:#ddd9d2; }
+.panel-heading .editor-history button { width:44px; height:100%; }
+.fx-tools > header > .editor-history,
+body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
+@media (width < 64rem) {
+  .processor-dock .fx-tools > header > .editor-history { display:flex; margin-left:auto; }
+  .processor-dock .fx-tools > header > .dock-close { margin-left:0; }
+  .processor-dock .fx-tools > header { gap:2px; }
+  .processor-dock .fx-tools > header h3 { min-width:0; overflow-wrap:anywhere; }
+}
+@media (max-width:440px) {
+  .eq-dialog header { flex-wrap:wrap; gap:2px; }
+  .eq-dialog header .spectrum-key { order:1; width:100%; }
+}

@@ -1,3 +1,4 @@
+import { HistoryButtons } from '../EditorHistory';
 import { LiveSpectrum, SpectrumKey } from './LiveSpectrum';
 import { parameterReset } from '../parameterReset';
 import { createPortal } from 'react-dom';
@@ -97,7 +98,8 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
   eq: EQ; rate: number; close: () => void; actions: ReactNode; busy: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
-  const [index, setIndex] = useState(0);
+  const [selectedIndex, setIndex] = useState(0);
+  const index = Math.min(selectedIndex, eq.bands.length - 1);
   const playing = useAppStore(s => s.isPlaying);
   const others=useAppStore(s=>s.recordings).filter(r=>r.parked);
   const [reference,choose]=useState(others[0]?.id);
@@ -127,6 +129,7 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
       <header>
         <h2>Equalizer</h2>
         <SpectrumKey />
+        <HistoryButtons />
         <button disabled={busy} className="fx-icon" onClick={toggleAudioPlayback} aria-label={playing ? 'Pause EQ playback' : 'Play EQ playback'}>
           {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor"/>}
         </button>
