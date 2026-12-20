@@ -1,7 +1,7 @@
 //! Dense SCNet projections. Interleave pairs of input coefficients from
 //! eight output rows. Each lane accumulates one complete output with no
 //! horizontal reduction. The same weights serve four frames at a time.
-use super::{matrix::Params, simd::quantize_width};
+use super::{matrix::Params, simd::quantize};
 use std::arch::wasm32::*;
 
 const ROWS: usize = 8;
@@ -11,7 +11,7 @@ pub struct Packed<'a> {
     bias: &'a [f32],
     weights: Vec<i16>,
     k: usize,
-    original: usize,
+    limit: f32,
 }
 
 impl<'a> Params<'a> {
@@ -57,7 +57,7 @@ impl<'a> Params<'a> {
             bias: m.bias,
             weights,
             k,
-            original,
+            limit: m.limit(),
         }
     }
 }
@@ -96,10 +96,10 @@ impl Packed<'_> {
             let steps = BATCH.min(frames - base);
             let mut scales = [f32x4_splat(0.); BATCH];
             for t in 0..steps {
-                scales[t] = f32x4_splat(quantize_width(
+                scales[t] = f32x4_splat(quantize(
                     &x[(base + t) * k..(base + t + 1) * k],
                     &mut pack[t * k..(t + 1) * k],
-                    self.original,
+                    self.limit,
                 ));
             }
             for i in (0..n).step_by(ROWS) {

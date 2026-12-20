@@ -45,6 +45,7 @@ fn bidirectional(params: &mut Params, x: &[f32], k: usize, h: usize) -> Vec<f32>
         let mut state = vec![0.; h];
         let mut q = vec![0i16; h];
         let mut scale = 0.;
+        let limit = recur.limit();
         for j in 0..frames {
             let t = if d == 0 { j } else { frames - j - 1 };
             let v = &mut gates[t * 4 * h..(t + 1) * 4 * h];
@@ -53,7 +54,7 @@ fn bidirectional(params: &mut Params, x: &[f32], k: usize, h: usize) -> Vec<f32>
             }
             let next = &mut out[(2 * t + d) * h..(2 * t + d + 1) * h];
             simd::gates(v, &mut state, next);
-            scale = quantize(next, &mut q);
+            scale = quantize(next, &mut q, limit);
         }
     }
     out

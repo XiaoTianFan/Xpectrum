@@ -36,9 +36,7 @@ impl<'a> Params<'a> {
 #[cfg(target_feature = "simd128")]
 pub use super::simd::quantize;
 #[cfg(not(target_feature = "simd128"))]
-pub fn quantize(src: &[f32], dst: &mut [i16]) -> f32 {
-    // Bound the complete signed dot product, including a coherent signal.
-    let q = (i32::MAX as usize / 128 / src.len()).min(32767) as f32;
+pub fn quantize(src: &[f32], dst: &mut [i16], q: f32) -> f32 {
     let peak = src.iter().fold(1e-10_f32, |m, v| m.max(v.abs()));
     let gain = q / peak;
     for (v, x) in dst.iter_mut().zip(src) {
@@ -95,6 +93,22 @@ unsafe fn block(weights: *const i8, x: *const i16, k: usize) -> [i32; 8] {
     std::array::from_fn(|t| dot(weights, x.add(t * k), k))
 }
 impl Matrix<'_> {
+    // A row cannot exceed peak_activation * sum(abs(weights)), including
+    // partial sums. Bounding by 128 * width wastes nearly three bits of
+    // resolution on wide, sparse layers. Small layers always fit in i32.
+    pub fn limit(&self) -> f32 {
+        if self.k <= 512 {
+            return i16::MAX as f32;
+        }
+        let bound = self
+            .weights
+            .chunks_exact(self.k)
+            .map(|row| row.iter().map(|v| i32::from(v.unsigned_abs())).sum::<i32>())
+            .max()
+            .unwrap_or(0);
+        (i32::MAX / bound.max(1)).min(i16::MAX as i32) as f32
+    }
+
     pub fn run(&self, x: &[f32]) -> Vec<f32> {
         let k = self.k;
         let n = self.gain.len();
@@ -102,6 +116,7 @@ impl Matrix<'_> {
         let frames = x.len() / k;
         let mut y = vec![0.; frames * n];
         let mut pack = vec![0i16; 8 * k];
+        let limit = self.limit();
         for base in (0..frames).step_by(8) {
             let steps = 8.min(frames - base);
             let mut scales = [0f32; 8];
@@ -109,6 +124,7 @@ impl Matrix<'_> {
                 scales[t] = quantize(
                     &x[(base + t) * k..(base + t + 1) * k],
                     &mut pack[t * k..(t + 1) * k],
+                    limit,
                 );
             }
             for i in 0..n {
