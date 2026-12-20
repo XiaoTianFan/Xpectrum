@@ -13,7 +13,7 @@ function filterSample(filters, input) {
     const y = f[0]*x + f[5];
     f[5] = f[1]*x - f[3]*y + f[6];
     f[6] = f[2]*x - f[4]*y;
-    x = Math.fround(y);
+    x = y;
   }
   return x;
 }
@@ -42,10 +42,10 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       if (message.type === 'eq') {
         if (message.session !== this.session) return;
         const next = makeEQ(message.eq, this.peaks.length);
-        if (!this.eq && !next) return;
-        this.oldEQ = this.eq;
-        this.eq = next;
-        this.fade = this.rampSize;
+        // A drag can send several changes inside one crossfade. Keep
+        // playing that transition and coalesce further messages.
+        if (this.fade) this.pendingEQ = next;
+        else this.changeEQ(next);
         return;
       }
 
@@ -103,6 +103,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         // quiet take must never lend its gain to the next loud take.
         this.eq = makeEQ(message.eq, this.peaks.length);
         this.oldEQ = null;
+        this.pendingEQ = undefined;
         this.fade = 0;
         this.gain = this.target = message.gain ?? 1;
         this.ramp = 0;
@@ -139,6 +140,36 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         if (this.position !== this.reportStart) this.report('position');
       }
     };
+  }
+
+  changeEQ(next) {
+    if (!this.eq && !next) return;
+    if (this.eq && next) {
+      // Preserve the state of unchanged sections, even when enabling
+      // a band changes their indices. Never reuse a changed pole.
+      let search = 0;
+      const previous = this.eq[0];
+      let unchanged = previous.length === next[0].length;
+      for (let j = 0; j < next[0].length; j++) {
+        const f = next[0][j];
+        let k = search;
+        for (; k < previous.length; k++) {
+          const g = previous[k];
+          if (f[0] === g[0] && f[1] === g[1] && f[2] === g[2] && f[3] === g[3] && f[4] === g[4]) break;
+        }
+        if (k !== j || k === previous.length) unchanged = false;
+        if (k === previous.length) continue;
+        for (let c = 0; c < next.length; c++) {
+          next[c][j][5] = this.eq[c][k][5];
+          next[c][j][6] = this.eq[c][k][6];
+        }
+        search = k + 1;
+      }
+      if (unchanged) return;
+    }
+    this.oldEQ = this.eq;
+    this.eq = next;
+    this.fade = this.rampSize;
   }
 
   // Report exact ranges instead of copying PCM or computing spectra on the
@@ -211,7 +242,13 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       }
       if (this.fade) {
         this.fade = Math.max(0, this.fade - count);
-        if (!this.fade) this.oldEQ = null;
+        if (!this.fade) {
+          this.oldEQ = null;
+          if (this.pendingEQ !== undefined) {
+            this.changeEQ(this.pendingEQ);
+            this.pendingEQ = undefined;
+          }
+        }
       }
       this.ramp -= ramp;
       this.gain = this.ramp ? this.gain + step * ramp : this.target;

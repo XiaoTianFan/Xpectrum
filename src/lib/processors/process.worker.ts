@@ -12,6 +12,7 @@ import { clip } from './clipper';
 import { deess, declip, fade, image, peakTrace, trimGate, type Trace } from './dynamics';
 import { selectionSpans } from '../dsp/playbackLoop';
 import { equalize } from './eq';
+import { loadConvolution } from './convolution';
 import { applyGate } from './gate';
 import { reachTarget, type TargetReport } from './target';
 import type { Effect } from './model';
@@ -48,7 +49,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
     switch (effect.kind) {
       case 'eq':
-        equalize(planes, rate, effect);
+        equalize(planes, rate, effect, effect.phase === 'linear' ? await loadConvolution() : undefined);
         break;
       case 'gate': {
         const envelope = applyGate(planes, rate, effect);

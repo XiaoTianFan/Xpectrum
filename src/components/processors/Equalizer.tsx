@@ -35,8 +35,14 @@ export function EQCurve({ eq, rate, selected, edit }: {
   const path = useMemo(() => {
     const filters = coefficients(eq, rate);
     const points = small ? 110 : Math.round(width);
-    return Array.from({length: points+1}, (_,i) => {
-      const t = i/points, db = 20 * Math.log10(magnitude(filters, freq(t), rate));
+    // A narrow notch can fall entirely between adjacent plot pixels.
+    // Sample every active center as well as the regular log grid.
+    const grid = Array.from({ length: points + 1 }, (_, i) => i / points);
+    for (const band of eq.bands) {
+      if (band.enabled && band.hz >= 20 && band.hz <= max) grid.push(Math.log(band.hz / 20) / Math.log(max / 20));
+    }
+    return grid.sort((a, b) => a - b).map((t, i) => {
+      const db = 20 * Math.log10(magnitude(filters, freq(t), rate));
       return (i ? 'L' : 'M') + (x0 + t*(x1-x0)).toFixed(1) + ' ' + y(db).toFixed(2);
     }).join(' ');
   }, [eq, rate, width, small]);
