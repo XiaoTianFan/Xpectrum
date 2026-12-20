@@ -51,9 +51,12 @@ test('SIMD matches the reference FFT for partial groups, mono, stereo and invers
     for (let i = 0; i < count * BINS; i++) largest = Math.max(largest, Math.abs(native.levels[i] - js.levels[i]));
     assert.ok(largest <= 1, `power difference of ${largest} codes`);
 
-    if (count <= 64) {
-      const width = 300;
-      for (const kernel of [js, native]) kernel.readBand(count, width);
+    if (count > 64) continue;
+    for (const width of [1, 3, 4, 300, BINS - 2, BINS - 1, BINS + 1]) {
+      for (const kernel of [js, native]) {
+        kernel.input.set(samples);
+        kernel.readBand(count, width);
+      }
       const length = count * width * 2;
       close(native.output.subarray(0, length), js.output.subarray(0, length), 1e-5);
       for (const kernel of [js, native]) {

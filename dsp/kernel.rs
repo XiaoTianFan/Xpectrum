@@ -59,15 +59,31 @@ impl Complex {
 
 #[inline(always)]
 fn read4(x: &[f32]) -> v128 {
-    f32x4(x[0], x[1], x[2], x[3])
+    assert!(x.len() >= 4);
+    // SAFETY: four consecutive floats are in bounds. v128_load allows unaligned input.
+    unsafe { v128_load(x.as_ptr().cast()) }
 }
-
 #[inline(always)]
 fn write4(x: &mut [f32], value: v128) {
-    x[0] = f32x4_extract_lane::<0>(value);
-    x[1] = f32x4_extract_lane::<1>(value);
-    x[2] = f32x4_extract_lane::<2>(value);
-    x[3] = f32x4_extract_lane::<3>(value);
+    assert!(x.len() >= 4);
+    // SAFETY: the checked mutable slice owns all 16 bytes. No alignment required.
+    unsafe {
+        v128_store(x.as_mut_ptr().cast(), value);
+    }
+}
+// Transpose between four adjacent samples and four simultaneous frames.
+#[inline(always)]
+fn transpose([a, b, c, d]: [v128; 4]) -> [v128; 4] {
+    let ab0 = i32x4_shuffle::<0, 4, 1, 5>(a, b);
+    let ab1 = i32x4_shuffle::<2, 6, 3, 7>(a, b);
+    let cd0 = i32x4_shuffle::<0, 4, 1, 5>(c, d);
+    let cd1 = i32x4_shuffle::<2, 6, 3, 7>(c, d);
+    [
+        i64x2_shuffle::<0, 2>(ab0, cd0),
+        i64x2_shuffle::<1, 3>(ab0, cd0),
+        i64x2_shuffle::<0, 2>(ab1, cd1),
+        i64x2_shuffle::<1, 3>(ab1, cd1),
+    ]
 }
 
 struct Plan {
@@ -107,6 +123,23 @@ impl Plan {
     }
 
     #[inline(always)]
+    fn butterfly(a: Complex, b: Complex, c: Complex, d: Complex) -> [Complex; 4] {
+        let even = a.add(b);
+        let odd = c.add(d);
+        let diff = c.sub(d);
+        let rot = Complex {
+            r: diff.i,
+            i: f32x4_neg(diff.r),
+        };
+        [
+            even.add(odd),
+            a.sub(b).add(rot),
+            even.sub(odd),
+            a.sub(b).sub(rot),
+        ]
+    }
+
+    #[inline(always)]
     fn radix4<const Q: usize>(&mut self) {
         // The inputs are in binary bit-reversed order, hence B and C swap.
         for block in self.fft.chunks_exact_mut(4 * Q) {
@@ -121,23 +154,15 @@ impl Plan {
                     c = c.mul(self.roots[k]);
                     d = d.mul(self.roots[3 * k]);
                 }
-                let even = a.add(b);
-                let odd = c.add(d);
-                let diff = c.sub(d);
-                let rot = Complex {
-                    r: diff.i,
-                    i: f32x4_neg(diff.r),
-                };
-                block[j] = even.add(odd);
-                block[j + Q] = a.sub(b).add(rot);
-                block[j + 2 * Q] = even.sub(odd);
-                block[j + 3 * Q] = a.sub(b).sub(rot);
+                let y = Self::butterfly(a, b, c, d);
+                for n in 0..4 {
+                    block[j + n * Q] = y[n];
+                }
             }
         }
     }
 
-    fn transform(&mut self) {
-        self.radix4::<1>();
+    fn finish_transform(&mut self) {
         self.radix4::<4>();
         self.radix4::<16>();
         self.radix4::<64>();
@@ -145,22 +170,31 @@ impl Plan {
     }
 
     fn forward(&mut self, input: &[f32]) {
-        let load = |j: usize| {
-            let v = f32x4(
-                input[j],
-                input[HOP + j],
-                input[2 * HOP + j],
-                input[3 * HOP + j],
-            );
-            f32x4_mul(v, f32x4_splat(self.window[j]))
-        };
-        for j in 0..M {
-            self.fft[self.reverse[j]] = Complex {
-                r: load(2 * j),
-                i: load(2 * j + 1),
+        // Four overlapping Hann windows span seven hops. Load each
+        // sample once and perform the first radix-4 stage in registers.
+        // Binary bit reversal puts quarters 0, 2, 1, 3 next to each other.
+        let input = &input[..N + 3 * HOP];
+        for j in (0..HOP).step_by(4) {
+            let xs: [_; 7] = std::array::from_fn(|k| read4(&input[j + k * HOP..]));
+            let load = |c: usize| {
+                let w = read4(&self.window[j + c * HOP..]);
+                transpose(std::array::from_fn(|r| f32x4_mul(xs[r + c], w)))
             };
+            let a = load(0);
+            let b = load(2);
+            let c = load(1);
+            let d = load(3);
+            for t in 0..2 {
+                let get = |x: [v128; 4]| Complex {
+                    r: x[2 * t],
+                    i: x[2 * t + 1],
+                };
+                let y = Self::butterfly(get(a), get(b), get(c), get(d));
+                let k = self.reverse[j / 2 + t];
+                self.fft[k..k + 4].copy_from_slice(&y);
+            }
         }
-        self.transform();
+        self.finish_transform();
         // Unpack the even / odd real FFTs from a single half-size complex FFT.
         let half = f32x4_splat(0.5);
         for k in 0..=M / 2 {
@@ -245,18 +279,27 @@ impl Plan {
                 self.fft[self.reverse[M - k]] = even.sub(odd);
             }
         }
-        self.transform();
+        self.radix4::<1>();
+        self.finish_transform();
     }
     fn inverse(&mut self, sums: &mut [f32]) {
         self.inverse_raw();
-        for j in 0..N {
-            let z = self.fft[j / 2];
-            let sample = if j % 2 == 0 { z.r } else { f32x4_neg(z.i) };
-            let v = f32x4_mul(sample, f32x4_splat(self.window[j] / M as f32));
-            sums[j] += f32x4_extract_lane::<0>(v);
-            sums[HOP + j] += f32x4_extract_lane::<1>(v);
-            sums[2 * HOP + j] += f32x4_extract_lane::<2>(v);
-            sums[3 * HOP + j] += f32x4_extract_lane::<3>(v);
+        // Unpack adjacent even/odd pairs and undo the conjugate. Add
+        // the frames in time order to retain the original rounding.
+        let sums = &mut sums[..N + 3 * HOP];
+        for j in (0..N).step_by(4) {
+            let a = self.fft[j / 2];
+            let b = self.fft[j / 2 + 1];
+            let y = transpose([a.r, a.i, b.r, b.i]);
+            let w = f32x4_mul(
+                read4(&self.window[j..]),
+                f32x4(1. / M as f32, -1. / M as f32, 1. / M as f32, -1. / M as f32),
+            );
+            for c in 0..4 {
+                let target = &mut sums[j + c * HOP..];
+                let v = f32x4_add(read4(target), f32x4_mul(y[c], w));
+                write4(target, v);
+            }
         }
     }
 }
@@ -320,7 +363,22 @@ impl Kernel {
         assert!(frames <= 64 && width <= M + 1);
         for f in (0..frames).step_by(4) {
             self.plan.forward(&self.input[f * HOP..]);
-            for k in 0..width {
+            let end = width / 4 * 4;
+            for k in (0..end).step_by(4) {
+                let a = &self.plan.bins[k..k + 4];
+                for (part, y) in [
+                    transpose([a[0].r, a[1].r, a[2].r, a[3].r]),
+                    transpose([a[0].i, a[1].i, a[2].i, a[3].i]),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    for c in 0..4 {
+                        write4(&mut self.output[((f + c) * 2 + part) * width + k..], y[c]);
+                    }
+                }
+            }
+            for k in end..width {
                 let z = self.plan.bins[k];
                 for (part, v) in [z.r, z.i].into_iter().enumerate() {
                     let base = (f * 2 + part) * width + k;
@@ -351,7 +409,20 @@ impl Kernel {
                     self.input[i + 6 * width],
                 )
             };
-            for k in 0..width {
+            let end = width / 4 * 4;
+            for k in (0..end).step_by(4) {
+                let load = |part: usize| {
+                    transpose(std::array::from_fn(|c| {
+                        read4(&self.input[((f + c) * 2 + part) * width + k..])
+                    }))
+                };
+                let r = load(0);
+                let i = load(1);
+                for c in 0..4 {
+                    self.plan.bins[k + c] = Complex { r: r[c], i: i[c] };
+                }
+            }
+            for k in end..width {
                 let i = f * 2 * width + k;
                 self.plan.bins[k] = Complex {
                     r: get(i),
