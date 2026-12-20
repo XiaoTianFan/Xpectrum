@@ -6,6 +6,7 @@ import { preserveImage } from '../stems/coherence';
 import { stemOutput, transferablePieces } from '../stems/output';
 import assert from 'node:assert/strict';
 import { PcmAudio, PAGE_SIZE } from './pcm';
+import { cachedLevels } from './sampleLevels';
 import { estimated, amplitudes, flatMix, mixReader, previewMix, renderMix, type Separation } from '../stems/mix';
 import { inferSegment, refine, transform } from './stemReference';
 import { calibration, inferFast, type Infer } from '../stems/network';
@@ -187,6 +188,10 @@ test('stem differences and nearly cancelling solos round once per output sample'
     [0, 0, 1, 0],
     [0.2, 0.4, 0.6, 0.8],
     [0.25, 0, 0, 0.61],
+    [2, 0, 0, 0],
+    [1, 2, 1, 0.7],
+    [0, 1, 0, 0],
+    [1, 1, 1, 1],
     [0, 0, 0, 0],
   ]) {
     const [a, b, c, d] = gains;
@@ -198,7 +203,19 @@ test('stem differences and nearly cancelling solos round once per output sample'
     assert.equal(worst(read(71, n - 71)[0], expected.subarray(71)), 0);
     const rendered = await renderMix(original, stems, gains, new AbortController().signal, () => {});
     assert.equal(worst(rendered.buffer.read(0), expected), 0);
+    const peak = expected.reduce((p, s) => Math.max(p, Math.abs(s)), 0);
+    const count = expected.reduce((n, s) => n + Number(Math.abs(s) > 1), 0);
+    assert.deepEqual(cachedLevels(rendered.buffer), { peak, count });
+    const again = await renderMix(original, stems, gains, new AbortController().signal, () => {});
+    assert.equal(again.peak, peak);
+    assert.equal(again.overs, count);
   }
+  const cancel = new AbortController();
+  cancel.abort();
+  await assert.rejects(
+    renderMix(original, stems, [1, 1, 1, 1], cancel.signal, () => {}),
+    { name: 'AbortError' },
+  );
 });
 
 const wasm = readFileSync(new URL('./separator.wasm', import.meta.url));

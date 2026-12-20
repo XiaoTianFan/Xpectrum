@@ -54,6 +54,39 @@ export function amplitudes(mix: StemMix) {
   return mix.gains.map((db, i) => (mix.mute[i] || (solo && !mix.solo[i]) ? 0 : 10 ** (db / 20)));
 }
 
+// Keep the common fader paths as simple, fixed-size sums. In particular
+// WebKit can otherwise fall back to slow element access when a second
+// control changes the number of participating planes during playback.
+function sumPair(out: Float32Array, x: Float32Array, y: Float32Array, a: number, b: number) {
+  for (let i = 0; i < out.length; i++) out[i] = x[i] * a + y[i] * b;
+}
+
+function sumThree(
+  out: Float32Array,
+  x: Float32Array,
+  y: Float32Array,
+  z: Float32Array,
+  a: number,
+  b: number,
+  c: number,
+) {
+  for (let i = 0; i < out.length; i++) out[i] = x[i] * a + y[i] * b + z[i] * c;
+}
+
+function sumFour(
+  out: Float32Array,
+  x: Float32Array,
+  y: Float32Array,
+  z: Float32Array,
+  w: Float32Array,
+  a: number,
+  b: number,
+  c: number,
+  d: number,
+) {
+  for (let i = 0; i < out.length; i++) out[i] = x[i] * a + y[i] * b + z[i] * c + w[i] * d;
+}
+
 export function mixReader(source: PcmAudio, stems: Separation, gains: number[]) {
   const dry = gains[2];
   // Mix the three differences and the full-rate recording in one pass.
@@ -77,27 +110,17 @@ export function mixReader(source: PcmAudio, stems: Separation, gains: number[]) 
           offset = pos - start;
         const page = (k: number) => {
           const { audio } = terms[k];
-          return audio.streaming ? audio.read(channel, index * PAGE_SIZE, first + n) : audio.planes[channel][index];
+          const data = audio.streaming
+            ? audio.read(channel, index * PAGE_SIZE, first + n)
+            : audio.planes[channel][index];
+          return first ? data.subarray(first, first + n) : data;
         };
-        // Branch once per page, outside the sample loop. Solo and a
-        // single fader move need only one or two planes respectively.
-        const x = page(0),
-          y = terms.length > 1 ? page(1) : null;
-        const z = terms.length > 2 ? page(2) : null,
-          w = terms.length > 3 ? page(3) : null;
-        if (w) {
-          for (let j = 0; j < n; j++) {
-            const k = first + j;
-            out[offset + j] = x[k] * a + y[k] * b + z[k] * c + w[k] * d;
-          }
-        } else if (z) {
-          for (let j = 0; j < n; j++) {
-            const k = first + j;
-            out[offset + j] = x[k] * a + y[k] * b + z[k] * c;
-          }
-        } else if (y) {
-          for (let j = 0; j < n; j++) out[offset + j] = x[first + j] * a + y[first + j] * b;
-        } else for (let j = 0; j < n; j++) out[offset + j] = x[first + j] * a;
+        const target = count === n ? out : out.subarray(offset, offset + n);
+        const x = page(0);
+        if (terms.length === 4) sumFour(target, x, page(1), page(2), page(3), a, b, c, d);
+        else if (terms.length === 3) sumThree(target, x, page(1), page(2), a, b, c);
+        else if (terms.length === 2) sumPair(target, x, page(1), a, b);
+        else for (let j = 0; j < n; j++) target[j] = x[j] * a;
         pos += n;
       }
       return out;

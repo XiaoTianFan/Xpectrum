@@ -16,6 +16,21 @@ export function rememberLevels(audio: PcmAudio, peak: number, count: number) {
 
 // One immutable page may belong to several edits. Share the scan between
 // the graph, overload warning, normalization and local render results.
+export function pageLevels(samples: Float32Array): Levels {
+  const known = pages.get(samples);
+  if (known) return known;
+  let peak = 0,
+    count = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const value = Math.abs(samples[i]);
+    peak = Math.max(peak, value);
+    if (value > 1) count++;
+  }
+  const level = { peak, count };
+  pages.set(samples, level);
+  return level;
+}
+
 export async function sampleLevels(audio: PcmAudio, signal: AbortSignal): Promise<Levels> {
   signal.throwIfAborted();
   const ready = recordings.get(audio);
@@ -26,18 +41,7 @@ export async function sampleLevels(audio: PcmAudio, signal: AbortSignal): Promis
   for (const channel of audio.planes)
     for (const samples of channel) {
       signal.throwIfAborted();
-      let level = pages.get(samples);
-      if (!level) {
-        let max = 0,
-          overs = 0;
-        for (let i = 0; i < samples.length; i++) {
-          const value = Math.abs(samples[i]);
-          max = Math.max(max, value);
-          if (value > 1) overs++;
-        }
-        level = { peak: max, count: overs };
-        pages.set(samples, level);
-      }
+      const level = pageLevels(samples);
       peak = Math.max(peak, level.peak);
       count += level.count;
       if (performance.now() >= deadline) {

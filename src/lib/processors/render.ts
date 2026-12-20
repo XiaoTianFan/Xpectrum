@@ -91,7 +91,6 @@ async function runEffect(
     const blend = colorBlend(audio, effect, useAppStore.getState().monitor);
     if (blend) {
       const result = await blend.render(signal, progress);
-      rememberLevels(result.buffer, result.peak, result.overs);
       return { kind: 'rendered', effect, listen: false, color: blend.layer, ...result };
     }
   }

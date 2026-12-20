@@ -1,4 +1,5 @@
 import { PAGE_SIZE, PcmAudio } from './pcm';
+import { cachedLevels, pageLevels, rememberLevels } from './sampleLevels';
 import { yieldToBrowser } from './yield';
 
 // The fast, seekable preview and its final render use the same page
@@ -11,6 +12,9 @@ export async function renderPages(
   direct?: PcmAudio,
   sourcePeaks?: PcmAudio['sourcePeaks'],
 ) {
+  signal.throwIfAborted();
+  const existing = direct && cachedLevels(direct);
+  if (existing && Number.isFinite(existing.peak)) return { buffer: direct, peak: existing.peak, overs: existing.count };
   const pages: Float32Array[][] = source.planes.map(() => []);
   let peak = 0,
     overs = 0,
@@ -21,13 +25,12 @@ export async function renderPages(
       direct && !direct.streaming
         ? direct.planes.map((ch) => ch[p])
         : read(start, Math.min(PAGE_SIZE, source.length - start));
-    for (const [c, plane] of block.entries()) {
-      pages[c].push(plane);
-      for (let i = 0; i < plane.length; i++) {
-        const a = Math.abs(plane[i]);
-        if (a > 1) overs++;
-        peak = Math.max(peak, a);
-      }
+    for (let c = 0; c < block.length; c++) {
+      const plane = block[c];
+      const level = pageLevels(plane);
+      peak = Math.max(peak, level.peak);
+      overs += level.count;
+      if (!direct) pages[c].push(plane);
     }
     if (performance.now() > deadline) {
       progress(start / source.length);
@@ -37,5 +40,7 @@ export async function renderPages(
     }
   }
   if (!Number.isFinite(peak)) throw Error('Invalid mix samples. Check the source and gain.');
-  return { buffer: direct ?? PcmAudio.fromPages(pages, source.sampleRate, source.length, sourcePeaks), peak, overs };
+  const buffer = direct ?? PcmAudio.fromPages(pages, source.sampleRate, source.length, sourcePeaks);
+  rememberLevels(buffer, peak, overs);
+  return { buffer, peak, overs };
 }
