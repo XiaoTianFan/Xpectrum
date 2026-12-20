@@ -220,3 +220,27 @@ test('formant compensation follows steep vowel resonances at a high fundamental 
   assert.ok(amplitude(left, 8 * f) < amplitude(x, 8 * f));
   assert.ok(left.every((v, j) => Math.abs(right[j] + 0.5 * v) < 1e-6));
 });
+
+test('De-wind protects sub-bass to both edges and separates a gust from a sustained note', () => {
+  for (const hz of [26, 41, 68, 110]) {
+    const ref = signal((t) => 0.2 * tone(hz, t) + 0.015 * tone(1450, t));
+    const clean = ref.slice();
+    dewind([clean], rate, defaultDewind, noop);
+    assert.deepEqual(clean, ref);
+  }
+  let seed = 11,
+    a = 0,
+    b = 0;
+  const reference = signal((t) => 0.18 * tone(98, t) + 0.05 * tone(2000, t));
+  const wet = reference.map((v, j) => {
+    const t = j / rate;
+    a = 0.983 * a + 0.017 * ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - 0.5);
+    b = 0.988 * b + 0.012 * a;
+    return v + 12 * b * Math.sin(Math.PI * t) ** 4;
+  });
+  const error = () => wet.reduce((s, v, j) => s + (v - reference[j]) ** 2, 0);
+  const before = error();
+  dewind([wet], rate, defaultDewind, noop);
+  assert.ok(error() < 0.6 * before);
+  assert.ok(Math.abs(amplitude(wet, 2000) - 0.05) < 0.0001);
+});

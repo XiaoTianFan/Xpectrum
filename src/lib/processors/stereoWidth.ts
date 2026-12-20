@@ -34,23 +34,25 @@ export function widthAt(bands: WidthBand[], frequency: number, rate: number) {
 export function zeroPhaseHighpass(x: Float32Array, rate: number, hz: number) {
   const w = (2 * Math.PI * hz) / rate;
   const c = Math.cos(w);
+  const section=(angle:number)=>{
+    const alpha=Math.sin(w)*Math.cos(angle);
+    return {b:(1+c)/(2*(1+alpha)),a1:-2*c/(1+alpha),a2:(1-alpha)/(1+alpha)};
+  };
+  const a=section(Math.PI/8),b=section(3*Math.PI/8);
+  // Cascade the two sections without rounding or writing intermediate
+  // samples. Initialize to steady DC at the first endpoint in each pass.
   for (const direction of [1, -1]) {
     const first = direction === 1 ? 0 : x.length - 1;
     const end = direction === 1 ? x.length : -1;
-    for (const angle of [Math.PI / 8, (3 * Math.PI) / 8]) {
-      const alpha = Math.sin(w) * Math.cos(angle);
-      const b = (1 + c) / (2 * (1 + alpha));
-      const a1 = (-2 * c) / (1 + alpha),
-        a2 = (1 - alpha) / (1 + alpha);
-      let z1 = -b * x[first],
-        z2 = -z1;
-      for (let i = first; i !== end; i += direction) {
-        const v = b * x[i],
-          y = v + z1;
-        z1 = z2 - 2 * v - a1 * y;
-        z2 = v - a2 * y;
-        x[i] = y;
-      }
+    let x1=-a.b*x[first],x2=-x1,y1=0,y2=0;
+    for(let i=first;i!==end;i+=direction){
+      const v=a.b*x[i],middle=v+x1;
+      x1=x2-2*v-a.a1*middle;
+      x2=v-a.a2*middle;
+      const u=b.b*middle,y=u+y1;
+      y1=y2-2*u-b.a1*y;
+      y2=u-b.a2*y;
+      x[i]=y;
     }
   }
 }
