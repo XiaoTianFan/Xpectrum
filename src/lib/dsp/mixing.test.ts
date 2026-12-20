@@ -155,3 +155,21 @@ test('preview, apply, undo and redo preserve absolute cursor and selection times
       check(1.1);
     }
 });
+
+test('De-plosive spares a kick pattern while reducing a different, isolated mic pop', () => {
+  const music = Float32Array.from({ length: rate * 5 }, (_, i) => {
+    const t = i / rate;
+    const u = t % 0.47 - 0.2;
+    return 0.045 * tone(440, t) + 0.38 * tone(88 - 64 * u, u) * Math.exp(-((u / 0.044) ** 2));
+  });
+  const pop = music.map((_, i) => 0.56 * tone(36, i / rate) * Math.exp(-(((i / rate - 3.234) / 0.033) ** 2)));
+  const dry = music.slice();
+  const wet = music.map((v, i) => v + pop[i]);
+  const { trace } = deplosive([dry, wet], rate, defaultDeplosive, noop);
+  assert.deepEqual(dry, music);
+  assert.ok(!trace.values.some(Boolean));
+  assert.ok(trace.right.some((v) => v > 14));
+  assert.ok(rms(wet.map((v, i) => v - music[i])) < 0.2 * rms(pop));
+  assert.deepEqual(wet.subarray(0, rate * 3), music.subarray(0, rate * 3));
+  assert.deepEqual(wet.subarray(Math.floor(3.5 * rate)), music.subarray(Math.floor(3.5 * rate)));
+});
