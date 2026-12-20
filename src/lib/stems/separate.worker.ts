@@ -1,3 +1,4 @@
+import { detail } from './detail';
 import { inflate } from './inflate';
 import { transferablePieces } from './output';
 import { unmix } from './ensemble';
@@ -29,11 +30,7 @@ async function start(model: StemModel, threads: number, files: ArrayBuffer[], co
     convert = converters(rate, model, dsp);
     return (planes: Float32Array[]) => inferFast(planes, infer, dsp);
   }
-  const [runtime, network, { detail }] = await Promise.all([
-    inflate([engine], compat),
-    inflate(weights, compat),
-    import('./detail'),
-  ]);
+  const [runtime, network] = await Promise.all([inflate([engine], compat), inflate(weights, compat)]);
   starting();
   const { run, dsp } = await detail(runtime, network, step);
   convert = converters(rate, model, dsp);
