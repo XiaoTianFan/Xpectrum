@@ -1,6 +1,5 @@
 import type { Mark } from './changes';
 import { CrossoverBlocks } from './prediction';
-import { fft, inverseFft } from '../fft';
 import { zeroPhaseHighpass } from './stereoWidth';
 
 export const lowStride = (rate: number, limit: number) => Math.max(1, Math.floor(rate / Math.max(2400, 6 * limit)));
@@ -109,40 +108,123 @@ export function subtract(x: Float32Array, low: Float32Array, stride: number, mar
   if (from < low.length) mark?.(from * stride, x.length);
 }
 
-// Integer overlap on periodic Hann windows gives a constant sum of
-// squared windows. Add the masked difference at the detector sample rate.
+// Pack the even and odd samples as a single half-size complex transform.
+// Each detector reuses these permutations, rotations and work buffers for
+// every hop. Split conjugate pairs as we read the spectrum, then recombine
+// only the masked frequencies when synthesizing the part to subtract.
 export function lowTransform(low: Float32Array, size: number, hop: number) {
-  const win = Float64Array.from({ length: size }, (_, j) => 0.5 - 0.5 * Math.cos((2 * Math.PI * j) / size));
-  const scale = (8 * hop) / (3 * size);
-  const r = new Float64Array(size),
-    i = new Float64Array(size),
-    power = new Float64Array(size / 2 + 1);
+  const half = size >> 1;
+  const phase = (2 * Math.PI) / size;
+  const win = Float64Array.from({ length: size }, (_, j) => 0.5 - 0.5 * Math.cos(phase * j));
+  const cos = Float64Array.from({ length: half }, (_, k) => Math.cos(phase * k)),
+    sin = Float64Array.from({ length: half }, (_, k) => Math.sin(phase * k));
+  const reversed = new Int32Array(half);
+  for (let k = 1; k < half; k++) reversed[k] = (reversed[k >> 1] >> 1) | ((k & 1) * (half >> 1));
+
+  const a = new Float64Array(half),
+    b = new Float64Array(half);
+  const r = new Float64Array(half + 1),
+    i = new Float64Array(half + 1),
+    power = new Float64Array(half + 1);
   const residual = new Float32Array(low.length);
+  const scale = (8 * hop) / (3 * size * size);
   const relative = 16 / (3 * size * size);
+
+  function transform() {
+    // Fuse the first radix-2 stages (all coefficients are ±1 or ±i).
+    for (let j = 0; j < half; j += 4) {
+      const r0 = a[j] + a[j + 1],
+        r1 = a[j] - a[j + 1],
+        r2 = a[j + 2] + a[j + 3],
+        r3 = a[j + 2] - a[j + 3];
+      const i0 = b[j] + b[j + 1],
+        i1 = b[j] - b[j + 1],
+        i2 = b[j + 2] + b[j + 3],
+        i3 = b[j + 2] - b[j + 3];
+      a[j] = r0 + r2;
+      a[j + 1] = r1 + i3;
+      a[j + 2] = r0 - r2;
+      a[j + 3] = r1 - i3;
+      b[j] = i0 + i2;
+      b[j + 1] = i1 - r3;
+      b[j + 2] = i0 - i2;
+      b[j + 3] = i1 + r3;
+    }
+    for (let jump = 4; jump < half; jump <<= 1) {
+      const stride = half / jump;
+      for (let start = 0; start < half; start += jump * 2) {
+        for (let j = start, k = 0; j < start + jump; j++, k += stride) {
+          const v = j + jump;
+          const tr = cos[k] * a[v] + sin[k] * b[v],
+            ti = cos[k] * b[v] - sin[k] * a[v];
+          a[v] = a[j] - tr;
+          b[v] = b[j] - ti;
+          a[j] += tr;
+          b[j] += ti;
+        }
+      }
+    }
+  }
   function read(center: number) {
-    const start = center - size / 2;
-    i.fill(0);
-    for (let j = 0; j < size; j++) r[j] = (low[j + start] ?? 0) * win[j];
-    fft(r, i);
-    for (let k = 0; k <= size / 2; k++) power[k] = relative * (r[k] ** 2 + i[k] ** 2);
-    power[0] *= 0.5;
+    const start = center - half;
+    for (let j = 0; j < half; j++) {
+      const n = 2 * j,
+        k = reversed[j];
+      a[k] = (low[start + n] ?? 0) * win[n];
+      b[k] = (low[start + n + 1] ?? 0) * win[n + 1];
+    }
+    transform();
+    r[0] = a[0] + b[0];
+    r[half] = a[0] - b[0];
+    for (let k = 1; k <= half / 2; k++) {
+      const h = half - k;
+      const er = (a[k] + a[h]) * 0.5,
+        ei = (b[k] - b[h]) * 0.5;
+      const oddR = (b[k] + b[h]) * 0.5,
+        oddI = (a[h] - a[k]) * 0.5;
+      const tr = cos[k] * oddR + sin[k] * oddI,
+        ti = cos[k] * oddI - sin[k] * oddR;
+      r[k] = er + tr;
+      i[k] = ei + ti;
+      r[h] = er - tr;
+      i[h] = ti - ei;
+    }
+    power[0] = relative * 0.5 * r[0] * r[0];
+    for (let k = 1; k < half; k++) power[k] = relative * (r[k] * r[k] + i[k] * i[k]);
+    power[half] = relative * 0.5 * r[half] * r[half];
     return power;
   }
   function add(center: number, mask: Float64Array) {
-    for (let k = 0; k < mask.length; k++) {
-      r[k] *= mask[k];
-      i[k] *= mask[k];
-      if (k > 0) {
-        r[size - k] = r[k];
-        i[size - k] = -i[k];
-      }
+    const dc = r[0] * mask[0],
+      nyquist = r[half] * (mask[half] ?? 0);
+    a[0] = dc + nyquist;
+    b[0] = nyquist - dc;
+    // Conjugating the packed signal lets us use the forward kernel for
+    // the inverse. Fold both normalization factors into overlap-add.
+    for (let k = 1; k <= half / 2; k++) {
+      const h = half - k;
+      const u = reversed[k],
+        v = reversed[h];
+      const left = mask[k] ?? 0,
+        right = mask[h] ?? 0;
+      const xr = r[k] * left,
+        xi = i[k] * left,
+        yr = r[h] * right,
+        yi = i[h] * right;
+      const er = xr + yr,
+        ei = xi - yi;
+      const oddR = cos[k] * (xr - yr) - sin[k] * (xi + yi),
+        oddI = cos[k] * (xi + yi) + sin[k] * (xr - yr);
+      a[u] = er - oddI;
+      b[u] = -ei - oddR;
+      a[v] = er + oddI;
+      b[v] = ei - oddR;
     }
-    r.fill(0, mask.length, size - mask.length + 1);
-    i.fill(0, mask.length, size - mask.length + 1);
-    inverseFft(r, i);
-    const start = center - size / 2;
-    for (let j = Math.max(-start, 0); j < Math.min(low.length - start, size); j++)
-      residual[start + j] += r[j] * win[j] * scale;
+    transform();
+    const start = center - half;
+    for (let j = Math.max(-start, 0); j < Math.min(low.length - start, size); j++) {
+      residual[start + j] += (j & 1 ? -b[j >> 1] : a[j >> 1]) * win[j] * scale;
+    }
   }
   return { read, add, residual, r, i };
 }
