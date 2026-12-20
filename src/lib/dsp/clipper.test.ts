@@ -24,7 +24,8 @@ test('each channel can flip polarity independently, exactly and before the mono 
     ...tools.image,
     invertRight: true,
     width: 0,
-    monoLows: true,
+    advanced: true,
+    bands: [{ hz: 0, initialHz: 0, width: 0 }, { hz: 120, initialHz: 120, width: 100 }],
   });
   assert.deepEqual(corrected, [a, a]);
 });

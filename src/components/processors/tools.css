@@ -329,3 +329,22 @@
 }
 .level-drag, .level-drag .level-guides { cursor:ns-resize; }
 .level-drag .level-guides i, .level-guides:hover i { height:2.5px; }
+
+.width-toggle, .width-range, .width-range button, .width-tabs { display:flex; align-items:center; gap:4px; }
+.width-toggle, .width-range { justify-content:space-between; }
+.width-toggle {
+  min-height:38px; padding:6px 10px; border:1px solid var(--line); border-radius:6px;
+  color:var(--ink); background:#fbfaf8; font-weight:700;
+}
+.width-toggle[aria-expanded=true] svg { transform:rotate(180deg); }
+.width-graph { width:100%; background:#fbfaf8; border:1px solid var(--line); border-radius:6px; touch-action:none; }
+.width-graph text { font-size:11px; font-weight:700; }
+.width-graph text:not([fill]) { fill:#615f59; }
+.width-tabs button {
+  background:#fbfaf8; border-radius:5px; border:1px solid var(--line); padding:2px; min-width:0;
+  flex:1; color:#5b5650; font-size:11px; min-height:42px;
+}
+.width-tabs button span { display:block; font-weight:750; }
+.width-tabs button[aria-pressed=true] { background:var(--ink); border-color:var(--ink); color:white; }
+.width-range { font-size:12px; }
+.width-range button { min-height:32px; color:var(--ink); }

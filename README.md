@@ -210,8 +210,9 @@ Affected regions appear on the timeline automatically during preview. Toggle **P
 ### Fade and stereo image
 
 - **Fade** applies a fade in or out independently to each selected time range. Without a selection it spans the entire recording. Choose a linear, smooth, equal-power or exponential curve.
-- **Stereo image** provides separate left and right gains, equal-power panning and stereo width. Set width to 0% to collapse to mono or 100% for the original width. Mono inputs produce a panned stereo output. **Invert left** and **Invert right** reverse polarity independently, multiplying the selected channel by −1 before width, panning and Mono lows. Inverting one channel can cause cancellation when summed to mono. Inverting both preserves their relative polarity.
-- Enable **Mono lows** in Stereo image to center bass after panning and width adjustments. Set **Crossover** from 20 to 1,000 Hz with the slider or type a frequency. Double-click or double-tap to reset it to 120 Hz. The transition rolls off the side signal at 48 dB per octave while keeping the mid signal intact. Bass that is out of phase between channels may get quieter when summed to mono.
+- **Stereo image** provides separate left and right gains, polarity inversion, equal-power panning and stereo width. Mono inputs produce a panned stereo output. **Invert left** and **Invert right** reverse polarity independently before processing. Inverting one channel can cause cancellation when summed to mono.
+- **Advanced width** switches from the single width slider to two to six independent bands. The initial three bands inherit the slider value. Drag a blue circle vertically to set width (0–200%) or a green divider horizontally to move a crossover. Select a numbered band for exact values, **Split band** or **Remove band**. Double-click or double-tap a handle to reset it. Collapsing Advanced width returns to the single slider and retains your band settings.
+- To center bass, set **Band 1 width** to 0% and adjust **Upper crossover**. The blue curve includes the smooth crossover transitions. Advanced mode adjusts the side signal after panning and preserves the mid signal. Each crossover uses a zero-phase filter with a 48 dB per octave roll-off.
 
 ## Pitch and time
 
@@ -304,6 +305,8 @@ Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and 
 2. Below **Apply Gain**, choose **Copy** to keep the original or **Move** to clear the source. Phones also show these actions above the plot. The blue source stays intact until you confirm.
 3. Drag the green preview or tap to center it. The three positioning buttons put it before the start, at the playhead or after the end. Drag across either end to extend the recording by just the overhang. The striped area shows the extension. Any gap is filled with silence.
 4. **Paste** mixes the audio with the destination. **Replace** clears just the matching destination shape before placing the audio. Both preserve gaps between separate shapes. A move clears the source first, so overlapping moves work in either direction. **Undo** reverses the entire edit in one step.
+
+The green preview reuses the selected image while dragging. The editor updates the audio and analyzes the affected spectrogram frames when you confirm.
 
 Time selections travel horizontally. Drag a spectral shape vertically to shift all its frequencies by the same number of Hz. The shift is limited to the available spectrum and steps by one FFT bin (about 23.4 Hz at 48 kHz). Hold Shift while dragging to keep the original frequency. Spectral isolation uses finite analysis windows, so nearby frequencies can bleed across a boundary. Full-band cuts use the exact selected samples. Paste can exceed 0 dBFS in the floating-point editor. Check levels before exporting.
 

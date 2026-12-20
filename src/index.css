@@ -275,8 +275,8 @@
   .open-audio button { font-size:13px; padding-inline:8px; }
 }
 .import-spinner { width:34px; height:34px; border:3px solid var(--color-brand-blue); border-top-color:transparent; border-radius:50%; animation: spin 1s linear infinite; }
-/* With playback visible, let the footer own the home-indicator inset.
-   Keep the workspace inset for views without playback controls. */
+/* The compact transport extends to the viewport edge. Other views
+   still reserve the system inset. */
 .workspace:has(> .transport) { padding-bottom: 0; }
 .transport {
   --transport-gap: 3px;
@@ -286,7 +286,7 @@
   column-gap:12px;
   flex-shrink: 0;
   border-top: 1px solid var(--color-surface-border);
-  padding-block: max(var(--transport-gap), env(safe-area-inset-bottom, 0px));
+  padding-block: var(--transport-gap);
   padding-inline: clamp(12px, 1.6vw, 32px);
 }
 .transport input { accent-color:var(--color-brand-blue); cursor:pointer; min-width:0; }

@@ -79,7 +79,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const pointersRef = useRef(new Map<number, NormalizedPoint>());
   const gestureRef = useRef<
     | { kind: 'single' | 'timeline'; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
-    | { kind: 'place'; origin: Placement; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
+    | { kind: 'place'; rect: DOMRect; origin: Placement; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
     | LevelDrag
     | { kind: 'pinch'; start: Pinch; view: SpectrogramTimeView }
     | null
@@ -305,7 +305,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     const origin = usePlacement.getState().draft;
     if (origin) {
       const start = { x: (e.clientX - rect.left) / rect.width, y: displayPoint.y };
-      gestureRef.current = { kind: 'place', origin, start, view: spectrogramView, dragged: false };
+      gestureRef.current = { kind: 'place', rect, origin, start, view: spectrogramView, dragged: false };
       return;
     }
     const level = beginLevelDrag(e.target, e.clientY, range);
@@ -360,7 +360,9 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     const pointers = pointersRef.current;
     if (!gesture || !pointers.has(e.pointerId) || isProcessing) return;
 
-    const rect = plotRef.current.getBoundingClientRect();
+    // Placement keeps its scale until release. Reuse the original bounds
+    // instead of forcing layout after every drag label or transform update.
+    const rect = gesture.kind === 'place' ? gesture.rect : plotRef.current.getBoundingClientRect();
     const displayPoint = pointerToNormalizedPoint(e.clientX, e.clientY, rect);
     pointers.set(e.pointerId, displayPoint);
     if (gesture.kind === 'pinch') {

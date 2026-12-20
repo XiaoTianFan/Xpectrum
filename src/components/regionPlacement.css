@@ -29,7 +29,7 @@
 .region-actions .region-confirm.primary:enabled:hover { background:var(--color-brand-blue-hover); }
 .region-ghost {
   z-index:34; position:absolute; inset-block:0; pointer-events:none;
-  filter:drop-shadow(0 0 1px white) drop-shadow(0 1px 2px #004f5077);
+  left:0; will-change:transform; contain:layout style;
 }
 .region-ghost canvas { display:block; width:100%; height:100%; opacity:.9; }
 .region-ghost span { position:absolute; left:50%; transform:translate(-50%,-50%); display:grid; place-items:center;

@@ -3,15 +3,11 @@ import { ArrowLeftToLine, ArrowRightToLine, Copy, Crosshair, Move, MoveHorizonta
 import { type AudioHistoryState, useAppStore } from '../store';
 import { beginPlacement, cancelPlacement, commitPlacement, jump, usePlacement } from '../lib/placement';
 import { extent, shiftedY, type Region, type Placement } from '../lib/dsp/region';
+import { mountStamp } from '../lib/regionStamp';
 import { BINS } from '../lib/dsp/kernel';
 import { fillMask, melMap } from '../lib/dsp/mask';
 import { createSpectrogramRenderer } from '../lib/spectrogramRenderer';
-import {
-  getViewSpan,
-  isSpectrogramViewZoomed,
-  normalizedToFrequency,
-  frequencyToNormalized,
-} from '../lib/spectrogramView';
+import { getViewSpan, isSpectrogramViewZoomed } from '../lib/spectrogramView';
 import { waveformY } from '../lib/analysis/levelOverlay';
 import { peakColumns } from '../lib/analysis/waveform';
 import { layerOpacity, type PlotProps } from './EditorLayers';
@@ -73,11 +69,44 @@ function description(p: Placement) {
   return time + band;
 }
 
+// Keep the authoritative sample/bin destination current for Paste and
+// keyboard shortcuts, but submit only the newest position each frame.
+function watchPlacement(update: (p: Placement) => void) {
+  let frame: number | undefined;
+  const paint = () => {
+    frame = undefined;
+    const { draft } = usePlacement.getState();
+    if (draft) update(draft);
+  };
+  paint();
+  const stop = usePlacement.subscribe(() => {
+    frame ??= requestAnimationFrame(paint);
+  });
+  return () => {
+    stop();
+    if (frame !== undefined) cancelAnimationFrame(frame);
+  };
+}
+
 export function PlacementBar({ mobile = false }: { mobile?: boolean }) {
-  const p = usePlacement((s) => s.draft);
+  const mode = usePlacement((s) => s.draft?.mode);
+  const moved = usePlacement((s) => !!(s.draft?.offset || s.draft?.bins));
+  const output = useRef<HTMLOutputElement>(null);
+  useLayoutEffect(() => {
+    if (!mode) return;
+    return watchPlacement((draft) => {
+      if (!output.current) return;
+      const text =
+        draft.offset || draft.bins
+          ? description(draft)
+          : draft.clip.full
+            ? 'Drag along the timeline'
+            : 'Drag in time or frequency';
+      if (output.current.textContent !== text) output.current.textContent = text;
+    });
+  }, [mode]);
   const zoomed = useAppStore((s) => isSpectrogramViewZoomed(s.spectrogramView));
-  if (!p) return null;
-  const moved = !!(p.offset || p.bins);
+  if (!mode) return null;
   return (
     <div
       className={'region-bar ' + (mobile ? 'region-mobile' : 'region-desktop')}
@@ -85,15 +114,13 @@ export function PlacementBar({ mobile = false }: { mobile?: boolean }) {
       aria-label="Place region"
     >
       <div className="region-location">
-        <strong>{p.mode === 'move' ? 'Move' : 'Copy'}</strong>
+        <strong>{mode === 'move' ? 'Move' : 'Copy'}</strong>
         {zoomed && (
           <button className="region-fit" onClick={useAppStore.getState().resetSpectrogramView} aria-label="Reset zoom">
             Fit
           </button>
         )}
-        <output>
-          {moved ? description(p) : p.clip.full ? 'Drag along the timeline' : 'Drag in time or frequency'}
-        </output>
+        <output ref={output} />
       </div>
       <div className="region-actions">
         <button aria-label="Before start" title="Place before start (Home)" onClick={() => jump('before')}>
@@ -133,7 +160,14 @@ export function PlacementBar({ mobile = false }: { mobile?: boolean }) {
 
 // Cache a bounded snapshot of the actual selected material. Horizontal
 // dragging translates the canvas without rerunning the mask or any FFT.
-function snapshot(clip: Region, source: AudioHistoryState, blend: number, width: number, height: number, range: number) {
+function snapshot(
+  clip: Region,
+  source: AudioHistoryState,
+  blend: number,
+  width: number,
+  height: number,
+  range: number,
+) {
   const { audio, spans, start, end, shapes, inverted, full } = clip;
   const view = { startX: start / audio.length, endX: end / audio.length };
   const canvas = document.createElement('canvas');
@@ -191,16 +225,20 @@ function snapshot(clip: Region, source: AudioHistoryState, blend: number, width:
       pixels[4 * i + 2] = 73;
     }
   }
-  ctx.putImageData(image, 0, 0);
-  return canvas;
+  return image;
 }
 
 export function RegionGhost({ audio, size, view, range }: PlotProps & { range: number }) {
-  const p = usePlacement((s) => s.draft);
+  const clip = usePlacement((s) => s.draft?.clip);
   const blend = useAppStore((s) => s.blend);
-  const ref = useRef<HTMLCanvasElement>(null);
-  const clip = p?.clip;
-  const bins = p?.bins;
+  const ref = useRef<HTMLDivElement>(null);
+  const renderer = useRef<ReturnType<typeof mountStamp>>(null);
+  useLayoutEffect(() => {
+    if (!clip || !ref.current) return;
+    const instance = mountStamp(ref.current, clip);
+    renderer.current = instance;
+    return () => instance.destroy();
+  }, [clip]);
   const span = getViewSpan(view);
   const stamp = useMemo(
     () => clip && snapshot(clip, audio, blend, size.width / span, size.height, range),
@@ -208,32 +246,34 @@ export function RegionGhost({ audio, size, view, range }: PlotProps & { range: n
   );
   useLayoutEffect(() => {
     if (!stamp || !ref.current) return;
-    const dest = ref.current;
-    const w = (dest.width = stamp.width);
-    const h = (dest.height = stamp.height);
-    const ctx = dest.getContext('2d');
-    if (!ctx) return;
-    if (!bins) return ctx.drawImage(stamp, 0, 0);
-    // A fixed Hz shift changes shape on the editor's nonlinear mel axis.
-    const rate = audio.sampleRate;
-    const pane = h / audio.channels;
-    for (let i = 0; i < pane; i++) {
-      const hz = normalizedToFrequency((i + 0.5) / pane, rate) - bins * clip.step;
-      if (hz < 0 || hz >= rate / 2) continue;
-      const row = Math.floor(frequencyToNormalized(hz, rate) * pane);
-      for (let c = 0; c < audio.channels; c++) ctx.drawImage(stamp, 0, c * pane + row, w, 1, 0, c * pane + i, w, 1);
-    }
-  }, [stamp, bins, audio, clip]);
-  if (!p) return null;
-  const x = ((clip.start + p.offset) / clip.audio.length - view.startX) / span;
+    const host = ref.current;
+    const grips = host.querySelectorAll('span');
+    let lastBins: number, lastOffset: number;
+    // Pointer updates never change the source selection. Keep its texture
+    // and the controls mounted, moving just the composited preview.
+    return watchPlacement((draft) => {
+      if (draft.clip !== clip) return;
+      if (lastOffset !== draft.offset) {
+        const x = (clip.start + draft.offset - view.startX * clip.audio.length) / (clip.end - clip.start);
+        host.style.transform = 'translate3d(' + x * 100 + '%,0,0)';
+        lastOffset = draft.offset;
+      }
+      if (lastBins === draft.bins) return;
+      const y = (shiftedY(draft, clip.top) + shiftedY(draft, clip.bottom)) / 2;
+      grips.forEach((grip, c) => {
+        grip.style.top = (100 * (c + y)) / audio.channels + '%';
+      });
+      renderer.current.paint(stamp, draft.bins);
+      lastBins = draft.bins;
+    });
+  }, [stamp, clip, audio.channels, view.startX]);
+  if (!clip) return null;
   const width = (clip.end - clip.start) / clip.audio.length / span;
-  const y = (shiftedY(p, clip.top) + shiftedY(p, clip.bottom)) / 2;
   const Grip = clip.full ? MoveHorizontal : Move;
   return (
-    <div className="region-ghost" aria-hidden="true" style={{ left: x * 100 + '%', width: width * 100 + '%' }}>
-      <canvas ref={ref} />
+    <div ref={ref} className="region-ghost" aria-hidden="true" style={{ width: width * 100 + '%' }}>
       {Array.from({ length: audio.channels }, (_, c) => (
-        <span key={c} style={{ top: (100 * (c + y)) / audio.channels + '%' }}>
+        <span key={c}>
           <Grip size={16} />
         </span>
       ))}

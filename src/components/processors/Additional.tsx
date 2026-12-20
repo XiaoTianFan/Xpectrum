@@ -1,3 +1,4 @@
+import { StereoWidth } from './StereoWidth';
 import { levelLimits } from '../../lib/analysis/levelOverlay';
 import { fadeGain } from '../../lib/processors/dynamics';
 import { useAppStore } from '../../store';
@@ -54,11 +55,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
   if (v.kind === 'image')
     return (
       <>
-        <p>
-          {mono
-            ? 'Place this mono signal in a stereo output.'
-            : 'Set channel gains before width and equal-power panning.'}
-        </p>
+        {mono && <p>Place this mono signal in a stereo output.</p>}
         {(['left', 'right'] as const).map((key) => (
           <div key={key}>
             <Slider
@@ -94,43 +91,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
           <span>Center</span>
           <span>Right</span>
         </div>
-        {!mono && (
-          <Slider
-            name="Stereo width"
-            unit="%"
-            min={0}
-            max={200}
-            value={v.width}
-            neutral={100}
-            change={(width) => set({ ...v, width })}
-          />
-        )}
-        {!mono && <p>0% folds to mono. Widths over 100% boost the side signal.</p>}
-        <label className="gate-check" {...parameterReset(() => set({ ...v, monoLows: defaults.image.monoLows }))}>
-          <input
-            type="checkbox"
-            checked={v.monoLows}
-            onChange={(event) => set({ ...v, monoLows: event.target.checked })}
-          />
-          Mono lows
-        </label>
-        {v.monoLows && (
-          <>
-            <Slider
-              name="Crossover"
-              unit="Hz"
-              min={20}
-              max={1000}
-              log
-              value={v.crossover}
-              neutral={defaults.image.crossover}
-              change={(crossover) => set({ ...v, crossover })}
-            />
-            <p>
-              Bass below the crossover blends to mono after panning. Higher frequencies keep their stereo placement.
-            </p>
-          </>
-        )}
+        <StereoWidth value={v} rate={rate} mono={mono} />
       </>
     );
   if (v.kind === 'deess') {

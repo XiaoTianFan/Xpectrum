@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { useAppStore, type SelectionArea } from '../../store';
-import { frequencyToNormalized } from '../spectrogramView';
+import { remapRows } from '../regionStamp';
+import { frequencyToNormalized, normalizedToFrequency } from '../spectrogramView';
 import { processAudioToSpectrogram } from '../audioEngine';
 import { mapTime } from '../processors/warp';
 import { beginPlacement, commitPlacement, jump, position, usePlacement } from '../placement';
@@ -237,4 +238,19 @@ test('repeat paste uses the original samples at the new playhead and expires on 
   s.loadAudioDocument(initial);
   assert.equal(await commitPlacement('paste', true), false);
   s.closeAll();
+});
+
+test('cached preview matches the mel-axis shift for both channels and clears previous pixels', () => {
+  const width = 7, pane = 183;
+  const pixels = Uint32Array.from({length:2*pane*width},(_,i)=>i+1);
+  const draw = remapRows(pixels,width,2*pane,rate,2);
+  for(const shift of [0, 375, 375, 6400, -400, -15000, 0]){
+    const out = draw(shift);
+    for(let i=0;i<out.length;i++){
+      const y = Math.floor(i/width) % pane;
+      const hz = normalizedToFrequency((y+.5)/pane,rate)-shift;
+      const row = Math.floor(frequencyToNormalized(hz,rate)*pane);
+      assert.equal(out[i],hz<0 || hz>=rate/2 ? 0 : pixels[i+(row-y)*width]);
+    }
+  }
 });

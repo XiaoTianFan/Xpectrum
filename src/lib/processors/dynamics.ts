@@ -1,3 +1,4 @@
+import { applyWidths, type WidthBand } from './stereoWidth';
 import type { SampleSpan } from '../dsp/audition';
 import type { Point } from './warp';
 import type { NoiseGate, GateTrace } from './gate';
@@ -13,8 +14,8 @@ export type Image = {
   invertRight: boolean;
   pan: number;
   width: number;
-  monoLows: boolean;
-  crossover: number;
+  advanced: boolean;
+  bands: WidthBand[];
 };
 // Linked effects share one trace. Peak edits track each channel separately.
 export type Trace = { values: Float32Array; right?: Float32Array; step: number; scale: number };
@@ -180,69 +181,16 @@ export function fade(planes: Float32Array[], spans: SampleSpan[], opt: Fade) {
   }
 }
 
-// Keep the post-pan mid signal intact. Reuse the two output planes for
-// mid and side, with a short reflected extension to avoid edge transients.
-function centerBass(left: Float32Array, right: Float32Array, rate: number, hz: number) {
-  const n = left.length;
-  if (!n) return;
-  for (let i = 0; i < n; i++) {
-    const l = left[i],
-      r = right[i];
-    left[i] = (l + r) * 0.5;
-    right[i] = (l - r) * 0.5;
-  }
-
-  const pad = Math.min(n - 1, Math.ceil((4 * rate) / hz));
-  const before = new Float32Array(pad),
-    after = new Float32Array(pad);
-  for (let i = 0; i < pad; i++) {
-    before[pad - i - 1] = 2 * right[0] - right[i + 1];
-    after[i] = 2 * right[n - 1] - right[n - 2 - i];
-  }
-
-  // Fourth-order Butterworth high-pass on Side, forward and backward.
-  // The zero-phase response is -6 dB at the crossover and falls 48 dB/octave.
-  const w = (2 * Math.PI * hz) / rate;
-  const c = Math.cos(w);
-  for (const direction of [1, -1]) {
-    const blocks = direction === 1 ? [before, right, after] : [after, right, before];
-    for (const angle of [Math.PI / 8, (3 * Math.PI) / 8]) {
-      const alpha = Math.sin(w) * Math.cos(angle);
-      const b = (1 + c) / (2 * (1 + alpha));
-      const a1 = (-2 * c) / (1 + alpha),
-        a2 = (1 - alpha) / (1 + alpha);
-      const initial = direction === 1 ? (before[0] ?? right[0]) : (after[pad - 1] ?? right[n - 1]);
-      let z1 = -b * initial,
-        z2 = b * initial;
-      for (const block of blocks) {
-        const end = direction === 1 ? block.length : -1;
-        for (let i = direction === 1 ? 0 : block.length - 1; i !== end; i += direction) {
-          const x = b * block[i],
-            y = x + z1;
-          z1 = z2 - 2 * x - a1 * y;
-          z2 = x - a2 * y;
-          block[i] = y;
-        }
-      }
-    }
-  }
-  for (let i = 0; i < n; i++) {
-    const mid = left[i],
-      side = right[i];
-    left[i] = mid + side;
-    right[i] = mid - side;
-  }
-}
-
 // Width scales the side channel. Pan moves both virtual speakers toward
 // the chosen side using equal-power laws, including a centered mono input.
-export function image(planes: Float32Array[], rate: number, opt: Image) {
+export function image(planes: Float32Array[], rate: number, opt: Image, progress?: (n: number) => void) {
   const mono = planes.length === 1;
   const [l, r] = mono ? [planes[0], new Float32Array(planes[0].length)] : planes;
   // Correct polarity before summing channels for width, panning or mono bass.
   const gl = db(opt.left) * (opt.invertLeft ? -1 : 1),
     gr = db(opt.right) * (opt.invertRight ? -1 : 1),
-    side = opt.width / 200,
+    width = opt.advanced ? 100 : opt.width,
+    side = width / 200,
     pan = opt.pan / 90;
   if (mono) {
     const angle = ((pan + 1) * Math.PI) / 4;
@@ -250,7 +198,7 @@ export function image(planes: Float32Array[], rate: number, opt: Image) {
       r[i] = l[i] * Math.sin(angle) * gr;
       l[i] *= Math.cos(angle) * gl;
     }
-  } else if (opt.width === 100 && pan === 0) {
+  } else if (width === 100 && pan === 0) {
     // Preserve every sample exactly for a polarity-only edit.
     if (gl !== 1) for (let i = 0; i < l.length; i++) l[i] *= gl;
     if (gr !== 1) for (let i = 0; i < r.length; i++) r[i] *= gr;
@@ -270,7 +218,7 @@ export function image(planes: Float32Array[], rate: number, opt: Image) {
       r[i] = (m + s) * lr + (m - s) * rr;
     }
   }
-  if (opt.monoLows) centerBass(l, r, rate, opt.crossover);
+  if (opt.advanced) applyWidths(l, r, rate, opt.bands, progress);
   return [l, r];
 }
 

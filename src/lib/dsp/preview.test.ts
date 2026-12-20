@@ -58,17 +58,20 @@ test('image preserves neutral stereo, moves both speakers and folds to mono at z
   assert.equal(mono[0][0], 0.5);
 });
 
-test('Mono lows preserves Mid and progressively centers Side at the selected frequency for each sample rate', () => {
-  assert.equal(tools.image.monoLows, false);
-  assert.equal(tools.image.crossover, 120);
+function centeredBass(hz = 120) {
+  return {...tools.image, advanced: true, bands: [
+    {hz: 0, initialHz: 0, width: 0}, {hz, initialHz: hz, width: 100},
+  ]};
+}
+
+test('zero low-band width preserves Mid and progressively centers Side at the selected frequency for each sample rate', () => {
+  assert.equal(tools.image.advanced, false);
   for (const sampleRate of [8000, 44100, 48000, 96000]) {
     // Move the crossover across the same 120 Hz side signal. The mid signal
     // overlaps it in frequency, so a high-pass on the whole mix would fail.
     const signal = Float32Array.from({ length: sampleRate }, (_, i) => Math.sin(2 * Math.PI * i * 120 / sampleRate));
     for (const [crossover, expected] of [[20, 1], [120, 0.5], [240, 0.0039], [1000, 0]]) {
-      const [l, r] = image([signal.slice(), new Float32Array(sampleRate)], sampleRate, {
-        ...tools.image, monoLows: true, crossover,
-      });
+      const [l, r] = image([signal.slice(), new Float32Array(sampleRate)], sampleRate, centeredBass(crossover));
       for (let i = sampleRate / 4; i < 3 * sampleRate / 4; i++) {
         assert.ok(Math.abs(l[i] + r[i] - signal[i]) < 1e-6);
         assert.ok(Math.abs(l[i] - r[i] - expected * signal[i]) < 0.0001);
@@ -77,15 +80,15 @@ test('Mono lows preserves Mid and progressively centers Side at the selected fre
   }
 });
 
-test('Mono lows centers bass after panning while preserving treble timing and stereo gain', () => {
+test('zero low-band width centers bass after panning while preserving treble timing and stereo gain', () => {
   const bass = tone(40, 0.4), treble = tone(2000, 0.3);
   const mono = bass.map((x, i) => x + treble[i]);
-  const [l, r] = image([mono], rate, { ...tools.image, monoLows: true, pan: 90 });
+  const [l, r] = image([mono], rate, { ...centeredBass(), pan: 90 });
   for (let i = rate / 4; i < 3 * rate / 4; i++) {
     assert.ok(Math.abs(l[i] - bass[i] / 2) < 0.0001);
     assert.ok(Math.abs(r[i] - bass[i] / 2 - treble[i]) < 0.0001);
   }
-  const short = image([Float32Array.of(1), Float32Array.of(0)], rate, { ...tools.image, monoLows: true });
+  const short = image([Float32Array.of(1), Float32Array.of(0)], rate, centeredBass());
   assert.deepEqual(short, [Float32Array.of(0.5), Float32Array.of(0.5)]);
 });
 
