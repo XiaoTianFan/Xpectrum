@@ -1,3 +1,4 @@
+import { installChanges } from './changes';
 import { cachedStretch, compileStretch } from '../dsp/stretch';
 import { compileKernel } from '../dsp/kernel';
 import { sourceChannels } from '../importAudio';
@@ -125,13 +126,16 @@ async function runEffect(
             return;
           }
           if (data.measured !== undefined) peaks.set(audio, { ...peaks.get(audio), [mode]: data.measured });
-          const buffer = plan
-            ? installEdit(source, plan, data.planes)
-            : PcmAudio.fromChannels(data.planes, audio.sampleRate, data.map ? undefined : audio.sourcePeaks);
+          const buffer = data.spans
+            ? installChanges(source, data.spans, data.planes)
+            : plan
+              ? installEdit(source, plan, data.planes)
+              : PcmAudio.fromChannels(data.planes, audio.sampleRate, data.map ? undefined : audio.sourcePeaks);
           reusable = true;
           resolve({
             kind: 'rendered',
             buffer,
+            changed: data.spans,
             effect,
             angles: data.angles,
             report: data.report,

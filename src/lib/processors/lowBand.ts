@@ -1,3 +1,4 @@
+import type { Mark } from './changes';
 import { CrossoverBlocks } from './prediction';
 import { fft, inverseFft } from '../fft';
 import { zeroPhaseHighpass } from './stereoWidth';
@@ -35,7 +36,7 @@ export function lowBand(input: Float32Array, rate: number, limit: number, hop: n
 
 // Reconstruct the removed low band at the original sample instants. A
 // normalized windowed sinc avoids imaging the residual into quiet treble.
-export function subtract(x: Float32Array, low: Float32Array, stride: number) {
+export function subtract(x: Float32Array, low: Float32Array, stride: number, mark?: Mark) {
   const size = 16;
   const weights = new Float64Array(size * stride);
   for (let p = 1; p < stride; p++) {
@@ -54,12 +55,14 @@ export function subtract(x: Float32Array, low: Float32Array, stride: number) {
   padded.fill(low[low.length - 1], low.length + size / 2 - 1);
   // Skip only runs whose entire interpolation footprint is empty.
   // Hoist each input tap across all phases at this sample.
+  let from = 0;
   for (let j = 0; j < low.length; ) {
     if (!padded[j]) {
       let end = j + 1;
       while (end < padded.length && !padded[end]) end++;
       if (end - j >= size) {
-        j = end - size + 1;
+        if (j > from) mark?.(from * stride, j * stride);
+        from = j = end - size + 1;
         continue;
       }
     }
@@ -103,6 +106,7 @@ export function subtract(x: Float32Array, low: Float32Array, stride: number) {
     }
     j++;
   }
+  if (from < low.length) mark?.(from * stride, x.length);
 }
 
 // Integer overlap on periodic Hann windows gives a constant sum of

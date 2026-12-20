@@ -1,3 +1,4 @@
+import type { Mark } from './changes';
 import { PAGE_SIZE, type PcmAudio } from '../dsp/pcm';
 
 export type NoiseGate = {
@@ -91,6 +92,7 @@ export function gateTrace(
   { peaks, step, rate, length, level }: Detector,
   gate: NoiseGate,
   planes?: Float32Array[],
+  mark?: Mark,
 ): GateTrace {
   const threshold = 10 ** (gate.threshold / 20);
   const floor = gate.mute || gate.trim ? 0 : 10 ** (-gate.depth / 20);
@@ -127,6 +129,7 @@ export function gateTrace(
     };
     for (let j = Math.ceil(close / step); j * step < next; j++) gain[j] = at(j * step);
     if (!planes) return;
+    mark?.(close, next);
     for (let j = close; j < next; j++) {
       if (j === start && end > start && !floor) {
         for (const x of planes) x.fill(0, j, end);
@@ -157,7 +160,7 @@ export function gateTrace(
   return { step, gain, cuts, floor, seconds: affected / rate };
 }
 
-export function applyGate(planes: Float32Array[], rate: number, gate: NoiseGate) {
+export function applyGate(planes: Float32Array[], rate: number, gate: NoiseGate, mark?: Mark) {
   const levels = detector(rate, planes[0].length);
   for (const channel of planes) detect(levels, channel);
   levels.level = (i) => {
@@ -165,5 +168,5 @@ export function applyGate(planes: Float32Array[], rate: number, gate: NoiseGate)
     for (const x of planes) peak = Math.max(peak, Math.abs(x[i]));
     return peak;
   };
-  return gateTrace(levels, gate, planes);
+  return gateTrace(levels, gate, planes, mark);
 }

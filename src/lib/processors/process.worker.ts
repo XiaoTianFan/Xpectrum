@@ -1,3 +1,4 @@
+import { trackChanges } from './changes';
 import { fadeSpans, localSpans, type LocalEdit } from './localEdit';
 import { loadKernel } from '../dsp/kernel';
 import { colorize } from './coloration';
@@ -63,12 +64,20 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     let angles: number[], measured: number;
     let report: TargetReport, note: string, map: Point[], trace: Trace, hum: HumTrace, noise: NoiseReading[];
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
+    const sparse =
+      effect.kind === 'declick' ||
+      effect.kind === 'declip' ||
+      effect.kind === 'deess' ||
+      effect.kind === 'dewind' ||
+      effect.kind === 'deplosive' ||
+      (effect.kind === 'gate' && !effect.trim);
+    const changes = sparse ? trackChanges(planes[0].length) : undefined;
     switch (effect.kind) {
       case 'eq':
         equalize(planes, rate, effect, effect.phase === 'linear' ? await convolution() : undefined);
         break;
       case 'gate': {
-        const envelope = applyGate(planes, rate, effect);
+        const envelope = applyGate(planes, rate, effect, changes?.mark);
         if (effect.trim) ({ planes, map, note } = trimGate(planes, rate, envelope, effect));
         break;
       }
@@ -89,13 +98,13 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ planes, trace, note } = dereverb(planes, rate, effect, progress, await fftWorkspace(data.kernel)));
         break;
       case 'dewind':
-        ({ trace, note } = dewind(planes, rate, effect, progress));
+        ({ trace, note } = dewind(planes, rate, effect, progress, changes?.mark));
         break;
       case 'deplosive':
-        ({ trace, note } = deplosive(planes, rate, effect, progress));
+        ({ trace, note } = deplosive(planes, rate, effect, progress, changes?.mark));
         break;
       case 'deess':
-        trace = deess(planes, rate, effect);
+        trace = deess(planes, rate, effect, changes?.mark);
         break;
       case 'clipper': {
         const [detector, sampler] = await Promise.all([
@@ -106,7 +115,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'declip':
-        ({ trace, note } = declip(planes, rate, effect, progress));
+        ({ trace, note } = declip(planes, rate, effect, progress, changes?.mark));
         break;
       case 'image':
         planes = image(planes, rate, effect, progress);
@@ -159,19 +168,18 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'declick': {
-        const results = planes.map((x) => declick(x, rate, effect));
         trace = peakTrace(planes, rate);
         trace.scale = 1;
-        for (const [c, result] of results.entries()) {
-          const x = planes[c],
-            y = result.samples;
-          const values = c === 0 ? trace.values : trace.right;
-          for (let i = 0; i < x.length; i++)
-            if (x[i] !== y[i]) {
+        const results = planes.map((x, c) =>
+          declick(x, rate, effect, (start, end, output) => {
+            changes.mark(start, end);
+            const values = c === 0 ? trace.values : trace.right;
+            for (let i = start; i < end; i++) {
               const bin = Math.floor(i / trace.step);
-              values[bin] = Math.max(values[bin], Math.abs(x[i] - y[i]));
+              values[bin] = Math.max(values[bin], Math.abs(x[i] - output[i]));
             }
-        }
+          }),
+        );
         planes = results.map((r) => r.samples);
         note = results.map((r) => r.count).join(' / ') + ' repairs by channel';
         break;
@@ -196,9 +204,10 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       }
     }
     if (!Number.isFinite(peak)) throw Error('Invalid audio output. Reduce the gain or check the source.');
+    const result = changes?.pack(planes) ?? { planes };
     self.postMessage(
-      { planes, peak, overs, angles, measured, trace, hum, noise, report, note, map },
-      { transfer: planes.map((x) => x.buffer) },
+      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map },
+      { transfer: result.planes.map((x) => x.buffer) },
     );
   } catch (e) {
     self.postMessage({ error: e instanceof Error ? e.message : 'Unable to process this recording.' });

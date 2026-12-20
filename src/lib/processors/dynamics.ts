@@ -1,3 +1,4 @@
+import type { Mark } from './changes';
 import { GapPredictor } from './inpaint';
 import { applyWidths, type WidthBand } from './stereoWidth';
 import type { SampleSpan } from '../dsp/audition';
@@ -90,7 +91,7 @@ function focus(x: Float32Array, rate: number, hz: number) {
   return y;
 }
 
-export function deess(planes: Float32Array[], rate: number, opt: DeEss): Trace {
+export function deess(planes: Float32Array[], rate: number, opt: DeEss, mark?: Mark): Trace {
   const n = planes[0].length,
     step = Math.max(1, Math.round(rate / 1000));
   const values = new Float32Array(Math.ceil(n / step));
@@ -159,6 +160,7 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss): Trace {
     const d = (next - g) / step,
       start = j * step,
       end = Math.min(n, start + step);
+    mark?.(start, end);
     for (let c = 0; c < planes.length; c++) {
       let removed = 0;
       const band = bands[c],
@@ -206,7 +208,7 @@ function harmonic(x: Float32Array, start: number, end: number, peak: number) {
 
 // Find flat tops themselves. The threshold selects eligible peaks, not
 // the width to reconstruct. Leave intact shoulders and floating overs alone.
-export function declip(planes: Float32Array[], rate: number, opt: DeClip, progress?: (n: number) => void) {
+export function declip(planes: Float32Array[], rate: number, opt: DeClip, progress?: (n: number) => void, mark?: Mark) {
   const threshold = db(opt.threshold),
     limit = Math.max(2, Math.round((rate * opt.maxMs) / 1000));
   const trace = peakTrace(planes, rate);
@@ -328,6 +330,7 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip, progre
           const delta = (sign * (restored - sign * original) * opt.strength) / 100;
           if (Math.abs(delta) < peak * 1e-6) continue;
           samples[index] = original + delta;
+          mark?.(index);
           const bin = Math.floor(index / trace.step);
           values[bin] = Math.max(values[bin], 20 * Math.log10(samples[index] / original));
           fixed = true;

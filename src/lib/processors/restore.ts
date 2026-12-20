@@ -11,7 +11,12 @@ export type Dehum = { kind: 'dehum'; hz: number; harmonics: number; drift: numbe
 // Impulses have unusually large second differences compared with the
 // local background on *both* sides. Group close outliers, then interpolate
 // only short defects, leaving sustained attacks alone.
-export function declick(x: Float32Array, rate: number, opt: Declick) {
+export function declick(
+  x: Float32Array,
+  rate: number,
+  opt: Declick,
+  repaired?: (start: number, end: number, output: Float32Array) => void,
+) {
   const limit = Math.max(1, Math.round(opt.width * 0.001 * rate));
   const short = Math.min(limit, Math.ceil(rate * 0.00055));
   const block = Math.max(12, Math.round(rate * 0.001));
@@ -77,6 +82,7 @@ export function declick(x: Float32Array, rate: number, opt: Declick) {
       const v = guess ? guess[j] : x[start - 1] + (x[end] - x[start - 1]) * t;
       y[start + j] = Math.min(bound, Math.max(-bound, v));
     }
+    repaired?.(start, end, y);
     count++;
     return end + 1;
   }
@@ -106,6 +112,7 @@ export function declick(x: Float32Array, rate: number, opt: Declick) {
         const estimate = predictor.offset(x, start, end);
         const offset = Math.abs(estimate - mean) < 0.2 * jump ? estimate : mean;
         for (let j = start; j < end; j++) y[j] -= offset;
+        repaired?.(start, end, y);
         count++;
         return end + 1;
       }
@@ -122,9 +129,9 @@ export function declick(x: Float32Array, rate: number, opt: Declick) {
       i++;
       continue;
     }
-    const repaired = pair(i);
-    if (repaired) {
-      i = repaired;
+    const next = pair(i);
+    if (next) {
+      i = next;
       continue;
     }
     let first = i++;

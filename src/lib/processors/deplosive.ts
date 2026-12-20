@@ -1,3 +1,4 @@
+import type { Mark } from './changes';
 import { lowBand, lowStride, lowTransform, subtract } from './lowBand';
 import type { Trace } from './dynamics';
 
@@ -138,7 +139,13 @@ function levels(low: Float32Array, split: number, frames: number) {
   return { bass, mid, total };
 }
 
-export function deplosive(planes: Float32Array[], rate: number, opt: Deplosive, progress: (n: number) => void) {
+export function deplosive(
+  planes: Float32Array[],
+  rate: number,
+  opt: Deplosive,
+  progress: (n: number) => void,
+  mark?: Mark,
+) {
   const n = planes[0].length;
   const limit = Math.min(opt.frequency, 0.43 * rate);
   const step = lowStride(rate, limit) * hop;
@@ -243,7 +250,7 @@ export function deplosive(planes: Float32Array[], rate: number, opt: Deplosive, 
       transform.add(j * hop, mask);
       peak = Math.max(peak, cut);
     }
-    if (values.some(Boolean)) subtract(x, transform.residual, stride);
+    if (values.some(Boolean)) subtract(x, transform.residual, stride, mark);
     progress((channel + 1) / planes.length);
   }
   const note = peak
