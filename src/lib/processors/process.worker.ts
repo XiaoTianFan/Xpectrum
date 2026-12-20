@@ -1,3 +1,4 @@
+import { Measurements } from './measurements';
 import { PeakCache } from './peakCache';
 import { trackChanges } from './changes';
 import { fadeSpans, localSpans, type LocalEdit } from './localEdit';
@@ -26,7 +27,7 @@ import type { SampleSpan } from '../dsp/audition';
 import { retime } from './retime';
 
 type Job = {
-  repairSource?: number;
+  sourceId?: number;
   planes: Float32Array[];
   rate: number;
   effect: Exclude<Effect, { kind: 'stems' }>;
@@ -45,6 +46,7 @@ function once<T>(load: () => Promise<T>) {
   return () => (ready ??= load());
 }
 const repaired = new PeakCache();
+const measurements = new Measurements();
 const convolution = once(loadConvolution);
 const oversampler = once(loadOversampler);
 const detectorBank = once(loadDetector);
@@ -76,6 +78,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       (effect.kind === 'gate' && !effect.trim);
     const changes = sparse ? trackChanges(planes[0].length) : undefined;
     if (effect.kind !== 'declip') repaired.clear();
+    const cache = measurements.forSource(data.sourceId, effect.kind);
     switch (effect.kind) {
       case 'eq':
         equalize(planes, rate, effect, effect.phase === 'linear' ? await convolution() : undefined);
@@ -86,7 +89,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'mixing':
-        ({ planes, note } = mixChannels(planes, rate, effect));
+        ({ planes, note } = mixChannels(planes, rate, effect, cache));
         break;
       case 'coloration':
         planes = colorize(
@@ -102,13 +105,13 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ planes, trace, note } = dereverb(planes, rate, effect, progress, await fftWorkspace(data.kernel)));
         break;
       case 'dewind':
-        ({ trace, note } = dewind(planes, rate, effect, progress, changes?.mark));
+        ({ trace, note } = dewind(planes, rate, effect, progress, changes?.mark, cache));
         break;
       case 'deplosive':
-        ({ trace, note } = deplosive(planes, rate, effect, progress, changes?.mark));
+        ({ trace, note } = deplosive(planes, rate, effect, progress, changes?.mark, cache));
         break;
       case 'deess':
-        trace = deess(planes, rate, effect, changes?.mark);
+        trace = deess(planes, rate, effect, changes?.mark, cache);
         break;
       case 'clipper': {
         const [detector, sampler] = await Promise.all([
@@ -120,7 +123,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       }
       case 'declip':
         ({ trace, note } = repaired.process(
-          data.repairSource,
+          data.sourceId,
           planes,
           rate,
           effect,

@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import { peakTrace } from './peakRepair';
 import type { Mark } from './changes';
 import { applyWidths, type WidthBand } from './stereoWidth';
@@ -29,7 +30,7 @@ const db = (value: number) => 10 ** (value / 20);
 // Prewarp the lower edge and center separately to preserve the user's
 // center frequency even near Nyquist. Both passes use the same three
 // sections: unity at the center with zero phase and a flat passband.
-function focus(x: Float32Array, rate: number, hz: number) {
+function bandFilter(rate: number, hz: number) {
   const center = Math.PI * Math.min(hz / rate, 0.45);
   // Roughly 1.4 octaves in the unwarped limit.
   const k = Math.tan(center),
@@ -50,21 +51,27 @@ function focus(x: Float32Array, rate: number, hz: number) {
     im = -Math.sqrt((length - dx) / 2);
   const b = section(-2 * (r + re), (r + re) ** 2 + (i + im) ** 2);
   const c = section(-2 * (r - re), (r - re) ** 2 + (i - im) ** 2);
-  const y = new Float32Array(x.length);
-  for (const direction of [1, -1]) {
-    const first = direction > 0 ? 0 : x.length - 1,
-      end = direction > 0 ? x.length : -1;
-    const input = direction > 0 ? x : y;
-    let p = -input[first] * a.b,
-      q = p,
-      u = 0,
-      v = 0,
-      s = 0,
-      t = 0;
+  function pass(
+    input: Float32Array,
+    y: Float32Array,
+    start: number,
+    direction: 1 | -1,
+    state: Float64Array,
+    slot: number,
+    next = -1,
+  ) {
+    const first = direction > 0 ? 0 : y.length - 1,
+      end = direction > 0 ? y.length : -1;
+    let p = state[slot],
+      q = state[slot + 1],
+      u = state[slot + 2],
+      v = state[slot + 3],
+      s = state[slot + 4],
+      t = state[slot + 5];
     for (let j = first; j !== end; j += direction) {
       // Stop recursive tails entering the subnormal range on silence.
       if (
-        (j & 127) === 0 &&
+        ((start + j) & 127) === 0 &&
         Math.abs(p) + Math.abs(q) + Math.abs(u) + Math.abs(v) + Math.abs(s) + Math.abs(t) < 1e-32
       ) {
         p = q = u = v = s = t = 0;
@@ -83,15 +90,95 @@ function focus(x: Float32Array, rate: number, hz: number) {
       t = -h - c.a2 * three;
       y[j] = three;
     }
+    if (next !== -1) {
+      state[next] = p;
+      state[next + 1] = q;
+      state[next + 2] = u;
+      state[next + 3] = v;
+      state[next + 4] = s;
+      state[next + 5] = t;
+    }
   }
-  return y;
+  return { pass, coefficient: a.b };
 }
 
-export function deess(planes: Float32Array[], rate: number, opt: DeEss, mark?: Mark): Trace {
+// A short clip fits in the preview cache. On longer takes retain just the
+// energies and the six filter delays in each direction every 64 ms. This
+// lets us recreate a block in isolation with exactly the same edge state.
+const hops = 64;
+function analyzeEss(x: Float32Array, rate: number, hz: number, step: number) {
+  const n = x.length,
+    span = step * hops;
+  const count = Math.ceil(n / span),
+    frames = Math.ceil(n / step);
+  const state = new Float64Array(12 * (count + 1)),
+    band = new Float32Array(n);
+  const { pass, coefficient } = bandFilter(rate, hz);
+  // Initialize the first biquad to its steady state for constant input.
+  state[0] = state[1] = -(x[0] ?? 0) * coefficient;
+  for (let j = 0; j < count; j++) {
+    const start = j * span;
+    pass(x.subarray(start, start + span), band.subarray(start, start + span), start, 1, state, 12 * j, 12 * (j + 1));
+  }
+  state[12 * count + 6] = state[12 * count + 7] = -(band[n - 1] ?? 0) * coefficient;
+  for (let j = count - 1; j >= 0; j--) {
+    const start = j * span,
+      chunk = band.subarray(start, start + span);
+    pass(chunk, chunk, start, -1, state, 12 * (j + 1) + 6, 12 * j + 6);
+  }
+  const power = new Float64Array(frames + 1),
+    total = new Float64Array(frames + 1);
+  for (let j = 0; j < frames; j++) {
+    let bp = 0,
+      tp = 0;
+    for (let i = j * step, end = Math.min(n, i + step); i < end; i++) {
+      bp += band[i] * band[i];
+      tp += x[i] * x[i];
+    }
+    power[j + 1] = power[j] + bp;
+    total[j + 1] = total[j] + tp;
+  }
+  return { band, power, total, state };
+}
+
+type EssAnalysis = ReturnType<typeof analyzeEss>;
+function compactEss({ power, total, state }: EssAnalysis): EssAnalysis {
+  return { power, total, state, band: new Float32Array(0) };
+}
+
+function blockSamples(profiles: EssAnalysis[], planes: Float32Array[], rate: number, hz: number, step: number) {
+  const span = hops * step;
+  const samples = profiles.map((p) => (p.band.length ? p.band : new Float32Array(span)));
+  const offsets = new Float64Array(profiles.length);
+  const { pass } = bandFilter(rate, hz);
+  // Re-filter before changing any sample in the block. The adjacent
+  // blocks are irrelevant once both boundary states have been saved.
+  function read(start: number) {
+    const j = Math.floor(start / span),
+      origin = j * span;
+    for (let c = 0; c < profiles.length; c++) {
+      const { band, state } = profiles[c];
+      if (band.length) continue;
+      const input = planes[c].subarray(origin, origin + span);
+      const y = samples[c].subarray(0, input.length);
+      pass(input, y, origin, 1, state, j * 12);
+      pass(y, y, origin, -1, state, 12 * (j + 1) + 6);
+      offsets[c] = origin;
+    }
+    return origin + span;
+  }
+  return { samples, offsets, read };
+}
+
+export function deess(planes: Float32Array[], rate: number, opt: DeEss, mark?: Mark, cache?: Measurements): Trace {
   const n = planes[0].length,
     step = Math.max(1, Math.round(rate / 1000));
   const values = new Float32Array(Math.ceil(n / step));
-  const bands = planes.map((x) => focus(x, rate, opt.frequency));
+  const profiles = planes.map((x, c) =>
+    cache
+      ? cache.readCompact(c, analyzeEss, compactEss, x, rate, opt.frequency, step)
+      : analyzeEss(x, rate, opt.frequency, step),
+  );
   const release = Math.exp((-1000 * step) / (opt.release * rate));
   // Squared samples of high notes beat against Nyquist. Widen the
   // normal 2 ms window at low sample rates to average that ripple.
@@ -100,21 +187,7 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss, mark?: M
   const guard = radius + 1;
   // Prefix energies serve RMS, 6 ms prominence and both
   // persistence checks without filtering the rest of the signal.
-  const power = new Float64Array(values.length + 1),
-    total = new Float64Array(values.length + 1);
-  for (let c = 0; c < planes.length; c++) {
-    const band = bands[c],
-      x = planes[c];
-    for (let j = 0; j < values.length; j++) {
-      let bp = 0,
-        tp = 0;
-      for (let i = j * step, end = Math.min(n, i + step); i < end; i++) {
-        bp += band[i] * band[i];
-        tp += x[i] * x[i];
-      }
-      power[j + 1] = power[j] + bp;
-      total[j + 1] = total[j] + tp;
-    }
+  for (const { power, total } of profiles) {
     const threshold = 10 ** (opt.threshold / 10);
     for (let j = 0; j < values.length; j++) {
       const a = Math.max(0, j - radius),
@@ -146,6 +219,8 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss, mark?: M
   }
   for (let i = 1; i < values.length; i++) values[i] = Math.max(values[i], values[i - 1] * release);
   for (let i = values.length - 2; i >= 0; i--) values[i] = Math.max(values[i], values[i + 1] * 0.6);
+  const { read, samples, offsets } = blockSamples(profiles, planes, rate, opt.frequency, step);
+  let until = profiles.every((profile) => profile.band.length) ? n : 0;
   const trace = peakTrace(planes, rate);
   trace.scale = opt.reduction;
   let next = values.length ? 1 - db(-values[0]) : 0;
@@ -156,13 +231,15 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss, mark?: M
     const d = (next - g) / step,
       start = j * step,
       end = Math.min(n, start + step);
+    if (start >= until) until = read(start);
     mark?.(start, end);
     for (let c = 0; c < planes.length; c++) {
       let removed = 0;
-      const band = bands[c],
+      const band = samples[c],
+        offset = offsets[c],
         x = planes[c];
       for (let i = start; i < end; i++) {
-        const change = band[i] * (g + (i - start) * d);
+        const change = band[i - offset] * (g + (i - start) * d);
         x[i] -= change;
         removed = Math.max(removed, Math.abs(change));
       }

@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import type { Mark } from './changes';
 import { lowBand, lowStride, lowTransform, subtract } from './lowBand';
 import type { Trace } from './dynamics';
@@ -139,12 +140,19 @@ function levels(low: Float32Array, split: number, frames: number) {
   return { bass, mid, total };
 }
 
+function plosiveBands(x: Float32Array, rate: number, limit: number) {
+  const { low, upper, stride, sr } = lowBand(x, rate, limit, hop);
+  const split = Math.max(1, Math.round((Math.min(60, limit * 0.62) * size) / sr));
+  return { low, upper, stride, sr, ...levels(low, split, upper.length) };
+}
+
 export function deplosive(
   planes: Float32Array[],
   rate: number,
   opt: Deplosive,
   progress: (n: number) => void,
   mark?: Mark,
+  cache?: Measurements,
 ) {
   const n = planes[0].length;
   const limit = Math.min(opt.frequency, 0.43 * rate);
@@ -176,11 +184,10 @@ export function deplosive(
   }
   for (const [channel, x] of planes.entries()) {
     const values = channel > 1 ? new Float32Array(frames) : channel ? trace.right : trace.values;
-    const { low, upper, stride, sr } = lowBand(x, rate, limit, hop);
-
+    const { low, upper, stride, sr, bass, mid, total } = cache
+      ? cache.read(channel, plosiveBands, x, rate, limit)
+      : plosiveBands(x, rate, limit);
     const width = Math.min(size / 2, Math.ceil((1.75 * limit * size) / sr));
-    const split = Math.max(1, Math.round((Math.min(60, limit * 0.62) * size) / sr));
-    const { bass, mid, total } = levels(low, split, frames);
 
     progress((channel + 0.6) / planes.length);
     for (let j = 0; j < frames; j++) {
@@ -211,7 +218,8 @@ export function deplosive(
       if (amount > 0.095) values[j] = amount * 24 * Math.max(dominance, clamp((sensitivity - 0.6) / 0.3));
     }
     protectRepeats(low, sr, values, sensitivity);
-    for (let i = 0; i < frames; i++) values[i] *= depth / 24; // Extend by two hops, then smooth on both sides in dB. Overlap
+    for (let i = 0; i < frames; i++) values[i] *= depth / 24;
+    // Extend by two hops, then smooth on both sides in dB. Overlap
     // the masked difference only, so untouched samples remain exact.
     const hits = values.slice();
     for (let j = 0; j < frames; j++) {

@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import type { Mark } from './changes';
 import type { Trace } from './dynamics';
 import type { Progress } from './repair';
@@ -70,7 +71,14 @@ function stablePartials(width: number) {
 
 const size = 256,
   hop = 32;
-export function dewind(planes: Float32Array[], rate: number, opt: Dewind, progress: Progress, mark?: Mark) {
+export function dewind(
+  planes: Float32Array[],
+  rate: number,
+  opt: Dewind,
+  progress: Progress,
+  mark?: Mark,
+  cache?: Measurements,
+) {
   const limit = Math.min(rate * 0.43, opt.frequency);
   const stride = lowStride(rate, limit);
   const step = hop * stride,
@@ -82,7 +90,9 @@ export function dewind(planes: Float32Array[], rate: number, opt: Dewind, progre
     scale: Math.max(1, opt.reduction),
   };
   if (!opt.reduction || frames < 3) return { trace };
-  const channels = planes.map((x) => lowBand(x, rate, limit, hop));
+  const channels = planes.map((x, c) =>
+    cache ? cache.read(c, lowBand, x, rate, limit, hop) : lowBand(x, rate, limit, hop),
+  );
   progress(0.24);
   const sensitivity = opt.sensitivity / 100,
     protect = opt.protection / 100;

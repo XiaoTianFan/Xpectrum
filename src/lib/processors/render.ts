@@ -168,7 +168,7 @@ async function runEffect(
           planes,
           kernel,
           rate: audio.sampleRate,
-          repairSource: effect.kind === 'declip' ? revision(audio) : undefined,
+          sourceId: revision(audio),
           effect: settings,
           measured: peaks.get(audio)?.[mode] ?? (mode === 'sample' ? cachedLevels(audio)?.peak : undefined),
           plan,

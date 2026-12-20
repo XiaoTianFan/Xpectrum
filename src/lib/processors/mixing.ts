@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import type { AppState } from '../../store';
 
 // Channel delay appends samples without stretching any existing time.
@@ -57,10 +58,19 @@ function correction(l: number, r: number, frames: number) {
 function trend(level: Float64Array, valid: Uint8Array, index: number, half: number, values: Float64Array) {
   const start = Math.max(0, index - half),
     stop = Math.min(valid.length, index + half);
+  // Insertion sort the small (at most 40 element) active prefix in place.
   function median(n: number) {
     if (!n) return 0;
-    const sorted = values.subarray(0, n).sort();
-    return 0.5 * (sorted[n >> 1] + sorted[(n - 1) >> 1]);
+    for (let i = 1; i < n; i++) {
+      const x = values[i];
+      let j = i;
+      while (j > 0 && values[j - 1] > x) {
+        values[j] = values[j - 1];
+        j--;
+      }
+      values[j] = x;
+    }
+    return 0.5 * (values[n >> 1] + values[(n - 1) >> 1]);
   }
   const offset = Math.max(1, half >> 1);
   let count = 0;
@@ -114,7 +124,7 @@ function trend(level: Float64Array, valid: Uint8Array, index: number, half: numb
   return Math.max(-18, Math.min(18, result));
 }
 
-function adaptiveMatch(left: Float32Array, right: Float32Array, rate: number) {
+function adaptiveMatch([left, right]: Float32Array[], rate: number) {
   const n = left.length;
   const step = Math.max(1, Math.round(rate * 0.025));
   const count = Math.ceil(n / step),
@@ -188,6 +198,42 @@ function segment(v: Float64Array, j: number, step: number) {
   return { begin, first: l / step + square + cube, second: 2 * square + 6 * cube, third: 6 * cube };
 }
 
+// When both control points favour the same channel its trim is
+// constant throughout the cubic. Only advance the other envelope.
+function applyFixedTrim(
+  fixed: Float32Array,
+  moving: Float32Array,
+  start: number,
+  end: number,
+  trim: number,
+  movingGain: ReturnType<typeof segment>,
+  mid: number,
+  side: number,
+) {
+  let { begin, first: delta, second, third } = movingGain;
+  if (mid === 0.5 && side === 0.5) {
+    if (trim !== 1) for (let i = start; i < end; i++) fixed[i] *= trim;
+    for (let i = start; i < end; i++) {
+      moving[i] *= begin;
+      begin += delta;
+      delta += second;
+      second += third;
+    }
+  } else {
+    for (let i = start; i < end; i++) {
+      const x = fixed[i] * trim,
+        y = moving[i] * begin;
+      const m = (x + y) * mid,
+        s = (x - y) * side;
+      fixed[i] = m + s;
+      moving[i] = m - s;
+      begin += delta;
+      delta += second;
+      second += third;
+    }
+  }
+}
+
 function applyMatch(
   left: Float32Array,
   right: Float32Array,
@@ -207,31 +253,48 @@ function applyMatch(
   for (let j = 0; j < target.length - 1; j++) {
     const start = j * step,
       end = Math.min(left.length, start + step);
-    let { begin: l, first: dl, second: ddl, third: dddl } = segment(a, j, step);
-    let { begin: r, first: dr, second: ddr, third: dddr } = segment(b, j, step);
-    for (let i = start; i < end; i++) {
-      const x = left[i] * l,
-        y = right[i] * r;
-      if (gm === 0.5 && gs === 0.5) {
-        left[i] = x;
-        right[i] = y;
-      } else {
+    const lGain = segment(a, j, step),
+      rGain = segment(b, j, step);
+    let { begin: l, first: dl, second: ddl, third: dddl } = lGain;
+    let { begin: r, first: dr, second: ddr, third: dddr } = rGain;
+    if (dl === 0 && ddl === 0 && dddl === 0) {
+      applyFixedTrim(left, right, start, end, l, rGain, gm, gs);
+      continue;
+    }
+    if (dr === 0 && ddr === 0 && dddr === 0) {
+      applyFixedTrim(right, left, start, end, r, lGain, gm, gs);
+      continue;
+    }
+    if (gm === 0.5 && gs === 0.5) {
+      for (let i = start; i < end; i++) {
+        left[i] *= l;
+        right[i] *= r;
+        l += dl;
+        dl += ddl;
+        ddl += dddl;
+        r += dr;
+        dr += ddr;
+        ddr += dddr;
+      }
+    } else
+      for (let i = start; i < end; i++) {
+        const x = left[i] * l,
+          y = right[i] * r;
         const mid = (x + y) * gm,
           side = (x - y) * gs;
         left[i] = mid + side;
         right[i] = mid - side;
+        l += dl;
+        dl += ddl;
+        ddl += dddl;
+        r += dr;
+        dr += ddr;
+        ddr += dddr;
       }
-      l += dl;
-      dl += ddl;
-      ddl += dddl;
-      r += dr;
-      dr += ddr;
-      ddr += dddr;
-    }
   }
 }
 
-export function mixChannels(planes: Float32Array[], rate: number, opt: Mixing) {
+export function mixChannels(planes: Float32Array[], rate: number, opt: Mixing, cache?: Measurements) {
   const stereo = planes.length === 2;
   const delay = Math.round(Math.abs(opt.delay));
   let note: string | undefined;
@@ -255,7 +318,7 @@ export function mixChannels(planes: Float32Array[], rate: number, opt: Mixing) {
       : 'No level correction needed or one channel is silent.';
   }
   if (stereo && opt.match === 'adaptive') {
-    const envelope = adaptiveMatch(planes[0], planes[1], rate);
+    const envelope = cache ? cache.read(0, adaptiveMatch, planes, rate) : adaptiveMatch(planes, rate);
     if (envelope) {
       // Delay belongs before M/S. Otherwise fuse trims, matching and M/S
       // so that the channels are rounded only once.
