@@ -21,6 +21,21 @@ Commit the source and binary together. To check reproducibility, rebuild and
 run `git diff --exit-code -- src/lib/dsp/*.wasm` against a clean checkout.
 See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurements.
 
+## Time and pitch
+
+`elastic.rs` takes four analysis positions at a time. Each WebAssembly instance owns
+its phase and overlap history and consumes one bounded input slice per call. Its
+`init` export returns the planar input address, with a stride of window length
+plus eight hops. `run` receives the three offsets relative to the first position
+and a discontinuity flag. It returns four synthesis hops per channel. Use the
+same scalar and SIMD builds as in `dsp/stretch.mjs` when testing in Node.
+
+Both builds share `fourier.rs` with the stem engine, now including 16,384-point
+windows for 192 kHz recordings. The quadrature weights for the two lowest bins
+can be reproduced with `python dsp/vocoder_window.py` and NumPy. The ordinary
+build has no Python dependency. The dedicated rate converter in `varispeed.rs`
+handles fractional-sample positions before and after the phase vocoder.
+
 ## Stem separation
 
 `separator.rs` implements the quantized feed-forward and recurrent layers for

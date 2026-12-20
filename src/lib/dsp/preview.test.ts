@@ -8,7 +8,7 @@ import { matchEQ } from '../processors/matchEQ';
 import { coefficients, magnitude } from '../processors/eq';
 import { mapTime } from '../processors/warp';
 import { timeReader, retime } from '../processors/retime';
-import { stretchSource } from '../../../dsp/stretch.mjs';
+import { createStretch as factory } from '../../../dsp/stretch.mjs';
 import { PcmAudio } from './pcm';
 import { normalizedToFrequency } from '../spectrogramView';
 import { BINS } from './kernel';
@@ -148,8 +148,6 @@ test('Match EQ ignores overall level and fits an editable high-frequency tilt', 
 });
 
 test('pitch and stretch stream stereo pages at the cursor without rendering earlier audio', async () => {
-  const factory = (await import('data:text/javascript;base64,' + Buffer.from(stretchSource()).toString('base64')))
-    .default;
   const planes = [tone(440, 1.25), tone(220, 0.4)],
     src = PcmAudio.fromChannels(planes, rate),
     span = { start: 0, end: rate };

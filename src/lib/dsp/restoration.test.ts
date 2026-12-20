@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { stretchSource } from '../../../dsp/stretch.mjs';
+import { createStretch as init } from '../../../dsp/stretch.mjs';
 import { repair } from '../processors/repair';
 import { declick, dehum, denoise, noiseProfile } from '../processors/restore';
 import { toolsFor } from '../processors/model';
@@ -40,8 +40,6 @@ function frequency(x: Float32Array, a: number, b: number) {
   return crossings / (b - a);
 }
 const near = (a: number, b: number, tolerance = 0.001) => assert.ok(Math.abs(a - b) <= tolerance, a + ' vs ' + b);
-const init = async () =>
-  (await import('data:text/javascript;base64,' + Buffer.from(stretchSource()).toString('base64'))).default();
 
 test('spectral repair restores an off-bin tone across a dropout, using undamaged neighbors', () => {
   const clean = signal(431),

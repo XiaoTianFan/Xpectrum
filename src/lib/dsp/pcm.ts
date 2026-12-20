@@ -31,16 +31,22 @@ export class PcmAudio {
   // A preview can be arbitrarily long. Produce only the pages the transport
   // asks for, caching all channels together for seeks, loops and rate changes.
   static stream(rate: number, channels: number, length: number, block: number,
-    render: (offset: number, count: number) => Float32Array[]) {
+    render: (offset: number, count: number) => Float32Array[],
+    mode: 'independent' | 'continuous' = 'independent', capacity = 48) {
     const cache = new Map<number, Float32Array[]>();
+    let next = 0;
     return new PcmAudio(rate, length, Array.from({ length: channels }, () => []), undefined, undefined,
       (channel, start, count, dst, offset) => {
         while (count > 0) {
           const base = start - start % block;
           let frames = cache.get(base);
           if (!frames) {
+            // A stateful transform starts a new phase history after a seek.
+            // Never splice an old future page into that new sequence.
+            if (mode === 'continuous' && base !== next) cache.clear();
             frames = render(base, Math.min(block, length - base));
-            if (cache.size >= 48) cache.delete(cache.keys().next().value);
+            next = base + block;
+            if (cache.size >= capacity) cache.delete(cache.keys().next().value);
             cache.set(base, frames);
           }
           const skip = start - base, n = Math.min(count, block - skip);

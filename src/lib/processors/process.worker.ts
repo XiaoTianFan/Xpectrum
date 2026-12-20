@@ -162,7 +162,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       case 'pitch':
       case 'stretch': {
-        const init = async () => (await import('virtual:offline-stretch')).default();
+        const init = data.kernel ? () => WebAssembly.instantiate(data.kernel) : undefined;
         ({ planes, map } = await retime(planes, rate, effect, span, progress, init));
         break;
       }

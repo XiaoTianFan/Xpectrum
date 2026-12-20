@@ -61,7 +61,7 @@ pub struct Plan {
 }
 impl Plan {
     pub fn new(n: usize) -> Self {
-        assert!(n.is_power_of_two() && (512..=8192).contains(&n));
+        assert!(n.is_power_of_two() && (512..=16384).contains(&n));
         Self {
             n,
             reverse: (0..n)
@@ -119,6 +119,9 @@ impl Plan {
         }
         if self.n >= 4096 {
             self.radix4::<1024>(x);
+        }
+        if self.n >= 16384 {
+            self.radix4::<4096>(x);
         }
         if self.n.ilog2() % 2 == 1 {
             let (l, r) = x.split_at_mut(self.n / 2);

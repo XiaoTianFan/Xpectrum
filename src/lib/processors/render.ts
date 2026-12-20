@@ -1,3 +1,4 @@
+import { compileStretch } from '../dsp/stretch';
 import { compileKernel } from '../dsp/kernel';
 import { sourceChannels } from '../importAudio';
 import { amplitudes, renderMix } from '../stems/mix';
@@ -47,7 +48,8 @@ export async function processEffect(
   const needsFFT =
     ['repair', 'denoise', 'dereverb'].includes(effect.kind) ||
     (effect.kind === 'coloration' && effect.formant.on && !!effect.formant.shift);
-  const kernel = needsFFT ? await compileKernel() : undefined;
+  const needsStretch = effect.kind === 'pitch' || (effect.kind === 'stretch' && effect.preserve && effect.algorithm === 'music');
+  const kernel = needsFFT ? await compileKernel() : needsStretch ? await compileStretch() : undefined;
   signal.throwIfAborted();
   const worker = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {

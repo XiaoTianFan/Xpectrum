@@ -1,4 +1,4 @@
-import { predictMargin } from './prediction';
+import { audioMargins } from './prediction';
 import type { PcmAudio } from '../dsp/pcm';
 import type { Point } from './warp';
 
@@ -235,21 +235,7 @@ export function tapeReader(audio: PcmAudio, map: Point[], convert: Converter) {
     spread = new Float64Array(max),
     dry = new Float64Array(max);
   let inputs: Float32Array[] = [];
-  // Compute an edge only when a requested page actually reaches it.
-  // A bounded, fixed margin ensures arbitrary seeks give the same result.
-  const prefix: Float32Array[] = [],
-    suffix: Float32Array[] = [];
-  function edge(c: number, right: boolean) {
-    const saved = right ? suffix : prefix;
-    if (!saved[c]) {
-      const length = Math.min(audio.length, Math.ceil(rate * 0.16));
-      const x = audio.read(c, right ? audio.length - length : 0, length);
-      const samples = new Float32Array(radius * 9);
-      predictMargin(rate, x, right, samples);
-      saved[c] = samples;
-    }
-    return saved[c];
-  }
+  const edge = audioMargins(audio, Math.ceil(rate * 0.16), radius * 10);
   return ({
     out,
     offset,
@@ -282,7 +268,7 @@ export function tapeReader(audio: PcmAudio, map: Point[], convert: Converter) {
         const t = Math.min(stop - start, Math.max(0, frame - start));
         const v = bend ? Math.expm1(t * bend) : 0;
         const ratio = speed * (1 + v);
-        current[frame - lo] = Math.round(Math.max(1, Math.min(8.0001, ratio)) * precision);
+        current[frame - lo] = Math.round(Math.max(1, Math.min(9, ratio)) * precision);
         if (frame >= base && frame < base + count) {
           const pos = source + speed * (bend ? v / bend : t);
           const i = frame - base;

@@ -1,14 +1,15 @@
+import { passThrough } from './steady';
+import { elasticReader } from './elastic';
 import { tapeReader, loadRate, type Converter } from './varispeed';
-import type initStretch from 'virtual:offline-stretch';
+import { createStretch } from '../dsp/stretch';
 import { bestLag } from '../dsp/playbackRate';
 import type { SampleSpan } from '../dsp/audition';
 import type { Progress } from './repair';
-import { makeWarp, neutralTime, mapTime, segment, type Pitch, type Stretch, type Point } from './warp';
+import { makeWarp, neutralTime, mapTime, type Pitch, type Stretch, type Point } from './warp';
 
 import { PcmAudio } from '../dsp/pcm';
 
-type StretchModule = Awaited<ReturnType<typeof initStretch>>;
-type Job = {
+export type TimeBlock = {
   src: PcmAudio;
   out: Float32Array[];
   offset: number;
@@ -19,53 +20,6 @@ type Job = {
   progress: Progress;
 };
 
-// Keep the synthesis state between adjacent requests. A seek only primes
-// the transform latency, regardless of the duration before the cursor.
-function spectralReader(src: PcmAudio, wasm: StretchModule, pitch?: Pitch) {
-  const rate = src.sampleRate,
-    channels = src.numberOfChannels;
-  wasm._main();
-  wasm._presetDefault(channels, rate);
-  const delay = wasm._outputLatency(),
-    size = wasm._inputLatency() + delay;
-  const base = wasm._setBuffers(channels, size);
-  const page = (c: number) => new Float32Array(wasm.HEAP8.buffer, base + 4 * c * size, size);
-  const block = Math.min(256, Math.round(rate * 0.005));
-  let next = -1;
-  return ({ out, offset, map, start, end, progress }: Job) => {
-    const seek = next !== start;
-    if (seek) wasm._reset();
-    const first = seek ? start - delay : start;
-    for (let p = first; p < end; p += block) {
-      const t = (p + delay) / rate;
-      const k = segment(map, t, true);
-      const speed = (map[k + 1].x - map[k].x) / (map[k + 1].y - map[k].y);
-      const at = Math.round(mapTime(map, t, true) * rate) - delay;
-      const shift = pitch
-        ? pitch.semitones +
-          pitch.cents / 100 +
-          (pitch.automate ? mapTime(pitch.line, Math.max(0, Math.min(1, t / src.duration))) : 0)
-        : 0;
-      wasm._setTransposeSemitones(shift, 0.5);
-      for (let c = 0; c < channels; c++) {
-        const dst = page(c);
-        const a = Math.max(0, at),
-          b = Math.min(src.length, at + size);
-        if (b - a !== size) dst.fill(0);
-        if (a < b) src.copyTo(dst, a - at, c, a, b - a);
-      }
-      const n = Math.min(block, end - p);
-      wasm._seek(size, speed);
-      wasm._process(0, n);
-      if (p + n > start)
-        for (let c = 0; c < channels; c++)
-          out[c].set(page(c + channels).subarray(Math.max(0, start - p), n), Math.max(start, p) - offset);
-      if ((p - first) % (64 * block) === 0) progress(Math.max(0, (p - start) / (end - start)));
-    }
-    next = end;
-  };
-}
-
 // Short linked waveform overlaps avoid smearing percussive hits over an FFT
 // window. Reuse the transport's normalized cross-correlation lag search.
 function rhythmReader(src: PcmAudio) {
@@ -74,7 +28,7 @@ function rhythmReader(src: PcmAudio) {
   const work = src.planes.map(() => new Float32Array(hop * 3));
   const mix = Float32Array.from({ length: hop }, (_, j) => 0.5 - 0.5 * Math.cos((Math.PI * j) / hop));
   let next = -1;
-  return ({ out, offset, map, rate, start, end, progress }: Job) => {
+  return ({ out, offset, map, rate, start, end, progress }: TimeBlock) => {
     for (let p = start; p < end; p += hop) {
       const center = Math.round(mapTime(map, p / rate, true) * rate);
       const first = Math.max(0, center - Math.floor(hop / 2));
@@ -104,7 +58,7 @@ export async function timeReader(
   src: PcmAudio,
   opt: Pitch | Stretch,
   span: SampleSpan,
-  init: typeof initStretch,
+  init: typeof createStretch = createStretch,
   converter?: Converter,
 ) {
   const { length, sampleRate: rate } = src;
@@ -128,12 +82,18 @@ export async function timeReader(
   const start = span.start,
     end = size - (length - span.end);
   const fade = Math.min(Math.round(rate * 0.005), Math.floor(Math.min(end - start, span.end - start) / 2));
-  const draw: (job: Job) => void =
+  const draw: (job: TimeBlock) => void =
     opt.kind === 'stretch' && !opt.preserve
       ? tapeReader(src, map, converter ?? (await loadRate()))
       : opt.kind === 'stretch' && opt.algorithm === 'rhythm'
         ? rhythmReader(src)
-        : spectralReader(src, await init(), opt.kind === 'pitch' ? opt : undefined);
+        : passThrough(
+            src,
+            opt,
+            map,
+            size,
+            await elasticReader(src, map, opt.kind === 'pitch' ? opt : undefined, init, converter),
+          );
   const chunk =
     opt.kind === 'stretch' && opt.preserve && opt.algorithm === 'rhythm' ? 8 * Math.round(rate * 0.012) : 4096;
   function read(offset: number, count: number, progress: Progress = () => {}) {
@@ -170,7 +130,7 @@ export async function retime(
   opt: Pitch | Stretch,
   span: SampleSpan,
   progress: Progress,
-  init: typeof initStretch,
+  init: typeof createStretch = createStretch,
   converter?: Converter,
 ) {
   if (neutralTime(opt)) return { planes, map: undefined };
@@ -194,9 +154,16 @@ export function alignedStream(src: PcmAudio, map: Point[]) {
   const length = Math.round(map.at(-1).y * rate);
   const draw = rhythmReader(src);
   const chunk = 8 * Math.round(rate * 0.012);
-  return PcmAudio.stream(rate, src.numberOfChannels, length, chunk, (start, count) => {
-    const out = src.planes.map(() => new Float32Array(count));
-    draw({ src, out, offset: start, map, rate, start, end: start + count, progress: () => {} });
-    return out;
-  });
+  return PcmAudio.stream(
+    rate,
+    src.numberOfChannels,
+    length,
+    chunk,
+    (start, count) => {
+      const out = src.planes.map(() => new Float32Array(count));
+      draw({ src, out, offset: start, map, rate, start, end: start + count, progress: () => {} });
+      return out;
+    },
+    'continuous',
+  );
 }

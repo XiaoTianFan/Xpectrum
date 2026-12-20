@@ -33,8 +33,10 @@ export function withTimeline(edit: Pitch | Stretch, points: Point[]): Pitch | St
 }
 
 export function neutralTime(edit: Pitch | Stretch) {
-  if (edit.kind === 'pitch')
-    return edit.semitones + edit.cents / 100 === 0 && (!edit.automate || edit.line.every((p) => !p.y));
+  if (edit.kind === 'pitch') {
+    const base = edit.semitones + edit.cents / 100;
+    return edit.automate && edit.line.length ? edit.line.every((p) => Math.abs(base + p.y) < 1e-10) : base === 0;
+  }
   if (edit.mode === 'curve') return edit.curve.every((p) => Math.abs(edit.percent * 2 ** p.y - 100) < 1e-8);
   return edit.percent === 100 && edit.pins.every((p) => p.x === p.y);
 }

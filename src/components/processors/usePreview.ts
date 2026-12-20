@@ -1,3 +1,4 @@
+import { compileStretch } from '../../lib/dsp/stretch';
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../../store';
 import type { Effect, Rendered } from '../../lib/processors/model';
@@ -9,10 +10,6 @@ import { previewMix } from '../../lib/stems/mix';
 import { separated } from '../../lib/stems/session';
 import { useTimeline } from './TimeLayer';
 import { mapTime, withTimeline, type Pitch, type Stretch } from '../../lib/processors/warp';
-
-let factory: Promise<typeof import('virtual:offline-stretch')>;
-const warm = () => (factory ??= import('virtual:offline-stretch'));
-const init = async () => (await warm()).default();
 
 // The monitor is disposable. Only Apply locks the editor or creates an audio revision.
 // Every listener also checks its owning revision before publishing a result.
@@ -55,7 +52,8 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
   const [bypass, setBypass] = useState<Effect>(null);
   const listen = armed && (!disabled || moving) && bypass !== effect;
   useEffect(() => {
-    if (effect.kind === 'pitch' || effect.kind === 'stretch') void warm().catch(() => {});
+    if (effect.kind === 'pitch' || (effect.kind === 'stretch' && effect.preserve && effect.algorithm === 'music'))
+      void compileStretch().catch(() => {});
     const { setMonitor } = useAppStore.getState();
     setError('');
     setPending(false);
@@ -98,7 +96,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
       }
       if (!timed) return;
       const span = { start: 0, end: audio.length };
-      const reader = await timeReader(audio, effect, span, init);
+      const reader = await timeReader(audio, effect, span);
       if (!valid() || ready) return;
       let peak = 0,
         firstPage: Rendered['firstPage'];
@@ -119,6 +117,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
             });
           return part;
         },
+        'continuous',
       );
       const time = (audio.duration * useAppStore.getState().playheadProgress) / 100;
       const cursor = Math.min(buffer.length - 1, Math.round(mapTime(reader.map, time) * audio.sampleRate));

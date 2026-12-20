@@ -1,3 +1,5 @@
+import type { PcmAudio } from '../dsp/pcm';
+
 // Burg reflection coefficients. A gap uses two disjoint contexts
 // and a prediction-error polynomial. A single edge needs only the
 // reflection coefficients and final state of a synthesis lattice.
@@ -145,6 +147,40 @@ export function predictMargin(rate: number, x: Float32Array, right: boolean, out
     gain *= fade;
     output[offset - j * sign] = Math.max(-limit, Math.min(v * gain, limit));
   }
+}
+
+// A seek only predicts boundaries it reaches. Keep proportional channels
+// proportional even after multiple transforms: tiny differences in a
+// previous stage can otherwise produce different long-range predictions.
+export function audioMargins(audio: PcmAudio, context: number, pad: number) {
+  const length = Math.min(audio.length, context);
+  const ends: Float32Array[][] = [];
+  return (channel: number, right: boolean) => {
+    const side = right ? 1 : 0;
+    if (!ends[side]) {
+      const start = right ? audio.length - length : 0;
+      const saved = (ends[side] = audio.planes.map(() => new Float32Array(pad)));
+      const ref = audio.read(0, start, length);
+      predictMargin(audio.sampleRate, ref, right, saved[0]);
+      for (let c = 1; c < saved.length; c++) {
+        const x = audio.read(c, start, length);
+        let rr = 0,
+          xx = 0,
+          xr = 0;
+        for (let j = 0; j < length; j++) {
+          rr += ref[j] * ref[j];
+          xx += x[j] * x[j];
+          xr += x[j] * ref[j];
+        }
+        if (!xx) continue;
+        if (rr && xr * xr >= (1 - 1e-12) * xx * rr) {
+          const ratio = xr / rr;
+          for (let j = 0; j < pad; j++) saved[c][j] = saved[0][j] * ratio;
+        } else predictMargin(audio.sampleRate, x, right, saved[c]);
+      }
+    }
+    return ends[side][channel];
+  };
 }
 
 // Overlapping zero-phase filter windows. Keep the previous block's

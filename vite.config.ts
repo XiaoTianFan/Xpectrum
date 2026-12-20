@@ -1,5 +1,4 @@
 import { stemAssets } from './dsp/stem-assets.mjs';
-import { stretchPlugin } from './dsp/stretch.mjs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
@@ -13,8 +12,8 @@ const isolation = {
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
-    plugins: [react(), tailwindcss(), stretchPlugin(), stemAssets()],
-    worker: { format: 'es', plugins: () => [stretchPlugin()] },
+    plugins: [react(), tailwindcss(), stemAssets()],
+    worker: { format: 'es' },
     // Avoid a dev-server dependency discovery reload on the first separation.
     optimizeDeps: { entries: ['index.html'], include: ['fflate', '@breezystack/lamejs'] },
     define: {
