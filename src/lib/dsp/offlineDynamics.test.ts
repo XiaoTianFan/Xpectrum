@@ -91,3 +91,30 @@ test('instant gate edges do not leak a partial bin before or after a hit', () =>
   applyGate([x], 48000, { ...defaultGate, attack: 0, release: 0, hold: 0, mute: true });
   assert.ok(x.every((v, i) => v === (i >= 479 && i < 1206 ? 0.5 : 0)));
 });
+
+test('linked Loudness rides repeated peaks smoothly and avoids extra drive between hits', () => {
+  for (const [hz, period] of [
+    [997, 0.6],
+    [125, 0.095],
+  ]) {
+    const rate = 48000;
+    const x = Float32Array.from(
+      { length: 3 * rate },
+      (_, i) => 0.11 * Math.cos((2 * Math.PI * hz * i) / rate) + 0.013 * Math.sin((2 * Math.PI * 151 * i) / rate),
+    );
+    for (let i = rate / 4; i < x.length; i += Math.round(period * rate)) x[i] += 0.68;
+    // A low constant in the other channel lets us observe the linked
+    // envelope without dividing by the music at its zero crossings.
+    const guide = new Float32Array(x.length).fill(2 ** -18);
+    const report = reachTarget([x, guide], rate, { kind: 'loudness', lufs: -14, ceiling: -1 }, undefined, detector);
+    assert.ok(Math.abs(report.after.lufs + 14) < 0.02);
+    assert.ok(peak(x) <= -1 && report.reduction > 6);
+    assert.ok(report.change - (-14 - report.before.lufs) < (hz === 997 ? 0.45 : 1.25));
+    let last = 0;
+    for (let i = 24; i < guide.length; i += 24) {
+      const delta = 20 * Math.log10(guide[i] / guide[i - 24]);
+      assert.ok(Math.abs(delta) < 0.6 && Math.abs(delta - last) < 0.15);
+      last = delta;
+    }
+  }
+});

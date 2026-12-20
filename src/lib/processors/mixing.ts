@@ -1,3 +1,4 @@
+import { gainSegment } from './gainCurve';
 import type { Measurements } from './measurements';
 import type { AppState } from '../../store';
 
@@ -180,24 +181,6 @@ function adaptiveMatch([left, right]: Float32Array[], rate: number) {
   return { target, step };
 }
 
-function tangent(a: number, b: number) {
-  return a * b > 0 ? (2 * a * b) / (a + b) : 0;
-}
-
-// A shape-preserving Hermite gain envelope. Finite differences evaluate
-// each cubic using additions. Slopes are continuous through control points,
-// and a gain ramp cannot overshoot either neighboring value.
-function segment(v: Float64Array, j: number, step: number) {
-  const begin = v[j],
-    end = v[j + 1];
-  const delta = end - begin;
-  const l = j ? tangent(begin - v[j - 1], delta) : 0;
-  const r = j + 2 < v.length ? tangent(delta, v[j + 2] - end) : 0;
-  const square = (3 * delta - 2 * l - r) / (step * step);
-  const cube = (l + r - 2 * delta) / (step * step * step);
-  return { begin, first: l / step + square + cube, second: 2 * square + 6 * cube, third: 6 * cube };
-}
-
 // When both control points favour the same channel its trim is
 // constant throughout the cubic. Only advance the other envelope.
 function applyFixedTrim(
@@ -206,7 +189,7 @@ function applyFixedTrim(
   start: number,
   end: number,
   trim: number,
-  movingGain: ReturnType<typeof segment>,
+  movingGain: ReturnType<typeof gainSegment>,
   mid: number,
   side: number,
 ) {
@@ -253,8 +236,8 @@ function applyMatch(
   for (let j = 0; j < target.length - 1; j++) {
     const start = j * step,
       end = Math.min(left.length, start + step);
-    const lGain = segment(a, j, step),
-      rGain = segment(b, j, step);
+    const lGain = gainSegment(a, j, step),
+      rGain = gainSegment(b, j, step);
     let { begin: l, first: dl, second: ddl, third: dddl } = lGain;
     let { begin: r, first: dr, second: ddr, third: dddr } = rGain;
     if (dl === 0 && ddl === 0 && dddl === 0) {
