@@ -1,13 +1,41 @@
-import type { PcmAudio } from '../dsp/pcm';
+import { PAGE_SIZE, type PcmAudio } from '../dsp/pcm';
 
 export type NoiseGate = {
-  kind: 'gate'; threshold: number; attack: number; release: number; hold: number; depth: number; mute: boolean; trim?: boolean; minGap?: number;
+  kind: 'gate';
+  threshold: number;
+  attack: number;
+  release: number;
+  hold: number;
+  depth: number;
+  mute: boolean;
+  trim?: boolean;
+  minGap?: number;
 };
 export const defaultGate: NoiseGate = {
-  kind: 'gate', threshold: -45, attack: 8, release: 160, hold: 50, depth: 24, mute: false, trim: false, minGap: 80,
+  kind: 'gate',
+  threshold: -45,
+  attack: 8,
+  release: 160,
+  hold: 50,
+  depth: 24,
+  mute: false,
+  trim: false,
+  minGap: 80,
 };
-export type GateTrace = { step: number; gain: Float32Array; seconds: number; floor: number };
-export type Detector = { peaks: Float32Array; step: number; rate: number; length: number };
+export type GateTrace = {
+  step: number;
+  gain: Float32Array;
+  seconds: number;
+  floor: number;
+  cuts: { start: number; end: number }[];
+};
+export type Detector = {
+  peaks: Float32Array;
+  step: number;
+  rate: number;
+  length: number;
+  level?: (i: number) => number;
+};
 
 export function detector(rate: number, length: number): Detector {
   const step = Math.max(1, Math.round(rate / 1000));
@@ -16,9 +44,9 @@ export function detector(rate: number, length: number): Detector {
 
 // One linked peak detector avoids moving the stereo image on quiet passages.
 export function detect({ peaks, step }: Detector, samples: Float32Array, offset = 0) {
-  for (let i = 0; i < samples.length;) {
+  for (let i = 0; i < samples.length; ) {
     const bin = Math.floor((offset + i) / step);
-    const end = Math.min(samples.length, (bin+1)*step - offset);
+    const end = Math.min(samples.length, (bin + 1) * step - offset);
     let peak = peaks[bin];
     for (; i < end; i++) peak = Math.max(peak, Math.abs(samples[i]));
     peaks[bin] = peak;
@@ -38,70 +66,104 @@ export async function gateDetector(audio: PcmAudio, signal: AbortSignal) {
       detect(result, page, offset);
       offset += page.length;
       if (performance.now() >= deadline) {
-        await new Promise(resolve => setTimeout(resolve, 0));
+        await new Promise((resolve) => setTimeout(resolve, 0));
         deadline = performance.now() + 5;
       }
     }
   }
+  // Resolve only the boundary bins against the paged source. A threshold
+  // change can reuse the peak index without another scan of the audio.
+  result.level = (i) => {
+    const page = Math.floor(i / PAGE_SIZE),
+      j = i % PAGE_SIZE;
+    let peak = 0;
+    for (const channel of audio.planes) peak = Math.max(peak, Math.abs(channel[page][j]));
+    return peak;
+  };
   cache.set(audio, result);
   return result;
 }
 
-// Fade in ahead of the crossing to preserve attacks. For nearby passages,
-// take the higher of the closing and opening ramps to avoid a hard retrigger.
-export function gateTrace({ peaks, step, rate, length }: Detector, gate: NoiseGate): GateTrace {
+// Use bins to identify contiguous passages, then locate their first and
+// last threshold crossings at sample precision. This avoids gating every
+// zero crossing. Times never accumulate bin rounding drift at 44.1 kHz.
+export function gateTrace(
+  { peaks, step, rate, length, level }: Detector,
+  gate: NoiseGate,
+  planes?: Float32Array[],
+): GateTrace {
   const threshold = 10 ** (gate.threshold / 20);
   const floor = gate.mute || gate.trim ? 0 : 10 ** (-gate.depth / 20);
-  const bins = rate / (1000 * step);
-  const hold = Math.round(gate.hold * bins);
-  const attack = gate.attack * bins, release = gate.release * bins;
-  const gain = new Float32Array(peaks.length);
-  const ramp = (d: number, span: number) => d >= span ? floor :
-    floor + (1-floor) * (.5 + .5*Math.cos(Math.PI * d / span));
-  let close = -Infinity;
-  for (let i = 0; i < peaks.length; i++) {
-    if (peaks[i] >= threshold) close = i + hold + 1;
-    gain[i] = i < close ? 1 : ramp(i - close, release);
-  }
-  let open = Infinity, affected = 0;
-  for (let i = peaks.length - 1; i >= 0; i--) {
-    if (peaks[i] >= threshold) open = i;
-    if (open - i < attack) gain[i] = Math.max(gain[i], ramp(open - i, attack));
-    if (gain[i] < .99999) affected += Math.min(step, length - i*step);
-  }
-  if(gate.trim){
-    // Only fade into real cuts. A short breath below the minimum gap
-    // should retain both its duration and its original audio.
-    affected=0;
-    for(let i=0;i<gain.length;){
-      if(gain[i]===1){i++;continue;}
-      const first=i;
-      while(i<gain.length && gain[i]<1)i++;
-      let a=first,b=i;
-      while(a<b && gain[a]>0)a++;
-      while(b>a && gain[b-1]>0)b--;
-      const end=Math.min(length,(b-(b<gain.length && gate.attack?1:0))*step);
-      const removed=end-a*step;
-      if(removed<Math.max(1,rate*(gate.minGap??80)/1000))gain.fill(1,first,i);
-      else affected+=removed;
+  const samples = (ms: number) => Math.round((rate * ms) / 1000);
+  const hold = samples(gate.hold),
+    attack = samples(gate.attack),
+    release = samples(gate.release);
+  const minGap = Math.max(1, samples(gate.minGap ?? 80));
+  const cuts: GateTrace['cuts'] = [];
+  const gain = new Float32Array(peaks.length).fill(1);
+  let affected = 0,
+    previous = 0;
+
+  function gap(next: number) {
+    const close = previous ? previous + hold : 0;
+    if (close >= next) return;
+    const fall = previous ? release : 0;
+    const rise = next < length ? attack : 0;
+    const start = close + fall,
+      end = next - rise;
+    if (gate.trim) {
+      // Do not attenuate short pauses retained by the minimum-gap control.
+      if (end - start < minGap) return;
+      cuts.push({ start, end });
+      affected += end - start;
+    } else if (floor < 1) affected += next - close - (fall ? 1 : 0);
+
+    // Keep the more open of two overlapping ramps on a quick retrigger.
+    const at = (i: number) => {
+      const down = i < start ? (i - close) / fall : 1;
+      const up = i > end ? (next - i) / rise : 1;
+      const d = Math.min(down, up);
+      return d === 1 ? floor : floor + (1 - floor) * (0.5 + 0.5 * Math.cos(Math.PI * d));
+    };
+    for (let j = Math.ceil(close / step); j * step < next; j++) gain[j] = at(j * step);
+    if (!planes) return;
+    for (let j = close; j < next; j++) {
+      if (j === start && end > start && !floor) {
+        for (const x of planes) x.fill(0, j, end);
+        j = end - 1;
+        continue;
+      }
+      const value = at(j);
+      for (let c = 0; c < planes.length; c++) planes[c][j] *= value;
     }
   }
-  return { step, gain, floor, seconds: affected / rate };
+
+  for (let b = 0; b < peaks.length; ) {
+    if (peaks[b] < threshold) {
+      b++;
+      continue;
+    }
+    let first = b * step;
+    while (b < peaks.length && peaks[b] >= threshold) b++;
+    let last = Math.min(length, b * step);
+    if (level) {
+      while (first < last && level(first) < threshold) first++;
+      while (last > first && level(last - 1) < threshold) last--;
+    }
+    gap(first);
+    previous = last;
+  }
+  gap(length);
+  return { step, gain, cuts, floor, seconds: affected / rate };
 }
 
 export function applyGate(planes: Float32Array[], rate: number, gate: NoiseGate) {
   const levels = detector(rate, planes[0].length);
   for (const channel of planes) detect(levels, channel);
-  const trace = gateTrace(levels, gate);
-  const { step, gain } = trace;
-  for (let i = 0; i < gain.length; i++) {
-    const start = i*step, end = Math.min(start + step, planes[0].length);
-    const value = gain[i], delta = (gain[i+1] ?? value) - value;
-    const slope = (delta > 0 ? gate.attack : gate.release) ? delta/step : 0;
-    if (value === 1 && !slope) continue;
-    for (const data of planes) {
-      for (let j = start; j < end; j++) data[j] *= value + slope * (j-start);
-    }
-  }
-  return trace;
+  levels.level = (i) => {
+    let peak = 0;
+    for (const x of planes) peak = Math.max(peak, Math.abs(x[i]));
+    return peak;
+  };
+  return gateTrace(levels, gate, planes);
 }

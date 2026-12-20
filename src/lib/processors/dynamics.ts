@@ -5,7 +5,12 @@ import type { NoiseGate, GateTrace } from './gate';
 
 export type DeEss = { kind: 'deess'; frequency: number; threshold: number; reduction: number; release: number };
 export type DeClip = { kind: 'declip'; threshold: number; strength: number; maxMs: number };
-export type Fade = { kind: 'fade'; direction: 'in' | 'out'; bend?: number; curve: 'linear' | 'power' | 'smooth' | 'slow' };
+export type Fade = {
+  kind: 'fade';
+  direction: 'in' | 'out';
+  bend?: number;
+  curve: 'linear' | 'power' | 'smooth' | 'slow';
+};
 export type Image = {
   kind: 'image';
   pan: number;
@@ -160,22 +165,30 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip) {
   };
 }
 
-export function fadeGain(t: number, curve: Fade['curve'], bend = 0) {
-  // Warp progress monotonically, keeping both endpoints and the original
-  // shape at zero. Linear stays invariant with any previous bend setting.
-  if (curve !== 'linear' && bend) t = t / (t + (1-t) * 2 ** (-bend/40));
-  if (curve === 'smooth') return t * t * (3 - 2*t);
+function fadeCurve(t: number, curve: Fade['curve'], warp: number) {
+  if (curve === 'linear') return t;
+  if (warp !== 1) t = t / (t + (1 - t) * warp);
+  if (curve === 'smooth') return t * t * (3 - 2 * t);
   if (curve === 'power') return Math.sin((t * Math.PI) / 2);
-  if (curve === 'slow') return t*t;
-  return t;
+  return t * t;
+}
+
+export function fadeGain(t: number, curve: Fade['curve'], bend = 0) {
+  return fadeCurve(t, curve, 2 ** (-bend / 40));
 }
 
 export function fade(planes: Float32Array[], spans: SampleSpan[], opt: Fade) {
+  // Precompute the bend once. Render in the same direction as the curve
+  // so fade-out is exactly the time reversal of the matching fade-in.
+  const warp = 2 ** (-(opt.bend ?? 0) / 40);
+  const reverse = opt.direction === 'out';
   for (const { start, end } of spans) {
-    for (let i = start; i < end; i++) {
-      const t = (opt.direction === 'in' ? i - start : end - 1 - i) / Math.max(1, end - start - 1);
-      const gain = fadeGain(t, opt.curve,opt.bend);
-      for (const x of planes) x[i] *= gain;
+    const length = end - start,
+      duration = Math.max(1, length - 1);
+    for (let i = 0; i < length; i++) {
+      const gain = fadeCurve(i / duration, opt.curve, warp);
+      const j = reverse ? end - 1 - i : start + i;
+      for (let c = 0; c < planes.length; c++) planes[c][j] *= gain;
     }
   }
 }
@@ -217,8 +230,7 @@ export function image(planes: Float32Array[], rate: number, opt: Image, progress
 // Map closed intervals to zero output time. Retain the gate's release,
 // lookahead and attack ramps on the two sides of every splice.
 export function trimGate(planes: Float32Array[], rate: number, trace: GateTrace, gate: NoiseGate) {
-  const { step, gain } = trace,
-    length = planes[0].length;
+  const length = planes[0].length;
   const map: Point[] = [{ x: 0, y: 0 }];
   let head = 0,
     written = 0;
@@ -228,19 +240,14 @@ export function trimGate(planes: Float32Array[], rate: number, trace: GateTrace,
     written += until - head;
     map.push({ x: until / rate, y: written / rate });
   };
-  for (let j = 0; j < gain.length; ) {
-    if (gain[j] > 0) {
-      j++;
-      continue;
+  // The rendered fades, the preview overlay and the time map all use
+  // exactly the same cuts, even when they fall inside a detector bin.
+  if (gate.trim)
+    for (const { start, end } of trace.cuts) {
+      keep(start);
+      head = end;
+      map.push({ x: end / rate, y: written / rate });
     }
-    const start = j;
-    while (j < gain.length && !gain[j]) j++;
-    const end = Math.min(length, (j - (j < gain.length && gate.attack ? 1 : 0)) * step);
-    if (end - start * step < Math.max(1, (rate * (gate.minGap ?? 80)) / 1000)) continue;
-    keep(start * step);
-    head = end;
-    map.push({ x: end / rate, y: written / rate });
-  }
   keep(length);
   if (!written) throw Error('The entire recording falls below the threshold. Lower it to keep audio.');
   return {

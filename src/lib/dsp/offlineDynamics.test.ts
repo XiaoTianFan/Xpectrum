@@ -5,6 +5,10 @@ import { IntegratedGate } from '../metering/loudness';
 import { simdDetector, inspect } from '../processors/trueCeiling';
 import { reachTarget } from '../processors/target';
 
+import { PcmAudio, PAGE_SIZE } from './pcm';
+import { gateDetector, gateTrace, applyGate, defaultGate } from '../processors/gate';
+import { trimGate } from '../processors/dynamics';
+
 const wasm = await readFile(new URL('./ceiling.wasm', import.meta.url));
 const detector = simdDetector((await WebAssembly.instantiate(wasm)).instance);
 const peak = (x: Float32Array) => 20 * Math.log10(inspect(x, detector, new Float32Array(Math.ceil(x.length / 16))));
@@ -52,4 +56,38 @@ test('Loudness prioritizes the ceiling on a continuous signal with an impossible
   );
   const report = reachTarget([x], 48000, { kind: 'loudness', lufs: -9, ceiling: -12 }, undefined, detector);
   assert.ok(peak(x) <= -12 && report.after.lufs < -10);
+});
+
+test('a stereo gate opens on the first crossing and cuts at the same samples as the paged overlay', async () => {
+  for (const rate of [44100, 48000, 96000]) {
+    const first = PAGE_SIZE - 3,
+      end = PAGE_SIZE + 1017,
+      length = end + rate;
+    const x = new Float32Array(length).fill(0.001),
+      y = x.slice();
+    y.fill(0.6, first, end);
+    const opt = { ...defaultGate, trim: true, attack: 7, release: 13, hold: 5, minGap: 1 };
+    const a = first - Math.round(0.007 * rate),
+      b = end + Math.round(0.013 * rate) + Math.round(0.005 * rate);
+    const source = PcmAudio.fromChannels([x, y], rate);
+    const view = gateTrace(await gateDetector(source, new AbortController().signal), opt);
+    const rendered = applyGate([x, y], rate, opt);
+    assert.deepEqual(view, rendered);
+    assert.deepEqual(view.cuts, [
+      { start: 0, end: a },
+      { start: b, end: length },
+    ]);
+    assert.equal(y[first], Math.fround(0.6));
+    assert.equal(x[a], 0);
+    assert.ok(x[b - 1] < 1e-6);
+    const cut = trimGate([x, y], rate, rendered, opt);
+    assert.equal(cut.planes[0].length, b - a);
+    assert.equal(cut.planes[1][first - a], Math.fround(0.6));
+  }
+});
+test('instant gate edges do not leak a partial bin before or after a hit', () => {
+  const x = new Float32Array(1703).fill(0.001);
+  x.fill(0.5, 479, 1206);
+  applyGate([x], 48000, { ...defaultGate, attack: 0, release: 0, hold: 0, mute: true });
+  assert.ok(x.every((v, i) => v === (i >= 479 && i < 1206 ? 0.5 : 0)));
 });
