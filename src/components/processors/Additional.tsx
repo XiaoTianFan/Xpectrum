@@ -175,7 +175,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
           neutral={d.release}
           change={(release) => set({ ...v, release })}
         />
-        <p>Teal shading shows the strength of sibilance reduction across both channels.</p>
+        <p>Dashed lines mark the RMS threshold for the selected band. Teal shading shows sibilance reduction.</p>
       </>
     );
   }
@@ -248,7 +248,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
             4× oversampling
           </label>
         )}
-        <p>Red marks show clipped peaks by channel. Taller bars mean more reduction.</p>
+        <p>Dashed lines show the ceiling. Red tips show how much each channel loses.</p>
       </>
     );
   }
@@ -285,8 +285,8 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
         change={(maxMs) => set({ ...v, maxMs })}
       />
       <p>
-        Set the threshold just below flattened peaks. Orange marks show restored peaks by channel. Taller bars mean more
-        restoration. Peaks can exceed 0 dBFS.
+        Set the dashed threshold just below the flat peaks. Teal tips show the restored part of each peak,
+        including any audio above 0 dBFS.
       </p>
     </>
   );

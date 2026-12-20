@@ -1,0 +1,117 @@
+import type { Effect } from '../processors/model';
+import type { SpectrogramTimeView } from '../../store';
+import { PAGE_SIZE, type PcmAudio } from '../dsp/pcm';
+
+// A guide is an amplitude reference on the waveform axis, even when the
+// spectrogram is visible. Noise-profile offsets and LUFS have no single y.
+export function levelGuide(effect: Effect | null) {
+  switch (effect?.kind) {
+    case 'declip':
+      return { name: 'Clip threshold', db: effect.threshold, unit: 'dBFS' };
+    case 'deess':
+      return { name: 'Band RMS', db: effect.threshold, unit: 'dBFS' };
+    case 'gate':
+      return { name: 'Gate threshold', db: effect.threshold, unit: 'dBFS' };
+    case 'clipper':
+      return { name: 'Ceiling', db: effect.ceiling, unit: effect.truePeak ? 'dBTP' : 'dBFS' };
+    case 'loudness':
+      return { name: 'True peak ceiling', db: effect.ceiling, unit: 'dBTP' };
+    default:
+      return null;
+  }
+}
+
+export const waveformY = (sample: number, range: number) => 0.5 - 0.47 * Math.min(1, Math.max(-1, sample / range));
+
+export function guideRows(db: number, range: number, paneHeight: number) {
+  const y = waveformY(10 ** (db / 20), range);
+  // Quiet thresholds can be closer together than the width of one stroke.
+  return (1 - 2 * y) * paneHeight < 2 ? [0.5] : [y, 1 - y];
+}
+
+// Keep both ends of a cap from the SAME sample. Comparing the maximum
+// before/after independently misses a repair beside a louder unchanged peak.
+// Store just two page-local offsets per 128 samples, keyed by the disposable
+// preview page. Pan/zoom can reuse this index without retaining old results.
+const block = 128;
+const cache = new WeakMap<Float32Array, WeakMap<Float32Array, Int16Array>>();
+
+function indexPage(outer: Float32Array, inner: Float32Array) {
+  let pages = cache.get(outer);
+  if (!pages) {
+    pages = new WeakMap();
+    cache.set(outer, pages);
+  }
+  const cached = pages.get(inner);
+  if (cached) return cached;
+  const index = new Int16Array(2 * Math.floor(outer.length / block)).fill(-1);
+  for (let i = 0; i < index.length; i += 2) {
+    const start = (i * block) / 2;
+    let high = 0,
+      low = 0;
+    for (let j = start; j < start + block; j++) {
+      const v = outer[j];
+      if (v > high && v > inner[j]) {
+        high = v;
+        index[i] = j;
+      }
+      if (v < low && v < inner[j]) {
+        low = v;
+        index[i + 1] = j;
+      }
+    }
+  }
+  pages.set(inner, index);
+  return index;
+}
+
+export function* peakEdits(
+  source: PcmAudio,
+  result: PcmAudio,
+  restore: boolean,
+  view: SpectrogramTimeView,
+  width: number,
+) {
+  const first = view.startX * source.length;
+  const step = ((view.endX - view.startX) * source.length) / width;
+  for (let c = 0; c < source.numberOfChannels; c++) {
+    for (let x = 0; x < width; x++) {
+      const from = Math.min(source.length - 1, Math.floor(first + x * step));
+      const end = Math.min(source.length, Math.max(from + 1, Math.floor(first + (x + 1) * step)));
+      let high = 0,
+        highBase = 0,
+        low = 0,
+        lowBase = 0;
+      for (let i = from; i < end; ) {
+        const page = Math.floor(i / PAGE_SIZE);
+        const a = source.planes[c][page],
+          b = result.planes[c][page];
+        const outer = restore ? b : a,
+          inner = restore ? a : b;
+        const start = i % PAGE_SIZE;
+        const stop = Math.min(outer.length, start + end - i);
+        let index: Int16Array | undefined;
+        for (let j = start; j < stop; ) {
+          let up = j,
+            down = j;
+          if (j % block === 0 && j + block <= stop) {
+            index ??= indexPage(outer, inner);
+            up = index[(2 * j) / block];
+            down = index[(2 * j) / block + 1];
+            j += block;
+          } else j++;
+          if (up >= 0 && outer[up] > high && outer[up] > inner[up]) {
+            high = outer[up];
+            highBase = inner[up];
+          }
+          if (down >= 0 && outer[down] < low && outer[down] < inner[down]) {
+            low = outer[down];
+            lowBase = inner[down];
+          }
+        }
+        i += stop - start;
+      }
+      yield { channel: c, x, high, highBase, low, lowBase };
+    }
+  }
+}

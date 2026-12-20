@@ -12,6 +12,7 @@ import {
   normalizedToFrequency,
   frequencyToNormalized,
 } from '../lib/spectrogramView';
+import { waveformY } from '../lib/analysis/levelOverlay';
 import { peakColumns } from '../lib/analysis/waveform';
 import { layerOpacity, type PlotProps } from './EditorLayers';
 import './regionPlacement.css';
@@ -132,7 +133,7 @@ export function PlacementBar({ mobile = false }: { mobile?: boolean }) {
 
 // Cache a bounded snapshot of the actual selected material. Horizontal
 // dragging translates the canvas without rerunning the mask or any FFT.
-function snapshot(clip: Region, source: AudioHistoryState, blend: number, width: number, height: number) {
+function snapshot(clip: Region, source: AudioHistoryState, blend: number, width: number, height: number, range: number) {
   const { audio, spans, start, end, shapes, inverted, full } = clip;
   const view = { startX: start / audio.length, endX: end / audio.length };
   const canvas = document.createElement('canvas');
@@ -150,7 +151,7 @@ function snapshot(clip: Region, source: AudioHistoryState, blend: number, width:
     ctx.fillStyle = '#ad3518';
     ctx.globalAlpha = wave;
     for (const { channel, x, lows, highs } of peakColumns(audio, view, w)) {
-      const y = (v: number) => (channel + 0.5 - 0.47 * Math.max(-1, Math.min(1, v))) * pane;
+      const y = (v: number) => (channel + waveformY(v, range)) * pane;
       for (let i = 0; i < lows.length; i++) ctx.fillRect(x + i, y(highs[i]), 1, Math.max(1, y(lows[i]) - y(highs[i])));
     }
   }
@@ -194,7 +195,7 @@ function snapshot(clip: Region, source: AudioHistoryState, blend: number, width:
   return canvas;
 }
 
-export function RegionGhost({ audio, size, view }: PlotProps) {
+export function RegionGhost({ audio, size, view, range }: PlotProps & { range: number }) {
   const p = usePlacement((s) => s.draft);
   const blend = useAppStore((s) => s.blend);
   const ref = useRef<HTMLCanvasElement>(null);
@@ -202,8 +203,8 @@ export function RegionGhost({ audio, size, view }: PlotProps) {
   const bins = p?.bins;
   const span = getViewSpan(view);
   const stamp = useMemo(
-    () => clip && snapshot(clip, audio, blend, size.width / span, size.height),
-    [clip, audio, blend, size.width, size.height, span],
+    () => clip && snapshot(clip, audio, blend, size.width / span, size.height, range),
+    [clip, audio, blend, size.width, size.height, span, range],
   );
   useLayoutEffect(() => {
     if (!stamp || !ref.current) return;

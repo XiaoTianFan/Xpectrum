@@ -5,6 +5,8 @@ import { dragPlacement } from '../lib/regionDrag';
 import { TimeLayer, beginTimeEdit, cancelTimeEdit, commitTimeEdit, currentTool, deletePoint, moveTimeEdit, useTimeline } from './processors/TimeLayer';
 import { straight } from '../lib/processors/warp';
 import { OverloadWarning, usePreviewGraph } from './processors/PreviewGraph';
+import { LevelGuides } from './processors/LevelGuides';
+import { waveformY } from '../lib/analysis/levelOverlay';
 import { RepairLayer } from './processors/RepairLayer';
 import { GateLayer } from './processors/Gate';
 import { timelineMode } from '../lib/dsp/audition';
@@ -487,9 +489,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       <canvas key={software ? '2d' : 'gpu'} hidden={!currentAudioState} ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: layerOpacity(blend).spectrum }} />
       {currentAudioState && <>
-        <Waveform {...props} audio={graph.wave} remap={graph.remap} page={graph.page} />
-        <RepairLayer {...props}/>
+        <Waveform {...props} audio={graph.wave} remap={graph.remap} page={graph.page} range={graph.range} color={graph.color} />
+        <RepairLayer {...props} range={graph.range}/>
         <GateLayer {...props} />
+        <LevelGuides channels={channelCount} height={canvasSize.height} range={graph.range} />
         {editTimeline && <TimeLayer {...props}/>}
         {map && <SelectionLayer {...props} selections={placing ? displayed : selections} preview={!placing && gainPreview} />}
         <AnalysisPlot {...props} />
@@ -527,8 +530,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
               </span>
             ) : null}
             <div className="absolute left-3 right-0 top-1 bottom-1">
-              {(amplitudeScale ? [{ progress: 0, label: '+1' }, { progress: .5, label: '0' },
-                { progress: 1, label: '−1' }] : frequencyTicks).map((tick) => (
+              {(amplitudeScale ? [{ progress: waveformY(1,graph.range), label: '+1' }, { progress: .5, label: '0' },
+                { progress: waveformY(-1,graph.range), label: '−1' }] : frequencyTicks).map((tick) => (
                 <div
                   key={`${pane.id}-${tick.progress}-${tick.label}`}
                   className="absolute left-0 flex items-center gap-1"
@@ -577,14 +580,14 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
           style={{ left: left * 100 + '%', width: (right - left) * 100 + '%' }} />;
       })}
       {currentAudioState && <Playhead displayX={graph.displayX} view={spectrogramView} />}
-      {placing && <RegionGhost {...props} />}
+      {placing && <RegionGhost {...props} range={graph.range} />}
       </div>
     </main>
     {currentAudioState && <AnalysisLane {...props}/>}
     </div>
     {currentAudioState && <PlaybackMeter audio={graph.output ?? currentAudioState.audioBuffer}/>}
     </div>
-    {currentAudioState && <OverloadWarning audio={currentAudioState}/>}
+    {currentAudioState && <OverloadWarning source={graph.sourceOvers}/>}
     {currentAudioState && <LayerStrip />}
     </div>
   );

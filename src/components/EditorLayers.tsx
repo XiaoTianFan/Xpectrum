@@ -5,6 +5,7 @@ import { useAppStore, type AudioHistoryState, type SelectionArea, type Spectrogr
 import { BINS } from '../lib/dsp/kernel';
 import { gainMask } from '../lib/dsp/feather';
 import { melMap } from '../lib/dsp/mask';
+import { waveformY } from '../lib/analysis/levelOverlay';
 import { peakColumns } from '../lib/analysis/waveform';
 import './editorLayers.css';
 
@@ -38,7 +39,14 @@ export function LayerStrip() {
   </div>;
 }
 
-export function Waveform({ audio, size, view, remap, page }: PlotProps & {remap?:(x:number)=>number;page?:{from:number;part:Float32Array[];length:number}}) {
+type WaveformProps = PlotProps & {
+  range: number;
+  color?: string;
+  remap?: (x: number) => number;
+  page?: { from: number; part: Float32Array[]; length: number };
+};
+
+export function Waveform({ audio, size, view, remap, page, range, color = '#d64221' }: WaveformProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const blend = useAppStore(s => s.blend);
   const visible = blend > -100;
@@ -50,8 +58,8 @@ export function Waveform({ audio, size, view, remap, page }: PlotProps & {remap?
     const h = el.height = Math.round(size.height * dpr);
     const ctx = el.getContext('2d');
     const pane = h / audio.channels;
-    ctx.fillStyle = '#d64221';
-    ctx.strokeStyle = '#d64221';
+    ctx.fillStyle = color;
+    ctx.strokeStyle = color;
     ctx.lineWidth = dpr;
     let frame = 0;
     const columns = peakColumns(audio.audioBuffer, view, w, remap, page);
@@ -66,8 +74,8 @@ export function Waveform({ audio, size, view, remap, page }: PlotProps & {remap?
         const samples = audio.audioBuffer.read(c, first, count);
         ctx.beginPath();
         for (let i = 0; i < count; i++)
-          ctx.lineTo((first + i - start) / step, (c + .5 - .47 * Math.min(1, Math.max(-1, samples[i]))) * pane);
-        if (count === 1) ctx.lineTo(w, (c + .5 - .47*samples[0]) * pane);
+          ctx.lineTo((first + i - start) / step, (c + waveformY(samples[i], range)) * pane);
+        if (count === 1) ctx.lineTo(w, (c + waveformY(samples[0], range)) * pane);
         ctx.stroke();
       }
       return;
@@ -78,8 +86,7 @@ export function Waveform({ audio, size, view, remap, page }: PlotProps & {remap?
         const next = columns.next();
         if (next.done === true) break;
         const { channel, x, lows, highs } = next.value;
-        const middle = (channel + .5) * pane;
-        const y = (v: number) => middle - Math.min(1, Math.max(-1, v)) * (pane * .47);
+        const y = (v: number) => (channel + waveformY(v, range)) * pane;
         for (let i = 0; i < lows.length; i++) {
           const top = y(highs[i]);
           ctx.fillRect(x + i, top, 1, Math.max(dpr, y(lows[i]) - top));
@@ -92,7 +99,7 @@ export function Waveform({ audio, size, view, remap, page }: PlotProps & {remap?
     };
     draw();
     return () => cancelAnimationFrame(frame);
-  }, [visible, audio, size, view, remap, page]);
+  }, [visible, audio, size, view, remap, page, range, color]);
   return <canvas ref={canvas} aria-hidden="true" className="plot-layer waveform" style={{ opacity: layerOpacity(blend).wave }}/>;
 }
 

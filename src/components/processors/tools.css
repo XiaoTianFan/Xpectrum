@@ -307,3 +307,17 @@
     font-size:12px; padding:0 3px; flex:1 1 auto;
   }
 }
+
+/* A light keyline keeps the level visible over dark, bright and mixed plots. */
+.level-guides { z-index: 7; color: #411655; }
+.level-guides > div { position: absolute; inset-inline: 0; }
+.level-guides i {
+  position: absolute; inset-inline: 0; height: 1.5px; transform: translateY(-50%);
+  background: repeating-linear-gradient(to right, currentColor 0 7px, transparent 7px 12px);
+  filter: drop-shadow(0 -1px 0 #fffffff0) drop-shadow(0 1px 0 #fffffff0);
+}
+.level-guides span {
+  position: absolute; right: 45px; transform: translateY(-50%); padding: 2px 5px;
+  background: #411655; color: white; box-shadow: 0 0 0 1px #fff; border-radius: 3px;
+  font: 600 10px/1.2 var(--font-manrope); font-variant-numeric: tabular-nums; white-space: nowrap;
+}

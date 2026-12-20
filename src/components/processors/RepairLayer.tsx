@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useAppStore } from '../../store';
 import type { PlotProps } from '../EditorLayers';
 import { frequencyToNormalized } from '../../lib/spectrogramView';
-import { peakColumns } from '../../lib/analysis/waveform';
+import { drawPeakEdits } from './peakEdits';
 import { fadeGain, type Fade } from '../../lib/processors/dynamics';
 import type { HumTrace } from '../../lib/processors/restore';
 import { selectionSpans } from '../../lib/dsp/playbackLoop';
@@ -91,7 +91,7 @@ function drawFade(
   }
 }
 
-export function RepairLayer({ size, view, audio }: PlotProps) {
+export function RepairLayer({ size, view, audio, range }: PlotProps & { range: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const monitor = useAppStore((s) => s.monitor);
   const wave = useAppStore((s) => s.blend > -100);
@@ -114,6 +114,10 @@ export function RepairLayer({ size, view, audio }: PlotProps) {
     if (result.hum && effect.kind === 'dehum') return drawHum(ctx, result.hum, effect.harmonics, { audio, view }, dpr);
     if (effect.kind === 'fade') return drawFade(ctx, effect, selections ?? [], { audio, view }, dpr);
     if (!trace) return;
+    if (effect.kind === 'declip' || effect.kind === 'clipper') {
+      if (result.removed && wave) return;
+      return drawPeakEdits(ctx, audio.audioBuffer, result, view, dpr, range);
+    }
     const pane = h / audio.channels;
     const start = (view.startX * audio.audioBuffer.length) / trace.step;
     const scale = ((view.endX - view.startX) * audio.audioBuffer.length) / trace.step / w;
@@ -122,13 +126,7 @@ export function RepairLayer({ size, view, audio }: PlotProps) {
       effect.kind === 'deess' && spectrum
         ? pane * frequencyToNormalized(Math.min(effect.frequency, 0.45 * audio.sampleRate), audio.sampleRate)
         : null;
-    const color = clicks
-      ? '#8f2188'
-      : effect.kind === 'deess'
-        ? '#008369'
-        : effect.kind === 'clipper'
-          ? '#ca1643'
-          : '#d44a0c';
+    const color = clicks ? '#8f2188' : '#008369';
     ctx.fillStyle = color;
     // A peak may be much shorter than one pixel. Keep the largest change
     // visible at each zoom level, separately for the two channel panes.
@@ -154,52 +152,7 @@ export function RepairLayer({ size, view, audio }: PlotProps) {
         ctx.fillRect(x, c * pane, clicks ? 3 * dpr : 1, (2 + 13 * level) * dpr);
       }
     }
-    if (!wave || result.removed || (effect.kind !== 'clipper' && effect.kind !== 'declip')) return;
-    const y = (amp: number, c: number) => (c + 0.5 - 0.47 * Math.max(-1, Math.min(1, amp))) * pane;
-    if (effect.kind === 'clipper') {
-      ctx.strokeStyle = color;
-      ctx.globalAlpha = 0.7;
-      ctx.lineWidth = dpr;
-      ctx.setLineDash([5 * dpr, 4 * dpr]);
-      ctx.beginPath();
-      for (let c = 0; c < audio.channels; c++)
-        for (const sign of [-1, 1]) {
-          const at = y(sign * 10 ** (effect.ceiling / 20), c);
-          ctx.moveTo(0, at);
-          ctx.lineTo(w, at);
-        }
-      ctx.stroke();
-    }
-    // Paint the difference between dry and wet waveform extrema. Reuse
-    // the editor's peak index and yield between batches on long tracks.
-    const before = peakColumns(audio.audioBuffer, view, w);
-    const after = peakColumns(result.buffer, view, w);
-    const polarity = effect.kind === 'clipper' ? 1 : -1;
-    ctx.globalAlpha = 1;
-    let frame = 0;
-    const draw = () => {
-      const deadline = performance.now() + 4;
-      do {
-        const a = before.next(),
-          b = after.next();
-        if (a.done === true || b.done === true) return;
-        const { channel, x, highs, lows } = a.value;
-        for (let i = 0; i < highs.length; i++) {
-          const mark = (original: number, processed: number) => {
-            if ((Math.abs(original) - Math.abs(processed)) * polarity < 1e-7) return;
-            const top = y(original, channel),
-              bottom = y(processed, channel);
-            ctx.fillRect(x + i, Math.min(top, bottom), 1, Math.max(2 * dpr, Math.abs(top - bottom)));
-          };
-          if (highs[i] > 0) mark(highs[i], b.value.highs[i]);
-          if (lows[i] < 0) mark(lows[i], b.value.lows[i]);
-        }
-      } while (performance.now() < deadline);
-      frame = requestAnimationFrame(draw);
-    };
-    draw();
-    return () => cancelAnimationFrame(frame);
-  }, [result, view, size, audio, wave, spectrum, selections]);
+  }, [result, view, size, audio, wave, spectrum, selections, range]);
   if (!result) return null;
   const label = {
     deess: 'Sibilance reduction',
