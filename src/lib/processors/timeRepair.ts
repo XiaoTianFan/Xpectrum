@@ -1,3 +1,4 @@
+import { fillAmbience } from './ambience';
 import { sustain } from './sustain';
 import type { SampleSpan } from '../dsp/audition';
 import { BINS as B, WINDOW_SIZE as N, HOP_SIZE as H, type Kernel } from '../dsp/kernel';
@@ -388,7 +389,13 @@ export function repairTime(
     const report = (c: number) => (fraction: number) =>
       progress((index + (c + fraction) / planes.length) / spans.length);
     const axis = stereoAxis(planes, start, end, low, high, rate);
-    if (axis) {
+    if (fillAmbience(planes, out, start, end, low, high, () => (frames ??= new Frames(kernel)), report)) {
+      // Keep the joins consistent with the observed local bandwidth.
+      for (const y of out) {
+        bridge(y, start, start + 6, low, end, ar);
+        bridge(y, end - 6, end, start, high, ar);
+      }
+    } else if (axis) {
       const { cos, sin } = axis;
       const size = high - low;
       if (!work || work.length < 2 * size) work = new Float32Array(2 * size);
