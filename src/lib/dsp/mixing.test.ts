@@ -159,7 +159,7 @@ test('preview, apply, undo and redo preserve absolute cursor and selection times
 test('De-plosive spares a kick pattern while reducing a different, isolated mic pop', () => {
   const music = Float32Array.from({ length: rate * 5 }, (_, i) => {
     const t = i / rate;
-    const u = t % 0.47 - 0.2;
+    const u = (t % 0.47) - 0.2;
     return 0.045 * tone(440, t) + 0.38 * tone(88 - 64 * u, u) * Math.exp(-((u / 0.044) ** 2));
   });
   const pop = music.map((_, i) => 0.56 * tone(36, i / rate) * Math.exp(-(((i / rate - 3.234) / 0.033) ** 2)));
@@ -172,4 +172,47 @@ test('De-plosive spares a kick pattern while reducing a different, isolated mic 
   assert.ok(rms(wet.map((v, i) => v - music[i])) < 0.2 * rms(pop));
   assert.deepEqual(wet.subarray(0, rate * 3), music.subarray(0, rate * 3));
   assert.deepEqual(wet.subarray(Math.floor(3.5 * rate)), music.subarray(Math.floor(3.5 * rate)));
+});
+
+test('adaptive matching ignores isolated hits and releases across genuinely one-sided audio', () => {
+  const input = new Float32Array(rate * 4).fill(0.015);
+  const settings = { ...defaultMixing, match: 'adaptive' as const };
+  const bed = input.map((v) => 0.5 * v);
+  const hit = bed.slice();
+  hit.fill(0.85, rate, rate + Math.round(0.22 * rate));
+  const [l, r] = mixChannels([input.slice(), hit.slice()], rate, settings).planes;
+  assert.ok(l.every((v, j) => Math.abs(v - bed[j]) < 1e-7));
+  assert.deepEqual(r, hit);
+  const drop = bed.slice();
+  drop.fill(0, 2 * rate);
+  const [active] = mixChannels([input.slice(), drop], rate, settings).planes;
+  close(active[rate], bed[rate]);
+  close(active[3 * rate], input[3 * rate]);
+  const hiss = input.map((_, j) => 1e-4 * tone(542, j / rate));
+  assert.deepEqual(mixChannels([input.slice(), hiss.slice()], rate, settings).planes, [input, hiss]);
+});
+
+test('adaptive matching follows slow gain drift without boosting, including a partial last hop', () => {
+  for (const fs of [8000, 44100, 96000]) {
+    const a = new Float32Array(fs * 5 + 71).fill(0.12);
+    const b = a.map((v, j) => -v * 10 ** (0.5 * Math.sin((Math.PI * j) / (fs * 3))));
+    const [left, right] = mixChannels([a.slice(), b.slice()], fs, { ...defaultMixing, match: 'adaptive' }).planes;
+    let total = 0;
+    for (let i = 0; i < left.length; i++) {
+      assert.ok(left[i] > 0 && left[i] <= a[i] && right[i] < 0 && right[i] >= b[i]);
+      total += (20 * Math.log10(-left[i] / right[i])) ** 2;
+    }
+    assert.ok(Math.sqrt(total / a.length) < 0.24);
+  }
+});
+
+test('adaptive gain and trims precede the sample delay and the mid/side matrix', () => {
+  const x = Float32Array.of(0.125, 0.25, 0.125, 0.25, 0.125),
+    y = x.map((v) => v * 2);
+  for (const delay of [0, 3, -8]) {
+    const opts = { ...defaultMixing, delay, invertLeft: true, left: 3, side: -4, mid: 4 };
+    const expected = mixChannels([x.slice(), x.slice()], rate, opts).planes;
+    const actual = mixChannels([x.slice(), y.slice()], rate, { ...opts, match: 'adaptive' }).planes;
+    for (const [c, channel] of expected.entries()) channel.forEach((v, j) => close(actual[c][j], v));
+  }
 });
