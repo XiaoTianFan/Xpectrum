@@ -16,6 +16,8 @@
     "build:dsp": "node dsp/build.mjs",
     "test:dsp": "node --import tsx --test src/lib/dsp/*.test.ts",
     "test:stems": "node --import tsx bench/stems.mjs",
+    "bench:restore": "node --import tsx bench/restore.mjs",
+    "bench:whole-track": "node --import tsx bench/whole-track.mjs",
     "bench:dsp": "node bench/serve.mjs"
   },
   "dependencies": {
