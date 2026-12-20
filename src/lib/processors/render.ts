@@ -12,7 +12,7 @@ import type { Region } from './repair';
 import type { JobProgress } from '../dsp/pool';
 import { shareRender } from './renderTask';
 import { localEdit, installEdit } from './localEdit';
-import { cachedLevels, sampleLevels } from '../dsp/sampleLevels';
+import { cachedLevels, sampleLevels, rememberLevels } from '../dsp/sampleLevels';
 import { copyForWorker } from './transfer';
 import { takeProcessor, releaseProcessor } from './workerLease';
 import type { Effect, Rendered } from './model';
@@ -174,7 +174,7 @@ async function runEffect(
       rendered.peak = levels.peak;
       rendered.overs = levels.count;
       rendered.changed = plan.output.map(({ start, end }) => ({ start, end }));
-    }
+    } else rememberLevels(rendered.buffer, rendered.peak, rendered.overs);
     return rendered;
   } finally {
     signal.removeEventListener('abort', abort);

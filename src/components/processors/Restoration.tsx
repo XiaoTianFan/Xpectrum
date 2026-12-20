@@ -1,9 +1,10 @@
 import { NoiseGraph } from './NoiseGraph';
 import { parameterReset } from '../parameterReset';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { differenceAudio } from '../../lib/processors/difference';
 import { useAppStore } from '../../store';
 import { selectionSpans } from '../../lib/dsp/playbackLoop';
-import { PcmAudio } from '../../lib/dsp/pcm';
+import type { PcmAudio } from '../../lib/dsp/pcm';
 import type { Panel, Rendered, Tools } from '../../lib/processors/model';
 import { Slider } from './Controls';
 
@@ -32,28 +33,56 @@ export const titles: Record<Panel, string> = {
 };
 
 export function Removed({ prepared, audio }: { prepared: Rendered; audio: PcmAudio }) {
+  const task = useRef<AbortController>(null);
+  const [waiting, wait] = useState(false);
+  const [error, fail] = useState('');
+  const { buffer, effect } = prepared;
   const pressed = prepared.listen && !!prepared.removed;
-  const toggle = () => {
-    let difference = prepared.difference;
-    if (!difference) {
-      const planes = audio.planes.map((_, c) => {
-        const dry = audio.read(c);
-        let j = 0;
-        for (const page of prepared.buffer.planes[c]) for (let i = 0; i < page.length; i++) {
-          dry[j] = prepared.effect.kind === 'declip' ? page[i] - dry[j] : dry[j] - page[i];
-          j++;
-        }
-        return dry;
-      });
-      difference = PcmAudio.fromChannels(planes, audio.sampleRate);
+  useEffect(() => {
+    wait(false);
+    fail('');
+    return () => {
+      task.current?.abort();
+      task.current = null;
+    };
+  }, [audio, buffer]);
+  const toggle = async () => {
+    if (task.current) {
+      task.current.abort();
+      task.current = null;
+      wait(false);
+      return;
     }
-    useAppStore.getState().setMonitor({ ...prepared, listen: true, removed: !pressed, difference });
+    const controller = (task.current = new AbortController());
+    fail('');
+    try {
+      let difference = prepared.difference;
+      if (!difference) {
+        wait(true);
+        difference = await differenceAudio(audio, buffer, effect.kind === 'declip', controller.signal);
+      }
+      const state = useAppStore.getState();
+      const current = state.monitor;
+      if (controller.signal.aborted || state.isProcessing || current?.kind !== 'rendered' ||
+        current.buffer !== buffer || current.effect !== effect || current.listen !== prepared.listen) return;
+      state.setMonitor({ ...current, listen: true, removed: !pressed, difference });
+    } catch (err) {
+      if (!controller.signal.aborted) fail(err instanceof Error ? err.message : 'Could not prepare the difference.');
+    } finally {
+      if (task.current === controller) {
+        task.current = null;
+        wait(false);
+      }
+    }
   };
   return (
-    <label className="gate-check">
-      <input type="checkbox" checked={pressed} onChange={toggle} />
-      {prepared.effect.kind === 'declip' ? 'Listen to restored signal only' : 'Listen to removed signal only'}
-    </label>
+    <>
+      <label className="gate-check">
+        <input type="checkbox" checked={pressed || waiting} aria-busy={waiting} onChange={toggle} />
+        {effect.kind === 'declip' ? 'Listen to restored signal only' : 'Listen to removed signal only'}
+      </label>
+      {error && <p className="fx-caution" role="alert">{error}</p>}
+    </>
   );
 }
 

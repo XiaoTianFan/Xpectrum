@@ -98,3 +98,34 @@ localized(
     y[1] = declick(y[1], rate, d.declick, mark).samples;
   },
 );
+
+test('difference monitoring shares silence and keeps polarity and floating peaks from the applied signal', async () => {
+  const { differenceAudio } = await import('../processors/difference');
+  const source = PcmAudio.fromChannels([new Float32Array(n).fill(0.42), new Float32Array(n).fill(-0.26)], rate);
+  const wet = source.withPatches([
+    { start: PAGE_SIZE - 1, samples: [Float32Array.of(1.31, 0.4, -0.74), null] },
+    { start: n - 3, samples: [null, Float32Array.of(1.2, 0.4, -0.74)] },
+  ]);
+  const signal = new AbortController().signal;
+  for (const restored of [true, false]) {
+    const diff = await differenceAudio(source, wet, restored, signal);
+    assert.equal(diff.length, n);
+    assert.equal(diff.planes[0][3], diff.planes[1][0]);
+    assert.equal(diff.planes[0][2], diff.planes[1][2]);
+    assert.notEqual(diff.planes[0][1], diff.planes[0][2]);
+    for (let c = 0; c < 2; c++) {
+      const x = source.read(c),
+        y = wet.read(c);
+      const z = diff.read(c);
+      const first = z.findIndex((v, i) => v !== Math.fround(restored ? y[i] - x[i] : x[i] - y[i]));
+      assert.equal(first, -1);
+    }
+  }
+  const stop = new AbortController();
+  stop.abort();
+  await assert.rejects(differenceAudio(source, wet, true, stop.signal), { name: 'AbortError' });
+  await assert.rejects(
+    differenceAudio(source, PcmAudio.fromChannels([new Float32Array(4)], rate), false, signal),
+    /same length/,
+  );
+});

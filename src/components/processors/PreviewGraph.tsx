@@ -89,6 +89,7 @@ export function usePreviewGraph(audio: AudioHistoryState) {
     // plateau. In difference-only mode show just the isolated waveform.
     const showOutput =
       timed ||
+      m?.removed ||
       (m?.trace && (edit.kind !== 'declip' || m.removed)) ||
       m?.hum ||
       edit?.kind === 'normalize' ||

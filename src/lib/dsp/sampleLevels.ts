@@ -1,3 +1,4 @@
+import { yieldToBrowser } from './yield';
 import type { PcmAudio } from './pcm';
 
 type Levels = { peak: number; count: number };
@@ -8,9 +9,15 @@ export function cachedLevels(audio: PcmAudio) {
   return recordings.get(audio);
 }
 
+// A full worker pass has already scanned the exact PCM it returned.
+export function rememberLevels(audio: PcmAudio, peak: number, count: number) {
+  recordings.set(audio, { peak, count });
+}
+
 // One immutable page may belong to several edits. Share the scan between
 // the graph, overload warning, normalization and local render results.
 export async function sampleLevels(audio: PcmAudio, signal: AbortSignal): Promise<Levels> {
+  signal.throwIfAborted();
   const ready = recordings.get(audio);
   if (ready) return ready;
   let deadline = performance.now() + 4;
@@ -34,7 +41,7 @@ export async function sampleLevels(audio: PcmAudio, signal: AbortSignal): Promis
       peak = Math.max(peak, level.peak);
       count += level.count;
       if (performance.now() >= deadline) {
-        await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        await yieldToBrowser();
         deadline = performance.now() + 4;
       }
     }

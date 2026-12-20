@@ -162,8 +162,9 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
             { signal, update: () => {} },
             state.audioHistory[state.currentHistoryIndex],
           );
-          if (valid() && useAppStore.getState().monitor === result)
-            setMonitor({ ...result, spectrum: analysis.spectrogram });
+          const active = useAppStore.getState().monitor;
+          if (valid() && active?.kind === 'rendered' && active.buffer === result.buffer && active.effect === effect)
+            setMonitor({ ...active, spectrum: analysis.spectrogram });
         }
       } catch (e) {
         if (!valid()) return;

@@ -1,3 +1,4 @@
+import { yieldToBrowser } from '../dsp/yield';
 import type { LocalEdit } from './localEdit';
 import type { PcmAudio } from '../dsp/pcm';
 
@@ -11,7 +12,6 @@ export async function copyForWorker(audio: PcmAudio, signal: AbortSignal, plan?:
   const blocks = plan?.input ?? [{ at: 0, start: 0, end: length }];
   signal.throwIfAborted();
   if (!plan && channels * length <= chunk * 2) return audio.planes.map((_, c) => audio.read(c));
-  const scheduler = (globalThis as { scheduler?: { yield?: () => Promise<void> } }).scheduler;
   const planes: Float32Array[] = [];
   let deadline = performance.now() + 4;
   for (let c = 0; c < channels; c++) {
@@ -21,8 +21,7 @@ export async function copyForWorker(audio: PcmAudio, signal: AbortSignal, plan?:
         const offset = at + i - start;
         audio.copyTo(plane, offset, c, i, Math.min(chunk, end - i));
         if (performance.now() >= deadline && (offset + chunk < length || c + 1 < channels)) {
-          if (scheduler?.yield) await scheduler.yield();
-          else await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          await yieldToBrowser();
           signal.throwIfAborted();
           deadline = performance.now() + 4;
         }
