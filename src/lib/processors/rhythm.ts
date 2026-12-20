@@ -2,7 +2,7 @@ import { mapTime } from './warp';
 import type { TimeBlock } from './retime';
 import type { PcmAudio } from '../dsp/pcm';
 import { attacks } from './attacks';
-import { audioMargins } from './prediction';
+import { audioMargins, fractionalTaps } from './prediction';
 
 type Acceleration = {
   rhythm_buffer: (size: number) => number;
@@ -175,15 +175,7 @@ export function rhythmReader(src: PcmAudio, instance?: WebAssembly.Instance) {
       return;
     }
     const first = Math.floor(lag) - margin + 1;
-    let sum = 0;
-    const amp = Math.sin(Math.PI * (lag - first)) / Math.PI;
-    for (let k = 0; k < taps.length; k++) {
-      const x = lag - first - k;
-      const w = 0.42 + 0.5 * Math.cos((Math.PI * x) / margin) + 0.08 * Math.cos((2 * Math.PI * x) / margin);
-      taps[k] = ((k % 2 ? -amp : amp) * w) / x;
-      sum += taps[k];
-    }
-    for (let j = 0; j < taps.length; j++) taps[j] /= sum;
+    fractionalTaps(taps, lag - first);
     for (let c = 0; c < tail.length; c++) {
       const y = fresh[c],
         x = work[c];

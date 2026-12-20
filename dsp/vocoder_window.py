@@ -3,7 +3,7 @@
 This offline check requires NumPy. The ordinary WebAssembly build doesn't.
 A centered Nuttall window is a short sum of cosines, so its transform is
 a weighted sum of shifted sinc functions. For a sinusoid at frequency f
-(in FFT bins), fit a signed spectrum from the surrounding 13 samples.
+(in FFT bins), fit a signed spectrum from the surrounding 19 samples.
 Exclude the ambiguous DC neighborhood, where positive and negative
 frequency components cannot be resolved within the analysis window.
 """
@@ -18,12 +18,16 @@ def nuttall(f):
     return result
 
 
-freq = np.arange(1.55, 11, 0.01)
+freq = np.arange(1.55, 22, 0.005)
 freq = np.r_[freq, -freq]
-bins = np.arange(-6, 7)
+bins = np.arange(-9, 10)
 # The FFT input starts half a window before its center.
 basis = nuttall(freq[:, None] - bins) * (-1.0) ** bins
-for k in (0, 1):
-    signed = basis[:, k + 6] * np.sign(freq)
-    weights, *_ = np.linalg.lstsq(basis, signed, rcond=None)
-    print(np.round(weights, 6).tolist())
+# Give the overlapping main lobes more weight. A small diagonal
+# penalty bounds gain outside the fitted band (especially at DC).
+weights = np.where(abs(freq) < 4, 2, 1)
+target = basis[:, 9:11] * np.sign(freq)[:, None]
+gram = basis.T @ (basis * weights[:, None]) + 1e-5 * np.eye(len(bins))
+coeff = np.linalg.solve(gram, basis.T @ (target * weights[:, None]))
+for column in coeff.T:
+    print(np.round(column, 9).tolist())

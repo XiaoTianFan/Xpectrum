@@ -178,3 +178,77 @@ test('seeking back in a stateful preview cannot splice a stale future page into 
   // Compare exact samples, including the previously requested page.
   assert.deepEqual(stream.read(0), rendered);
 });
+// Measure the central second on exact integer cycles. This catches
+// small inharmonic sidebands even if the overall RMS level is right.
+function amplitude(x: Float32Array, hz: number, sr = rate) {
+  let re = 0,
+    im = 0;
+  const start = Math.floor((x.length - sr) / 2);
+  for (let i = start; i < start + sr; ++i) {
+    const angle = (i * hz * 2 * Math.PI) / sr;
+    re += x[i] * Math.cos(angle);
+    im += x[i] * Math.sin(angle);
+  }
+  return (2 * Math.hypot(re, im)) / sr;
+}
+
+test('one low sine is not a fundamental with extra partials from its own window', async () => {
+  for (const hz of [31, 32, 38]) {
+    const [out] = await run([tone(hz, rate, rate, 0.13)], { ...stretch, percent: 200 });
+    assert.ok(Math.abs(amplitude(out, hz) - 1) < 0.003);
+  }
+});
+
+test('a sustained pulse holds its crest, harmonic series and polarity through the file edges', async () => {
+  for (const [sr, hz] of [
+    [96000, 21],
+    [48000, 38],
+    [44100, 110],
+    [48000, 350],
+  ]) {
+    const x = new Float32Array(sr);
+    for (let h = 1; h <= 31; h += 2) {
+      const phase = (2 * Math.PI * hz * h) / sr;
+      for (let i = 0; i < sr; i++) x[i] += (0.4 * Math.sin(i * phase)) / h;
+    }
+    const input = [x, x.map((v) => -v)];
+    const opt = { ...stretch, percent: 200 };
+    const [left, right] = await run(input, opt, sr);
+    assert.ok(Math.abs(20 * Math.log10(peak(left) / peak(x))) < 0.5, 'pulse ' + hz + ' Hz, peak ' + peak(left));
+    assert.ok(left.every((v, i) => Math.abs(v + right[i]) < 2e-6));
+    for (const h of [1, 3, 9, 17]) {
+      const gain = (amplitude(left, h * hz, sr) * h) / 0.4;
+      assert.ok(Math.abs(gain - 1) < 0.02, hz + ' Hz, harmonic ' + h + ' gain ' + gain);
+    }
+    if (hz === 38) {
+      assert.deepEqual([left, right], await run(input, opt, sr, true));
+      for (const [name, edit] of [
+        ['fall', x.map((v, i) => v * Math.exp(-i / sr))],
+        ['rise', x.map((v, i) => v * Math.min(1, i / 2400))],
+      ] as const) {
+        const [y] = await run([edit], opt, sr);
+        assert.ok(peak(y) < peak(edit) * 1.1, name + ' edge ' + peak(y));
+      }
+    }
+  }
+});
+
+test('a quiet independent voice close to a harmonic keeps its own pitch', async () => {
+  for (const [root, offset] of [
+    [38, 1],
+    [110, 2],
+    [220, 3],
+    [588, 2],
+  ]) {
+    const quiet = 0.4 * 10 ** (-48 / 20);
+    const hz = Math.round(3021 / root) * root + offset;
+    const input = tone(hz, rate, rate, Math.PI / 2).map((v) => v * quiet);
+    for (let h = 1; h <= 4; h++) {
+      const s = tone(h * root, rate, rate, 0.331 * h * h);
+      for (let i = 0; i < rate; i++) input[i] += (s[i] * 0.4) / h;
+    }
+    const [out] = await run([input], { ...stretch, percent: 200 });
+    const db = 20 * Math.log10(amplitude(out, hz) / quiet);
+    assert.ok(Math.abs(db) < 0.5, hz + ' Hz level changed by ' + db + ' dB');
+  }
+});

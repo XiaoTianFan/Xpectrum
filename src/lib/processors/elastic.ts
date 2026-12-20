@@ -126,9 +126,12 @@ export async function elasticReader(
     const a = clocks[j - 1],
       b = clocks[j];
     const duration = b.at(-1).x;
-    const raw = spectralReader(src, engines[j - 1], a, b, block);
+    // One byte per synthesis hop (about 75 bytes/second at 48 kHz).
+    const hop = (block * 5) / 32;
+    const confidence = new Uint8Array(Math.ceil((duration * src.sampleRate) / hop) + 1);
+    const raw = spectralReader(src, engines[j - 1], a, b, block, hop, confidence);
     const wet = intermediate(src, duration, raw, block);
-    const draw = matchEnvelope(src, wet, a, b, block);
+    const draw = matchEnvelope(src, wet, a, b, block, hop, confidence);
     if (j === clocks.length - 1 && !post) return draw;
     src = intermediate(src, duration, draw, block);
   }
@@ -138,19 +141,27 @@ export async function elasticReader(
 type ElasticApi = {
   memory: WebAssembly.Memory;
   init(block: number, hop: number, channels: number): number;
-  run(second: number, third: number, fourth: number, reset: boolean): number;
+  run(second: number, third: number, fourth: number, reset: boolean, dt: number): number;
 };
 
-function spectralReader(src: PcmAudio, engine: WebAssembly.Instance, input: Clock, output: Clock, block: number): Draw {
+function spectralReader(
+  src: PcmAudio,
+  engine: WebAssembly.Instance,
+  input: Clock,
+  output: Clock,
+  block: number,
+  hop: number,
+  confidence: Uint8Array,
+): Draw {
   const rate = src.sampleRate,
     channels = src.numberOfChannels;
-  const hop = (block * 5) / 32,
-    step = block + 8 * hop,
+  const step = block + 8 * hop,
     len = 4 * hop;
   const api = engine.exports as unknown as ElasticApi;
   const source = api.init(block, hop, channels);
   let next = -1,
     position = -1,
+    lastRead = 0,
     buffer = 0;
   // Map frame centers. Each frame also needs a second analysis window
   // one synthesis hop earlier. Include both in the input slice.
@@ -195,7 +206,15 @@ function spectralReader(src: PcmAudio, engine: WebAssembly.Instance, input: Cloc
         }
         if (y > x) src.copyTo(dst, x - s, c, x, y - x);
       }
-      buffer = api.run(t, u, v, reset);
+      buffer = api.run(t, u, v, reset, reset ? 0 : s - lastRead);
+      lastRead = s + v;
+      // The four floats after the PCM planes track periodicity at
+      // frame centers. Frame centers are 3.2 hops from their starts.
+      const status = part(buffer + 4 * channels * len, 4);
+      for (let k = 0; k < 4; k++) {
+        const index = p / hop + k + Math.floor(block / (2 * hop));
+        if (index >= 0 && index < confidence.length) confidence[index] = Math.round(status[k] * 255);
+      }
       reset = false;
       position += len;
     }

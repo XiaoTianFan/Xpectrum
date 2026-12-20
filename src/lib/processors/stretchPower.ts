@@ -5,7 +5,15 @@ import type { StretchJob } from './elastic';
 // Track the source envelope on the warped clock. A short energy window
 // retains the level of attacks. Stay out of sustained low notes: a short
 // RMS measurement would follow individual waves and add modulation.
-export function matchEnvelope(src: PcmAudio, wet: PcmAudio, input: Point[], output: Point[], block: number) {
+export function matchEnvelope(
+  src: PcmAudio,
+  wet: PcmAudio,
+  input: Point[],
+  output: Point[],
+  block: number,
+  hop: number,
+  confidence: Uint8Array,
+) {
   const step = Math.max(8, block >>> 6);
   const short = 10,
     long = 30;
@@ -49,6 +57,17 @@ export function matchEnvelope(src: PcmAudio, wet: PcmAudio, input: Point[], outp
       return { short: mean(windows[0]), long: mean(windows[1]), peak };
     };
   }
+  // Sustained harmonics can have a high crest factor even at a
+  // constant level. Follow the detector on its original frame grid.
+  const fractionalCenter = (block / (2 * hop)) % 1;
+  const mask = (i: number) =>
+    ((confidence[i - 1] ?? confidence[0]) + 2 * confidence[i] + (confidence[i + 1] ?? confidence.at(-1))) / (4 * 255);
+  function periodicity(position: number) {
+    const phase = Math.max(0, Math.min(confidence.length - 1, position / hop - fractionalCenter));
+    const j = Math.floor(phase);
+    const a = mask(j);
+    return a + (phase - j) * (mask(Math.min(j + 1, confidence.length - 1)) - a);
+  }
   return ({ out, offset, start, end }: StretchJob) => {
     const grid = step * 2;
     const a = (Math.floor(start / grid) - 2) * grid,
@@ -73,7 +92,8 @@ export function matchEnvelope(src: PcmAudio, wet: PcmAudio, input: Point[], outp
       // the correction, and ignore partial RMS windows at the edges.
       const edge = Math.min(p, wet.length - p, position, src.length - position);
       const trust = Math.max(0, Math.min(1, edge / (step * long)));
-      const corr = trust * Math.max(-6, Math.min(6, (1 - weight) * slow * 0.8 + weight * d * 0.95));
+      const corr =
+        (1 - periodicity(p)) * trust * Math.max(-6, Math.min(6, (1 - weight) * slow * 0.8 + weight * d * 0.95));
       gains[i] = 10 ** (corr / 20);
     }
     for (let c = 0; c < out.length; c++) {

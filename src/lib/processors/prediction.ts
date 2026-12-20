@@ -74,7 +74,7 @@ export function burg(
 
 // Only extrapolate a repeating edge if whole cycles match in the
 // neighboring audio. The left and right searches are independent.
-export function edgePeriod(x: Float32Array, rate: number, right: boolean, dc = 0) {
+export function edgePeriod(x: Float32Array, rate: number, right: boolean, dc = 0, fractional = false) {
   const limit = Math.min(Math.floor(rate * 0.08), Math.floor(x.length / 2));
   const count = Math.min(limit, Math.ceil(rate * 0.055)),
     min = Math.ceil(rate * 0.004);
@@ -85,9 +85,25 @@ export function edgePeriod(x: Float32Array, rate: number, right: boolean, dc = 0
     { length: 32 },
     (_, j) => Math.floor(((j + 0.5 + 0.4 * Math.sin(15 * j)) * count) / 32) + base,
   );
+  if (fractional) {
+    // Include sharp edges which sparse evenly spaced checks can miss.
+    for (let k = 0; k < 8; k++) {
+      let at = base + 1 + Math.floor((k * (count - 1)) / 8),
+        best = 0;
+      const stop = base + 1 + Math.floor(((k + 1) * (count - 1)) / 8);
+      for (let j = at; j < stop; j++) {
+        const slope = Math.abs(x[j] - x[j - 1]);
+        if (slope > best) {
+          at = j;
+          best = slope;
+        }
+      }
+      probes.push(at - 1, at, Math.min(base + count - 1, at + 1));
+    }
+  }
   let power = 0;
   for (const k of probes) power += (x[k] - dc) * (x[k] - dc);
-  let error = power * 0.00015,
+  let error = power * (fractional ? 0.09 : 0.00015),
     best = 0;
   if (error < 1e-24) return 0;
   for (let d = min; d <= limit; d++) {
@@ -111,19 +127,132 @@ export function edgePeriod(x: Float32Array, rate: number, right: boolean, dc = 0
     diff += delta * delta;
     energy += (x[k] - dc) * (x[k] - dc);
   }
-  return diff < energy * 0.0001 ? best : 0;
+  if (!fractional || diff < energy * 1e-11 || best < 48 || x.length - best < 96)
+    return diff < energy * 0.0001 ? best : 0;
+  if (!(diff < energy * 0.055)) return 0;
+  // A bright sustained tone may repeat to much better accuracy between
+  // samples than on the nearest stored frame. Refine its period against
+  // the intact overlap, then verify the fractional prediction itself.
+  const last = Math.min(Math.max(best, count), x.length - best - 26);
+  const kernel = new Float64Array(48);
+  const edge = right ? x.length - 1 : 0;
+  let fraction = 0;
+  for (let it = 0; it < 5; it++) {
+    let slope = 0,
+      cross = 0,
+      total = 0,
+      adjust = 0,
+      power = 0,
+      residual = 0;
+    let aa = 0,
+      bb = 0,
+      ab = 0;
+    if (it) fractionalTaps(kernel, 23 + fraction);
+    for (let j = 0; j < last; j++) {
+      const index = edge + sign * j,
+        other = index + sign * best;
+      const v = x[index],
+        dx = 0.5 * (x[other + sign] - x[other - sign]);
+      let y = x[other];
+      if (it) {
+        y = 0;
+        for (let k = 0; k < 48; k++) y += kernel[k] * x[other + (k - 23) * sign];
+      }
+      const d = v - y;
+      cross += d * dx;
+      slope += dx * dx;
+      adjust += d * y;
+      power += y * y;
+      aa += v * v;
+      bb += y * y;
+      ab += v * y;
+      if ((j + 1) % 128 === 0 || j + 1 === last) {
+        // Test shape separately from level on short intervals. A fade or
+        // tremolo may have very different amplitudes one period apart.
+        residual += aa - (ab * ab) / (bb + 1e-30);
+        aa = bb = ab = 0;
+      }
+      total += (v - dc) * (v - dc);
+    }
+    if (!(slope > 1e-15)) return 0;
+    const step = cross / slope;
+    if (it && (Math.abs(step) < 0.0001 || it === 4))
+      return residual < total * 0.002 && Math.abs(adjust) < power * 0.23 ? best + fraction : 0;
+    fraction += step;
+    if (Math.abs(fraction) > 1.15) return 0;
+  }
+  return 0;
+}
+
+// Shared with the fractional WSOLA offset. sin(π(x-k)) alternates
+// signs for successive taps, so only evaluate the sine once.
+export function fractionalTaps(taps: Float64Array, center: number) {
+  if (Number.isInteger(center)) {
+    taps.fill(0);
+    taps[center] = 1;
+    return;
+  }
+  const margin = taps.length / 2;
+  let sum = 0;
+  const amp = Math.sin(Math.PI * center) / Math.PI;
+  for (let k = 0; k < taps.length; k++) {
+    const x = center - k;
+    const w = 0.42 + 0.5 * Math.cos((Math.PI * x) / margin) + 0.08 * Math.cos((2 * Math.PI * x) / margin);
+    taps[k] = ((k % 2 ? -amp : amp) * w) / x;
+    sum += taps[k];
+  }
+  for (let k = 0; k < taps.length; k++) taps[k] /= sum;
+}
+
+// Extrapolate from the intact samples, never from the preceding
+// synthetic cycle. Cap the envelope trend in a long scratch margin.
+function repeatFraction(
+  x: Float32Array,
+  out: Float32Array,
+  period: number,
+  edge: number,
+  sign: number,
+  offset: number,
+) {
+  const taps = new Float64Array(48);
+  let power = 0,
+    cross = 0;
+  const lag = Math.floor(period);
+  fractionalTaps(taps, 23 + (period - lag));
+  for (let j = 0; j < lag - 26; j += 2) {
+    const index = edge + sign * (lag + j - 23);
+    let v = 0;
+    for (let k = 0; k < 48; k++) v += taps[k] * x[index + k * sign];
+    power += v * v;
+    cross += x[edge + j * sign] * v;
+  }
+  const gain = Math.min(1.09, Math.max(0.91, cross / (power + 1e-20)));
+  let j = 1;
+  while (j <= out.length) {
+    const shift = Math.ceil((j + 25) / period) * period;
+    const whole = Math.floor(shift);
+    fractionalTaps(taps, 23 + (shift - whole));
+    const scale = Math.max(0.75, Math.min(1.25, gain ** (shift / period)));
+    for (; j <= Math.min(out.length, whole - 24); j++) {
+      const index = edge + sign * (whole - j - 23);
+      let v = 0;
+      for (let k = 0; k < 48; k++) v += taps[k] * x[index + k * sign];
+      out[offset - sign * j] = v * scale;
+    }
+  }
 }
 
 // Extrapolate into a scratch margin only. Neither predictions nor
 // synthetic cycles are appended to the audio. The lattice form avoids
 // ill-conditioned polynomial coefficients on pitched or oversampled input.
-export function predictMargin(rate: number, x: Float32Array, right: boolean, output: Float32Array) {
+export function predictMargin(rate: number, x: Float32Array, right: boolean, output: Float32Array, fractional = false) {
   const pad = output.length;
   if (!pad) return;
   const first = right ? x.length - 1 : 0,
     sign = right ? -1 : 1,
     offset = right ? -1 : pad;
-  const period = edgePeriod(x, rate, right, x[first]);
+  const period = edgePeriod(x, rate, right, x[first], fractional);
+  if (!Number.isInteger(period)) return repeatFraction(x, output, period, first, sign, offset);
   if (period) {
     for (let j = 1; j <= pad; j++) output[offset - j * sign] = x[first + sign * (period - 1 - ((j - 1) % period))];
     return;
@@ -176,7 +305,7 @@ export function audioMargins(audio: PcmAudio, context: number, pad: number) {
       const start = right ? audio.length - length : 0;
       const saved = (ends[side] = audio.planes.map(() => new Float32Array(pad)));
       const ref = audio.read(0, start, length);
-      predictMargin(audio.sampleRate, ref, right, saved[0]);
+      predictMargin(audio.sampleRate, ref, right, saved[0], true);
       for (let c = 1; c < saved.length; c++) {
         const x = audio.read(c, start, length);
         let rr = 0,
@@ -191,7 +320,7 @@ export function audioMargins(audio: PcmAudio, context: number, pad: number) {
         if (rr && xr * xr >= (1 - 1e-12) * xx * rr) {
           const ratio = xr / rr;
           for (let j = 0; j < pad; j++) saved[c][j] = saved[0][j] * ratio;
-        } else predictMargin(audio.sampleRate, x, right, saved[c]);
+        } else predictMargin(audio.sampleRate, x, right, saved[c], true);
       }
     }
     return ends[side][channel];

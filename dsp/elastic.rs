@@ -16,6 +16,7 @@ fn f32x4_sqrt(x: v128) -> v128 {
 }
 use std::cell::RefCell;
 mod fourier;
+mod periodic;
 #[cfg(target_feature = "simd128")]
 mod rhythm;
 use fourier::*;
@@ -201,6 +202,8 @@ struct State {
     synth: Vec<f32>,
     read: Vec<f32>,
     overlap: Vec<f32>,
+    weight: Vec<f32>,
+    weight_end: usize,
     out: Vec<f32>,
     last: Vec<Z>,
     freq: Vec<C>,
@@ -241,8 +244,10 @@ pub fn init(n: usize, hop: usize, channels: usize) -> *mut f32 {
         hop,
         synth,
         read: vec![0.; (n + 8 * hop) * channels],
+        weight_end: 0,
+        weight: vec![1.; n + 4 * hop],
         overlap: vec![0.; (n + 4 * hop) * channels],
-        out: vec![0.; 4 * hop * channels],
+        out: vec![0.; 4 * hop * channels + 4],
         last: vec![Z::default(); l],
         freq: vec![zero(); l],
         delayed: vec![zero(); l],
@@ -366,16 +371,18 @@ impl State {
     // Integrate a phase correction across time and frequency. Weight
     // adjacent bins by support. Favor the already integrated neighbor
     // slightly over the next bin's still provisional prediction.
-    fn rotations(&mut self) -> F {
+    fn rotations(&mut self, first: usize) -> F {
         let m = self.plan.n / 2;
         let mut correction = [0.; 4];
-        for (t, row) in self.info.chunks_exact(m + 1).enumerate() {
+        for t in 0..4 {
+            let row = &self.info[t * (m + 1)..(t + 1) * (m + 1)];
             // Positive and negative frequency lobes overlap close to DC.
             // Keep them out of the recurrence on bass-dominated frames.
             // Retain the broadband path on attacks with little tonal support.
-            let low = row[0].energy + row[1].energy + row[2].energy;
-            let high = row[4].energy + row[5].energy + row[6].energy;
+            let low = row[0].energy + row[1].energy + row[2].energy + row[3].energy;
+            let high = row[5].energy + row[6].energy + row[7].energy + row[8].energy;
             correction[t] = (1.35 - 2. * high / (low + 1e-25)).clamp(0., 1.);
+            let harmonic = self.harmonic(t, row);
             let mut pred = row[0].across.mul(self.gain[0]);
             let mut previous = Z::default();
             for k in 0..=m {
@@ -401,6 +408,10 @@ impl State {
                 self.gain[k] = w;
                 self.bins[k * 4 + t] = w;
                 pred = ahead;
+            }
+            if let Some(note) = harmonic {
+                self.lock(t, note, first);
+                correction[t] = 0.;
             }
         }
         for k in 0..=m {
@@ -431,29 +442,63 @@ impl State {
                 }
                 // In the two bins closest to DC, rotate the analytic and mirror
                 // components in opposite directions. The imaginary quadrature is
-                // estimated from +/-6 neighbors (see dsp/vocoder_window.py).
+                // estimated from +/-9 neighbors (see dsp/vocoder_window.py).
                 if lanes(correction).iter().any(|x| *x > 0.) {
                     let weight = correction;
                     let dry = sub(splat(1.), weight);
                     let a = p * n;
-                    const COEFF: [[f32; 13]; 2] = [
+                    const COEFF: [[f32; 19]; 2] = [
                         [
-                            0.028651, 0.120612, 0.299219, 0.567096, 0.892583, 1.163652, 0.0,
-                            -1.163652, -0.892583, -0.567096, -0.299219, -0.120612, -0.028651,
+                            0.019485188,
+                            0.082245826,
+                            0.205223144,
+                            0.394490702,
+                            0.64427879,
+                            0.935701132,
+                            1.233047571,
+                            1.476874199,
+                            1.530307605,
+                            -0.0,
+                            -1.530307605,
+                            -1.4768742,
+                            -1.233047571,
+                            -0.935701132,
+                            -0.64427879,
+                            -0.394490702,
+                            -0.205223144,
+                            -0.082245826,
+                            -0.019485188,
                         ],
                         [
-                            -0.006949, -0.026882, -0.058263, -0.086063, -0.070267, 0.088013,
-                            0.665223, 1.598907, 0.423986, 0.258608, 0.133058, 0.052721, 0.012369,
+                            -0.006344149,
+                            -0.025956515,
+                            -0.062134383,
+                            -0.112781758,
+                            -0.169401551,
+                            -0.21534976,
+                            -0.221993421,
+                            -0.140775361,
+                            0.133269079,
+                            0.872278462,
+                            1.92111327,
+                            0.795640985,
+                            0.627654058,
+                            0.459558051,
+                            0.308712048,
+                            0.185624778,
+                            0.095229452,
+                            0.037745277,
+                            0.008862934,
                         ],
                     ];
                     let g = self.rot[2];
                     for k in 0..=1 {
                         let mut z = zero();
                         let mut zn = zero();
-                        for j in 0..13 {
-                            let q = self.freq[a + (n + j - 6) % n];
+                        for j in 0..19 {
+                            let q = self.freq[a + (n + j - 9) % n];
                             z = z.plus(q.scale(splat(COEFF[k][j])));
-                            zn = zn.plus(q.scale(splat(COEFF[k][12 - j])));
+                            zn = zn.plus(q.scale(splat(COEFF[k][18 - j])));
                         }
                         let y = self.freq[a + k].scale(g.a).plus(
                             C {
@@ -504,22 +549,39 @@ impl State {
                 out[n..].fill(0.);
             }
         }
+        if self.weight_end > 0 {
+            // Only frames with a displaced analysis window need a
+            // correction to the ordinary dual-window overlap sum.
+            let count = 4 * hop;
+            for chunk in self.out[..count * self.channels].chunks_exact_mut(count) {
+                for (v, w) in chunk.iter_mut().zip(&self.weight[..self.weight_end]) {
+                    *v /= w.max(0.07);
+                }
+            }
+            let next = self.weight_end.saturating_sub(count);
+            self.weight.copy_within(count..count + next, 0);
+            self.weight[next..self.weight_end].fill(1.);
+            self.weight_end = next;
+        }
     }
 }
 #[no_mangle]
-pub fn run(t1: usize, t2: usize, t3: usize, reset: bool) -> *mut f32 {
+pub fn run(t1: usize, t2: usize, t3: usize, reset: bool, first: usize) -> *mut f32 {
     STATE.with_borrow_mut(|v| {
         let s = v.as_mut().unwrap();
         assert!(0 < t1 && t1 < t2 && t2 < t3 && t3 <= 7 * s.hop);
         if reset {
             s.reset_phase();
             s.overlap.fill(0.);
+            s.weight.fill(1.);
+            s.weight_end = 0;
         }
+        s.out[s.channels * s.hop * 4..].fill(0.);
         s.times = [0, t1, t2, t3];
         s.analyze();
         if s.active.iter().any(|&v| v) {
             s.links();
-            let correction = s.rotations();
+            let correction = s.rotations(first);
             s.synthesize(correction);
         } else {
             // Let overlaps ring out once, then skip silent transforms.
