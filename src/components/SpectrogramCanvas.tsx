@@ -479,15 +479,19 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     syncDraftSelection(null);
   };
 
+  // Placement reads the live plot bounds on pointer down and keeps that
+  // scale until release. A delayed resize notification for an extension
+  // must not cancel a drag that already started on the resized plot.
+  const gestureWidth = placing ? null : canvasSize.width;
   useEffect(() => {
     // Warning lines can change the graph height while a point is held.
-    // Positions use the current rect, so a height change needs no reset.
+    // Automation positions use the current rect, so a height change needs no reset.
     cancelTimeEdit();
     pointersRef.current.clear();
     setHeldRange(null);
     gestureRef.current = null;
     syncDraftSelection(null);
-  }, [currentAudioState, isProcessing, activeTool, canvasSize.width, editTimeline, placing]);
+  }, [currentAudioState, isProcessing, activeTool, gestureWidth, editTimeline, placing]);
 
   const props = { audio: currentAudioState, view: spectrogramView, size: canvasSize };
   const map = ((gainPreview && !placing) || inverted) && selections.length > 0;
