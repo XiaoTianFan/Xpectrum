@@ -105,7 +105,13 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ));
         break;
       case 'phase':
-        ({ planes, angles } = rotate(planes, rate, effect, progress));
+        ({ planes, angles } = rotate(
+          planes,
+          rate,
+          effect,
+          progress,
+          effect.auto || effect.angles.some(Boolean) ? await loadConvolution() : undefined,
+        ));
         note =
           (effect.linked ? 'Linked rotation ' : 'Rotation ') +
           (effect.linked ? angles.slice(0, 1) : angles).map((a) => a.toFixed(1) + '°').join(' / ');

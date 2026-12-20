@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { runInNewContext } from 'node:vm';
+import { rotate } from '../processors/levelPhase';
 import { portableConvolution, simdConvolution } from '../processors/convolution';
 import { coefficients, defaultEQ, equalize, magnitude, type EQ } from '../processors/eq';
 
@@ -113,4 +114,67 @@ test('rapid treble changes retain the live bass filter state and respect the new
   }
   assert.ok(error < 0.001, 'max error ' + error);
   assert.deepEqual(out[0], expected.slice(299 * 128, 300 * 128));
+});
+
+test('Phase rotates a 20 Hz analytic pair through both file edges and retains DC', () => {
+  for (const fs of [44100, 48000, 96000]) {
+    const a = Float32Array.from({ length: fs }, (_, i) => Math.sin((40 * Math.PI * i) / fs) + 0.125);
+    const b = Float32Array.from(a, (_, i) => Math.cos((40 * Math.PI * i) / fs));
+    const { planes } = rotate(
+      [a.slice(), b.slice()],
+      fs,
+      { kind: 'phase', linked: true, auto: false, angles: [90] },
+      () => {},
+      plan,
+    );
+    for (let i = 0; i < fs; i++) {
+      assert.ok(Math.abs(planes[0][i] - b[i] - 0.125) < 5e-6);
+      assert.ok(Math.abs(planes[1][i] + a[i] - 0.125) < 5e-6);
+    }
+  }
+});
+
+test('Phase respects transient energy, linked cancellation, DC and the automatic peak guard', () => {
+  const x = Float32Array.from({ length: rate }, (_, i) => {
+    const t = i / rate;
+    return Math.exp(-65 * t) * Math.sin(2 * Math.PI * t * (100 - 170 * t));
+  });
+  const options = { kind: 'phase' as const, auto: true, linked: true, angles: [0] };
+  const {
+    planes: [y, z],
+    angles,
+  } = rotate([x.slice(), x.map((v) => -0.5 * v)], rate, options, () => {}, plan);
+  assert.ok(Math.abs(angles[0]) > 30);
+  assert.ok(y.every((v, i) => v * -0.5 === z[i]));
+  const energy = (a: Float32Array) => a.reduce((s, v) => s + v * v, 0);
+  assert.ok(Math.abs(10 * Math.log10(energy(y) / energy(x))) < 0.02);
+  assert.ok(Math.abs(y.reduce((s, v, i) => s + v - x[i], 0) / rate) < 1e-8);
+  const peak = (a: Float32Array) => a.reduce((s, v) => Math.max(s, Math.abs(v)), 0);
+  assert.ok(peak(y) <= peak(x) * 10 ** (0.1 / 20));
+  assert.deepEqual(
+    rotate([x.slice(), x.map((v) => -0.5 * v)], rate, { ...options, auto: false, angles }, () => {}, plan).planes,
+    [y, z],
+  );
+});
+
+test('Zero, constant and absent front channels survive the linked source-channel phase path', () => {
+  const zero = new Float32Array(12000);
+  const signal = zero.map((_, i) => 0.3 * Math.cos((i * Math.PI) / 24) + 0.2 * Math.cos((i * Math.PI) / 12));
+  const src = [zero, zero, signal, zero.map(() => 20), zero, zero];
+  const options = { kind: 'phase' as const, auto: true, linked: true, angles: [0] };
+  const run = (auto: boolean, angles: number[]) =>
+    rotate(
+      src.map((x) => x.slice()),
+      rate,
+      { ...options, auto, angles },
+      () => {},
+      plan,
+    );
+  const result = run(true, [0]);
+  assert.ok(Math.abs(result.angles[0]) > 80);
+  assert.equal(result.angles[3], 0);
+  assert.deepEqual(result.planes[0], result.planes[1]);
+  assert.deepEqual(run(false, result.angles).planes, result.planes);
+  const dc = zero.map(() => 0.33);
+  assert.deepEqual(rotate([dc.slice(), zero.slice()], rate, options, () => {}, plan).planes, [dc, zero]);
 });
