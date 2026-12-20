@@ -44,7 +44,7 @@ export async function processEffect(
   )
     throw Error('Source channels changed. Reopen the file or rotate the stereo mix.');
   const mode = effect.kind === 'normalize' && effect.truePeak ? 'truePeak' : 'sample';
-  const kernel = effect.kind === 'repair' ? await compileKernel() : undefined;
+  const kernel = effect.kind === 'repair' || effect.kind === 'denoise' ? await compileKernel() : undefined;
   signal.throwIfAborted();
   const worker = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {

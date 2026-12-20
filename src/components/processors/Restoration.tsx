@@ -115,7 +115,9 @@ export function Restoration({ value: v, audio, toggle }: { value: Restore; audio
           const length = spans.reduce((n, r) => n + r.end - r.start, 0);
           const size = 2048;
           const count = Math.min(128, Math.max(1, Math.ceil(length / size)));
-          const ranges = Array.from({ length: count }, (_, i) => ({ start: i * size, end: (i + 1) * size }));
+          const ranges: { start: number; end: number }[] = [];
+          const { loadKernel } = await import('../../lib/dsp/kernel');
+          const kernel = await loadKernel();
           const power: Float64Array[] = [];
           for (let c = 0; c < audio.numberOfChannels; c++) {
             const chunks = new Float32Array(count * size);
@@ -130,9 +132,10 @@ export function Restoration({ value: v, audio, toggle }: { value: Restore; audio
               const { start, end } = spans[index];
               const offset = Math.max(start, Math.min(end - size, start + position - previous - size / 2));
               const n = Math.min(size, end - start);
-              audio.copyTo(chunks, j * size + Math.floor((size - n) / 2), c, offset, n);
+              if (!c) ranges.push({ start: j * size, end: j * size + n });
+              audio.copyTo(chunks, j * size, c, offset, n);
             }
-            power.push(noiseProfile(chunks, ranges));
+            power.push(noiseProfile(chunks, ranges, kernel));
             await new Promise((resolve) => setTimeout(resolve, 0));
           }
           const now = useAppStore.getState();

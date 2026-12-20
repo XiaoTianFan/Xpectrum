@@ -1,17 +1,5 @@
 import { GapPredictor } from './inpaint';
-import { BINS as B, HOP_SIZE as H } from '../dsp/kernel';
-import { analyze, addDifference, spectrum, type Progress } from './repair';
-import { noisePlan, noiseReading, reduction, type NoiseReading } from './noiseCurve';
-import type { SampleSpan } from '../dsp/audition';
-
-export type Denoise = {
-  kind: 'denoise';
-  depth: number;
-  threshold: number;
-  smoothing: number;
-  eq: number[];
-  profile?: { seconds: number; power: Float64Array[] };
-};
+export { denoise, noiseProfile, type Denoise } from './denoise';
 export type Declick = { kind: 'declick'; sensitivity: number; width: number; crackle: boolean };
 export type HumTrace = {
   hop: number;
@@ -19,89 +7,6 @@ export type HumTrace = {
   removed: Float32Array[];
 };
 export type Dehum = { kind: 'dehum'; hz: number; harmonics: number; drift: number; depth: number };
-
-// Average the power in user-marked room tone. With no print, estimate
-// stationary noise using a low percentile in each bin (bounded memory).
-export function noiseProfile(x: Float32Array, spans?: SampleSpan[]) {
-  const frame = spectrum(),
-    power = new Float64Array(B + 1);
-  const ranges = spans ?? [{ start: 0, end: x.length }];
-  const length = ranges.reduce((n, r) => n + r.end - r.start, 0);
-  const step = Math.max(H, Math.ceil(length / (spans ? 2048 : 384)));
-  const hist = spans ? null : new Uint32Array((B + 1) * 128);
-  let n = 0;
-  for (const { start, end } of ranges) {
-    const margin = Math.min(B, Math.floor((end - start) / 2));
-    for (let p = start + margin; p <= end - margin; p += step) {
-      analyze(x, p, frame);
-      n++;
-      for (let k = 0; k <= B; k++) {
-        const e = frame.r[k] ** 2 + frame.i[k] ** 2;
-        if (hist) hist[k * 128 + Math.min(127, Math.max(0, Math.round(90 + 5 * Math.log10(e + 1e-20))))]++;
-        else power[k] += e;
-      }
-    }
-  }
-  if (!n) throw Error('Select a sample of background noise first.');
-  for (let k = 0; k <= B; k++) {
-    if (!hist) power[k] /= n;
-    else {
-      let i = 0,
-        count = hist[k * 128];
-      while (count < n * 0.2 && i < 127) count += hist[k * 128 + ++i];
-      // For Gaussian noise the 20th percentile is 0.223 times mean power.
-      power[k] = 10 ** ((i - 90) / 5) / 0.223;
-    }
-  }
-  return power;
-}
-
-export function denoise(
-  x: Float32Array,
-  opt: Denoise,
-  progress: Progress,
-  channel = 0,
-  rate = 48000,
-  report?: NoiseReading[],
-) {
-  // A learned mono print can survive a subsequent mono-to-stereo edit.
-  const profile = opt.profile?.power[channel] ?? opt.profile?.power[0] ?? noiseProfile(x);
-  const plan = noisePlan(profile, opt, rate);
-  const reading = report && noiseReading(profile);
-  let frames = 0;
-  const frame = spectrum(),
-    y = x.slice(),
-    power = new Float64Array(B + 1),
-    gain = new Float64Array(B + 1);
-  const smooth = opt.smoothing / 100;
-  for (let p = -H; p < x.length + B; p += H) {
-    analyze(x, p, frame);
-    const { r, i } = frame;
-    for (let k = 0; k <= B; k++) power[k] = r[k] ** 2 + i[k] ** 2;
-    for (let k = 0; k <= B; k++) {
-      const target = reduction(k, power, plan);
-      // Fast opening preserves onsets. Slow closing reduces musical noise.
-      const keep = p < 0 ? 0 : smooth * (target > gain[k] ? 0.18 : 0.86);
-      gain[k] = target * (1 - keep) + gain[k] * keep;
-      if (reading && p >= 0 && p < x.length) {
-        const weight = gain[k] * gain[k];
-        reading.remaining[k] += weight;
-        reading.input[k] += power[k];
-        reading.output[k] += power[k] * weight;
-      }
-      r[k] *= gain[k] - 1;
-      i[k] *= gain[k] - 1;
-    }
-    if (p >= 0 && p < x.length) frames++;
-    addDifference(y, p, frame);
-    if (!(p % (H * 64))) progress(p / x.length);
-  }
-  if (reading) {
-    for (let k = 0; k <= B; k++) reading.remaining[k] *= profile[k] / Math.max(1, frames);
-    report.push(reading);
-  }
-  return y;
-}
 
 // Impulses have unusually large second differences compared with the
 // local background on *both* sides. Group close outliers, then interpolate

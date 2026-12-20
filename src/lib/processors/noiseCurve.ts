@@ -1,5 +1,5 @@
 import { BINS as B, WINDOW_SIZE as N } from '../dsp/kernel';
-import type { Denoise } from './restore';
+import type { Denoise } from './denoise';
 
 export type NoiseReading = {
   profile: Float64Array;
@@ -43,7 +43,7 @@ export function noisePlan(profile: Float64Array, opt: Denoise, rate: number) {
     const extra = overrideAt((k * rate) / N, first, opt.eq);
     const depth = Math.max(0, Math.min(60, opt.depth + extra));
     floor[k] = 10 ** (-depth / 20);
-    strength[k] = depth / opt.depth;
+    strength[k] = opt.depth > 0 ? depth / opt.depth : 1;
     threshold[k] = multiplier * localPower(profile, k, smooth);
   }
   return { threshold, floor, strength, smooth };

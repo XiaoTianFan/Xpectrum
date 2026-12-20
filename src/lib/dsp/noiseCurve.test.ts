@@ -84,3 +84,41 @@ test('hum trace matches the tracked fundamental, harmonic and affected channel',
   near(removed[0][2 * 5 + 1], 0.1 * (1 - 10 ** (-30 / 20)), 0.001);
   assert.ok(removed[0][2 * 5 + 3] < 0.0001);
 });
+
+test('automatic noise estimation protects sustained pitched content with and without added hiss', () => {
+  const clean = Float32Array.from({ length: rate * 2 }, (_, j) => 0.19 * tone(441, j) + 0.07 * tone(792, j));
+  let seed = 123;
+  const noisy = clean.map((v) => v + 0.12 * ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - 0.5));
+  const error = (x: Float32Array) => x.reduce((sum, v, i) => sum + (v - clean[i]) ** 2, 0);
+  const y = denoise(noisy, base, noop);
+  assert.ok(error(y) < 0.125 * error(noisy));
+  assert.ok(error(denoise(clean, base, noop)) < 1e-6 * error(noisy));
+});
+
+test('short noise prints use only the marked samples and compensate for padding', () => {
+  const ref = new Float32Array(256);
+  ref[128] = 0.25;
+  const x = new Float32Array(rate).fill(1);
+  x.set(ref, 700);
+  const selected = noiseProfile(x, [{ start: 700, end: 956 }]);
+  assert.deepEqual(selected, noiseProfile(ref, [{ start: 0, end: 256 }]));
+  assert.ok(selected[4] > 0.16 && selected[4] < 0.22);
+  assert.throws(() => noiseProfile(x, [{ start: 5, end: 5 }]), /select/i);
+});
+
+test('high reduction suppresses isolated random openings and preserves empty stereo channels', async () => {
+  const { denoiseChannels } = await import('../processors/denoise');
+  let seed = 58;
+  const rand = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32 - 0.5;
+  const x = Float32Array.from({ length: rate * 3 }, () => 0.04 * (rand() + rand() + rand()));
+  const print = noiseProfile(x, [{ start: 0, end: rate }]);
+  const opt = { ...base, depth: 36, profile: { seconds: 1, power: [print] } };
+  const silent = new Float32Array(x.length);
+  const [y, empty] = denoiseChannels([x, silent], opt, noop, rate);
+  const energy = (a: Float32Array) => a.reduce((sum, v) => sum + v * v, 0);
+  assert.ok(10 * Math.log10(energy(x) / energy(y)) > 29);
+  assert.deepEqual(silent, empty);
+  const [left, right] = denoiseChannels([x, x.map((v) => -v)], base, noop, rate);
+  assert.ok(left.every((v, i) => v === -right[i]));
+  assert.deepEqual(denoise(x, { ...base, depth: 0 }, noop), x);
+});

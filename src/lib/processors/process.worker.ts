@@ -16,7 +16,8 @@ import { applyGate } from './gate';
 import { reachTarget, type TargetReport } from './target';
 import type { Effect } from './model';
 import { repair, type Region } from './repair';
-import { declick, denoise, dehum, noiseProfile, type HumTrace } from './restore';
+import { denoiseChannels } from './denoise';
+import { declick, dehum, noiseProfile, type HumTrace } from './restore';
 import type { Point } from './warp';
 import type { SampleSpan } from '../dsp/audition';
 import { retime } from './retime';
@@ -113,14 +114,15 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'denoise': {
+        const fft = await loadKernel(data.kernel);
         noise = [];
         const settings = { ...effect };
         if (!settings.profile) {
-          const power = planes.map((x) => noiseProfile(x));
+          const power = planes.map((x) => noiseProfile(x, undefined, fft));
           self.postMessage({ print: power });
           settings.profile = { power, seconds: 0 };
         }
-        planes = planes.map((x, c) => denoise(x, settings, partial(c), c, rate, noise));
+        planes = denoiseChannels(planes, settings, progress, rate, noise, fft);
         break;
       }
       case 'declick': {
