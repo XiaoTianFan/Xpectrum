@@ -18,10 +18,7 @@ export function normalize(
     const bins = opt.truePeak ? new Float32Array(Math.ceil(planes[0].length / 16)) : null;
     for (const [c, x] of planes.entries()) {
       if (opt.truePeak)
-        peak = Math.max(
-          peak,
-          inspect(x, detector, bins, Infinity, (n) => progress((c + n) / planes.length)),
-        );
+        peak = inspect(x, detector, bins, Infinity, (n) => progress((c + n) / planes.length), undefined, peak);
       else for (let i = 0; i < x.length; i++) peak = Math.max(peak, Math.abs(x[i]));
     }
   }

@@ -150,6 +150,9 @@ export function inspect(
   target = 0,
   progress?: (n: number) => void,
   events?: Corrections,
+  // For a linked maximum, retain bins that can beat any earlier channel
+  // or cross the processing threshold, whichever is lower.
+  knownPeak = 0,
 ) {
   const { samples, skip, detail } = detector;
   const n = x.length;
@@ -168,14 +171,15 @@ export function inspect(
     sampleMax = Math.max(sampleMax, max);
     if (slopes) slopes[b] = b === peaks.length - 1 ? Math.max(slope, Math.abs(previous)) : slope;
   }
-  if (sampleMax === 0) return 0;
+  if (sampleMax === 0) return knownPeak;
   // Leave ample rounding room for 144 single-precision multiply-adds.
-  const cutoff = Math.min(sampleMax, target) * 0.999;
+  let top = Math.max(sampleMax, knownPeak);
   const halo = Math.ceil(taps / 2 / step);
   for (let start = 0; start < n; start += block) {
     progress?.(start / n);
     const end = Math.min(n, start + block);
     const count = Math.ceil((end - start) / step);
+    const cutoff = Math.min(top, target) * 0.999;
     let needed = false;
     for (let i = 0; i < count; i++) {
       const b = start / step + i;
@@ -195,6 +199,7 @@ export function inspect(
       if (skip[b]) continue;
       const j = start / step + b;
       peaks[j] = Math.max(peaks[j], measured[b]);
+      top = Math.max(top, peaks[j]);
       if (events && peaks[j] > target) {
         for (let k = b * step; k < (b + 1) * step && k + start < n; k++) {
           const p = Math.max(detail[k], Math.abs(x[start + k]));
@@ -229,7 +234,6 @@ export function inspect(
   edge(n, n + taps / 2, false);
   edge(0, Math.min(n, halo * step), true);
   if (n > halo * step) edge(n - taps / 2, n, true);
-  let top = 0;
   for (let j = 0; j < peaks.length; j++) top = Math.max(peaks[j], top);
   return top;
 }

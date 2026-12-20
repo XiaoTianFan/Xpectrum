@@ -33,10 +33,7 @@ function linkedPeak(
   const bins = new Float32Array(Math.ceil(planes[0].length / 16));
   let top = 0;
   for (const [c, x] of planes.entries()) {
-    top = Math.max(
-      top,
-      inspect(x, detector, bins, threshold, (n) => progress?.((c + n) / planes.length)),
-    );
+    top = inspect(x, detector, bins, threshold, (n) => progress?.((c + n) / planes.length), undefined, top);
     if (!profile) continue;
     const stride = profile.step / 16;
     for (let i = 0; i < bins.length; i++) {

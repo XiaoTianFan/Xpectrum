@@ -94,3 +94,27 @@ test('skipping quiet bins leaves the exact maximum and every actionable peak int
     }
   }
 });
+
+test('a known linked peak avoids redundant reconstruction but retains all lower limiter triggers', () => {
+  const quiet = Float32Array.from({ length: 48000 }, (_, i) => 0.01 * (i % 4 < 2 ? 1 : -1));
+  const full = bounds(quiet);
+  const top = inspect(quiet, detector, full);
+  assert.ok(top > 0.012);
+  let work = 0;
+  const counted = {
+    ...detector,
+    measure(count: number) {
+      work += count;
+      return detector.measure(count);
+    },
+  };
+  for (const known of [0, 0.008, 0.15]) {
+    for (const threshold of [0.012, 0.03, Infinity]) {
+      const bins = bounds(quiet);
+      work = 0;
+      assert.equal(inspect(quiet, counted, bins, threshold, undefined, undefined, known), Math.max(top, known));
+      if (known === 0.15 && threshold === Infinity) assert.ok(work < 64);
+      for (let i = 0; i < full.length; i++) if (full[i] >= threshold) assert.equal(bins[i], full[i]);
+    }
+  }
+});
