@@ -1,6 +1,6 @@
 // A worker receives fresh transferred arrays on every preview. Their
-// identity is the immutable PCM revision in render.ts. Keep only derived,
-// read-only numbers and buffers from the active tool, never those inputs.
+// identity is the immutable PCM revision in render.ts. Keep only derived
+// measurements from the active tool, never those inputs.
 type Field = number | Float32Array | Float64Array;
 type Result = Record<string, Field> | null;
 type Entry = { compute: unknown; settings: number[]; data: Result; bytes: number };

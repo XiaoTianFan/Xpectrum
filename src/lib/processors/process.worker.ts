@@ -163,7 +163,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'loudness':
-        report = reachTarget(planes, rate, effect, progress, await detectorBank());
+        report = reachTarget(planes, rate, effect, progress, await detectorBank(), cache);
         break;
       case 'repair': {
         const fft = await fftWorkspace(data.kernel);

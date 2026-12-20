@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { IntegratedGate } from '../metering/loudness';
 import { simdDetector, inspect } from '../processors/trueCeiling';
 import { reachTarget } from '../processors/target';
+import { Measurements } from '../processors/measurements';
 
 import { PcmAudio, PAGE_SIZE } from './pcm';
 import { gateDetector, gateTrace, applyGate, defaultGate } from '../processors/gate';
@@ -115,6 +116,48 @@ test('linked Loudness rides repeated peaks smoothly and avoids extra drive betwe
       const delta = 20 * Math.log10(guide[i] / guide[i - 24]);
       assert.ok(Math.abs(delta) < 0.6 && Math.abs(delta - last) < 0.15);
       last = delta;
+    }
+  }
+});
+
+test('Loudness reuses input measurements without leaking a previous target or source into the output', () => {
+  const rate = 44100;
+  const memo = new Measurements();
+  for (const revision of [1, 2]) {
+    const x = Float32Array.from(
+      { length: rate + 113 },
+      (_, i) => 0.13 * Math.sin((i * revision) / 70) + (i % 10127 < 26 ? Math.cos(i * 2.23) : 0),
+    );
+    const dry = [x, x.map((v, i) => -v * 0.53 + 0.081 * Math.sin(0.36 * i))];
+    const cache = memo.forSource(revision, 'loudness');
+    for (const [lufs, ceiling] of [
+      [-14, -1],
+      [-8, -2],
+      [-18, -1],
+      [-14, -1],
+      [-10, -3],
+    ]) {
+      const a = dry.map((z) => z.slice()),
+        b = dry.map((z) => z.slice());
+      const opt = { kind: 'loudness' as const, lufs, ceiling };
+      let runs = 0;
+      const counted = {
+        ...detector,
+        measure(n: number) {
+          runs++;
+          return detector.measure(n);
+        },
+      };
+      const fresh = reachTarget(a, rate, opt, undefined, counted);
+      const coldRuns = runs;
+      runs = 0;
+      const result = reachTarget(b, rate, opt, undefined, counted, cache);
+      assert.deepEqual(result, fresh);
+      assert.deepEqual(b, a);
+      if (lufs === -18) {
+        // Even a cache hit must verify the final samples.
+        assert.ok(runs > 0 && runs < coldRuns);
+      }
     }
   }
 });

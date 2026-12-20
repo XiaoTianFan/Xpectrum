@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import { gainSegment } from './gainCurve';
 import { Loudness, IntegratedGate } from '../metering/loudness';
 import { inspect, scalarDetector, type Detector } from './trueCeiling';
@@ -12,14 +13,23 @@ export type TargetReport = {
   reduction: number;
   trials: number;
 };
-type Profile = { energy: Float64Array; peaks: Float32Array; step: number; verifiedAt?: number };
+type Profile = ReturnType<typeof survey>;
 const linear = (db: number) => 10 ** (db / 20);
 const db = (peak: number) => 20 * Math.log10(peak);
 
-function integrated(planes: Float32Array[], rate: number, profile?: Profile) {
+function integrated(planes: Float32Array[], rate: number, profile?: { step: number; energy: Float64Array }) {
   const meter = new Loudness(rate, 'offline');
   meter.push(planes[0], planes[1], false, 0, 0, profile);
   return meter.snapshot(false).integrated;
+}
+
+// Only source measurements live across previews. Lowering verifiedAt
+// can add peak information. It never invalidates an earlier maximum.
+function survey(planes: Float32Array[], rate: number) {
+  const step = Math.max(1, Math.round(rate / 8000)) * 16;
+  const count = Math.ceil(planes[0].length / step);
+  const profile = { step, energy: new Float64Array(count), peaks: new Float32Array(count) };
+  return { ...profile, lufs: integrated(planes, rate, profile), top: 0, verifiedAt: Infinity };
 }
 
 // Use the same reconstruction bank as Normalize and Clipper, including the
@@ -31,12 +41,16 @@ function linkedPeak(
   threshold = Infinity,
   progress?: (n: number) => void,
 ) {
+  if (profile && profile.verifiedAt <= threshold) return db(profile.top);
   const bins = new Float32Array(Math.ceil(planes[0].length / 16));
-  let top = 0;
+  let top = profile?.top ?? 0;
   for (const [c, x] of planes.entries()) {
     top = inspect(x, detector, bins, threshold, (n) => progress?.((c + n) / planes.length), undefined, top, profile);
   }
-  if (profile) profile.verifiedAt = threshold;
+  if (profile) {
+    profile.verifiedAt = threshold;
+    profile.top = top;
+  }
   return db(top);
 }
 
@@ -139,9 +153,12 @@ function solve(
   ceiling: number,
   desired: number,
   target: number,
+  threshold: number,
 ) {
   const { step, peaks } = profile;
-  const limits = Float64Array.from(peaks, (v) => (v ? ceiling / v : Infinity));
+  // Ignore all bins outside this search budget, even if a previous
+  // slider position verified more. Warm and cold searches must agree.
+  const limits = Float64Array.from(peaks, (v) => (v >= threshold ? ceiling / v : Infinity));
   const candidate = new Float64Array(curve.length),
     maximum = new Float64Array(curve.length);
   let change = desired,
@@ -229,12 +246,12 @@ export function reachTarget(
   target: Target,
   progress: (value: number) => void = () => {},
   detector = scalarDetector(),
+  cache?: Measurements,
 ): TargetReport {
   const length = planes[0].length;
-  const step = Math.max(1, Math.round(rate / 8000)) * 16;
-  const count = Math.ceil(length / step);
-  const profile = { step, energy: new Float64Array(count), peaks: new Float32Array(count) };
-  const lufs = integrated(planes, rate, profile);
+  const profile = cache ? cache.read(0, survey, planes, rate) : survey(planes, rate);
+  const { lufs, step } = profile;
+  const count = profile.peaks.length;
   if (!Number.isFinite(lufs))
     throw Error('No integrated LUFS reading. Use at least 400 ms of audio above the loudness gate.');
   progress(0.06);
@@ -245,9 +262,8 @@ export function reachTarget(
   // the possible final trim in both the initial and the expanded scan.
   const margin = kneeDb + trimDb;
   const budget = desired + 2.3;
-  const peak = linkedPeak(planes, detector, profile, ceiling / linear(budget + margin), (n) =>
-    progress(0.06 + n * 0.28),
-  );
+  const first = ceiling / linear(budget + margin);
+  const peak = linkedPeak(planes, detector, profile, first, (n) => progress(0.06 + n * 0.28));
   const before = { lufs, peak };
   let change = desired,
     reduction = 0,
@@ -255,13 +271,12 @@ export function reachTarget(
     actual: number;
   if (desired + peak > safe) {
     const curve = new Float64Array(count + 1);
-    let best = solve(profile, curve, rate, length, ceiling, desired, target.lufs);
+    let best = solve(profile, curve, rate, length, ceiling, desired, target.lufs, first);
     trials += best.trials;
     if (best.change > budget) {
-      linkedPeak(planes, detector, profile, ceiling / linear(desired + maxDrive + margin), (n) =>
-        progress(0.34 + n * 0.21),
-      );
-      best = solve(profile, curve, rate, length, ceiling, desired, target.lufs);
+      const full = ceiling / linear(desired + maxDrive + margin);
+      linkedPeak(planes, detector, profile, full, (n) => progress(0.34 + n * 0.21));
+      best = solve(profile, curve, rate, length, ceiling, desired, target.lufs, full);
       trials += best.trials;
     }
     change = best.change;
