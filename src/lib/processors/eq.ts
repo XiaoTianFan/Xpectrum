@@ -256,19 +256,32 @@ function convolve(planner: Convolution, planes: Float32Array[], response: Float6
     step = n / 2;
   const filter = planner(response);
   const { re, im } = filter;
-  const saved = planes.map(() => new Float32Array(radius));
   const data = [re, im];
-  for (let pos = 0; pos < planes[0].length; pos += step) {
-    re.fill(0);
-    im.fill(0);
-    const count = Math.min(step, planes[0].length - pos);
-    for (let c = 0; c < planes.length; c++) {
-      data[c].set(saved[c]);
-      data[c].set(planes[c].subarray(pos, pos + step + radius), radius);
-      if (count === step) saved[c].set(planes[c].subarray(pos + step - radius, pos + step));
+  for (let first = 0; first < planes.length; first += 2) {
+    const pair = planes.slice(first, first + 2);
+    const saved = pair.map(() => new Float32Array(radius));
+    for (let pos = 0; pos < pair[0].length; pos += step) {
+      re.fill(0);
+      im.fill(0);
+      let active = 0;
+      const count = Math.min(step, pair[0].length - pos);
+      for (let c = 0; c < pair.length; c++) {
+        const frame = data[c];
+        frame.set(saved[c]);
+        frame.set(pair[c].subarray(pos, pos + step + radius), radius);
+        if (count === step) saved[c].set(pair[c].subarray(pos + step - radius, pos + step));
+        // Include both halos so decays cross a silent block boundary.
+        // An entirely empty input must not receive FFT rounding noise
+        // from the other channel packed in the same complex transform.
+        let i = pos ? 0 : radius;
+        while (i < n && frame[i] === 0) i++;
+        if (i < n) active |= 1 << c;
+      }
+      if (!active) continue;
+      filter.run();
+      for (let c = 0; c < pair.length; c++)
+        if (active & (1 << c)) pair[c].set(data[c].subarray(radius, radius + count), pos);
     }
-    filter.run();
-    for (let c = 0; c < planes.length; c++) planes[c].set(data[c].subarray(radius, radius + count), pos);
   }
 }
 

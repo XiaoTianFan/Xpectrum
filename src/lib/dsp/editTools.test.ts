@@ -55,6 +55,24 @@ test('peak normalization uses a single gain, resolves intersample overs and leav
   normalize([zero], { kind: 'normalize', target: 0, truePeak: true }, detector, noop);
   assert.ok(zero.every((v) => v === 0));
 });
+test('Normalize leaves numerical silence alone and still raises quiet recordings', () => {
+  for (const truePeak of [false, true]) {
+    const opt = { kind: 'normalize' as const, target: -1, truePeak };
+    for (const level of [1e-39, 1e-14, 1e-10]) {
+      const dry = Float32Array.from({ length: 2500 }, (_, i) => level * Math.cos(0.1 * i));
+      const x = dry.slice();
+      const result = normalize([x], opt, detector, noop);
+      if (level < 1e-12) {
+        assert.match(result.note, /No gain/);
+        assert.deepEqual(x, dry);
+      } else assert.ok(x[0] > 0.4 && x[0] < 0.9);
+      const cached = dry.slice();
+      normalize([cached], opt, undefined, noop, result.measured);
+      assert.deepEqual(cached, x);
+    }
+  }
+});
+
 test('phase rotates by the requested angle at multiple frequencies without seams or channel bleed', () => {
   for (const hz of [40, 500, 8000, 20000]) {
     const theta = (2 * Math.PI * hz) / rate;

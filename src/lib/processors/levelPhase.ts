@@ -26,6 +26,9 @@ export function normalize(
     }
   }
   if (!peak) return { measured: 0, note: 'Silent recording · No gain applied.' };
+  // A null test or a silent channel after an FFT may contain nothing
+  // but rounding error. Do not turn it into a full-scale noise burst.
+  if (peak < 1e-12) return { measured: peak, note: 'Peak below −240 dB · No gain applied.' };
   const db = 20 * Math.log10(peak);
   // One constant gain across channels. Allow a small rounding margin for
   // float32 sample quantization and intersample reconstruction.

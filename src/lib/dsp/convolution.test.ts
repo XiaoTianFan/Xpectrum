@@ -58,8 +58,35 @@ test('narrow bass boosts and off-grid notches follow the requested linear-phase 
         [hz, f, actual, target].join(' '),
       );
     }
-    assert.ok(z.every((v) => Math.abs(v) < 1e-12));
+    assert.ok(z.every((v) => v === 0));
     assert.ok(x.every((v, j) => Math.abs(v - x[x.length - 1 - j]) < 1e-7));
+  }
+});
+
+test('linear EQ isolates each pair and preserves the last unpaired channel and filter tails', () => {
+  const dry = Array.from({ length: 5 }, (_, c) => {
+    const x = new Float32Array(65771);
+    if (c !== 1 && c !== 2) x[32767 + c] = 0.71 - c / 9;
+    return x;
+  });
+  for (const hz of [20, 4000]) {
+    const eq: EQ = {
+      kind: 'eq',
+      phase: 'linear',
+      amount: 100,
+      bands: [{ type: 'bell', hz, gain: 14, q: 12, enabled: true }],
+    };
+    const mixed = dry.map((x) => x.slice());
+    equalize(mixed, rate, eq, plan);
+    for (const [c, x] of mixed.entries()) {
+      if (c === 1 || c === 2) assert.deepEqual(x, dry[c]);
+      else {
+        const reference = dry[c].slice();
+        equalize([reference], rate, eq, plan);
+        assert.ok(Math.abs(x[32773]) > 1e-7);
+        assert.ok(x.every((v, i) => Math.abs(v - reference[i]) < 1e-8));
+      }
+    }
   }
 });
 
