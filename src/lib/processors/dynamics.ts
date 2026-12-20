@@ -28,24 +28,63 @@ export function peakTrace(planes: Float32Array[], rate: number): Trace {
 }
 const db = (value: number) => 10 ** (value / 20);
 
-// Forward and reverse bandpasses form a zero-phase sibilance band. Subtract
-// only its attenuated part so the rest of the signal stays time aligned.
+// Map the poles of a third-order Butterworth prototype to a bandpass.
+// Prewarp the lower edge and center separately to preserve the user's
+// center frequency even near Nyquist. Both passes use the same three
+// sections: unity at the center with zero phase and a flat passband.
 function focus(x: Float32Array, rate: number, hz: number) {
-  const w = (Math.PI * 2 * Math.min(hz, rate * 0.45)) / rate;
-  const alpha = Math.sin(w) / 1.6;
-  const b = alpha / (1 + alpha),
-    a1 = (-2 * Math.cos(w)) / (1 + alpha),
-    a2 = (1 - alpha) / (1 + alpha);
-  const y = x.slice();
+  const center = Math.PI * Math.min(hz / rate, 0.45);
+  // Roughly 1.4 octaves in the unwarped limit.
+  const k = Math.tan(center),
+    lower = Math.tan(center * 0.61);
+  const width = (k * k) / lower - lower;
+  function section(damping: number, square: number) {
+    const scale = 1 / (1 + damping + square);
+    return { b: width * scale, a1: 2 * (square - 1) * scale, a2: (square + 1 - damping) * scale };
+  }
+  const a = section(width, k * k);
+  // Complex conjugate poles each yield two roots of the band transform.
+  const r = -width / 4,
+    i = -Math.sqrt(3) * r;
+  const dx = r * r - i * i - k * k,
+    dy = 2 * r * i;
+  const length = Math.hypot(dx, dy);
+  const re = Math.sqrt((length + dx) / 2),
+    im = -Math.sqrt((length - dx) / 2);
+  const b = section(-2 * (r + re), (r + re) ** 2 + (i + im) ** 2);
+  const c = section(-2 * (r - re), (r - re) ** 2 + (i - im) ** 2);
+  const y = new Float32Array(x.length);
   for (const direction of [1, -1]) {
-    let z1 = 0,
-      z2 = 0;
-    for (let i = direction === 1 ? 0 : x.length - 1; i >= 0 && i < x.length; i += direction) {
-      const input = y[i],
-        v = b * input + z1;
-      z1 = z2 - a1 * v;
-      z2 = -b * input - a2 * v;
-      y[i] = v;
+    const first = direction > 0 ? 0 : x.length - 1,
+      end = direction > 0 ? x.length : -1;
+    const input = direction > 0 ? x : y;
+    let p = -input[first] * a.b,
+      q = p,
+      u = 0,
+      v = 0,
+      s = 0,
+      t = 0;
+    for (let j = first; j !== end; j += direction) {
+      // Stop recursive tails entering the subnormal range on silence.
+      if (
+        (j & 127) === 0 &&
+        Math.abs(p) + Math.abs(q) + Math.abs(u) + Math.abs(v) + Math.abs(s) + Math.abs(t) < 1e-32
+      ) {
+        p = q = u = v = s = t = 0;
+      }
+      const w = input[j] * a.b,
+        one = w + p;
+      p = q - a.a1 * one;
+      q = -w - a.a2 * one;
+      const z = one * b.b,
+        two = z + u;
+      u = v - b.a1 * two;
+      v = -z - b.a2 * two;
+      const h = two * c.b,
+        three = h + s;
+      s = t - c.a1 * three;
+      t = -h - c.a2 * three;
+      y[j] = three;
     }
   }
   return y;
@@ -57,42 +96,80 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss): Trace {
   const values = new Float32Array(Math.ceil(n / step));
   const bands = planes.map((x) => focus(x, rate, opt.frequency));
   const release = Math.exp((-1000 * step) / (opt.release * rate));
-  let env = 0;
-  for (let j = 0; j < values.length; j++) {
-    const start = j * step,
-      end = Math.min(n, start + step);
-    let reduction = 0;
-    for (let c = 0; c < planes.length; c++) {
-      let power = 0,
-        total = 0;
-      for (let i = start; i < end; i++) {
-        power += bands[c][i] ** 2;
-        total += planes[c][i] ** 2;
+  // Squared samples of high notes beat against Nyquist. Widen the
+  // normal 2 ms window at low sample rates to average that ripple.
+  const edge = rate / 2 - Math.min(opt.frequency, rate * 0.45);
+  const radius = Math.max(1, Math.ceil(rate / (edge * step)));
+  const guard = radius + 1;
+  // Prefix energies serve RMS, 6 ms prominence and both
+  // persistence checks without filtering the rest of the signal.
+  const power = new Float64Array(values.length + 1),
+    total = new Float64Array(values.length + 1);
+  for (let c = 0; c < planes.length; c++) {
+    const band = bands[c],
+      x = planes[c];
+    for (let j = 0; j < values.length; j++) {
+      let bp = 0,
+        tp = 0;
+      for (let i = j * step, end = Math.min(n, i + step); i < end; i++) {
+        bp += band[i] * band[i];
+        tp += x[i] * x[i];
       }
-      const excess = 10 * Math.log10(power / (end - start) + 1e-20) - opt.threshold;
-      // Reject ordinary treble leakage in bass-heavy and voiced passages.
-      const prominence = Math.min(1, Math.max(0, (power / (total + 1e-20) - 0.02) * 8));
-      reduction = Math.max(reduction, Math.min(opt.reduction, excess * 0.85) * prominence);
+      power[j + 1] = power[j] + bp;
+      total[j + 1] = total[j] + tp;
     }
-    env = Math.max(env * release, reduction);
-    values[j] = env;
+    const threshold = 10 ** (opt.threshold / 10);
+    for (let j = 0; j < values.length; j++) {
+      const a = Math.max(0, j - radius),
+        b = Math.min(values.length, j + radius);
+      const samples = Math.min(n, b * step) - a * step;
+      const sum = power[b] - power[a];
+      if (sum <= threshold * samples) continue;
+      // A single click can be much louder than an ess. Require some
+      // neighboring energy on either side, leaving room for attacks.
+      const left = j - guard,
+        right = j + guard;
+      const before = left >= 3 ? (power[left] - power[left - 3]) / (3 * step) : 0;
+      const after =
+        right + 3 <= values.length
+          ? (power[right + 3] - power[right]) / (Math.min(n, (right + 3) * step) - right * step)
+          : 0;
+      const meanSquare =
+        values.length >= 2 * (guard + 3) ? Math.min(sum / samples, 2.4 * Math.max(before, after)) : sum / samples;
+      if (meanSquare <= threshold) continue;
+      const excess = 10 * Math.log10(meanSquare / threshold);
+      const l = Math.max(0, j - 3),
+        r = Math.min(values.length, j + 3);
+      const prominence = Math.min(
+        1,
+        Math.max(0, ((power[r] - power[l]) / (total[r] - total[l] + 1e-20) - 0.075) / 0.17),
+      );
+      values[j] = Math.max(values[j], Math.min(opt.reduction, excess) * prominence);
+    }
   }
+  for (let i = 1; i < values.length; i++) values[i] = Math.max(values[i], values[i - 1] * release);
   for (let i = values.length - 2; i >= 0; i--) values[i] = Math.max(values[i], values[i + 1] * 0.6);
   const trace = peakTrace(planes, rate);
   trace.scale = opt.reduction;
+  let next = values.length ? 1 - db(-values[0]) : 0;
   for (let j = 0; j < values.length; j++) {
-    const g = 1 - db(-values[j]),
-      d = (1 - db(-(values[j + 1] ?? values[j])) - g) / step;
-    if (!g && !d) continue;
+    const g = next;
+    next = 1 - db(-(values[j + 1] ?? values[j]));
+    if (!g && !next) continue;
+    const d = (next - g) / step,
+      start = j * step,
+      end = Math.min(n, start + step);
     for (let c = 0; c < planes.length; c++) {
       let removed = 0;
-      for (let i = 0; i < step && j * step + i < n; i++) {
-        const change = bands[c][j * step + i] * (g + i * d);
-        planes[c][j * step + i] -= change;
+      const band = bands[c],
+        x = planes[c];
+      for (let i = start; i < end; i++) {
+        const change = band[i] * (g + (i - start) * d);
+        x[i] -= change;
         removed = Math.max(removed, Math.abs(change));
       }
       // Detection is stereo-linked. Do not paint the release onto silence.
-      if (removed > 1e-6) (c === 0 ? trace.values : trace.right)[j] = values[j];
+      if (removed > 1e-6) (c === 0 ? trace.values : trace.right)[j] = Math.max(values[j], values[j + 1] ?? 0);
     }
   }
   return trace;

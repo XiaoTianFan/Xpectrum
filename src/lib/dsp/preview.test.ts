@@ -175,3 +175,27 @@ test('pitch and stretch stream stereo pages at the cursor without rendering earl
     assert.ok(preview.read(1, 0, reader.chunk).every(Number.isFinite));
   }
 });
+
+test('De-ess avoids mistaking a click or sustained off-band notes for sibilance', () => {
+  const impulse = new Float32Array(rate);
+  impulse[rate / 2 + 23] = 1;
+  for (const dry of [impulse, tone(3500, 0.45), tone(12500, 0.45), tone(6500, 0.03)]) {
+    const wet = dry.slice();
+    const trace = deess([wet], rate, tools.deess);
+    assert.ok(!trace.values.some(Boolean));
+    assert.deepEqual(wet, dry);
+  }
+});
+
+test('De-ess follows RMS excess, keeps center gain calibrated and preserves relative channel levels', () => {
+  for (const sr of [8000, 16000, 44100, 48000, 96000, 192000]) {
+    const f = Math.min(6500, sr * 0.45);
+    const left = Float32Array.from({ length: sr }, (_, i) => Math.sin(2 * Math.PI * f * i / sr) * Math.SQRT2 * 0.1);
+    const right = left.map((v) => -v / 8);
+    const { values, right: quieter } = deess([left, right], sr, { ...tools.deess, frequency: f, threshold: -26 });
+    assert.ok(values[100] > 5.8 && values[100] < 6.5, sr + ' Hz RMS excess ' + values[100]);
+    assert.equal(quieter[100], values[100]);
+    assert.deepEqual(right, left.map((v) => -v / 8));
+    assert.ok(Math.abs(10 * Math.log10(power(left.subarray(sr / 10, sr * 0.9))) + 26) < 0.5);
+  }
+});
