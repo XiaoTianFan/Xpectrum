@@ -38,6 +38,11 @@ export interface Kernel {
   analyze(frames: number, height: number, top: number): void;
   gain(frames: number, delta: number, repeated?: boolean): void;
   mix?(offset: number, length: number, start: number, frames: number, owned: number): number;
+  peakPair?: {
+    fit(order: number, start1: number, end1: number, start2: number, end2: number): number;
+    first: Float64Array;
+    second: Float64Array;
+  };
   peakSurvey?(length: number, capacity: number): number;
   peakProjection?(lags: number, floor: number): void;
   roomCovariance?(length: number, lag: number, stride: number, taps: number): void;
@@ -53,6 +58,8 @@ interface Exports extends WebAssembly.Exports {
   row_bins(): number;
   normalization(): number;
   mix: Kernel['mix'];
+  peak_models(): number;
+  peak_pair: NonNullable<Kernel['peakPair']>['fit'] | undefined;
   peak_survey: Kernel['peakSurvey'];
   peak_projection: Kernel['peakProjection'];
   room_covariance: Kernel['roomCovariance'];
@@ -80,6 +87,11 @@ export function wasmKernel(instance: WebAssembly.Instance): Kernel {
     analyze: api.analyze,
     gain: api.gain,
     mix: api.mix,
+    peakPair: api.peak_pair && {
+      fit: api.peak_pair,
+      first: new Float64Array(memory, api.peak_models(), 49),
+      second: new Float64Array(memory, api.peak_models() + 49 * Float64Array.BYTES_PER_ELEMENT, 49),
+    },
     peakSurvey: api.peak_survey,
     peakProjection: api.peak_projection,
     roomCovariance: api.room_covariance,

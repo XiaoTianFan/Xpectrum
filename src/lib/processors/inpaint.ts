@@ -4,9 +4,9 @@ import { burg } from './prediction';
 // minimization). No prediction is trained across a missing interval.
 // All scratch buffers are reused between events, including the Toeplitz solve.
 export class GapPredictor {
-  private order: number;
+  readonly order: number;
   private slope: boolean;
-  private context: number;
+  readonly context: number;
   private forward: Float64Array;
   private backward: Float64Array;
   private filter: Float64Array;
@@ -69,12 +69,14 @@ export class GapPredictor {
   // Minimize ||A x||² for the unknown samples, retaining the observed
   // samples on both sides as equality constraints. AᵀA is symmetric
   // Toeplitz, so Levinson recursion needs no dense matrix or inverse.
-  predict(x: Float32Array, start: number, end: number, low = 0, high = x.length) {
+  // A paired fit can supply the same full-order polynomial. The solve
+  // below still uses this gap's own observed samples and width.
+  predict(x: Float32Array, start: number, end: number, low = 0, high = x.length, polynomial?: Float64Array) {
     const n = end - start;
     if (n <= 0 || n > this.result.length) return null;
-    const p = this.fit(x, start, end, low, high);
+    const p = polynomial ? this.order : this.fit(x, start, end, low, high);
     if (!p) return null;
-    const a = this.filter,
+    const a = polynomial ?? this.filter,
       r = this.corr,
       z = this.result,
       b = this.reverse;

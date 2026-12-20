@@ -334,6 +334,8 @@ struct Kernel {
     row_bins: [u16; M],
     normalization: Box<[f32]>,
     peaks: [f32; FRAMES],
+    models: [[f64; 49]; 2],
+    lattice: [Box<[v128]>; 2],
 }
 
 impl Kernel {
@@ -347,6 +349,8 @@ impl Kernel {
             row_bins: [0; M],
             normalization: vec![0.; 16 * HOP].into_boxed_slice(),
             peaks: [0.; FRAMES],
+            models: [[0.; 49]; 2],
+            lattice: std::array::from_fn(|_| vec![f64x2_splat(0.); 576].into_boxed_slice()),
         }
     }
 
@@ -749,5 +753,87 @@ pub fn peak_survey(length: usize, capacity: usize) -> usize {
         }
         out[..4].copy_from_slice(&[top, bottom, pos as f32, neg as f32]);
         n
+    })
+}
+
+// Two independent Burg fits at once. One peak per lane keeps each sum
+// in observation order, including near-singular, low-frequency signals.
+// Unequal contexts or an early stop use the portable fit instead.
+#[no_mangle]
+pub fn peak_models() -> *const f64 {
+    KERNEL.with_borrow(|k| k.models.as_ptr().cast())
+}
+#[no_mangle]
+pub fn peak_pair(p: usize, a: usize, b: usize, c: usize, d: usize) -> bool {
+    assert!(p > 0 && p <= 48 && a >= 6 * p && c >= 6 * p);
+    KERNEL.with_borrow_mut(|k| {
+        let n = 6 * p;
+        // Only the first 2*n elements are read, all refreshed below.
+        let zero = f64x2_splat(0.);
+        let [f, r] = &mut k.lattice;
+        let (mut power, mut cross, mut energy) = (zero, zero, zero);
+        for (base, u, v) in [(0, a - n, c - n), (n, b, d)] {
+            let l = &k.input[u..u + n];
+            let h = &k.input[v..v + n];
+            let mut prev = zero;
+            for i in 0..n {
+                let x = f64x2(l[i] as f64, h[i] as f64);
+                f[base + i] = x;
+                r[base + i] = x;
+                let xx = f64x2_mul(x, x);
+                power = f64x2_add(power, xx);
+                if i > 0 {
+                    cross = f64x2_add(cross, f64x2_mul(x, prev));
+                    energy = f64x2_add(energy, f64x2_add(xx, f64x2_mul(prev, prev)));
+                }
+                prev = x;
+            }
+        }
+        if v128_any_true(f64x2_eq(power, zero)) {
+            return false;
+        }
+        let floor = f64x2_mul(power, f64x2_splat(1e-10));
+        let ridge = f64x2_mul(power, f64x2_splat(1e-8));
+        let mut coeff = [zero; 49];
+        coeff[0] = f64x2_splat(1.);
+        for m in 1..=p {
+            if v128_any_true(f64x2_lt(energy, floor)) {
+                return false;
+            }
+            let alpha = f64x2_div(f64x2_mul(cross, f64x2_splat(-2.)), f64x2_add(energy, ridge));
+            for j in 1..=m / 2 {
+                let u = coeff[j];
+                let v = coeff[m - j];
+                coeff[j] = f64x2_add(u, f64x2_mul(alpha, v));
+                coeff[m - j] = f64x2_add(v, f64x2_mul(alpha, u));
+            }
+            coeff[m] = alpha;
+            if m == p {
+                break;
+            }
+            cross = zero;
+            energy = zero;
+            for base in [0, n] {
+                let forward = &mut f[base + m..base + n];
+                let backward = &mut r[base..base + n - m];
+                let mut prev = f64x2_add(backward[0], f64x2_mul(alpha, forward[0]));
+                forward[0] = f64x2_add(forward[0], f64x2_mul(alpha, backward[0]));
+                backward[0] = prev;
+                for (u, v) in forward.iter_mut().zip(backward).skip(1) {
+                    let w = f64x2_add(*u, f64x2_mul(alpha, *v));
+                    let t = f64x2_add(*v, f64x2_mul(alpha, *u));
+                    *u = w;
+                    *v = t;
+                    cross = f64x2_add(cross, f64x2_mul(w, prev));
+                    energy = f64x2_add(energy, f64x2_add(f64x2_mul(w, w), f64x2_mul(prev, prev)));
+                    prev = t;
+                }
+            }
+        }
+        for (i, &v) in coeff[..=p].iter().enumerate() {
+            k.models[0][i] = f64x2_extract_lane::<0>(v);
+            k.models[1][i] = f64x2_extract_lane::<1>(v);
+        }
+        true
     })
 }

@@ -313,3 +313,38 @@ test('peak survey preserves single hits, jitter and repeated extrema at chunk se
     assert.deepEqual(scanPeaks(blank, 12, kernel), scanPeaks(blank, 12));
   }
 });
+
+test('a paired peak fit reproduces separate scalar fits with mixed widths, incomplete edges and early stops', () => {
+  const pair = kernel.peakPair!;
+  assert.ok(pair);
+  let used = 0;
+  const paired = {
+    ...kernel,
+    peakPair: {
+      ...pair,
+      fit(...args: Parameters<typeof pair.fit>) {
+        const fitted = pair.fit(...args);
+        used += fitted;
+        return fitted;
+      },
+    },
+  };
+  const single = { ...kernel, peakPair: undefined };
+  for (const sr of [8000, 44100, 48000, 96000, 192000]) {
+    const x = Float32Array.from(
+      { length: 65536 + 333 },
+      (_, i) => 0.47 * Math.cos(i * 0.043) + 0.13 * Math.cos(i * 0.345) + 0.11 * Math.sin(i * i * 0.019),
+    );
+    for (const at of [3, 512, 920, 1320, 1877, 2119, 2960, 61922, 65531, x.length - 29]) {
+      x.fill(1, at, at + (at % 3 ? 15 : 3));
+    }
+    const y = x.slice();
+    const a = declip([x], sr, options, undefined, undefined, paired);
+    const b = declip([y], sr, options, undefined, undefined, single);
+    assert.deepEqual(a, b);
+    assert.deepEqual(x, y);
+  }
+  assert.ok(used >= 5);
+  kernel.input.fill(0, 0, 4000);
+  assert.equal(pair.fit(24, 400, 410, 2555, 2580), 0);
+});

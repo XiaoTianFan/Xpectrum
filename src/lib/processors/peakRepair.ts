@@ -451,6 +451,12 @@ export function declip(
         y = prior.subarray(0, total);
       shoulders(x, y, starts);
       z.set(x);
+      // Full, same-order contexts can be fitted together. Pair only
+      // neighbours. A partner or sinusoidal fit still takes precedence
+      // when we reach the second peak. Nothing has been written to y.
+      const pair = kernel && total <= kernel.input.length ? kernel.peakPair : undefined;
+      let pairedAt = -1,
+        copied = false;
       for (let k = 0; k < starts.length; k += 2) {
         const start = starts[k],
           end = starts[k + 1],
@@ -464,7 +470,25 @@ export function declip(
           continue;
         }
         const omega = harmonic(x, start, end, peak);
-        const fitted = omega ? null : (width <= 6 ? short : predictor).predict(y, start, end);
+        const model = width <= 6 ? short : predictor;
+        let polynomial: Float64Array | undefined;
+        if (!omega && pair && kernel) {
+          if (k === pairedAt) polynomial = pair.second;
+          else if (k + 3 < starts.length && width <= 256) {
+            const a = starts[k + 2],
+              b = starts[k + 3],
+              side = model.context;
+            if (b - a <= 256 && b - a <= 6 === width <= 6 && start >= side && b + side <= total) {
+              if (!copied) kernel.input.set(y);
+              copied = true;
+              if (pair.fit(model.order, start, end, a, b)) {
+                polynomial = pair.first;
+                pairedAt = k + 2;
+              }
+            }
+          }
+        }
+        const fitted = omega ? null : model.predict(y, start, end, 0, total, polynomial);
         const scale = omega ? 1 / Math.sin(omega * (width + 1)) : 0;
         if (!omega) damaged.push(start, end);
         for (let i = start; i < end; i++) {
