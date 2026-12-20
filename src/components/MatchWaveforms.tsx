@@ -67,21 +67,29 @@ const Lane = memo(function Lane({
           const size = peaks[i] * gain;
           ctx.fillRect(left + i, (h - size) / 2, 1, size);
         }
-        ctx.fillStyle = '#b53f08';
-        // Preserve all positions in the edit, coalescing only markers that
-        // collide at this overview's resolution.
+        if (!lane.pins.length) return;
+        // Outline the markers against every take color. Thin out overlapping
+        // symbols at overview scale only, keeping every underlying pin intact.
+        ctx.fillStyle = getComputedStyle(el).getPropertyValue('--stretch-pin').trim();
+        ctx.strokeStyle = '#fff';
+        ctx.lineWidth = 2.5 * scale;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
         let prev = -Infinity;
         for (const pin of lane.pins) {
-          const px = x(pin);
-          if (px - prev < 3 * scale) continue;
+          const px = Math.round(x(pin));
+          if (px - prev < 12 * scale) continue;
           prev = px;
-          ctx.beginPath();
-          ctx.moveTo(px - 2.7 * scale, 0);
-          ctx.lineTo(px + 2.7 * scale, 0);
-          ctx.lineTo(px, 5 * scale);
-          ctx.fill();
-          ctx.fillRect(px, 0, scale, 8 * scale);
+          ctx.moveTo(px - 4 * scale, scale);
+          ctx.lineTo(px + 4 * scale, scale);
+          ctx.lineTo(px + scale, 6 * scale);
+          ctx.lineTo(px + scale, 10 * scale);
+          ctx.lineTo(px - scale, 10 * scale);
+          ctx.lineTo(px - scale, 6 * scale);
+          ctx.closePath();
         }
+        ctx.stroke();
+        ctx.fill();
       }
       frame = requestAnimationFrame(paint);
     }

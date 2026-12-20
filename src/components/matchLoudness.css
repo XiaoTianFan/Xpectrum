@@ -100,10 +100,10 @@
 .match-actions p {grid-column:1/-1;color:#ad3214;}
 .match-actions .utility-button {white-space:normal;line-height:1.25;padding:5px;font-size:clamp(12px,3vw,14px);}
 .match-off {font-weight:700;min-height:36px;font-size:13px;color:var(--color-brand-blue);}
-.match-waveforms {margin:12px 0 6px;background:white;border:1px solid var(--color-surface-border);border-radius:7px;padding:7px 9px 9px;}
+.match-waveforms {--stretch-pin:#005c53;margin:12px 0 6px;background:white;border:1px solid var(--color-surface-border);border-radius:7px;padding:7px 9px 9px;}
 .match-waveforms figcaption {display:flex;gap:10px;align-items:center;font-size:11px;flex-wrap:wrap;line-height:1.25;font-weight:650;margin-bottom:6px;}
 .match-waveforms figcaption span::before {content:"";display:inline-block;vertical-align:middle;margin-right:4px;background:#c8ddff;width:10px;height:10px;border-radius:2px;}
-.match-waveforms figcaption span + span::before {background:#b53f08;clip-path:polygon(0 0, 100% 0, 50% 100%);}
+.match-waveforms figcaption span + span::before {background:var(--stretch-pin);clip-path:polygon(0 0, 100% 0, 62% 56%, 62% 100%, 38% 100%, 38% 56%);}
 .match-waveforms strong {margin-left:auto;font-variant-numeric:tabular-nums;}
 .match-lanes {position:relative;display:grid;gap:3px;margin-left:21px;}
 .match-lanes > div:has(canvas) {position:relative;}
