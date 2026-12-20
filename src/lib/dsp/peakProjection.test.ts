@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { declip } from '../processors/dynamics';
+import { scanPeaks } from '../processors/peakRepair';
 import { PeakCache } from '../processors/peakCache';
 import { toolsFor } from '../processors/model';
 import { wasmKernel } from './kernel';
@@ -281,5 +282,34 @@ test('wide-baseline pitch fitting resolves 16-bit bass curvature at high sample 
       'Low-frequency prediction lost precision at ' + sr + ' Hz',
     );
     assert.ok(rebuilt.every((v, i) => Math.abs(clipped[i]) === 1 || v === clipped[i]));
+  }
+});
+
+test('peak survey preserves single hits, jitter and repeated extrema at chunk seams and partial vectors', () => {
+  assert.ok(kernel.peakSurvey);
+  const block = kernel.input.length - 8;
+  for (let tail = 0; tail < 8; tail++) {
+    const x = Float32Array.from(
+      { length: 2 * block + tail },
+      (_, i) => (i < block / 2 ? 0.72 : 0.96) * Math.sin(i * 0.03),
+    );
+    x.fill(0.8, 7, 25);
+    x.fill(-0.81, 44, 89);
+    x.fill(1, block - 2, block + 2);
+    x.fill(-1, 2 * block - 3, x.length);
+    x.set([0.01, 1, 0.01, 0.99, 0.99009, 0.98995, 0.1], block + 52);
+    const ref = scanPeaks(x, x.length);
+    const measured = scanPeaks(x, x.length, kernel);
+    const { positions, ...summary } = measured;
+    const { positions: expected, ...stats } = ref;
+    assert.deepEqual(summary, stats);
+    assert.equal(summary.positive, 3);
+    assert.equal(summary.negative, tail + 2);
+    const candidates = new Set(positions);
+    for (const at of expected!) assert.ok(candidates.has(at), 'Missed candidate at ' + at);
+    for (const at of [block - 2, block + 53, block + 55, 2 * block - 3]) assert.ok(candidates.has(at));
+    assert.equal(scanPeaks(x, 2, kernel).positions, undefined);
+    const blank = new Float32Array(tail);
+    assert.deepEqual(scanPeaks(blank, 12, kernel), scanPeaks(blank, 12));
   }
 });

@@ -209,33 +209,73 @@ export function applyPeaks(
 // clipped sample must be a repeated extreme. A longer plateau must have
 // a neighbour within the dither tolerance. The index is a superset and
 // never makes a repair decision. Dense inputs fall back to a linear scan.
-export function scanPeaks(samples: Float32Array, capacity = 0) {
+export function scanPeaks(samples: Float32Array, capacity = 0, kernel?: Kernel) {
   let indices = capacity ? new Uint32Array(Math.min(capacity, samples.length)) : undefined;
   let n = 0;
   let top = 0,
     bottom = 0,
     positive = 0,
     negative = 0;
+  if (kernel?.peakSurvey) {
+    const { input, output, peakSurvey } = kernel;
+    // Keep a real neighbour at each seam, plus room for the last
+    // four-lane read. Extrema of a chunk can admit extra starts but
+    // can never hide a global extreme. Counts use only the global pair.
+    const block = input.length - 8;
+    for (let i = 0; i < samples.length; i += block) {
+      const end = Math.min(i + block, samples.length);
+      input[0] = i ? samples[i - 1] : NaN;
+      input.set(samples.subarray(i, end), 1);
+      input[end - i + 1] = end < samples.length ? samples[end] : NaN;
+      const count = peakSurvey(end - i, indices ? Math.max(1, indices.length - n) : 0);
+      if (output[0] > top) {
+        top = output[0];
+        positive = 0;
+      }
+      if (output[1] < bottom) {
+        bottom = output[1];
+        negative = 0;
+      }
+      if (output[0] === top) positive += output[2];
+      if (output[1] === bottom) negative += output[3];
+      if (!indices) continue;
+      if (n + count > indices.length) indices = undefined;
+      else for (let j = 0; j < count; j++) indices[n++] = i + output[j + 4];
+    }
+    return { top, bottom, positive, negative, positions: indices?.slice(0, n) };
+  }
+  let previous = NaN;
   for (let i = 0; i < samples.length; i++) {
     const v = samples[i];
-    if (v > top) {
-      top = v;
-      positive = 0;
+    if (v >= top) {
+      if (v > top) {
+        top = v;
+        positive = 0;
+      } else if (v === previous) positive++;
     }
-    if (v < bottom) {
-      bottom = v;
-      negative = 0;
+    if (v <= bottom) {
+      if (v < bottom) {
+        bottom = v;
+        negative = 0;
+      } else if (v === previous) negative++;
     }
-    if (v === top && samples[i - 1] === v) positive++;
-    if (v === bottom && samples[i - 1] === v) negative++;
-    if (!indices || v === 0) continue;
-    if (v !== top && v !== bottom) {
-      const difference = Math.abs(samples[i + 1] - v);
-      if (difference > 3.25 / 32768 + Math.abs(v) * 1e-7 || difference > Math.abs(v) * 0.001) continue;
-    }
-    if (v > 0 ? v > samples[i - 1] : v < samples[i - 1]) {
-      if (n < indices.length) indices[n++] = i;
-      else indices = undefined;
+    previous = v;
+  }
+  if (indices) {
+    for (let i = 1; i < samples.length - 1; i++) {
+      const v = samples[i],
+        delta = Math.abs(samples[i + 1] - v),
+        amp = Math.abs(v);
+      if (delta > 3.25 / 32768 + amp * 1e-7 || delta > amp * 0.001) {
+        if (v !== top && v !== bottom) continue;
+      }
+      if (v > 0 ? v > samples[i - 1] : v < 0 && v < samples[i - 1]) {
+        if (n === indices.length) {
+          indices = undefined;
+          break;
+        }
+        indices[n++] = i;
+      }
     }
   }
 
@@ -345,7 +385,7 @@ export function declip(
     limit = Math.max(2, Math.round((rate * opt.maxMs) / 1000));
   const trace = peakTrace(planes, rate);
   if (!opt.strength) return { trace, note: '0 peaks restored' };
-  const info = memo?.survey ?? planes.map((x) => scanPeaks(x));
+  const info = memo?.survey ?? planes.map((x) => scanPeaks(x, 0, kernel));
   if (info.every(({ top, bottom }) => Math.max(top, -bottom) < threshold)) return { trace, note: '0 peaks restored' };
 
   // Keep the STFT grid, overlap and predictor context continuous when

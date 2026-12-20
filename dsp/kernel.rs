@@ -682,3 +682,72 @@ pub fn room_covariance(length: usize, lag: usize, stride: usize, taps: usize) {
         }
     });
 }
+
+// Input has one real neighbour at each end (NaN where absent). Reduction
+// over the chunk returns both extrema, their counts of adjacent equal pairs,
+// and a sparse superset of possible plateau starts. All indices are <2^24.
+// The exact detector, including dither tolerance, remains in findPeaks.
+#[no_mangle]
+pub fn peak_survey(length: usize, capacity: usize) -> usize {
+    assert!(length + 5 <= SAMPLES);
+    KERNEL.with_borrow_mut(|k| {
+        let x = &k.input;
+        let out = &mut k.output;
+        let zero = f32x4_splat(0.);
+        let (mut hi, mut lo) = (zero, zero);
+        let whole = length & !3;
+        for i in (0..whole).step_by(4) {
+            let v = read4(&x[1 + i..]);
+            hi = f32x4_pmax(hi, v);
+            lo = f32x4_pmin(lo, v);
+        }
+        let max = |x| {
+            f32x4_extract_lane::<0>(x)
+                .max(f32x4_extract_lane::<1>(x))
+                .max(f32x4_extract_lane::<2>(x))
+                .max(f32x4_extract_lane::<3>(x))
+        };
+        let (mut top, mut bottom) = (max(hi), -max(f32x4_neg(lo)));
+        for &v in &x[whole + 1..length + 1] {
+            top = top.max(v);
+            bottom = bottom.min(v);
+        }
+        let (mut pos, mut neg, mut n) = (0, 0, 0);
+        for i in (0..length).step_by(4) {
+            let prev = read4(&x[i..]);
+            let v = read4(&x[1 + i..]);
+            let high = f32x4_eq(v, f32x4_splat(top));
+            let low = f32x4_eq(v, f32x4_splat(bottom));
+            let repeated = f32x4_eq(v, prev);
+            let valid = if i < whole {
+                15
+            } else {
+                (1 << (length - i)) - 1
+            };
+            pos += (i32x4_bitmask(v128_and(high, repeated)) & valid).count_ones();
+            neg += (i32x4_bitmask(v128_and(low, repeated)) & valid).count_ones();
+            if capacity == 0 || n > capacity {
+                continue;
+            }
+            let a = f32x4_abs(v);
+            let diff = f32x4_abs(f32x4_sub(read4(&x[2 + i..]), v));
+            let bound = f32x4_pmin(
+                f32x4_mul(a, f32x4_splat(0.001001)),
+                f32x4_add(f32x4_splat(0.0000992), f32x4_mul(a, f32x4_splat(1.001e-7))),
+            );
+            let near = v128_or(v128_or(high, low), f32x4_le(diff, bound));
+            let slope = v128_or(
+                f32x4_gt(v, f32x4_pmax(prev, zero)),
+                f32x4_lt(v, f32x4_pmin(prev, zero)),
+            );
+            let mut bits = i32x4_bitmask(v128_and(near, slope)) & valid;
+            while bits != 0 {
+                out[4 + n] = (i + bits.trailing_zeros() as usize) as f32;
+                n += 1;
+                bits &= bits - 1;
+            }
+        }
+        out[..4].copy_from_slice(&[top, bottom, pos as f32, neg as f32]);
+        n
+    })
+}

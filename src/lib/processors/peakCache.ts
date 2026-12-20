@@ -94,7 +94,7 @@ export class PeakCache {
     const key = (plan: PeakPlan) => plan.base * channels + plan.channel;
     let remaining = this.maxPages * 65536,
       complete = true;
-    this.survey ??= planes.map((x) => scanPeaks(x, Math.floor(remaining / 16 / channels)));
+    this.survey ??= planes.map((x) => scanPeaks(x, Math.floor(remaining / 16 / channels), kernel));
     for (const s of this.survey) remaining -= s.positions?.byteLength ?? 0;
     const memo: PeakMemo = {
       survey: this.survey,

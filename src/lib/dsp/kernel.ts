@@ -38,6 +38,7 @@ export interface Kernel {
   analyze(frames: number, height: number, top: number): void;
   gain(frames: number, delta: number, repeated?: boolean): void;
   mix?(offset: number, length: number, start: number, frames: number, owned: number): number;
+  peakSurvey?(length: number, capacity: number): number;
   peakProjection?(lags: number, floor: number): void;
   roomCovariance?(length: number, lag: number, stride: number, taps: number): void;
   readBand(frames: number, width: number): void;
@@ -52,6 +53,7 @@ interface Exports extends WebAssembly.Exports {
   row_bins(): number;
   normalization(): number;
   mix: Kernel['mix'];
+  peak_survey: Kernel['peakSurvey'];
   peak_projection: Kernel['peakProjection'];
   room_covariance: Kernel['roomCovariance'];
   levels(): number;
@@ -78,6 +80,7 @@ export function wasmKernel(instance: WebAssembly.Instance): Kernel {
     analyze: api.analyze,
     gain: api.gain,
     mix: api.mix,
+    peakSurvey: api.peak_survey,
     peakProjection: api.peak_projection,
     roomCovariance: api.room_covariance,
     readBand: api.read_band,
