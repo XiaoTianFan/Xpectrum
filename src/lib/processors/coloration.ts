@@ -1,4 +1,4 @@
-import { interpolation4x } from '../metering/truePeak';
+import { portableOversampler, residual, type Oversampler } from './oversample';
 import { shiftFormants } from './envelope';
 import { zeroPhaseHighpass } from './stereoWidth';
 import type { Progress } from './repair';
@@ -62,33 +62,6 @@ function shaper(style: Shape, drive: number): Transfer {
   return (x) => amount * (trim * curve(gain * x) - x);
 }
 
-// 2x oversampling with the same symmetric Blackman-sinc half-sample
-// interpolator as the true peak meter. Apply its transpose to decimate
-// only the new content. This centers the result with no dry-path latency.
-const kernel = interpolation4x.middle;
-const half = kernel.length / 2;
-function residual(x: Float32Array, between: Float32Array, transfer: Transfer) {
-  const n = x.length;
-  for (let i = 1 - half; i < n + half; i++) {
-    let v = 0;
-    if (i >= half && i <= n - half) {
-      for (let k = 0; k < half; k++) v += (x[i - 1 - k] + x[i + k]) * kernel[half + k];
-    } else {
-      for (let k = 0; k < half; k++) {
-        const a = Math.max(0, Math.min(n - 1, i - 1 - k)),
-          b = Math.max(0, Math.min(n - 1, i + k));
-        v += (x[a] + x[b]) * kernel[half + k];
-      }
-    }
-    between[i + half - 1] = transfer(v);
-  }
-  for (let i = 0; i < n; i++) {
-    let v = 0;
-    for (let k = 0; k < half; k++) v += (between[i + half - 1 - k] + between[i + half + k]) * kernel[half + k];
-    x[i] = 0.5 * (transfer(x[i]) + v);
-  }
-}
-
 function driveBands(opt: Coloration['saturation']): ColorBand[] {
   if (!opt.on) return [];
   return opt.multi ? opt.bands : [{ ...opt, hz: 0, initialHz: 0 }];
@@ -105,14 +78,17 @@ export function neutralColoration(opt: Coloration) {
   );
 }
 
-function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progress: Progress) {
+function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progress: Progress, engine?: Oversampler) {
   const { overdrive, exciter } = opt;
   const bands = driveBands(opt.saturation);
   const saturation = bands.some((b) => b.drive);
   const over = overdrive.on && overdrive.drive;
   const excite = exciter.on && exciter.amount;
   if (!saturation && !over && !excite) return;
+  engine ??= portableOversampler();
   const transfers = bands.map((b) => shaper(b.style, b.drive));
+  const extra =
+    overdrive.style === 'fold' ? Math.max(0, Math.ceil((overdrive.drive - 12) / 6)) : overdrive.drive > 18 ? 1 : 0;
   const distort = shaper(overdrive.style, overdrive.drive);
   const even = exciter.harmonics === 'odd' ? 0 : 1;
   const odd = exciter.harmonics === 'even' ? 0 : 1;
@@ -130,8 +106,7 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
   const work = new Float32Array(size),
     band = new Float32Array(size),
     previous = new Float32Array(size);
-  const next = new Float32Array(size),
-    between = new Float32Array(size + kernel.length);
+  const next = new Float32Array(size);
   const dc = Math.exp((-2 * Math.PI * 8) / rate);
   for (let c = 0; c < planes.length; c++) {
     const x = planes[c];
@@ -161,7 +136,7 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
           } else upper.fill(0);
           if (bands[j].drive) {
             for (let i = 0; i < count; i++) part[i] = remainder[i] - upper[i];
-            residual(part, between, transfers[j]);
+            residual(part, engine, transfers[j]);
             for (let i = 0; i < count; i++) wet[i] += part[i];
           }
           [upper, remainder] = [remainder, upper];
@@ -169,7 +144,10 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
       }
       if (over) {
         part.set(wet);
-        residual(part, between, distort);
+        residual(part, engine, distort, {
+          depth: extra,
+          fold: overdrive.style === 'fold' ? 10 ** (overdrive.drive / 20) : 0,
+        });
         const high = next.subarray(0, count);
         high.set(part);
         zeroPhaseHighpass(high, rate, overdrive.tone);
@@ -178,7 +156,7 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
       if (excite) {
         part.set(wet);
         zeroPhaseHighpass(part, rate, exciter.frequency);
-        residual(part, between, addHarmonics);
+        residual(part, engine, addHarmonics);
         zeroPhaseHighpass(part, rate, exciter.frequency);
         for (let i = 0; i < count; i++) wet[i] += part[i];
       }
@@ -193,14 +171,20 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
   }
 }
 
-export function colorize(input: Float32Array[], rate: number, opt: Coloration, progress: Progress) {
+export function colorize(
+  input: Float32Array[],
+  rate: number,
+  opt: Coloration,
+  progress: Progress,
+  engine?: Oversampler,
+) {
   if (neutralColoration(opt)) return input;
   const mix = opt.mix / 100;
   const trim = 10 ** (opt.output / 20);
   let planes = mix && mix < 1 ? input.map((x) => x.slice()) : input;
   if (mix) {
     const formant = opt.formant.on && opt.formant.shift;
-    nonlinear(planes, rate, opt, (n) => progress(n * (formant ? 0.5 : 1)));
+    nonlinear(planes, rate, opt, (n) => progress(n * (formant ? 0.5 : 1)), engine);
     if (formant) planes = shiftFormants(planes, rate, formant, opt.formant.smoothing, (n) => progress(0.5 + 0.5 * n));
   }
   for (let c = 0; c < planes.length; c++) {

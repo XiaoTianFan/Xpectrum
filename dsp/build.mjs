@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { chmodSync } from 'node:fs';
 
-for (const name of ['kernel', 'ceiling', 'separator', 'separator-scalar', 'scnet']) {
+for (const name of ['kernel', 'ceiling', 'oversample', 'separator', 'separator-scalar', 'scnet']) {
   const scalar = name === 'separator-scalar';
   const output = `src/lib/dsp/${name}.wasm`;
   execFileSync('rustc', [

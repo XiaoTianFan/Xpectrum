@@ -6,6 +6,7 @@ import { deplosive } from './deplosive';
 import { normalize, rotate } from './levelPhase';
 import type { NoiseReading } from './noiseCurve';
 import { loadDetector } from './trueCeiling';
+import { loadOversampler } from './oversample';
 import { clip } from './clipper';
 import { deess, declip, fade, image, peakTrace, trimGate, type Trace } from './dynamics';
 import { selectionSpans } from '../dsp/playbackLoop';
@@ -55,7 +56,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ planes, note } = mixChannels(planes, rate, effect));
         break;
       case 'coloration':
-        planes = colorize(planes, rate, effect, progress);
+        planes = colorize(planes, rate, effect, progress, await loadOversampler());
         break;
       case 'dereverb':
         ({ planes, trace, note } = dereverb(planes, rate, effect, progress));
@@ -69,9 +70,14 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       case 'deess':
         trace = deess(planes, rate, effect);
         break;
-      case 'clipper':
-        ({ trace, note } = clip(planes, rate, effect, effect.truePeak ? await loadDetector() : undefined, progress));
+      case 'clipper': {
+        const [detector, sampler] = await Promise.all([
+          effect.truePeak ? loadDetector() : undefined,
+          effect.truePeak || effect.oversample ? loadOversampler() : undefined,
+        ]);
+        ({ trace, note } = clip(planes, rate, effect, detector, progress, sampler));
         break;
+      }
       case 'declip':
         ({ trace, note } = declip(planes, rate, effect));
         break;
