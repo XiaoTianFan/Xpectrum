@@ -19,7 +19,7 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const metering = view === 'metering';
   const video = useAppStore(state => state.video);
-  const docked = useAppStore(s => s.processorPanel !== null ||
+  const docked = useAppStore(s => s.processorPanel !== null || s.findingSimilar ||
     (s.activeTab === 'analysis' && s.currentHistoryIndex >= 0)) && toolsOpen && !metering;
   const warning = useAppStore(state => state.processingWarning);
   const clearWarning = useAppStore(state => state.setProcessingWarning);

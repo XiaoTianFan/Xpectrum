@@ -1,3 +1,4 @@
+import { normalize, rotate } from './levelPhase';
 import type { NoiseReading } from './noiseCurve';
 import { loadDetector } from './trueCeiling';
 import { clip } from './clipper';
@@ -19,6 +20,7 @@ type Job = {
   effect: Exclude<Effect, { kind: 'stems' }>;
   region: Region;
   span: SampleSpan;
+  measured?: number;
 };
 
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
@@ -32,6 +34,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
   };
   let { planes } = data;
   try {
+    let angles: number[], measured: number;
     let report: TargetReport, note: string, map: Point[], trace: Trace, hum: HumTrace, noise: NoiseReading[];
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
     switch (effect.kind) {
@@ -54,6 +57,21 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       case 'image':
         planes = image(planes, rate, effect, progress);
+        break;
+      case 'normalize':
+        ({ measured, note } = normalize(
+          planes,
+          effect,
+          effect.truePeak && data.measured === undefined ? await loadDetector() : undefined,
+          progress,
+          data.measured,
+        ));
+        break;
+      case 'phase':
+        ({ planes, angles } = rotate(planes, rate, effect, progress));
+        note =
+          (effect.linked ? 'Linked rotation ' : 'Rotation ') +
+          (effect.linked ? angles.slice(0, 1) : angles).map((a) => a.toFixed(1) + '°').join(' / ');
         break;
       case 'fade':
         fade(planes, selectionSpans(region.selections, planes[0].length), effect);
@@ -114,7 +132,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     }
     if (!Number.isFinite(peak)) throw Error('Invalid audio output. Reduce the gain or check the source.');
     self.postMessage(
-      { planes, peak, overs, trace, hum, noise, report, note, map },
+      { planes, peak, overs, angles, measured, trace, hum, noise, report, note, map },
       { transfer: planes.map((x) => x.buffer) },
     );
   } catch (e) {

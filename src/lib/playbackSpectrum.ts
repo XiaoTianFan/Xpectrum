@@ -1,3 +1,6 @@
+import { fft } from './fft';
+import type { PcmAudio } from './dsp/pcm';
+
 // AnalyserNode reports a Blackman-windowed DFT normalized by N. A unit
 // sine on a bin has magnitude .42 / 2. Average *power* between channels
 // so wide or opposite-polarity signals do not disappear in a mono sum.
@@ -31,7 +34,7 @@ export function spectrumTrace(rate: number, fftSize: number, low: number, high: 
   };
 }
 
-export function tapSpectrum(output: AudioWorkletNode, low: number, high: number, columns: number) {
+export function tapSpectrum(output: AudioWorkletNode, low: number, high: number, columns: number, bus=0) {
   const ctx = output.context;
   const fftSize = ctx.sampleRate > 48000 ? 16384 : ctx.sampleRate > 24000 ? 8192 : 4096;
   const split = ctx.createChannelSplitter(2);
@@ -46,7 +49,7 @@ export function tapSpectrum(output: AudioWorkletNode, low: number, high: number,
   let previous = ctx.currentTime;
   let session: number, clearUntil = 0;
   // This is an analysis-only branch. Never reroute or duplicate playback.
-  output.connect(split);
+  output.connect(split,bus);
   return {
     output,
     read(nextSession: number) {
@@ -66,11 +69,33 @@ export function tapSpectrum(output: AudioWorkletNode, low: number, high: number,
     stop() {
       // A sample-rate change may already have disconnected the whole graph.
       try {
-        output.disconnect(split);
+        output.disconnect(split,bus);
       } catch {
         /* The worklet was disposed. */
       }
       split.disconnect();
     },
   };
+}
+
+// Linear-phase EQ is rendered ahead of playback. Its worklet input is
+// already processed, so analyze the corresponding original PCM window.
+// One complex FFT packs the two real channels, including anti-phase audio.
+export function sourceSpectrum(rate:number,low:number,high:number,columns:number){
+ const n=rate>48000?16384:rate>24000?8192:4096;
+ const r=new Float32Array(n),q=new Float32Array(n),bins=new Float32Array(n/2);
+ const window=Float32Array.from({length:n},(_,i)=>.42-.5*Math.cos(2*Math.PI*i/n)+.08*Math.cos(4*Math.PI*i/n));
+ const trace=spectrumTrace(rate,n,low,high,columns);
+ return (audio:PcmAudio,end:number,volume:number,elapsed:number)=>{
+   end=Math.max(0,Math.min(audio.length,Math.round(end)));
+   const count=Math.min(n,end);
+   for (const [c,x] of [r,q].entries()){
+     x.fill(0,0,n-count);
+     if(count)audio.copyTo(x,n-count,Math.min(c,audio.numberOfChannels-1),end-count,count);
+     for(let i=n-count;i<n;i++)x[i]*=window[i];
+   }
+   fft(r,q);
+   for(let i=1;i<n/2;i++)bins[i]=10*Math.log10((r[i]**2+q[i]**2+r[n-i]**2+q[n-i]**2)/(4*n*n))+volume;
+   return trace(bins,bins,elapsed);
+ };
 }

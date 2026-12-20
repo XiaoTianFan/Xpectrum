@@ -1,6 +1,6 @@
 import { StereoWidth } from './StereoWidth';
 import { levelLimits } from '../../lib/analysis/levelOverlay';
-import { fadeGain } from '../../lib/processors/dynamics';
+import { FadeCurve } from './FadeCurve';
 import { useAppStore } from '../../store';
 import type { Tools } from '../../lib/processors/model';
 import { parameterReset } from '../parameterReset';
@@ -38,18 +38,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
             ['slow', 'Exponential (square)'],
           ]}
         />
-        <svg viewBox="0 0 200 52" className="w-full rounded bg-white" aria-label={'Fade ' + v.direction + ' curve'}>
-          <polyline
-            stroke="#002fa7"
-            strokeWidth="2"
-            fill="none"
-            points={Array.from({ length: 101 }, (_, j) => {
-              const t = (v.direction === 'in' ? j : 100 - j) / 100;
-              const gain = fadeGain(t, v.curve);
-              return 2 + j * 1.96 + ',' + (49 - 46 * gain);
-            }).join(' ')}
-          />
-        </svg>
+        <FadeCurve value={v} />
       </>
     );
   if (v.kind === 'image')

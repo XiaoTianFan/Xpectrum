@@ -5,7 +5,7 @@ import type { NoiseGate, GateTrace } from './gate';
 
 export type DeEss = { kind: 'deess'; frequency: number; threshold: number; reduction: number; release: number };
 export type DeClip = { kind: 'declip'; threshold: number; strength: number; maxMs: number };
-export type Fade = { kind: 'fade'; direction: 'in' | 'out'; curve: 'linear' | 'power' | 'smooth' | 'slow' };
+export type Fade = { kind: 'fade'; direction: 'in' | 'out'; bend?: number; curve: 'linear' | 'power' | 'smooth' | 'slow' };
 export type Image = {
   kind: 'image';
   left: number;
@@ -164,7 +164,10 @@ export function declip(planes: Float32Array[], rate: number, opt: DeClip) {
   };
 }
 
-export function fadeGain(t: number, curve: Fade['curve']) {
+export function fadeGain(t: number, curve: Fade['curve'], bend = 0) {
+  // Warp progress monotonically, keeping both endpoints and the original
+  // shape at zero. Linear stays invariant with any previous bend setting.
+  if (curve !== 'linear' && bend) t = t / (t + (1-t) * 2 ** (-bend/40));
   if (curve === 'smooth') return t * t * (3 - 2*t);
   if (curve === 'power') return Math.sin((t * Math.PI) / 2);
   if (curve === 'slow') return t*t;
@@ -175,7 +178,7 @@ export function fade(planes: Float32Array[], spans: SampleSpan[], opt: Fade) {
   for (const { start, end } of spans) {
     for (let i = start; i < end; i++) {
       const t = (opt.direction === 'in' ? i - start : end - 1 - i) / Math.max(1, end - start - 1);
-      const gain = fadeGain(t, opt.curve);
+      const gain = fadeGain(t, opt.curve,opt.bend);
       for (const x of planes) x[i] *= gain;
     }
   }

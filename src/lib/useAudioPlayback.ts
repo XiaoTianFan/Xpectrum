@@ -42,9 +42,9 @@ export function observePlayback(listener: PlayedRange) {
 // Tap the actual output after preview processing, rate changes and gain.
 // Use the existing position reports for timing, including after a new
 // worklet replaces the previous one on a sample-rate change.
-export function observePlaybackOutput(draw: (node: AudioWorkletNode, session: number) => void) {
-  return observePlayback(() => {
-    if (workletNode && useAppStore.getState().isPlaying) draw(workletNode, session);
+export function observePlaybackOutput(draw: (node: AudioWorkletNode, session: number, end:number) => void) {
+  return observePlayback((_,start,end,source) => {
+    if (workletNode && useAppStore.getState().isPlaying) draw(workletNode, session,source instanceof PlaybackLoop ? source.sampleAt(end) : end);
   });
 }
 
@@ -361,7 +361,7 @@ async function ensurePlaybackGraph(buffer: PcmAudio, stream: boolean) {
   if (!workletNode) {
     // Cache the module per context. Pausing during download must not connect
     // the output until the next Play, or register the processor twice.
-    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=7`);
+    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=8`);
     try {
       await playbackModule;
     } catch (error) {
@@ -436,8 +436,9 @@ function outputChannels(buffer: PcmAudio) {
 function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
   workletNode = new AudioWorkletNode(context, 'xpectrum-playback-processor', {
     numberOfInputs: 0,
-    numberOfOutputs: 1,
-    outputChannelCount: [outputChannels(buffer)],
+    // Output 1 is analysis-only. Only output 0 connects to the speakers.
+    numberOfOutputs: 2,
+    outputChannelCount: [outputChannels(buffer), outputChannels(buffer)],
     channelCount: outputChannels(buffer),
     channelCountMode: 'explicit',
     channelInterpretation: 'speakers',

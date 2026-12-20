@@ -1,3 +1,4 @@
+import type { Normalize, Phase } from './levelPhase';
 import { noiseBands, type NoiseReading } from './noiseCurve';
 import { flatMix, type StemMix } from '../stems/mix';
 import type { Clipper } from './clipper';
@@ -25,6 +26,8 @@ export type Effect =
   | DeClip
   | StemMix
   | Clipper
+  | Normalize
+  | Phase
   | Fade
   | Image;
 export type Tools = { [E in Effect as E['kind']]: E };
@@ -36,6 +39,8 @@ export const toolsFor = (rate: number): Tools => ({
   deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
   clipper: { kind: 'clipper', ceiling: -1, truePeak: false, soft: false, knee: 3, oversample: true },
   declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },
+  normalize: {kind:'normalize', target:-1, truePeak:false},
+  phase: {kind:'phase', linked:true, auto:true, angles:[0,0]},
   fade: { kind: 'fade', direction: 'in', curve: 'smooth' },
   image: {
     kind: 'image',
@@ -60,6 +65,7 @@ export type Rendered = {
   kind: 'rendered';
   buffer: PcmAudio;
   effect: Effect;
+  angles?: number[];
   report?: TargetReport;
   peak: number;
   overs?: number;

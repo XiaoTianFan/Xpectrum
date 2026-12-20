@@ -78,9 +78,9 @@ class AudioPages {
   private peaks?: SourcePeaks;
   private length = 0;
 
-  constructor(private rate: number, private channels: number) {
-    this.planes = Array.from({ length: Math.min(2, channels) }, () => []);
-    if (channels > 2) {
+  constructor(private rate: number, private channels: number, discrete=false) {
+    this.planes = Array.from({ length: discrete? channels : Math.min(2, channels) }, () => []);
+    if (!discrete && channels > 2) {
       this.scratch = new Float32Array(PAGE_SIZE);
       this.peaks = new SourcePeaks(channels);
     }
@@ -103,7 +103,7 @@ class AudioPages {
         });
         this.peaks?.capture(c, dest, this.length);
       }
-      for (let c = 2; c < this.channels; c++) {
+      for (let c = this.planes.length; c < this.channels; c++) {
         const extra = this.scratch.subarray(0, count);
         sample.copyTo(extra, { format: 'f32-planar', planeIndex: c, frameOffset: pos, frameCount: count });
         this.peaks.capture(c, extra, this.length);
@@ -139,7 +139,7 @@ class AudioPages {
   }
 }
 
-async function decodeTrack(track: InputAudioTrack, progress?: JobProgress) {
+async function decodeTrack(track: InputAudioTrack, progress?: JobProgress,discrete=false) {
   const duration = await track.getDurationFromMetadata();
   const sink = new AudioSampleSink(track);
   let pages: AudioPages | undefined;
@@ -152,7 +152,7 @@ async function decodeTrack(track: InputAudioTrack, progress?: JobProgress) {
       if (numberOfChannels < 1 || numberOfChannels > 8 || sampleRate < 8000 || sampleRate > 96000) {
         throw new AudioImportError('This track needs audio conversion before playback.');
       }
-      pages ??= new AudioPages(sampleRate, numberOfChannels);
+      pages ??= new AudioPages(sampleRate, numberOfChannels,discrete);
       first ??= timestamp;
       pages.append(sample);
       if (performance.now() - last > 80) {
@@ -202,7 +202,7 @@ async function videoTiming(input: Input, track: InputAudioTrack, file: File) {
 
 // Restrict inputs to local containers. Playlists must never trigger external requests.
 export async function extractAudio(
-  file: File, head: DataView, progress?: JobProgress, preferred?: number,
+  file: File, head: DataView, progress?: JobProgress, preferred?: number, discrete=false,
 ): Promise<DecodedMedia | null> {
   const input = openVideoInput(file, head);
   const abort = () => input.dispose();
@@ -225,7 +225,7 @@ export async function extractAudio(
       try {
         const codec = await track.getCodec();
         const offline = (codec === 'opus' || codec === 'vorbis') && globalThis.navigator?.vendor === 'Apple Computer, Inc.';
-        if (!offline && await track.canDecode()) pcm = await decodeTrack(track, progress);
+        if (!offline && await track.canDecode()) pcm = await decodeTrack(track, progress,discrete);
       } catch {
         // A missing or malformed codec on this track must not block other tracks.
         progress?.signal.throwIfAborted();
@@ -235,7 +235,7 @@ export async function extractAudio(
         // Audio than to WebCodecs. Pass just this soundtrack to that decoder.
         try {
           const { decodeAudioPackets } = await import('./videoFallback');
-          pcm = await decodeAudioPackets(track, progress);
+          pcm = await decodeAudioPackets(track, progress,discrete);
         } catch {
           progress?.signal.throwIfAborted();
           continue;

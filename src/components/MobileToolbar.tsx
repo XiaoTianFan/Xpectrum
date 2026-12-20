@@ -102,7 +102,7 @@ function GestureHelp({ open, timeline = false }: { open: boolean; timeline?: boo
   const loaded = useAppStore(state => state.currentHistoryIndex >= 0);
   const instant = useAppStore(state => state.editMode === 'instant');
   const zoomed = isSpectrogramViewZoomed(view);
-  const showActions = useAppStore(s => s.activeTab === 'edit' && !s.processorPanel) && hasSelection && !instant && !open;
+  const showActions = useAppStore(s => s.activeTab === 'edit' && !s.processorPanel && !s.findingSimilar) && hasSelection && !instant && !open;
   const hint = timeline ? 'Tap ruler to seek' : level ? 'Drag a dashed line' : !active ? 'Tap to seek' : instant ? 'Drag to apply gain' : adding ? 'Drag to add' : 'Drag to select';
 
   if (!loaded) return null;

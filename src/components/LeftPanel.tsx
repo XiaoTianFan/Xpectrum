@@ -1,3 +1,4 @@
+import { FindSimilar } from './FindSimilar';
 import { HistoryButtons } from './EditorHistory';
 import { PickRegion } from './RegionPlacement';
 import { parameterReset } from './parameterReset';
@@ -14,9 +15,12 @@ import { DownloadResult } from './analysis/DownloadResult';
 import { AnalysisPanel } from './analysis/AnalysisPanel';
 import { tools } from './MobileToolbar';
 
+const selectionAction = "text-xs bg-white border border-stone-400 text-stone-800 py-1.5 rounded-sm font-medium transition-colors enabled:hover:bg-stone-200 enabled:hover:border-stone-300 enabled:hover:text-stone-700 enabled:cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed";
+
 export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => void }) {
   const defaults = useAppStore.getInitialState();
   const activeTab = useAppStore(state => state.activeTab);
+  const searching = useAppStore(s=>s.findingSimilar);
   const processor = useAppStore(s => s.processorPanel);
   const editMode = useAppStore(state => state.editMode);
   const hardness = useAppStore(state => state.hardness);
@@ -53,10 +57,10 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
   } = useAppStore.getState();
   const panel = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
-    if (!processor) return;
+    if (!processor && !searching) return;
     panel.current.scrollTop = 0;
     panel.current.querySelector('.edit-tools')?.scrollTo(0, 0);
-  }, [processor, open]);
+  }, [processor, searching, open]);
   const [exporting, setExporting] = useState(false);
 
   const handleApply = async () => {
@@ -123,8 +127,8 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
         <div className="edit-tools flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
-          <TrackTools close={onClose} />
-          {!processor && <>
+          {searching ? <FindSimilar close={onClose}/> : <TrackTools close={onClose} />}
+          {!processor && !searching && <>
           <div className="hidden lg:flex flex-col gap-2">
             <div className="flex items-center justify-between">
               <span className="text-[10px] uppercase font-bold tracking-widest text-stone-500">Selection</span>
@@ -158,6 +162,12 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
               </button>
             </div>
           </div>
+
+          <button disabled={!hasAudio || !selections.length || isProcessing}
+            onClick={()=>useAppStore.getState().setFindingSimilar(true)}
+            className={cn(selectionAction,"-mt-3")}>
+            Find Similar
+          </button>
 
           {/* Brush Size Toggle */}
           {activeTool === 'brush' && (
@@ -256,7 +266,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
               <button 
                 onClick={handleApply}
                 disabled={selections.length === 0 || gain === 0 || isProcessing}
-                className="mt-2 text-xs bg-white border border-stone-400 text-stone-800 py-1.5 rounded-sm font-medium transition-colors enabled:hover:bg-stone-200 enabled:hover:border-stone-300 enabled:hover:text-stone-700 disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
+                className={cn(selectionAction, "mt-2")}
               >
                 Apply Gain
               </button>

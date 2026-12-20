@@ -1,3 +1,5 @@
+import { useCandidates } from './FindSimilar';
+import {hitSelection,resizeSelection,type ResizeHit} from '../lib/resizeSelection';
 import { useEditorHistory } from './EditorHistory';
 import { PlacementBar, RegionGhost } from './RegionPlacement';
 import { cancelPlacement, placementKey, position, usePlacement } from '../lib/placement';
@@ -59,7 +61,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const selections = useAppStore(state => state.selections);
   const loopSelections = useAppStore(state => state.loopOverride ?? state.selections);
   const isProcessing = useAppStore(state => state.isProcessing);
-  const editMode = useAppStore(state => state.processorPanel ? 'manual' : state.editMode);
+  const editMode = useAppStore(state => state.processorPanel || state.findingSimilar ? 'manual' : state.editMode);
   const gain = useAppStore(state => state.gain);
   const spectrogramView = useAppStore(state => state.spectrogramView);
   const {
@@ -79,6 +81,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const gestureRef = useRef<
     | { kind: 'single' | 'timeline'; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
     | { kind: 'place'; rect: DOMRect; origin: Placement; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
+    | {kind:'resize'; hit:ResizeHit; start:NormalizedPoint; view:SpectrogramTimeView; dragged:boolean}
     | LevelDrag
     | { kind: 'pinch'; start: Pinch; view: SpectrogramTimeView }
     | null
@@ -98,6 +101,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const spectralTraces = useAnalysis(currentAudioState?.audioBuffer, s => s.visible.some(id => id !== 'onsets' && id !== 'tempo'));
   const length = currentAudioState?.audioBuffer.length ?? 0;
   const projectTime = placing && blend === 100;
+  const matches=useCandidates(s=>s.matches);
   const displayed = useMemo(() => projectTime ? timeRanges(graph.selections, length) : graph.selections,
     [projectTime, graph.selections, length]);
   const amplitudeScale = blend === 100 && !spectralTraces && !displayed.some(s => s.type !== 'time') &&
@@ -153,6 +157,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         if (e.key==='Escape') { useAppStore.getState().setProcessorPanel(null);return; }
       }
       if (e.key === 'Escape') {
+        if(useAppStore.getState().findingSimilar){useAppStore.getState().setFindingSimilar(false);return;}
         clearSelections();
       }
     };
@@ -260,6 +265,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     return () => container.removeEventListener('wheel', handleWheel, wheelOptions);
   }, [currentAudioState, isProcessing, minSpan, setSpectrogramView, spectrogramView]);
 
+  const findEdge = (point: NormalizedPoint, rect: DOMRect, touch: boolean) =>
+    !placing && !analyzing && !editTimeline && graph.selections===selections
+      ? hitSelection(selections, channelCount, spectrogramView, point, rect.width, rect.height, touch)
+      : null;
+
   const startGesture = (e: PointerEvent<HTMLDivElement>) => {
     if (isProcessing || !currentAudioState || e.button !== 0) return;
 
@@ -304,6 +314,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       gestureRef.current={kind:'timeline',start:displayPoint,view:spectrogramView,dragged:false};
       return;
     }
+    const hit = !e.metaKey && !e.ctrlKey && findEdge(displayPoint,rect,e.pointerType!=='mouse');
+    if (hit) {
+      gestureRef.current = {kind:'resize',hit,start:displayPoint,view:spectrogramView,dragged:false};
+      return;
+    }
     gestureRef.current = { kind: 'single', start: displayPoint, view: spectrogramView, dragged: false };
     if (!activeTool) return;
 
@@ -344,6 +359,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const updateGesture = (e: PointerEvent<HTMLDivElement>) => {
     const gesture = gestureRef.current;
     const pointers = pointersRef.current;
+    if (!gesture && e.pointerType==='mouse' && !isProcessing && (selections.length || e.currentTarget.style.cursor)) {
+      const rect=plotRef.current.getBoundingClientRect();
+      const hit=findEdge(pointerToNormalizedPoint(e.clientX,e.clientY,rect),rect,false);
+      e.currentTarget.style.cursor=hit?.cursor??'';
+    }
     if (!gesture || !pointers.has(e.pointerId) || isProcessing) return;
 
     // Placement keeps its scale until release. Reuse the original bounds
@@ -380,6 +400,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     const dy = displayPoint.y - gesture.start.y;
     if (!gesture.dragged && e.pointerType === 'touch' && Math.hypot(dx * rect.width, dy * rect.height) < 5) return;
     gesture.dragged = gesture.dragged || dx !== 0 || dy !== 0;
+    if (gesture.kind==='resize') {
+      if(gesture.dragged)syncDraftSelection(resizeSelection(gesture.hit,gesture.view,dx,dy,channelCount));
+      return;
+    }
     if (gesture.kind==='timeline') {
       moveTimeEdit(displayPoint);
       return;
@@ -426,6 +450,12 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     if (gesture?.kind==='timeline') commitTimeEdit();
     const draft = draftSelectionRef.current;
     cancelGesture(e);
+    if(gesture?.kind==='resize' && !isProcessing){
+      if(draft && isValidSelection(draft,getViewSpan(gesture.view)) && selections.includes(gesture.hit.selection)){
+        useAppStore.getState().setRegions(selections.map(s=>s===gesture.hit.selection ? draft as SelectionArea : s));
+      }
+      return;
+    }
     if (!gesture || gesture.kind !== 'single' || isProcessing) return;
 
     if (!gesture.dragged && (!draft || e.pointerType === 'touch')) {
@@ -493,6 +523,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       aria-label="Spectrogram"
       onPointerDown={startGesture}
       onPointerMove={updateGesture}
+      onPointerLeave={e=>{e.currentTarget.style.cursor='';}}
       onPointerUp={finishGesture}
       onPointerCancel={cancelGesture}
       onLostPointerCapture={cancelGesture}
@@ -570,11 +601,15 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
       <div className={map ? "outline-selections" : ""}>
       {displayed
+        .filter(s=>s.id!==currentSelection?.id)
         .flatMap((selection) => selectionToDisplaySelections(selection, channelCount))
         .map((selection) => selectionToVisibleDisplaySelection(selection, spectrogramView))
         .filter((selection): selection is SelectionArea => selection !== null)
         .map((selection) => renderSelection(selection, canvasSize))}
       </div>
+      {!!matches.length && !currentSelection && <div className="similar-preview" aria-label="Similar regions preview">
+        {matches.map(s=>renderSelectionCopies(s,channelCount,canvasSize,spectrogramView))}
+      </div>}
       {currentSelection ? renderSelectionCopies(currentSelection, channelCount, canvasSize, spectrogramView) : null}
 
       {channelCount === 2 ? (
@@ -807,9 +842,12 @@ function renderSelection(selection: Partial<SelectionArea>, canvasSize: { width:
   return (
     <div
       key={selection.id}
+      data-region={selection.type}
       className="absolute border border-brand-blue bg-brand-blue/10 pointer-events-none z-30"
       style={{ left: `${x}%`, top: `${y}%`, width: `${w}%`, height: `${h}%` }}
     >
+      {selection.type!=='frequency' && <><i className="edge-grip inset-y-1/2 -left-px"/><i className="edge-grip inset-y-1/2 -right-px"/></>}
+      {selection.type!=='time' && <><i className="edge-grip horizontal inset-x-1/2 -top-px"/><i className="edge-grip horizontal inset-x-1/2 -bottom-px"/></>}
       <div className="absolute -top-1 -left-1 w-2 h-2 bg-white border border-brand-blue" />
       <div className="absolute -top-1 -right-1 w-2 h-2 bg-white border border-brand-blue" />
       <div className="absolute -bottom-1 -left-1 w-2 h-2 bg-white border border-brand-blue" />

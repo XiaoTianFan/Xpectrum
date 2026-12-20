@@ -53,7 +53,7 @@ export function EQCurve({ eq, rate, selected, edit }: {
   }
   const frequencies = width < 490 ? [30,100,500,2000,10000] : [30,60,125,250,500,1000,2000,4000,8000,16000];
   return <svg className={small ? 'eq-mini' : 'eq-plot'} ref={plot} viewBox={'0 0 '+w+' '+h}
-    height={h} preserveAspectRatio="none" role="img" aria-label={small ? 'EQ curve preview' : 'EQ response with live playback spectrum. Drag band points to change frequency and gain.'}
+    height={h} preserveAspectRatio="none" role="img" aria-label={small ? 'EQ curve preview' : 'EQ response with live playback spectrum before and after EQ. Drag band points to change frequency and gain.'}
     {...parameterReset(() => {
       if (selected === undefined || hit.current !== selected) return;
       const b = eq.bands[selected];
@@ -83,7 +83,7 @@ export function EQCurve({ eq, rate, selected, edit }: {
       <path d={'M'+x0+' '+y(db)+'H'+x1} stroke={db === 0 ? '#a3a5b3' : '#e5e4e1'}/>
       {!small && <text x={x0-6} y={y(db)+4} textAnchor="end">{db>0 ? '+'+db : db}</text>}
     </g>)}
-    {!small && <LiveSpectrum low={20} high={max} x0={x0} x1={x1} y0={y0} y1={y1} />}
+    {!small && <LiveSpectrum eq={eq} rate={rate} low={20} high={max} x0={x0} x1={x1} y0={y0} y1={y1} />}
     <path d={path+' L'+x1+' '+y(0)+' H'+x0+'Z'} fill="#002fa719" />
     <path d={path} stroke="#002fa7" strokeWidth={small ? 1.6 : 2.4} fill="none" vectorEffect="non-scaling-stroke"/>
     {!small && eq.bands.map((b,i) => <g key={i} transform={'translate('+x(b.hz)+','+y(hasGain(b.type) ? b.gain : 0)+')'}>
@@ -128,7 +128,6 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
     <div>
       <header>
         <h2>Equalizer</h2>
-        <SpectrumKey />
         <HistoryButtons />
         <button disabled={busy} className="fx-icon" onClick={toggleAudioPlayback} aria-label={playing ? 'Pause EQ playback' : 'Play EQ playback'}>
           {playing ? <Pause size={17} fill="currentColor" /> : <Play size={17} fill="currentColor"/>}
@@ -156,6 +155,7 @@ export function Equalizer({ eq, rate, close, actions, busy }: {
           }}>Match EQ</button>
         </div>}
         {warning && <p role="alert">{warning}</p>}
+        <SpectrumKey eq />
         <EQCurve eq={eq} rate={rate} selected={index} edit={edit} />
         <div className="eq-bands">
           {eq.bands.map((b,i) => <button key={i} aria-label={'Band '+(i+1)} data-bypass={!b.enabled}

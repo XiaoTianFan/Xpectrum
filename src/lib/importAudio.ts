@@ -106,10 +106,10 @@ function sampleReader(wave: Wave) {
   }
 }
 
-async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress) {
+async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress, discrete=false) {
   const { channels, rate, length, offset, stride } = wave;
-  const peaks = channels > 2 ? new SourcePeaks(channels) : undefined;
-  const planes = Array.from({ length: Math.min(2, channels) }, () => [] as Float32Array[]);
+  const peaks = !discrete && channels > 2 ? new SourcePeaks(channels) : undefined;
+  const planes = Array.from({ length: discrete ? channels : Math.min(2, channels) }, () => [] as Float32Array[]);
   const sample = sampleReader(wave);
   // Cap encoded scratch at 1 MiB, independent of duration. Write directly into
   // history pages so a full-size interleaved buffer is never needed.
@@ -126,7 +126,7 @@ async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress) {
           pcm[j] = Number.isFinite(value) && Math.abs(value) <= 3.402823466e38 ? value : 0;
         }
         peaks?.capture(channel, pcm, start + page);
-        if (channel < 2) planes[channel].push(pcm);
+        if (channel < planes.length) planes[channel].push(pcm);
         else {
           const index = (start + page) / PAGE_SIZE;
           foldChannel(channels, channel, pcm, planes[0][index], planes[1][index]);
@@ -168,11 +168,25 @@ function mayContainVideo(file: File, head: DataView) {
   return file.type.startsWith('video/') || /\.(mov|mp4|m4v|qt|3gp[p2]?|3g2|mkv|webm|ogv|mka|ts|mts|m2ts)$/i.test(file.name);
 }
 
+// Retain a lazy local decoder only for the unedited source. New stereo
+// revisions must never silently revert to the original multichannel file.
+const originals=new WeakMap<PcmAudio,(job:JobProgress)=>Promise<PcmAudio>>();
+export const sourceChannels=(audio:PcmAudio)=>originals.get(audio);
+
 export async function decodeMediaFile(file: File, progress?: JobProgress, track?: number): Promise<DecodedMedia> {
+  const result=await decode(file,progress,track,false);
+  if(result.pcm.sourcePeaks){
+    const selected=result.tracks?.selected??track;
+    originals.set(result.pcm,async job=>(await decode(file,job,selected,true)).pcm);
+  }
+  return result;
+}
+
+async function decode(file:File,progress:JobProgress|undefined,track:number|undefined,discrete:boolean):Promise<DecodedMedia>{
   if (!file.size) throw new AudioImportError('The file is empty. Download a local copy in Files and try again.');
   const head = await read(file, 0, Math.min(65536, file.size), progress);
   const wave = await waveHeader(file, head, progress);
-  if (wave) return { pcm: await decodeWave(file, wave, progress), sourceDepth: wave.bits };
+  if (wave) return { pcm: await decodeWave(file, wave, progress, discrete), sourceDepth: wave.bits };
 
   let source: Blob = file;
   let tracks: AudioTracks | undefined;
@@ -188,13 +202,13 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
       if (avi.format) {
         const pcm = waveFormat(avi.format, 0, source.size);
         if (!pcm) throw new AudioImportError('This AVI needs audio conversion. Try a stereo PCM WAV export.');
-        return { pcm: await decodeWave(source, pcm, progress), sourceDepth: pcm.bits, tracks, video };
+        return { pcm: await decodeWave(source, pcm, progress, discrete), sourceDepth: pcm.bits, tracks, video };
       }
     }
   } else if (mayContainVideo(file, head)) {
     const { extractAudio } = await import('./videoAudio');
     checkCancelled(progress);
-    const extracted = await extractAudio(file, head, progress, track);
+    const extracted = await extractAudio(file, head, progress, track, discrete);
     if (extracted) return extracted;
     if (file.type.startsWith('video/') || /\.(mov|mp4|m4v|mkv|webm|3gp|ogv|m?ts|m2ts)$/i.test(file.name)) {
       video = { file, offset: 0, audioStart: 0 };
@@ -213,7 +227,7 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
   checkCancelled(progress);
   if (decoded.numberOfChannels > 8) throw new AudioImportError(channelError);
   const channels = Array.from({length: decoded.numberOfChannels}, (_,c) => decoded.getChannelData(c));
-  return { pcm: mixDecoded(channels, decoded.sampleRate), tracks, video };
+  return { pcm: discrete ? PcmAudio.fromChannels(channels,decoded.sampleRate) : mixDecoded(channels, decoded.sampleRate), tracks, video };
 }
 
 export async function decodeAudioFile(file: File, progress?: JobProgress): Promise<PcmAudio> {

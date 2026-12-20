@@ -158,7 +158,7 @@ Use **Open** to select multiple files at once. Choose **Open another** to add an
 
 ## Whole-track processing
 
-Drag either dashed purple line or its value tag on the waveform or spectrogram to change the level. Both polarities, every channel and the tool slider move together. Double-click or double-tap to reset. Adding a second finger switches to zoom and cancels the level change. They use the waveform amplitude scale even when the spectrogram is visible. The lines are symmetric around zero and merge when they are less than two pixels apart. De-clipper and Noise gate show the detection threshold. De-esser shows the RMS threshold of the selected band. Clipper and Loudness show their peak ceiling in dBFS or dBTP. True peak can occur between samples. De-noise has a separate threshold curve in the noise profile because its threshold varies with frequency.
+Drag either dashed purple line or its value tag on the waveform or spectrogram to change the level. Both polarities, every channel and the tool slider move together. Double-click or double-tap to reset. Adding a second finger switches to zoom and cancels the level change. They use the waveform amplitude scale even when the spectrogram is visible. The lines are symmetric around zero and merge when they are less than two pixels apart. De-clipper and Noise gate show the detection threshold. De-esser shows the RMS threshold of the selected band. Normalize, Clipper and Loudness show the target or ceiling in dBFS or dBTP. True peak can occur between samples. De-noise has a separate threshold curve in the noise profile because its threshold varies with frequency.
 
 The waveform makes room for peaks above 0 dBFS during preview and after applying an edit. The display scale has no effect on audio gain or export levels.
 
@@ -168,7 +168,7 @@ In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. T
 
 ### Equalizer
 
-During playback, the amber trace shows the current output spectrum from −90 to 0 dBFS. It shares the frequency axis with the EQ curve. The same trace appears in **Stereo image → Advanced width**. Xpectrum combines the power of both playback channels so opposite polarities remain visible. Spectrum updates stop when the plot is hidden or playback pauses.
+During playback, amber shows the EQ input and teal shows the output. These spectra use a −90 to 0 dBFS scale and share the frequency axis with the blue filter curve. Low latency mode measures both sides of the playback filters. Linear phase mode analyzes the original audio at the playhead alongside the rendered output. With Preview off, the predicted trace uses the current EQ response. The spectrum in **Stereo image → Advanced width** shows the playback output. Spectrum updates stop when the graph is hidden or playback pauses.
 
 Drag a numbered point horizontally for frequency and vertically for gain. Select the band to change shape, frequency, gain or Q numerically. Low cut, high cut and notch use frequency and Q. Add up to eight bands and bypass individual ones with their checkboxes. Drag the **Amount** dial up or right, or focus it and use the arrow keys. At 0% the signal passes unchanged. At 100% each band has its configured response. The dial scales shelf and bell gains in dB and blends each cut or notch with unity.
 
@@ -178,6 +178,16 @@ Drag a numbered point horizontally for frequency and vertically for gain. Select
 When multiple recordings are open, choose a **Reference** and click **Match EQ**. Xpectrum fits eight editable bands to the difference between the average spectra, compensating for overall level and reducing the influence of near-silent bands. Use **Amount** to moderate the result. Matching tone does not match loudness.
 
 Close the dialog to keep the small response graph and dial in Edit. Applying EQ again processes the last edit a second time. Boosts can exceed full scale. Xpectrum keeps floating-point peaks internally, so check headroom before integer export.
+
+### Normalize
+
+Choose **Sample peak** (dBFS) or **True peak** (dBTP), then set **Target peak** with the slider or the dashed guide on the timeline. Normalize finds the highest peak across channels and applies one gain to the recording. It preserves dynamics and relative channel levels. For a loudness target and peak ceiling together, use **Loudness**.
+
+### Phase
+
+Choose **Auto** to balance positive and negative waveform peaks. Xpectrum searches constant phase rotations using a Hilbert transform, peak imbalance and waveform skew, with a penalty for increasing peaks. **Link channels** uses a shared rotation to preserve relative phase. Turn linking off to solve channels individually, then choose **Fine-tune angles** to adjust the estimates. Check the result in mono when using independent rotations. Phase addresses waveform asymmetry. For timing differences between takes, use **Match**.
+
+For unedited multichannel imports, Phase can reopen up to eight original channels locally and rotate them before the stereo mix. LFE stays out of the mix. Turn off **Rotate source channels** to process the stereo mix directly. After a stereo edit, Phase uses the edited audio. Undo back to the original to regain individual source controls. Exports follow the editor’s mono or stereo layout.
 
 ### Loudness
 
@@ -211,7 +221,7 @@ Affected regions appear on the timeline automatically during preview. Toggle **P
 
 ### Fade and stereo image
 
-- **Fade** applies a fade in or out independently to each selected time range. Without a selection it spans the entire recording. Choose a linear, smooth, equal-power or exponential curve.
+- **Fade** applies a fade in or out independently to each selected time range. Without a selection it spans the entire recording. Choose a linear, smooth, equal-power or exponential curve. Drag any nonlinear curve or adjust **Curvature** to change its shape. The dashed reference marks the original curve. Double-click or double-tap to reset.
 - **Stereo image** provides separate left and right gains, polarity inversion, equal-power panning and stereo width. Mono inputs produce a panned stereo output. **Invert left** and **Invert right** reverse polarity independently before processing. Inverting one channel can cause cancellation when summed to mono.
 - **Advanced width** switches from the single width slider to two to six independent bands. The initial three bands inherit the slider value. Drag a blue circle vertically to set width (0–200%) or a green divider horizontally to move a crossover. Select a numbered band for exact values, **Split band** or **Remove band**. Double-click or double-tap a handle to reset it. Collapsing Advanced width returns to the single slider and retains your band settings.
 - To center bass, set **Band 1 width** to 0% and adjust **Upper crossover**. The blue curve includes the smooth crossover transitions. Advanced mode adjusts the side signal after panning and preserves the mid signal. Each crossover uses a zero-phase filter with a 48 dB per octave roll-off.
@@ -275,6 +285,14 @@ Choose **Undo** or **Redo** in Tools. The same controls are available inside the
 For example, draw a region, adjust the gain and choose **Apply Gain**. The first undo restores the audio and keeps the region and gain setting. The next undo restores the slider. A third undo removes the region. While placing a copy or move, undo and redo step through draft positions until you paste, replace or cancel.
 
 Each open recording keeps up to 256 steps and 50 audio versions in memory for this session. Making a new edit after undo replaces the redo branch. Playback, zoom and panel navigation leave the history alone.
+
+## Resizing and finding similar regions
+
+Drag a rectangle’s edge or corner to resize it. Time ranges resize horizontally and frequency bands resize vertically. Both stereo panes follow the same edit. Starting a pinch cancels the pending resize. Drag away from an edge to draw a new selection.
+
+Choose **Edit → Find Similar** below the selection tools. Xpectrum searches the full recording using the most recently drawn region. **All bands** allows matches at other frequencies. **Same band** searches only along time. Time selections always search along time and full-duration frequency selections search vertically. Brush and lasso matches keep the original outline.
+
+The similarity percentage scores spectral pattern and level agreement. Treat this score as a heuristic. Lower the threshold to see more matches, up to 100. Toggle **Preview** to check the teal outlines. **Add matches** adds the visible candidates to the drawn mask in a single undo step, before any selection inversion. The search runs locally on the existing spectrogram and leaves audio unchanged.
 
 ## Adjusting gain
 

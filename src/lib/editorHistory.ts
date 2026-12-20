@@ -3,7 +3,7 @@ import type { AppState, AudioHistoryState, FingerprintConfig } from '../store';
 // Only immutable editor values belong here. In particular, do not retain PCM,
 // previews, authentication keys, transport state or a snapshot of the store.
 type Region = Pick<AppState, 'selections' | 'addingSelection' | 'selectionInverted' | 'previewGainEdges'>;
-type Controls = Pick<AppState, 'gain' | 'hardness' | 'brushSize' | 'editMode' | 'trackTools' | 'gatePreview'>;
+type Controls = Pick<AppState, 'gain' | 'hardness' | 'brushSize' | 'editMode' | 'trackTools' | 'gatePreview' | 'similarity'>;
 type FingerprintLevels = Pick<FingerprintConfig, 'strength' | 'minFrequency' | 'maxFrequency' | 'redundancy'>;
 type Patch = Partial<Region & Controls & { fingerprint: Partial<FingerprintLevels> }>;
 type Step = { before: Patch; after: Patch; audio?: boolean };

@@ -1,3 +1,4 @@
+import { sourceChannels } from '../../lib/importAudio';
 import { HistoryButtons } from '../EditorHistory';
 import { neutralTime } from '../../lib/processors/warp';
 import { levelLimits } from '../../lib/analysis/levelOverlay';
@@ -9,6 +10,7 @@ import { coefficients } from '../../lib/processors/eq';
 import type { Effect } from '../../lib/processors/model';
 import { StemControls } from './Stems';
 import { separated, useSeparation } from '../../lib/stems/session';
+import { LevelPhase } from './LevelPhase';
 import { Additional } from './Additional';
 import { usePreview } from './usePreview';
 import { applyEffect } from '../../lib/processors/render';
@@ -19,7 +21,7 @@ import { EQCurve, Equalizer } from './Equalizer';
 import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
-  Layers,
+  Scaling, Orbit, Layers,
   Bandage,
   Wind,
   Activity,
@@ -39,6 +41,7 @@ const toolGroups = [
     label: 'Levels and dynamics',
     tools: [
       ['loudness', Gauge],
+      ['normalize', Scaling],
       ['clipper', Scissors],
       ['gate', AudioLines],
       ['fade', ChartSpline],
@@ -66,6 +69,7 @@ const toolGroups = [
     label: 'Mixing',
     tools: [
       ['image', FoldHorizontal],
+      ['phase', Orbit],
       ['stems', Layers],
     ],
   },
@@ -279,7 +283,9 @@ export function TrackTools({ close }: { close: () => void }) {
         ) : (
           <>
             <fieldset disabled={processing}>
-              {effect.kind === 'deess' ||
+              {effect.kind === 'phase' || effect.kind === 'normalize' ? (
+                <LevelPhase effect={effect} channels={sourceChannels(audio)?audio.sourcePeaks.channels:audio.numberOfChannels} angles={prepared?.angles}/>
+              ) : effect.kind === 'deess' ||
               effect.kind === 'clipper' ||
               effect.kind === 'declip' ||
               effect.kind === 'image' ||

@@ -2,13 +2,14 @@ import {
   BufferTarget, EncodedAudioPacketSource, EncodedPacketSink, FlacOutputFormat, Mp3OutputFormat,
   Mp4OutputFormat, OggOutputFormat, Output, type InputAudioTrack,
 } from 'mediabunny';
+import { PcmAudio } from './dsp/pcm';
 import { mixDecoded } from './dsp/surround';
 import { trackBounds } from './trackTiming';
 import type { JobProgress } from './dsp/pool';
 
 // Copy encoded packets without transcoding or bringing the video into the
 // offline decoder. This chunk is loaded only when direct decoding fails.
-export async function decodeAudioPackets(track: InputAudioTrack, progress?: JobProgress) {
+export async function decodeAudioPackets(track: InputAudioTrack, progress?: JobProgress, discrete=false) {
   progress?.signal.throwIfAborted();
   const codec = await track.getCodec();
   if (!codec) throw new Error('Unknown audio encoding');
@@ -51,5 +52,5 @@ export async function decodeAudioPackets(track: InputAudioTrack, progress?: JobP
   if (!length) throw new Error('Empty audio');
   const channels = Array.from({ length: audio.numberOfChannels },
     (_, c) => audio.getChannelData(c).subarray(start, start + length));
-  return mixDecoded(channels, audio.sampleRate);
+  return discrete ? PcmAudio.fromChannels(channels,audio.sampleRate) : mixDecoded(channels, audio.sampleRate);
 }

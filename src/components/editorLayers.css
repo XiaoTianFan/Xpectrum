@@ -55,3 +55,12 @@
 @media (max-height:500px) {
   .layer-strip input, .layer-strip button { min-height: 28px; height: 28px; }
 }
+.edge-grip { position:absolute; width:5px; height:14px; margin-top:-7px; background:white; border:1px solid var(--color-brand-blue); border-radius:3px; }
+.edge-grip.horizontal { height:5px; width:14px; margin:-1px 0 0 -7px; }
+.similar-preview { pointer-events:none; }
+.similar-preview > div { background:#008a7535; border:2px dashed #00705f; box-shadow:0 0 0 1px #ffffffe0; }
+.similar-preview > div > * { display:none; }
+.similar-preview svg { color:#006e5a; }
+.similar-preview polygon { fill:#008a7535; stroke:#00705f; }
+.similar-preview polyline { stroke:#00836c99; }
+.similar-results { border-left:3px solid #00705f; background:#f8faf7; padding:10px; color:#006454; }

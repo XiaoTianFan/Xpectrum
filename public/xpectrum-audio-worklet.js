@@ -160,6 +160,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
 
     if (!this.isPlaying || this.length === 0) {
       clearOutput(output);
+      if (outputs[1]) clearOutput(outputs[1]);
       return true;
     }
 
@@ -191,6 +192,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       for (let channel = 0; channel < output.length; channel++) {
         const source = channels[Math.min(channel, channels.length - 1)];
         const dest = output[channel];
+        const dry = outputs[1]?.[channel];
         let peak = this.peaks[channel];
         for (let i = 0; i < count; i++) {
           const gain = i < ramp ? this.gain + step * (i + 1) : this.target;
@@ -202,6 +204,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
           }
           const value = filtered * gain;
           dest[written + i] = value;
+          if (dry) dry[written + i] = raw * gain;
           peak = Math.max(peak, Math.abs(value));
         }
         this.peaks[channel] = peak;
@@ -225,7 +228,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       }
       if (block && offset + count === channels[0].length) this.recycle();
     }
-    if (written < frames) for (const channel of output) channel.fill(0, written);
+    if (written < frames) for (const bus of outputs) for (const channel of bus) channel.fill(0, written);
     if (this.position === end) {
       this.isPlaying = false;
       this.report('ended');

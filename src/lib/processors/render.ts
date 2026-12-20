@@ -1,3 +1,4 @@
+import { sourceChannels } from '../importAudio';
 import { amplitudes, renderMix } from '../stems/mix';
 import { knownSpectrum, separated } from '../stems/session';
 import { useAppStore } from '../../store';
@@ -7,6 +8,7 @@ import { joinWarps } from './warp';
 import type { Effect, Rendered } from './model';
 
 // Auto-learning depends only on the immutable source revision.
+const peaks = new WeakMap<PcmAudio, { sample?: number; truePeak?: number }>();
 const prints = new WeakMap<PcmAudio, Float64Array[]>();
 const observers = new Set<() => void>();
 export function onProfile(notify: () => void) {
@@ -31,6 +33,16 @@ export async function processEffect(
     const mix = await renderMix(audio, data, amplitudes(effect), signal, progress);
     return { kind: 'rendered', effect, listen: false, spectrum: knownSpectrum(mix.buffer), ...mix };
   }
+  const decode = effect.kind === 'phase' && effect.source !== false && sourceChannels(audio);
+  const source = decode ? await decode({ signal, update: (p) => progress(0.2 * p) }) : audio;
+  signal.throwIfAborted();
+  if (
+    source.length !== audio.length ||
+    source.sampleRate !== audio.sampleRate ||
+    (decode && source.numberOfChannels !== audio.sourcePeaks?.channels)
+  )
+    throw Error('Source channels changed. Reopen the file or rotate the stereo mix.');
+  const mode = effect.kind === 'normalize' && effect.truePeak ? 'truePeak' : 'sample';
   const worker = new Worker(new URL('./process.worker.ts', import.meta.url), { type: 'module' });
   try {
     return await new Promise<Rendered>((resolve, reject) => {
@@ -38,18 +50,20 @@ export async function processEffect(
       worker.onerror = worker.onmessageerror = () =>
         reject(new Error('Audio processor unavailable. Try a shorter recording or reload the app.'));
       worker.onmessage = ({ data }) => {
-        if (data.progress !== undefined) return progress(data.progress);
+        if (data.progress !== undefined) return progress(decode ? 0.2 + 0.8 * data.progress : data.progress);
         if (data.error) return reject(new Error(data.error));
         if (data.print) {
           prints.set(audio, data.print);
           observers.forEach((fn) => fn());
           return;
         }
+        if (data.measured !== undefined) peaks.set(audio, { ...peaks.get(audio), [mode]: data.measured });
         const buffer = PcmAudio.fromChannels(data.planes, audio.sampleRate, data.map ? undefined : audio.sourcePeaks);
         resolve({
           kind: 'rendered',
           buffer,
           effect,
+          angles: data.angles,
           report: data.report,
           map: data.map,
           note: data.note,
@@ -63,13 +77,20 @@ export async function processEffect(
       };
       // Transfer one owned copy. A duration edit can return new planes,
       // while undo always references the intact source pages.
-      const planes = audio.planes.map((_, c) => audio.read(c));
+      const planes = source.planes.map((_, c) => source.read(c));
       const { selections, selectionInverted: inverted } = useAppStore.getState();
       const span = { start: 0, end: audio.length };
       const print = effect.kind === 'denoise' && !effect.profile && prints.get(audio);
       const settings = print ? { ...effect, profile: { seconds: 0, power: print } } : effect;
       worker.postMessage(
-        { planes, rate: audio.sampleRate, effect: settings, region: { selections, inverted }, span },
+        {
+          planes,
+          rate: audio.sampleRate,
+          effect: settings,
+          measured: peaks.get(audio)?.[mode],
+          region: { selections, inverted },
+          span,
+        },
         planes.map((p) => p.buffer),
       );
     });

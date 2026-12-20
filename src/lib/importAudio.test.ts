@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AudioSample, AudioSampleSource, BufferTarget, MovOutputFormat, Output } from 'mediabunny';
-import { decodeAudioFile, decodeMediaFile } from './importAudio';
+import { decodeAudioFile, decodeMediaFile, sourceChannels } from './importAudio';
 import { trackBounds } from './trackTiming';
 import { PAGE_SIZE } from './dsp/pcm';
 
@@ -93,6 +93,10 @@ test('multichannel WAV preserves independent peaks for the stereo editor, includ
     const pcm = await decodeAudioFile(new File([makeWave(16, false, false, 100000, count)], 'mix.wav'));
     assert.equal(pcm.numberOfChannels,2);
     assert.equal(pcm.sourcePeaks.channels,count);
+    const raw=await sourceChannels(pcm)({signal:new AbortController().signal,update:()=>{}});
+    assert.equal(raw.numberOfChannels,count);
+    assert.equal(raw.length,pcm.length);
+    for(let c=0;c<count;c++)assert.equal(raw.read(c,0,1)[0],Math.min(1-2**-15,(c%5-2)/2));
     const values = new Float32Array(count);
     pcm.sourcePeaks.read(pcm, 65520, 65630, values);
     const expected = count === 5 ? [1,.5,0,.5,1 - 2**-15] : Array(count).fill(1);
@@ -203,6 +207,9 @@ test('5.1 video import folds the center and surrounds into stereo without the LF
   const file = await makeMovie([[.1, -.2, .3, .97, .4, -.5]]);
   const { pcm, tracks } = await decodeMediaFile(file);
   assert.ok(tracks?.downmixed);
+  const raw=await sourceChannels(pcm)({signal:new AbortController().signal,update:()=>{}});
+  assert.equal(raw.numberOfChannels,6);
+  assert.equal(Math.round(100*raw.read(3,0,1)[0]),97);
   const peaks = new Float32Array(6);
   pcm.sourcePeaks.read(pcm, 0, pcm.length, peaks);
   assert.deepEqual([...peaks].map(v => Math.round(v*100)), [10,20,30,97,40,50]);

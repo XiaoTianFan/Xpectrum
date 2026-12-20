@@ -13,6 +13,8 @@ export const titles: Record<Panel, string> = {
   deess: 'De-esser',
   clipper: 'Clipper',
   declip: 'De-clipper',
+  normalize: 'Normalize',
+  phase: 'Phase',
   fade: 'Fade',
   image: 'Stereo image',
   loudness: 'Loudness',

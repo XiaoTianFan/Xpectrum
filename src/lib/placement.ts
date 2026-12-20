@@ -14,7 +14,7 @@ export const cancelPlacement = () => usePlacement.setState(empty);
 let clipboard: Region | null = null;
 
 function eligible(s: AppState) {
-  return current(s) && s.activeTab === 'edit' && !s.processorPanel && !s.isProcessing && s.editMode === 'manual';
+  return current(s) && s.activeTab === 'edit' && !s.processorPanel && !s.findingSimilar && !s.isProcessing && s.editMode === 'manual';
 }
 
 // Keep transient UI out of undo history. Never cut a stale selection after

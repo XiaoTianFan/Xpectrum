@@ -1,3 +1,4 @@
+import { defaultSimilarity } from './similarity';
 import { emptyHistory, finishGesture, fingerprintLevels } from './editorHistory';
 import { correspondingTime } from './processors/alignment';
 import { toolsFor } from './processors/model';
@@ -12,7 +13,7 @@ export interface ImportedRecording {
   video?: VideoSource;
 }
 
-type Document = Pick<AppState, 'gain' | 'hardness' | 'brushSize' | 'editMode' | 'editorHistory' | 'previewGainEdges' | 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
+type Document = Pick<AppState, 'similarity' | 'gain' | 'hardness' | 'brushSize' | 'editMode' | 'editorHistory' | 'previewGainEdges' | 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
   'trackTools' | 'volumeDb' | 'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'> & { fingerprint: ReturnType<typeof fingerprintLevels> };
 
 export interface Recording {
@@ -38,16 +39,16 @@ function label(index: number) {
 
 function park(s: Document): Document {
   const { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, trackTools, volumeDb, addingSelection,
-    selections, selectionInverted, spectrogramView, detectionResult, gain, hardness, brushSize, editMode,
+    selections, selectionInverted, spectrogramView, detectionResult, similarity, gain, hardness, brushSize, editMode,
     editorHistory, previewGainEdges, fingerprint } = finishGesture(s);
   return { audioHistory, currentHistoryIndex, audioTracks, video, videoVisible, trackTools, volumeDb, addingSelection,
-    selections, selectionInverted, spectrogramView, detectionResult, gain, hardness, brushSize, editMode,
+    selections, selectionInverted, spectrogramView, detectionResult, similarity, gain, hardness, brushSize, editMode,
     editorHistory, previewGainEdges, fingerprint: fingerprintLevels(fingerprint) };
 }
 
 function documentFor(state: AppState, input?: ImportedRecording): Document {
   return {
-    gain: 0, hardness: 100, brushSize: 10, editMode: 'manual', previewGainEdges: false, editorHistory: emptyHistory(),
+    similarity:defaultSimilarity, gain: 0, hardness: 100, brushSize: 10, editMode: 'manual', previewGainEdges: false, editorHistory: emptyHistory(),
     fingerprint: fingerprintLevels(state.fingerprint),
     audioHistory: input ? [input.audio] : [], currentHistoryIndex: input ? 0 : -1,
     audioTracks: input?.tracks ?? null, video: input?.video ?? null, videoVisible: !!input?.video,
@@ -60,7 +61,7 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
     alignmentPreview:null,
     ...(mode!=='append' || !inputs.length ? {alignment:null} : {}),
     ...(!inputs.length || mode === 'open' ? { loudnessMatch: null, matchDialogOpen: false } : {}),
-    monitor: null, gatePreview: false, processorPanel: null,
+    monitor: null, gatePreview: false, findingSimilar:false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: 0, isLooping: false,
     isPlaying: false, loopOverride: null, processingWarning: null, audition: null,
   };
@@ -136,7 +137,7 @@ export function switchRecording(state: AppState, id: number, closing = false): P
       ? null : {...state.alignment, offsets:Object.fromEntries(Object.entries(state.alignment.offsets)
         .filter(([key])=>Number(key)!==state.activeRecording))}} : {}),
     ...doc, fingerprint: {...state.fingerprint, ...doc.fingerprint}, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
-    monitor: null, gatePreview: false, processorPanel: null,
+    monitor: null, gatePreview: false, findingSimilar:false, processorPanel: null,
     documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),
     isPlaying: state.isPlaying && !pastEnd, isLooping, loopOverride: isLooping ? loopOverride : null,
     audition: null,

@@ -70,14 +70,14 @@ function drawFade(
     ctx.beginPath();
     for (let x = Math.max(0, Math.floor(left)); x <= Math.min(width, Math.ceil(right)); x++) {
       const u = Math.max(0, Math.min(1, (x - left) / (right - left)));
-      const gain = fadeGain(effect.direction === 'in' ? u : 1 - u, effect.curve);
+      const gain = fadeGain(effect.direction === 'in' ? u : 1 - u, effect.curve, effect.bend);
       ctx.globalAlpha = 0.32 * (1 - gain);
       ctx.fillRect(x, 0, 1, height);
     }
     for (let c = 0; c < audio.channels; c++) {
       ctx.moveTo(left, (c + (effect.direction === 'in' ? 0.96 : 0.04)) * pane);
       for (let i = 1; i <= 128; i++) {
-        const gain = fadeGain(effect.direction === 'in' ? i / 128 : 1 - i / 128, effect.curve);
+        const gain = fadeGain(effect.direction === 'in' ? i / 128 : 1 - i / 128, effect.curve, effect.bend);
         ctx.lineTo(left + ((right - left) * i) / 128, (c + 0.96 - 0.92 * gain) * pane);
       }
     }

@@ -1,3 +1,4 @@
+import { defaultSimilarity, type Similarity } from './lib/similarity';
 import { appendRevision, beginGesture, change, emptyHistory, finishGesture, regionState, travel, type EditorHistory } from './lib/editorHistory';
 import type { Alignment } from './lib/processors/alignment';
 import { mapRegions, mapTime, rebaseStretch, type Stretch, type Point } from './lib/processors/warp';
@@ -121,6 +122,10 @@ function selectionMonitor(s: AppState) {
 export interface AppState {
   trackTools: Tools;
   setEffect: (effect: Effect) => void;
+  findingSimilar:boolean;
+  setFindingSimilar:(open:boolean)=>void;
+  similarity:Similarity;
+  setSimilarity:(options:Similarity)=>void;
   processorPanel: Panel | null;
   setProcessorPanel: (panel: Panel | null) => void;
   gatePreview: boolean;
@@ -158,6 +163,7 @@ export interface AppState {
   toggleAddSelection: () => void;
   selections: SelectionArea[];
   addSelection: (selection: SelectionArea) => void;
+  setRegions: (selections: SelectionArea[]) => void;
   replaceSelections: (selection: SelectionArea) => void;
   clearSelections: () => void;
   
@@ -236,11 +242,15 @@ export function selectionTool(s: AppState): ToolType {
 
 export const useAppStore = create<AppState>((set) => ({
   trackTools: toolsFor(48000),
+  findingSimilar:false,
+  similarity:defaultSimilarity,
+  setSimilarity: similarity=>set(s=>change(s,{similarity})),
+  setFindingSimilar: findingSimilar=>set(s=>({findingSimilar:findingSimilar && !!s.selections.length,monitor:null})),
   processorPanel: null,
   gatePreview: false,
   monitor: null,
   setMonitor: monitor => set({ monitor }),
-  setProcessorPanel: processorPanel => set({ processorPanel, gatePreview: processorPanel === 'gate', monitor: null }),
+  setProcessorPanel: processorPanel => set({ processorPanel, findingSimilar:false, gatePreview: processorPanel === 'gate', monitor: null }),
   setGatePreview: gatePreview => set(s => change(s, { gatePreview })),
   setEffect: effect => set(s => change(s, {
     trackTools: { ...s.trackTools, [effect.kind]: effect },
@@ -258,7 +268,7 @@ export const useAppStore = create<AppState>((set) => ({
   selectionInverted: false,
   invertSelection: () => set(s => !s.selections.length || s.isProcessing ? s :
     change(s, { selectionInverted: !s.selectionInverted }, {monitor: selectionMonitor(s), loopOverride: null})),
-  setActiveTab: (tab) => set(s => tab === s.activeTab ? s : { activeTab: tab, monitor: null, processorPanel: null, gatePreview: false }),
+  setActiveTab: (tab) => set(s => tab === s.activeTab ? s : { activeTab: tab, findingSimilar:false, monitor: null, processorPanel: null, gatePreview: false }),
   
   editMode: 'manual',
   setEditMode: (mode) => set(s => change(s, { editMode: mode, addingSelection: false })),
@@ -288,6 +298,7 @@ export const useAppStore = create<AppState>((set) => ({
   toggleAddSelection: () => set(s => change(s, {addingSelection: !s.addingSelection}, {activeTool: s.activeTool ?? 'time'})),
   selections: [],
   addSelection: sel => set(s => change(s, { selections: [...s.selections, sel] }, {monitor: selectionMonitor(s), loopOverride: null})),
+  setRegions: selections => set(s => change(s, { selections }, {monitor: selectionMonitor(s), loopOverride:null})),
   replaceSelections: sel => set(s => change(s, { selections: [sel], selectionInverted: false }, {monitor: selectionMonitor(s), loopOverride: null})),
   clearSelections: () => set(s => !s.selections.length && s.loopOverride
     ? {loopOverride: null, addingSelection: false}
