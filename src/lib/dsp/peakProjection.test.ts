@@ -38,6 +38,31 @@ test('spectral peak reconstruction keeps intact samples, block boundaries and th
   assert.deepEqual(restored.subarray(49152, 81920), shifted.subarray(16384, 49152));
 });
 
+test('an isolated plateau gets both staggered fits at each SIMD boundary and in the partial last group', () => {
+  for (const center of [2560, 3072, 4096, 7687]) {
+    const original = Float32Array.from({ length: 8139 }, (_, j) => {
+      const t = j - center;
+      return 0.18 * Math.cos(t * 0.032) + 0.13 * Math.cos(t * 0.185) + 1.33 * Math.exp(-t * t / 333);
+    });
+    const clipped = flatten(original);
+    const fast = clipped.slice(),
+      portable = clipped.slice();
+    let calls = 0;
+    const counted = {
+      ...kernel,
+      peakProjection(lags: number, floor: number) {
+        calls++;
+        kernel.peakProjection(lags, floor);
+      },
+    };
+    declip([fast], rate, options, undefined, undefined, counted);
+    declip([portable], rate, options);
+    assert.ok(calls >= 2 && calls <= 4);
+    assert.ok(loss(original, fast) < 0.25 * loss(original, clipped));
+    assert.ok(fast.every((v, i) => Math.abs(v - portable[i]) < 4e-5));
+  }
+});
+
 test('an intact correlated stereo channel can supply the missing peak without importing unrelated material', () => {
   const original = Float32Array.from({ length: 9000 }, (_, j) => {
     const i = j - 4096;
@@ -107,7 +132,7 @@ test('De-clip strength reuses only equivalent fits from the same recording and h
 
 test('the pruned inverse keeps the complete correlation prefix at every radix boundary', () => {
   const hop = 512,
-    size = 2048 + 3 * hop;
+    size = 2048 + 6 * hop;
   for (let i = 0; i < size; i++)
     kernel.input[i] = Math.cos(i * i * 0.017) * 0.045 + Math.sin(i * 0.182 + Math.sin(i * 0.07));
   kernel.peakProjection(hop, 0.000025);

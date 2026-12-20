@@ -1,5 +1,5 @@
 //! Fixed-size, four-frame real FFT for Xpectrum. See dsp/README.md for the ABI.
-//! Each SIMD lane is an independent Hann window, never a different audio channel.
+//! Each SIMD lane is an independent time window, never a different audio channel.
 use std::arch::wasm32::*;
 use std::cell::RefCell;
 use std::f64::consts::TAU;
@@ -88,6 +88,7 @@ fn transpose([a, b, c, d]: [v128; 4]) -> [v128; 4] {
 
 struct Plan {
     window: [f32; N],
+    repair_window: [f32; N],
     reverse: [usize; M],
     roots: [(f32, f32); M],
     split: [(f32, f32); M / 2 + 1],
@@ -105,6 +106,11 @@ impl Plan {
         Self {
             window: std::array::from_fn(|i| {
                 (0.5 - 0.5 * (TAU * i as f64 / (N - 1) as f64).cos()) as f32
+            }),
+            // Periodic Vorbis window. At half-window hops the squared
+            // weights of the two overlapping frames sum to one.
+            repair_window: std::array::from_fn(|i| {
+                ((TAU / 4.) * (0.5 - 0.5 * (TAU * i as f64 / N as f64).cos())).sin() as f32
             }),
             reverse: std::array::from_fn(|i: usize| i.reverse_bits() >> (usize::BITS - M.ilog2())),
             roots: std::array::from_fn(|k| {
@@ -169,16 +175,29 @@ impl Plan {
         self.radix4::<256>();
     }
 
-    fn forward(&mut self, input: &[f32]) {
-        // Four overlapping Hann windows span seven hops. Load each
+    fn window<const STEP: usize>(&self) -> &[f32; N] {
+        if STEP == 1 {
+            &self.window
+        } else {
+            &self.repair_window
+        }
+    }
+    fn forward<const STEP: usize>(&mut self, input: &[f32]) {
+        // STEP = 1 for the editor and 2 for peak repair. Load each
         // sample once and perform the first radix-4 stage in registers.
         // Binary bit reversal puts quarters 0, 2, 1, 3 next to each other.
-        let input = &input[..N + 3 * HOP];
+        let input = &input[..N + 3 * STEP * HOP];
         for j in (0..HOP).step_by(4) {
-            let xs: [_; 7] = std::array::from_fn(|k| read4(&input[j + k * HOP..]));
+            let xs: [_; 10] = std::array::from_fn(|k| {
+                if k < 4 + 3 * STEP {
+                    read4(&input[j + k * HOP..])
+                } else {
+                    f32x4_splat(0.)
+                }
+            });
             let load = |c: usize| {
-                let w = read4(&self.window[j + c * HOP..]);
-                transpose(std::array::from_fn(|r| f32x4_mul(xs[r + c], w)))
+                let w = read4(&self.window::<STEP>()[j + c * HOP..]);
+                transpose(std::array::from_fn(|r| f32x4_mul(xs[STEP * r + c], w)))
             };
             let a = load(0);
             let b = load(2);
@@ -282,21 +301,21 @@ impl Plan {
         self.radix4::<1>();
         self.finish_transform();
     }
-    fn inverse(&mut self, sums: &mut [f32]) {
+    fn inverse<const STEP: usize>(&mut self, sums: &mut [f32]) {
         self.inverse_raw();
         // Unpack adjacent even/odd pairs and undo the conjugate. Add
         // the frames in time order to retain the original rounding.
-        let sums = &mut sums[..N + 3 * HOP];
+        let sums = &mut sums[..N + 3 * STEP * HOP];
         for j in (0..N).step_by(4) {
             let a = self.fft[j / 2];
             let b = self.fft[j / 2 + 1];
             let y = transpose([a.r, a.i, b.r, b.i]);
             let w = f32x4_mul(
-                read4(&self.window[j..]),
+                read4(&self.window::<STEP>()[j..]),
                 f32x4(1. / M as f32, -1. / M as f32, 1. / M as f32, -1. / M as f32),
             );
             for c in 0..4 {
-                let target = &mut sums[j + c * HOP..];
+                let target = &mut sums[j + c * STEP * HOP..];
                 let v = f32x4_add(read4(target), f32x4_mul(y[c], w));
                 write4(target, v);
             }
@@ -334,7 +353,7 @@ impl Kernel {
     fn analyze(&mut self, frames: usize, height: usize, top: usize) {
         assert!(frames <= FRAMES && top + height <= M);
         for f in (0..frames).step_by(4) {
-            self.plan.forward(&self.input[f * HOP..]);
+            self.plan.forward::<1>(&self.input[f * HOP..]);
             let mut max = f32x4_splat(0.);
             for k in 0..M {
                 let p = self.plan.bins[k].power();
@@ -362,7 +381,7 @@ impl Kernel {
     fn read_band(&mut self, frames: usize, width: usize) {
         assert!(frames <= 64 && width <= M + 1);
         for f in (0..frames).step_by(4) {
-            self.plan.forward(&self.input[f * HOP..]);
+            self.plan.forward::<1>(&self.input[f * HOP..]);
             let end = width / 4 * 4;
             for k in (0..end).step_by(4) {
                 let a = &self.plan.bins[k..k + 4];
@@ -429,7 +448,7 @@ impl Kernel {
                     i: get(i + width),
                 };
             }
-            self.plan.inverse(&mut self.output[f * HOP..]);
+            self.plan.inverse::<1>(&mut self.output[f * HOP..]);
         }
     }
 
@@ -487,7 +506,7 @@ impl Kernel {
             }
         }
         for f in (0..frames).step_by(4) {
-            self.plan.forward(&self.input[f * HOP..]);
+            self.plan.forward::<1>(&self.input[f * HOP..]);
             if repeated {
                 if f + 4 > frames {
                     let valid = i32x4_lt(i32x4(0, 1, 2, 3), i32x4_splat((frames - f) as i32));
@@ -518,7 +537,7 @@ impl Kernel {
                 r: f32x4_splat(0.),
                 i: f32x4_splat(0.),
             };
-            self.plan.inverse(&mut self.output[f * HOP..]);
+            self.plan.inverse::<1>(&mut self.output[f * HOP..]);
         }
     }
 }
@@ -583,7 +602,7 @@ pub fn peak_projection(lags: usize, floor: f32) {
     assert!(lags <= HOP);
     KERNEL.with_borrow_mut(|k| {
         let plan = &mut k.plan;
-        plan.forward(&k.input);
+        plan.forward::<2>(&k.input);
         let zero = f32x4_splat(0.);
         let mut power = [zero; M + 5];
         let mut average = zero;
@@ -608,9 +627,9 @@ pub fn peak_projection(lags: usize, floor: f32) {
             bin.r = f32x4_mul(bin.r, q);
             bin.i = f32x4_mul(bin.i, q);
         }
-        let offset = N + 3 * HOP;
+        let offset = N + 6 * HOP;
         k.output[..offset].fill(0.);
-        plan.inverse(&mut k.output);
+        plan.inverse::<2>(&mut k.output);
         plan.correlation(&weight, lags);
         for j in 0..lags {
             let z = plan.fft[j / 2];

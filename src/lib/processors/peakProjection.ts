@@ -1,15 +1,22 @@
 import { fft, inverseFft } from '../fft';
-import { WINDOW_SIZE as N, HOP_SIZE as H, BINS, hann, type Kernel } from '../dsp/kernel';
+import { WINDOW_SIZE as N, HOP_SIZE, BINS, type Kernel } from '../dsp/kernel';
 import { solveToeplitz } from './inpaint';
 
 // A short AR model fits the shoulders well. It cannot always distinguish
 // a harmonic from the high-frequency residue of clipping. Re-fit only
 // the missing samples using inverse local spectral power as a penalty.
+// Each pass covers every sample with two power-complementary Vorbis
+// windows. Offset the second pass by a quarter frame to avoid reinforcing
+// errors at the same frame boundaries. Keep this in sync with dsp/kernel.rs.
+const H = N / 2;
+const window = Float32Array.from({ length: N }, (_, i) =>
+  Math.sin((Math.PI / 2) * (0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N))),
+);
 const size = N + 3 * H;
 const maxLag = 192;
 const offset = N - H;
 const group = 4 * H;
-const floors = [0.01 ** 2, 0.005 ** 2];
+const floors = [0.009 ** 2, 0.004 ** 2];
 export const spectralMargin = floors.length * (N + 2 * maxLag);
 
 // Portable counterpart of peak_projection in dsp/kernel.rs.
@@ -23,7 +30,7 @@ function portable() {
   function peakProjection(lags: number, floor: number) {
     output.fill(0, 0, size);
     for (let j = 0; j < 4; j++) {
-      for (let k = 0; k < N; k++) re[k] = input[j * H + k] * hann[k];
+      for (let k = 0; k < N; k++) re[k] = input[j * H + k] * window[k];
       im.fill(0);
       fft(re, im);
       let avg = 0;
@@ -39,7 +46,7 @@ function portable() {
         im[k] *= weight[k];
       }
       inverseFft(re, im);
-      for (let k = 0; k < N; k++) output[j * H + k] += re[k] * hann[k];
+      for (let k = 0; k < N; k++) output[j * H + k] += re[k] * window[k];
       re.set(weight);
       im.fill(0);
       inverseFft(re, im);
@@ -77,21 +84,22 @@ export class PeakProjection {
       if (b - a > maxLag) continue;
       lags = Math.max(lags, b - a);
       const first = Math.floor(a / group),
-        last = Math.floor((b - 1 + offset) / group);
+        last = Math.floor((b - 1 + offset + HOP_SIZE) / group);
       for (let j = first; j <= last; j++) this.active[j] = 1;
     }
     if (!lags) return;
     copy.set(proposal);
     const { input, output, peakProjection } = this.fft;
     const { gradient, rows, corr, solution, reverse } = this;
-    for (const floor of floors) {
+    for (let pass = 0; pass < floors.length; pass++) {
+      const shift = pass * HOP_SIZE;
       gradient.fill(0);
       for (let g = 0; g < this.active.length; g++) {
         if (!this.active[g]) continue;
-        const start = g * group - offset;
+        const start = g * group - offset - shift;
         if (start < 0 || start + size > proposal.length) input.fill(0, 0, size);
         input.set(proposal.subarray(Math.max(0, start), start + size), Math.max(0, -start));
-        peakProjection(lags, floor);
+        peakProjection(lags, floors[pass]);
         for (let j = 0; j < size; j++) gradient[g * group + j] += output[j];
         rows.set(output.subarray(size, size + 4 * lags), 4 * g * lags);
       }
@@ -100,22 +108,22 @@ export class PeakProjection {
           b = segments[k + 1],
           n = b - a;
         if (n > maxLag) continue;
-        const center = a + (n >> 1);
+        const center = a + (n >> 1) + shift;
         corr.fill(0, 0, n);
-        // Over a short gap the Hann window changes slowly. Freeze its
+        // Over a short gap the window changes slowly. Freeze its
         // square at the centre only for the Hessian; the gradient uses
         // the full analysis and synthesis windows at every sample.
-        for (let j = 0; j < 4; j++) {
-          const weight = hann[offset + (center % H) - j * H] ** 2;
+        for (let j = 0; j < 2; j++) {
+          const weight = window[offset + (center % H) - j * H] ** 2;
           const f = (Math.floor(center / H) + j) * lags;
           for (let i = 0; i < n; i++) corr[i] += weight * rows[f + i];
         }
-        for (let i = 0; i < n; i++) solution[i] = -gradient[offset + a + i];
+        for (let i = 0; i < n; i++) solution[i] = -gradient[offset + shift + a + i];
         if (!solveToeplitz(corr, solution, reverse, n, n - 1, 0.00002)) continue;
         const sign = Math.sign(original[a]),
           bound = Math.abs(original[a]) * 2.25;
         for (let i = 0; i < n; i++) {
-          const v = sign * (proposal[a + i] + 0.95 * solution[i]);
+          const v = sign * (proposal[a + i] + solution[i]);
           proposal[a + i] = sign * Math.max(sign * original[a + i], Math.min(bound, v));
         }
       }
@@ -135,8 +143,8 @@ function protectShoulders(before: Float32Array, after: Float32Array, segments: n
     const a = segments[k],
       b = segments[k + 1];
     const center = (a + b) >> 1,
-      lo = center - H / 2,
-      hi = center + H / 2;
+      lo = center - HOP_SIZE / 2,
+      hi = center + HOP_SIZE / 2;
     while (right < segments.length && segments[right] < hi) {
       covered += segments[right + 1] - segments[right];
       right += 2;
@@ -146,7 +154,7 @@ function protectShoulders(before: Float32Array, after: Float32Array, segments: n
       left += 2;
     }
     const inside = covered - Math.max(0, lo - segments[left]) - Math.max(0, segments[right - 1] - hi);
-    const amount = Math.min(1, Math.max(0, (inside / H - 0.45) / 0.25));
+    const amount = Math.min(1, Math.max(0, (inside / HOP_SIZE - 0.45) / 0.25));
     if (!amount) continue;
     for (let i = a; i < b; i++) {
       const v = before[i];
