@@ -165,7 +165,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
           <button disabled={!hasAudio || !selections.length || isProcessing}
             onClick={()=>useAppStore.getState().setFindingSimilar(true)}
-            className={cn(selectionAction,"-mt-3")}>
+            className={selectionAction}>
             Find Similar
           </button>
 
