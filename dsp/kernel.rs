@@ -448,3 +448,43 @@ pub fn read_band(frames: usize, width: usize) {
 pub fn inverse_band(frames: usize, width: usize) {
     KERNEL.with_borrow_mut(|k| k.inverse_band(frames, width));
 }
+
+// Weighted complex correlations for delayed room prediction. Reuse the
+// existing FFT workspace. Input planes are real, imaginary, then weight
+// with three zero samples of SIMD padding after each plane. Zero weights
+// exclude the context and the seams between unrelated passages.
+#[no_mangle]
+pub fn room_covariance(length: usize, lag: usize, stride: usize, taps: usize) {
+    KERNEL.with_borrow_mut(|k| {
+        let n = length + 3;
+        let (r, rest) = k.input.split_at(n);
+        let (i, w) = rest.split_at(n);
+        let cols = taps + 1;
+        let start = lag + (taps - 1) * stride;
+        let sum = |x: v128| {
+            f32x4_extract_lane::<0>(x)
+                + f32x4_extract_lane::<1>(x)
+                + f32x4_extract_lane::<2>(x)
+                + f32x4_extract_lane::<3>(x)
+        };
+        for j in 0..taps {
+            let delay = lag + j * stride;
+            for h in j..cols {
+                let back = if h == taps { 0 } else { lag + h * stride };
+                let mut re = f32x4_splat(0.);
+                let mut im = f32x4_splat(0.);
+                for p in (start..length).step_by(4) {
+                    let weight = read4(&w[p..]);
+                    let a = f32x4_mul(weight, read4(&r[p - delay..]));
+                    let b = f32x4_mul(weight, read4(&i[p - delay..]));
+                    let x = read4(&r[p - back..]);
+                    let y = read4(&i[p - back..]);
+                    re = f32x4_add(re, f32x4_add(f32x4_mul(a, x), f32x4_mul(b, y)));
+                    im = f32x4_add(im, f32x4_sub(f32x4_mul(a, y), f32x4_mul(b, x)));
+                }
+                k.output[j * cols + h] = sum(re);
+                k.output[taps * cols + j * cols + h] = sum(im);
+            }
+        }
+    });
+}

@@ -1,3 +1,4 @@
+import type { Kernel } from '../dsp/kernel';
 import { portableOversampler, residual, type Oversampler } from './oversample';
 import { shiftFormants } from './envelope';
 import { zeroPhaseHighpass } from './stereoWidth';
@@ -177,6 +178,7 @@ export function colorize(
   opt: Coloration,
   progress: Progress,
   engine?: Oversampler,
+  kernel?: Kernel,
 ) {
   if (neutralColoration(opt)) return input;
   const mix = opt.mix / 100;
@@ -185,7 +187,8 @@ export function colorize(
   if (mix) {
     const formant = opt.formant.on && opt.formant.shift;
     nonlinear(planes, rate, opt, (n) => progress(n * (formant ? 0.5 : 1)), engine);
-    if (formant) planes = shiftFormants(planes, rate, formant, opt.formant.smoothing, (n) => progress(0.5 + 0.5 * n));
+    if (formant)
+      planes = shiftFormants(planes, rate, formant, opt.formant.smoothing, (n) => progress(0.5 + 0.5 * n), kernel);
   }
   for (let c = 0; c < planes.length; c++) {
     const x = planes[c],

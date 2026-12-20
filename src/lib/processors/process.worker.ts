@@ -59,10 +59,17 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ planes, note } = mixChannels(planes, rate, effect));
         break;
       case 'coloration':
-        planes = colorize(planes, rate, effect, progress, await loadOversampler());
+        planes = colorize(
+          planes,
+          rate,
+          effect,
+          progress,
+          await loadOversampler(),
+          data.kernel === undefined ? undefined : await loadKernel(data.kernel),
+        );
         break;
       case 'dereverb':
-        ({ planes, trace, note } = dereverb(planes, rate, effect, progress));
+        ({ planes, trace, note } = dereverb(planes, rate, effect, progress, await loadKernel(data.kernel)));
         break;
       case 'dewind':
         ({ trace, note } = dewind(planes, rate, effect, progress));

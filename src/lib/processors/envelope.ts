@@ -1,5 +1,7 @@
-import { BINS, HOP_SIZE as hop, WINDOW_SIZE } from '../dsp/kernel';
-import { analyze, addDifference, spectrum, type Progress } from './repair';
+import { BINS, HOP_SIZE as hop, WINDOW_SIZE, javascriptKernel, type Kernel } from '../dsp/kernel';
+import type { Progress } from './repair';
+import { batchSize, Frames } from './frames';
+import { roomPrediction } from './roomPrediction';
 import type { Trace } from './dynamics';
 
 export type Dereverb = { kind: 'dereverb'; reduction: number; decay: number; early: number; sensitivity: number };
@@ -10,7 +12,15 @@ type Designer = (hz: number[], frameMs: number) => (power: Float64Array, gain: F
 // Pool stereo power (never the waveforms) into overlapping triangular bands.
 // Interpolating one gain field for all channels keeps the interchannel phase
 // and level differences intact. Scratch storage is independent of duration.
-function reshape(planes: Float32Array[], rate: number, design: Designer, progress: Progress, trace?: Trace) {
+function reshape(
+  planes: Float32Array[],
+  rate: number,
+  design: Designer,
+  progress: Progress,
+  kernel: Kernel,
+  trace?: Trace,
+  prediction?: ReturnType<typeof roomPrediction>,
+) {
   const length = planes[0].length;
   const hz = [0];
   while (hz.at(-1) < rate / 2) {
@@ -29,40 +39,55 @@ function reshape(planes: Float32Array[], rate: number, design: Designer, progres
   const gain = new Float64Array(hz.length);
   const update = design(hz, (hop * 1000) / rate);
   const output = planes.map((x) => x.slice());
-  const frames = planes.map(spectrum);
-  for (let p = -hop; p < length + BINS; p += hop) {
-    if (!(p % (hop * 32))) progress(p / length);
-    power.fill(0);
-    for (let c = 0; c < frames.length; c++) {
-      const frame = frames[c];
-      analyze(planes[c], p, frame);
-      for (let k = 0; k <= BINS; k++) {
-        const e = frame.r[k] ** 2 + frame.i[k] ** 2;
-        power[index[k]] += e * (1 - mix[k]);
-        power[index[k] + 1] += e * mix[k];
+  const batches = planes.map(() => new Frames(kernel));
+  const gains = new Float64Array(BINS + 1);
+  const frames = batches.map((b) => b.bins[0]);
+  for (let center = -hop; center < length + BINS; center += batchSize * hop) {
+    const count = Math.min(batchSize, Math.ceil((length + BINS - center) / hop));
+    for (let c = 0; c < planes.length; c++) batches[c].read(planes[c], center, count);
+    for (let j = 0; j < count; j++) {
+      const p = center + j * hop;
+      power.fill(0);
+      for (let c = 0; c < frames.length; c++) {
+        const frame = (frames[c] = batches[c].bins[j]);
+        for (let k = 0; k <= BINS; k++) {
+          const e = frame.r[k] ** 2 + frame.i[k] ** 2;
+          power[index[k]] += e * (1 - mix[k]);
+          power[index[k] + 1] += e * mix[k];
+        }
       }
-    }
-    update(power, gain);
-    if (trace && p >= 0 && p < length) {
+      update(power, gain);
+      for (let k = 0; k <= BINS; k++) {
+        const b = index[k];
+        gains[k] = gain[b] + mix[k] * (gain[b + 1] - gain[b]);
+      }
+      prediction?.apply(frames, gains);
       let before = 0,
         after = 0;
-      for (let j = 0; j < gain.length; j++) {
-        before += power[j];
-        after += power[j] * gain[j] ** 2;
+      for (const frame of frames) {
+        const { r, i } = frame;
+        for (let k = 0; k <= BINS; k++) {
+          const predict = prediction && k < prediction.bins;
+          const a = predict ? prediction.re[k] : gains[k],
+            b = predict ? prediction.im[k] : 0;
+          if (trace) {
+            const e = r[k] ** 2 + i[k] ** 2;
+            before += e;
+            after += e * (a * a + b * b);
+          }
+          const x = r[k],
+            y = i[k];
+          r[k] = (a - 1) * x - b * y;
+          i[k] = (a - 1) * y + b * x;
+        }
       }
-      const drop = 10 * Math.log10((before + 1e-8) / (after + 1e-8));
-      if (drop >= 0.25) trace.values[p / hop] = drop;
-    }
-    for (let c = 0; c < frames.length; c++) {
-      const frame = frames[c];
-      for (let k = 0; k <= BINS; k++) {
-        const j = index[k];
-        const delta = gain[j] + mix[k] * (gain[j + 1] - gain[j]) - 1;
-        frame.r[k] *= delta;
-        frame.i[k] *= delta;
+      if (trace && p >= 0 && p < length) {
+        const drop = 10 * Math.log10((before + 1e-8) / (after + 1e-8));
+        if (drop >= 0.25) trace.values[p / hop] = drop;
       }
-      addDifference(output[c], p, frame);
     }
+    for (let c = 0; c < planes.length; c++) batches[c].add(output[c], center, count);
+    progress(Math.min(1, (center + count * hop) / Math.max(1, length)));
   }
   progress(1);
   return output;
@@ -72,7 +97,13 @@ function reshape(planes: Float32Array[], rate: number, design: Designer, progres
 // subband's energy decay by 60 dB per RT60. Only suppress a falling band
 // when its delayed envelope can explain appreciably more than its current
 // energy. Re-open immediately on new attacks, even over a long tail.
-export function dereverb(input: Float32Array[], rate: number, opt: Dereverb, progress: Progress) {
+export function dereverb(
+  input: Float32Array[],
+  rate: number,
+  opt: Dereverb,
+  progress: Progress,
+  kernel: Kernel = javascriptKernel(),
+) {
   const trace: Trace = {
     step: hop,
     values: new Float32Array(Math.ceil(input[0].length / hop)),
@@ -111,7 +142,8 @@ export function dereverb(input: Float32Array[], rate: number, opt: Dereverb, pro
       pos = (pos + 1) % delay;
     };
   };
-  const planes = reshape(input, rate, design, progress, trace);
+  const prediction = roomPrediction(input, rate, opt, kernel, (n) => progress(n * 0.38));
+  const planes = reshape(input, rate, design, (n) => progress(0.38 + n * 0.62), kernel, trace, prediction);
   const count = trace.values.reduce((n, v) => n + Number(v >= 1), 0);
   const note = count
     ? ((count * hop) / rate).toFixed(2) + ' s with at least 1 dB reduction'
@@ -128,6 +160,7 @@ export function shiftFormants(
   semitones: number,
   smoothing: number,
   progress: Progress,
+  kernel: Kernel = javascriptKernel(),
 ) {
   if (!semitones) return input;
   const ratio = 2 ** (semitones / 12);
@@ -173,5 +206,6 @@ export function shiftFormants(
       };
     },
     progress,
+    kernel,
   );
 }

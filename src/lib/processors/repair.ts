@@ -3,34 +3,19 @@ import { auditionSpans } from '../dsp/playbackLoop';
 import { batchSize, Frames } from './frames';
 import { javascriptKernel, type Kernel } from '../dsp/kernel';
 import type { SelectionArea } from '../../store';
-import { BINS as B, HOP_SIZE as H, WINDOW_SIZE as N, hann, normalization, OVERLAP } from '../dsp/kernel';
+import { BINS as B, HOP_SIZE as H, WINDOW_SIZE as N, hann } from '../dsp/kernel';
 import { fillMask, melMap, editSpans } from '../dsp/mask';
-import { fft, inverseFft } from '../fft';
+import { fft } from '../fft';
 
 export type Repair = { kind: 'repair'; direction: 'both' | 'time' | 'frequency'; strength: number };
 export type Region = { selections: SelectionArea[]; inverted: boolean };
 export type Progress = (n: number) => void;
-export const spectrum = () => ({ r: new Float32Array(N), i: new Float32Array(N) });
+const spectrum = () => ({ r: new Float32Array(N), i: new Float32Array(N) });
 type Spectrum = ReturnType<typeof spectrum>;
-export function analyze(x: Float32Array, center: number, { r, i }: Spectrum) {
+function analyze(x: Float32Array, center: number, { r, i }: Spectrum) {
   for (let j = 0; j < N; j++) r[j] = (x[center - B + j] ?? 0) * hann[j];
   i.fill(0);
   fft(r, i);
-}
-
-// Add the spectral *difference* to an untouched dry copy. Away from edited
-// windows, even the low bits of floating-point samples stay unchanged.
-export function addDifference(y: Float32Array, center: number, { r, i }: Spectrum) {
-  for (let k = 1; k < B; k++) {
-    r[N - k] = r[k];
-    i[N - k] = -i[k];
-  }
-  i[0] = i[B] = 0;
-  inverseFft(r, i);
-  const start = center - B;
-  for (let j = Math.max(-start, 0); j < Math.min(N, y.length - start); j++) {
-    y[start + j] += r[j] * hann[j] * normalization[OVERLAP * H + (j % H)];
-  }
 }
 
 // Use the local median on each flank so one loud neighbour (or leakage
