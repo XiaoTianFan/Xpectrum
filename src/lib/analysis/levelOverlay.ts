@@ -2,6 +2,22 @@ import type { Effect } from '../processors/model';
 import type { SpectrogramTimeView } from '../../store';
 import { PAGE_SIZE, type PcmAudio } from '../dsp/pcm';
 
+// The slider and both polarities of the draggable guide share these limits.
+export const levelLimits = {
+  declip: { min: -18, max: 0, step: 0.01 },
+  deess: { min: -65, max: 0, step: 0.5 },
+  gate: { min: -96, max: 0, step: 0.1 },
+  clipper: { min: -24, max: 0, step: 0.1 },
+  loudness: { min: -12, max: 0, step: 0.1 },
+};
+export type LevelEffect = Extract<Effect, { kind: keyof typeof levelLimits }>;
+
+export function withLevel(effect: LevelEffect, db: number): LevelEffect {
+  return effect.kind === 'clipper' || effect.kind === 'loudness'
+    ? { ...effect, ceiling: db }
+    : { ...effect, threshold: db };
+}
+
 // A guide is an amplitude reference on the waveform axis, even when the
 // spectrogram is visible. Noise-profile offsets and LUFS have no single y.
 export function levelGuide(effect: Effect | null) {
@@ -21,7 +37,14 @@ export function levelGuide(effect: Effect | null) {
   }
 }
 
-export const waveformY = (sample: number, range: number) => 0.5 - 0.47 * Math.min(1, Math.max(-1, sample / range));
+const halfScale = 0.47;
+export const waveformY = (sample: number, range: number) => 0.5 - halfScale * Math.min(1, Math.max(-1, sample / range));
+
+export function guideDb(y: number, range: number, kind: LevelEffect['kind']) {
+  const { min, max, step } = levelLimits[kind];
+  const db = 20 * Math.log10((Math.abs(y - 0.5) * range) / halfScale);
+  return Number(Math.min(max, Math.max(min, Math.round(db / step) * step)).toFixed(2));
+}
 
 export function guideRows(db: number, range: number, paneHeight: number) {
   const y = waveformY(10 ** (db / 20), range);

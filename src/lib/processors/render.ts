@@ -3,7 +3,6 @@ import { knownSpectrum, separated } from '../stems/session';
 import { useAppStore } from '../../store';
 import { processAudioToSpectrogram } from '../audioEngine';
 import { PcmAudio } from '../dsp/pcm';
-import { selectionSpans } from '../dsp/playbackLoop';
 import { joinWarps } from './warp';
 import type { Effect, Rendered } from './model';
 
@@ -66,11 +65,7 @@ export async function processEffect(
       // while undo always references the intact source pages.
       const planes = audio.planes.map((_, c) => audio.read(c));
       const { selections, selectionInverted: inverted } = useAppStore.getState();
-      const span =
-        effect.kind === 'stretch' && effect.range >= 0
-          ? selections.length && selectionSpans(selections, audio.length)[effect.range]
-          : { start: 0, end: audio.length };
-      if (!span) throw Error('Choose a time range to stretch.');
+      const span = { start: 0, end: audio.length };
       const print = effect.kind === 'denoise' && !effect.profile && prints.get(audio);
       const settings = print ? { ...effect, profile: { seconds: 0, power: print } } : effect;
       worker.postMessage(
@@ -97,7 +92,7 @@ export async function applyEffect(effect: Effect, signal: AbortSignal, progress:
       now.audioHistory[now.currentHistoryIndex] !== source ||
       now.trackTools[effect.kind] !== effect ||
       now.processorPanel !== state.processorPanel ||
-      ((effect.kind === 'repair' || effect.kind === 'stretch' || effect.kind === 'fade') &&
+      ((effect.kind === 'repair' || effect.kind === 'fade') &&
         (now.selections !== state.selections || now.selectionInverted !== state.selectionInverted))
     ) {
       throw Error('The active recording changed. Try again.');

@@ -136,11 +136,6 @@
 .fx-grid button { justify-content:flex-start; text-align:left; padding-left:9px; font-size:11.5px; }
 .fx-grid button svg { color:var(--ink); flex:none; }
 .fx-tools .fx-grid button:hover { color:var(--ink); }
-.time-range { display:grid; gap:5px; }
-.time-range .fx-choice > button {
-  min-height:40px; min-width:0; border:1px solid var(--line); border-radius:6px;
-  color:var(--ink); padding:6px 8px; background:#fff;
-}
 .time-point, .time-mobile { display:flex; align-items:center; justify-content:space-between; }
 .time-point { color:var(--ink); background:#fbfaf8; border:1px solid var(--line); border-radius:6px; }
 .time-point button { width:40px; height:38px; font-size:20px; }
@@ -164,7 +159,9 @@
 .time-mobile strong { margin-right:auto; font-size:12px; color:#30302c; }
 @media (max-width:1023px) {
   .fx-grid button { min-height:42px; }
-  .time-range .fx-choice > button { font-size:16px; }
+  .time-mobile { flex-wrap:wrap; }
+  .time-mobile button { min-width:34px; padding-inline:5px; }
+  .time-mobile [aria-pressed=true] { box-shadow:0 1px 3px #382d1b1c; }
 }
 @media (min-width:1024px) {
   .time-mobile { display:none; }
@@ -310,14 +307,25 @@
 
 /* A light keyline keeps the level visible over dark, bright and mixed plots. */
 .level-guides { z-index: 7; color: #411655; }
-.level-guides > div { position: absolute; inset-inline: 0; }
+.level-guides > div { position: absolute; inset-inline: 0; overflow: clip; }
 .level-guides i {
   position: absolute; inset-inline: 0; height: 1.5px; transform: translateY(-50%);
   background: repeating-linear-gradient(to right, currentColor 0 7px, transparent 7px 12px);
   filter: drop-shadow(0 -1px 0 #fffffff0) drop-shadow(0 1px 0 #fffffff0);
 }
 .level-guides span {
+  display:flex; align-items:center; gap:3px;
   position: absolute; right: 45px; transform: translateY(-50%); padding: 2px 5px;
   background: #411655; color: white; box-shadow: 0 0 0 1px #fff; border-radius: 3px;
   font: 600 10px/1.2 var(--font-manrope); font-variant-numeric: tabular-nums; white-space: nowrap;
 }
+.level-guides i, .level-guides span { pointer-events:auto; cursor:ns-resize; touch-action:none; }
+.level-guides span svg { pointer-events:none; }
+.level-guides i::after {
+  content:""; position:absolute; inset-block:-7px; inset-inline:0;
+}
+@media (any-pointer:coarse) {
+  .level-guides i::after { inset-block:-15px; }
+}
+.level-drag, .level-drag .level-guides { cursor:ns-resize; }
+.level-drag .level-guides i, .level-guides:hover i { height:2.5px; }

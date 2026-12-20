@@ -2,10 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { type AudioHistoryState, useAppStore } from '../../store';
 import { type Spectrogram } from '../../lib/audioEngine';
 import { BINS, BLOCK } from '../../lib/dsp/kernel';
-import { selectionSpans } from '../../lib/dsp/playbackLoop';
 import { frequencyToNormalized, normalizedToFrequency } from '../../lib/spectrogramView';
 import {
   makeWarp,
+  withTimeline,
   mapRegions,
   mapTime,
   segment,
@@ -75,13 +75,12 @@ export function usePreviewGraph(audio: AudioHistoryState) {
   return useMemo(() => {
     const m = monitor?.kind === 'rendered' && monitor.listen ? monitor : null;
     const v = drag?.effect;
-    const edit = v ? (v.kind === 'pitch' ? { ...v, line: drag.points } : { ...v, pins: drag.points }) : m?.effect;
+    const edit = v ? withTimeline(v, drag.points) : m?.effect;
     const timed = edit?.kind === 'stretch' || edit?.kind === 'pitch';
     let warp = timed ? m?.map : undefined;
     if (drag && audio && edit.kind === 'stretch') {
       const length = audio.audioBuffer.length;
-      const span = edit.range < 0 ? { start: 0, end: length } : selectionSpans(selections, length)[edit.range];
-      if (span) warp = makeWarp(edit, span, audio.sampleRate, length);
+      warp = makeWarp(edit, {start: 0, end: length}, audio.sampleRate, length);
     }
     const output = m?.removed ? m.difference : m?.buffer;
     // The de-clipper draws the reconstructed portion over the original

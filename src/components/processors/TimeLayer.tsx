@@ -1,8 +1,15 @@
 import { create } from 'zustand';
 import { useAppStore, type AppState } from '../../store';
-import { selectionSpans } from '../../lib/dsp/playbackLoop';
 import { displayXToWorldX, worldXToDisplayX, type NormalizedPoint } from '../../lib/spectrogramView';
-import { mapTime, type Pitch, type Point, type Stretch } from '../../lib/processors/warp';
+import {
+  mapTime,
+  stretchFrames,
+  timeline,
+  withTimeline,
+  type Pitch,
+  type Point,
+  type Stretch,
+} from '../../lib/processors/warp';
 import type { PlotProps } from '../EditorLayers';
 
 type Edit = Pitch | Stretch;
@@ -12,15 +19,14 @@ type Drag = {
   index: number;
   first: Point;
   last: Point;
-  start: number;
-  span: number;
   draw: boolean;
   added: boolean;
   moved: boolean;
   width: number;
+  height: number;
 };
-type Interaction = { selected: number; draw: boolean; selectRange: boolean; drag: Drag | null };
-const initial: Interaction = { selected: 0, draw: false, selectRange: false, drag: null };
+type Interaction = { selected: number; draw: boolean; drag: Drag | null };
+const initial: Interaction = { selected: 0, draw: false, drag: null };
 export const useTimeline = create<Interaction>(() => initial);
 let lastTap: { effect: Edit; index: number; time: number } | undefined;
 export const resetTimeline = () => {
@@ -30,45 +36,45 @@ export const resetTimeline = () => {
 export const currentTool = (s: AppState) =>
   s.processorPanel === 'pitch' || s.processorPanel === 'stretch' ? s.processorPanel : null;
 const clamp = (n: number, min = 0, max = 1) => Math.min(max, Math.max(min, n));
-const offsetAt = (y: number) => Math.round(clamp(((0.5 - y) * 24) / 0.84, -12, 12) * 100) / 100;
-const yAt = (semitones: number) => 0.5 - (semitones * 0.84) / 24;
-const timeline = (effect: Edit) => (effect.kind === 'pitch' ? effect.line : effect.pins);
+const interval = (effect: Edit) => effect.kind === 'stretch' && effect.mode === 'interval';
+// Leave space for the seek ruler below the lowest handle on short phones.
+const halfHeight = (height: number) => clamp(0.5 - 27 / height, 0.27, 0.42);
+const offsetAt = (effect: Edit, y: number, height: number) => {
+  const offset = clamp((0.5 - y) / halfHeight(height), -1, 1);
+  return effect.kind === 'pitch' ? Math.round(offset * 1200) / 100 : Math.log2(Math.round(1000 * 2 ** offset) / 1000);
+};
+const yAt = (effect: Edit, value: number, height: number) =>
+  0.5 - halfHeight(height) * (effect.kind === 'pitch' ? value / 12 : value);
+export const localPercent = (y: number) => Number((100 * 2 ** y).toFixed(1));
 
-function bounds(effect: Edit, length: number, regions: AppState['selections']) {
-  if (effect.kind === 'pitch' || effect.range < 0) return { start: 0, span: 1 };
-  const s = regions.length && selectionSpans(regions, length)[effect.range];
-  if (!s) return null;
-  const monitor = useAppStore.getState().monitor;
-  const size = s.end-s.start;
-  const output = monitor?.kind==='rendered' && monitor.listen && monitor.effect.kind==='stretch'
-    ? Math.round(size*effect.percent/100) : size;
-  return {start:s.start/(length+output-size),span:output/(length+output-size)};
+export function setStretchMode(effect: Stretch, mode: Stretch['mode']) {
+  if (effect.mode === mode) return;
+  resetTimeline();
+  useAppStore.getState().setEffect({ ...effect, mode });
 }
+
 export function editPoint(effect: Edit, index: number, x: number, y: number, points = timeline(effect)) {
   const prev = points[index - 1],
     next = points[index + 1],
     p = points[index];
   if (!p) return points;
   const interior = !!prev && !!next;
-  if (interior && effect.kind === 'stretch') {
+  if (interior && effect.kind === 'stretch' && effect.mode === 'interval') {
     // Both adjacent intervals must remain within the renderer's 1/8–8x range.
-    const left = (p.x - prev.x) * 100 / effect.percent;
-    const right = (next.x - p.x) * 100 / effect.percent;
+    const left = ((p.x - prev.x) * 100) / effect.percent;
+    const right = ((next.x - p.x) * 100) / effect.percent;
     const min = Math.max(prev.y + left / 8, next.y - right * 8);
     const max = Math.min(next.y - right / 8, prev.y + left * 8);
     if (min <= max) y = clamp(y, min, max);
   }
-  const edited =
-    effect.kind === 'pitch'
-      ? { x: interior ? clamp(x, prev.x + 0.000001, next.x - 0.000001) : p.x, y }
-      : { x: p.x, y: interior ? clamp(y, prev.y + 0.000001, next.y - 0.000001) : p.y };
+  const edited = !interval(effect)
+    ? { x: interior ? clamp(x, prev.x + 0.000001, next.x - 0.000001) : p.x, y }
+    : { x: p.x, y: interior ? clamp(y, prev.y + 0.000001, next.y - 0.000001) : p.y };
   return points.map((old, i) => (i === index ? edited : old));
 }
 export function setPoints(effect: Edit, points: Point[], selected: number) {
   useTimeline.setState({ drag: null, selected });
-  useAppStore
-    .getState()
-    .setEffect(effect.kind === 'pitch' ? { ...effect, line: points } : { ...effect, pins: points });
+  useAppStore.getState().setEffect(withTimeline(effect, points));
 }
 
 export function deletePoint() {
@@ -92,26 +98,23 @@ export function deletePoint() {
 export function beginTimeEdit(p: NormalizedPoint, width: number, height: number) {
   const s = useAppStore.getState(),
     tool = currentTool(s);
-  const { draw, selectRange } = useTimeline.getState();
-  if (!tool || selectRange || p.y * height >= height - 17) return false;
+  const { draw } = useTimeline.getState();
+  if (!tool || p.y * height >= height - 17) return false;
   const effect = s.trackTools[tool];
   if (effect.kind === 'pitch' && !effect.automate) return false;
-  const range = bounds(effect, s.audioHistory[s.currentHistoryIndex].audioBuffer.length, s.selections);
-  if (!range) return false;
   const view = s.spectrogramView;
-  const x = (displayXToWorldX(p.x, view) - range.start) / range.span;
-  if (x < 0 || x > 1) return false;
-  const pixelWidth = (width * range.span) / (view.endX - view.startX);
-  const pitch = tool === 'pitch',
-    freehand = pitch && draw;
+  const x = displayXToWorldX(p.x, view);
+  const pixelWidth = width / (view.endX - view.startX);
+  const envelope = !interval(effect),
+    freehand = envelope && draw;
   const points = timeline(effect).slice();
   // Hit testing is measured in screen pixels, independent of zoom or file length.
   let index = -1,
     nearest = 18;
   if (!freehand)
     points.forEach((q, i) => {
-      const distance = pitch
-        ? Math.hypot((q.x - x) * pixelWidth, (yAt(q.y) - p.y) * height)
+      const distance = envelope
+        ? Math.hypot((q.x - x) * pixelWidth, (yAt(effect, q.y, height) - p.y) * height)
         : Math.min(Math.abs(q.y - x), Math.abs(q.x - x)) * pixelWidth;
       if (distance < nearest) {
         nearest = distance;
@@ -120,13 +123,15 @@ export function beginTimeEdit(p: NormalizedPoint, width: number, height: number)
     });
   const added = index < 0;
   if (added) {
-    const y = pitch ? offsetAt(p.y) : mapTime(points, x);
-    index = points.findIndex((q) => q.x >= x);
+    const warped = !envelope && s.monitor?.kind === 'rendered' && s.monitor.listen && s.monitor.effect === effect;
+    const source = warped ? mapTime(points, x, true) : x;
+    const y = envelope ? offsetAt(effect, p.y, height) : warped ? x : mapTime(points, x);
+    index = points.findIndex((q) => q.x >= source);
     if (index < 0) index = points.length - 1;
-    if (index > 0 && x - points[index - 1].x < 0.00001) index--;
-    if (Math.abs(points[index].x - x) < 0.00001) {
-      if (pitch) points[index] = { ...points[index], y };
-    } else points.splice(index, 0, { x, y });
+    if (index > 0 && source - points[index - 1].x < 0.00001) index--;
+    if (Math.abs(points[index].x - source) < 0.00001) {
+      if (envelope) points[index] = { ...points[index], y };
+    } else points.splice(index, 0, { x: source, y });
   }
   const first = { x, y: p.y };
   const drag = {
@@ -135,11 +140,11 @@ export function beginTimeEdit(p: NormalizedPoint, width: number, height: number)
     index,
     first,
     last: first,
-    ...range,
     draw: freehand,
     added,
     moved: false,
     width: pixelWidth,
+    height,
   };
   useTimeline.setState({ drag });
   return true;
@@ -148,8 +153,8 @@ export function beginTimeEdit(p: NormalizedPoint, width: number, height: number)
 export function moveTimeEdit(p: NormalizedPoint) {
   const drag = useTimeline.getState().drag;
   if (!drag) return;
-  const { effect, first, last, width } = drag;
-  const x = clamp((displayXToWorldX(p.x, useAppStore.getState().spectrogramView) - drag.start) / drag.span);
+  const { effect, first, last, width, height } = drag;
+  const x = clamp(displayXToWorldX(p.x, useAppStore.getState().spectrogramView));
   if (x === last.x && p.y === last.y) return;
   let { points, index } = drag;
   if (drag.draw) {
@@ -157,7 +162,7 @@ export function moveTimeEdit(p: NormalizedPoint) {
       right = Math.max(x, last.x);
     const spacing = Math.min(0.01, 4 / width);
     // Replace only the part of the envelope crossed by this stroke.
-    const item = { x: x < spacing ? 0 : x > 1 - spacing ? 1 : x, y: offsetAt(p.y) };
+    const item = { x: x < spacing ? 0 : x > 1 - spacing ? 1 : x, y: offsetAt(effect, p.y, height) };
     points = points.filter((q) => (q.x <= left || q.x >= right) && Math.abs(q.x - item.x) >= spacing);
     index = points.findIndex((q) => q.x > item.x);
     if (index < 0) index = points.length;
@@ -165,7 +170,7 @@ export function moveTimeEdit(p: NormalizedPoint) {
   } else {
     const original = timeline(effect)[index];
     const dest = drag.added ? x : original.y + x - first.x;
-    points = editPoint(effect, index, x, effect.kind === 'pitch' ? offsetAt(p.y) : dest, points);
+    points = editPoint(effect, index, x, interval(effect) ? dest : offsetAt(effect, p.y, height), points);
   }
   useTimeline.setState({ drag: { ...drag, points, index, last: { x, y: p.y }, moved: true } });
 }
@@ -183,7 +188,7 @@ export function commitTimeEdit() {
   if (added || moved) setPoints(effect, points, index);
   else if (previous?.effect === effect && previous.index === index && performance.now() - previous.time < 400) {
     const x = points[index].x;
-    setPoints(effect, editPoint(effect, index, x, effect.kind === 'pitch' ? 0 : x), index);
+    setPoints(effect, editPoint(effect, index, x, interval(effect) ? x : 0), index);
   } else {
     lastTap = { effect, index, time: performance.now() };
     useTimeline.setState({ selected: index, drag: null });
@@ -199,44 +204,52 @@ export function cancelTimeEdit() {
 export function TimeLayer({ audio, view, size }: PlotProps) {
   const tool = useAppStore(currentTool);
   const effect = useAppStore((s) => (tool ? s.trackTools[tool] : null));
-  const selections = useAppStore((s) => s.selections);
-  const { drag, selected, selectRange } = useTimeline();
+  const { drag, selected } = useTimeline();
   const { width: w, height: h } = size;
-  if (!effect || !w || !h || selectRange || (effect.kind === 'pitch' && !effect.automate)) return null;
-  const range = bounds(effect, audio.audioBuffer.length, selections);
-  if (!range) return null;
-  const { start, span } = range;
-  const x = (t: number) => worldXToDisplayX(start + t * span, view) * w;
-  const points = drag?.points ?? timeline(effect);
+  if (!effect || !w || !h || (effect.kind === 'pitch' && !effect.automate)) return null;
+  const x = (t: number) => worldXToDisplayX(t, view) * w;
+  const points = drag?.effect === effect ? drag.points : timeline(effect);
   const index = drag?.index ?? selected,
     active = points[index];
-  const y = (n: number) => h * yAt(n);
+  const y = (n: number) => h * yAt(effect, n, h);
   const pitch = effect.kind === 'pitch';
+  const envelope = !interval(effect);
+  const ticks = pitch
+    ? h < 155
+      ? [-12, 0, 12]
+      : [-12, -6, 0, 6, 12]
+    : h < 155
+      ? [-1, 0, 1]
+      : [0.5, 0.75, 1, 1.5, 2].map(Math.log2);
   const stroke = '#007359';
-  const focus = active ? x(pitch ? active.x : active.y) : -1;
-  const original=effect.kind==='stretch' && effect.range>=0?selectionSpans(selections,audio.audioBuffer.length)[effect.range]:null;
-  const at = (fraction:number)=>original?(original.start+fraction*(original.end-original.start))/audio.sampleRate:audio.duration*fraction;
+  const focus = active ? x(envelope ? active.x : active.y) : -1;
+  const duration = pitch
+    ? audio.duration
+    : stretchFrames({ ...effect, curve: points }, audio.audioBuffer.length) / audio.sampleRate;
   const label = !active
     ? ''
     : pitch
-      ? at(active.x).toFixed(2) + ' s · ' + (active.y > 0 ? '+' : '') + active.y.toFixed(2) + ' st'
-      : at(active.x).toFixed(2) + ' → ' + at((active.y * effect.percent) / 100).toFixed(2) + ' s';
+      ? (active.x * duration).toFixed(2) + ' s · ' + (active.y > 0 ? '+' : '') + active.y.toFixed(2) + ' st'
+      : envelope
+        ? (active.x * duration).toFixed(2) + ' s · ' + localPercent(active.y) + '%'
+        : (active.x * audio.duration).toFixed(2) + ' → ' + (active.y * duration).toFixed(2) + ' s';
   return (
     <div
       className="time-layer"
       role="img"
-      aria-label={pitch ? 'Pitch automation on timeline' : 'Stretch pins on timeline'}
+      aria-label={
+        pitch ? 'Pitch automation on timeline' : envelope ? 'Stretch curve on timeline' : 'Stretch pins on timeline'
+      }
     >
       <svg width={w} height={h}>
-        {pitch ? (
+        {envelope ? (
           <>
-            {[-12, -6, 0, 6, 12].map((v) => (
+            {ticks.map((v) => (
               <g key={v}>
                 <path d={'M0 ' + y(v) + 'H' + w} stroke={stroke} strokeDasharray="4 5" opacity=".55" />
                 <rect x={w - 50} y={y(v) - 9} width="47" height="18" fill="#f3fffb" opacity=".96" rx="4" />
                 <text textAnchor="middle" x={w - 26} y={y(v) + 4}>
-                  {v > 0 ? '+' : ''}
-                  {v} st
+                  {pitch ? (v > 0 ? '+' : '') + v + ' st' : localPercent(v) + '%'}
                 </text>
               </g>
             ))}
@@ -269,8 +282,6 @@ export function TimeLayer({ audio, view, size }: PlotProps) {
           </>
         ) : (
           <>
-            <rect x="0" width={clamp(x(0), 0, w)} height={h} fill="#1c2435" opacity=".25" />
-            <rect x={clamp(x(1), 0, w)} width={w - clamp(x(1), 0, w)} height={h} fill="#1c2435" opacity=".25" />
             {points.map((q, j) => {
               const a = x(q.x),
                 b = x(q.y),
@@ -294,16 +305,7 @@ export function TimeLayer({ audio, view, size }: PlotProps) {
                   <path d={'M' + b + ' 0V' + h} stroke={color} strokeWidth="2.5" />
                   {!locked && (
                     <g transform={'translate(' + b + ' ' + h * 0.5 + ')'}>
-                      <rect
-                        x="-13"
-                        y="-14"
-                        width="26"
-                        height="28"
-                        fill={color}
-                        rx="6"
-                        stroke="white"
-                        strokeWidth="2"
-                      />
+                      <rect x="-13" y="-14" width="26" height="28" fill={color} rx="6" stroke="white" strokeWidth="2" />
                       <text y="4" textAnchor="middle" style={{ fill: 'white' }}>
                         {j}
                       </text>
@@ -315,11 +317,11 @@ export function TimeLayer({ audio, view, size }: PlotProps) {
           </>
         )}
       </svg>
-      {focus >= 0 && focus <= w && (pitch || (index > 0 && index < points.length - 1)) && (
+      {focus >= 0 && focus <= w && (envelope || (index > 0 && index < points.length - 1)) && (
         <span
           style={{
             left: clamp(focus, Math.min(w / 2, 78), Math.max(w / 2, w - 78)),
-            top: pitch ? clamp(y(active.y) + (y(active.y) < 45 ? 16 : -42), 6, h - 32) : Math.max(6, h * 0.5 - 50),
+            top: envelope ? clamp(y(active.y) + (y(active.y) < 45 ? 16 : -42), 6, h - 32) : Math.max(6, h * 0.5 - 50),
           }}
         >
           {label}

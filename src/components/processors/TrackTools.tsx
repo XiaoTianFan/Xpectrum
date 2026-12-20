@@ -1,3 +1,5 @@
+import { neutralTime } from '../../lib/processors/warp';
+import { levelLimits } from '../../lib/analysis/levelOverlay';
 import { parameterReset } from '../parameterReset';
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, AudioLines, Gauge, Headphones, ChevronDown } from 'lucide-react';
@@ -85,9 +87,7 @@ function TargetControls({ value }: { value: Target }) {
       <Slider
         name="True peak"
         unit="dBTP"
-        min={-12}
-        max={0}
-        step={0.1}
+        {...levelLimits.loudness}
         neutral={defaultTarget.ceiling}
         value={value.ceiling}
         change={(ceiling) => change({ ceiling })}
@@ -174,17 +174,13 @@ export function TrackTools({ close }: { close: () => void }) {
   const effect: Effect = tools[page ?? 'eq'];
   const prepared = monitor?.kind === 'rendered' && monitor.effect === effect ? monitor : null;
   const hasEQ = !!coefficients(eq, rate).length;
-  const unchanged =
-    effect.kind === 'pitch'
-      ? effect.semitones + effect.cents / 100 === 0 && (!effect.automate || effect.line.every((p) => !p.y))
-      : effect.kind === 'stretch' && effect.percent === 100 && effect.pins.every((p) => p.x === p.y);
+  const unchanged = (effect.kind === 'pitch' || effect.kind === 'stretch') && neutralTime(effect);
   const disabled =
     !audio ||
     processing ||
     unchanged ||
     (effect.kind === 'stems' && !separated(audio, effect.model)) ||
     (page === 'repair' && !selected) ||
-    (page === 'stretch' && tools.stretch.range >= 0 && !selected) ||
     (effect.kind === 'eq' && !hasEQ);
   const auto = usePreview(effect, audio, disabled, !!page || modal || armedEQ === eq);
   const listening = auto.listen;
@@ -273,11 +269,7 @@ export function TrackTools({ close }: { close: () => void }) {
             <ArrowLeft size={18} />
           </button>
           <h3>{title}</h3>
-          <span>
-            {page === 'repair' || (page === 'fade' && selected) || (page === 'stretch' && tools.stretch.range >= 0)
-              ? 'Selection'
-              : 'Whole track'}
-          </span>
+          <span>{page === 'repair' || (page === 'fade' && selected) ? 'Selection' : 'Whole track'}</span>
           <button className="fx-icon dock-close" aria-label="Close panel" onClick={close}>
             <ChevronDown size={18} />
           </button>
@@ -285,7 +277,7 @@ export function TrackTools({ close }: { close: () => void }) {
         {effect.kind === 'stems' ? (
           <StemControls audio={audio} mix={effect} actions={actions} close={close} />
         ) : effect.kind === 'pitch' || effect.kind === 'stretch' ? (
-          <TimeTools value={effect} audio={audio} actions={actions} busy={processing} close={close} />
+          <TimeTools value={effect} audio={audio} actions={actions} busy={processing} />
         ) : (
           <>
             <fieldset disabled={processing}>

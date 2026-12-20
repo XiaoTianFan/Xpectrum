@@ -2,10 +2,9 @@ import { PlacementBar, RegionGhost } from './RegionPlacement';
 import { cancelPlacement, placementKey, position, usePlacement } from '../lib/placement';
 import { timeRanges, type Placement } from '../lib/dsp/region';
 import { dragPlacement } from '../lib/regionDrag';
-import { TimeLayer, beginTimeEdit, cancelTimeEdit, commitTimeEdit, currentTool, deletePoint, moveTimeEdit, useTimeline } from './processors/TimeLayer';
-import { straight } from '../lib/processors/warp';
+import { TimeLayer, beginTimeEdit, cancelTimeEdit, commitTimeEdit, currentTool, deletePoint, moveTimeEdit } from './processors/TimeLayer';
 import { OverloadWarning, usePreviewGraph } from './processors/PreviewGraph';
-import { LevelGuides } from './processors/LevelGuides';
+import { LevelGuides, beginLevelDrag, moveLevelDrag, finishLevelDrag, cancelLevelDrag, type LevelDrag } from './processors/LevelGuides';
 import { waveformY } from '../lib/analysis/levelOverlay';
 import { RepairLayer } from './processors/RepairLayer';
 import { GateLayer } from './processors/Gate';
@@ -54,8 +53,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const inverted = useAppStore(s => s.selectionInverted);
   const analyzing = useAppStore(s => s.activeTab === 'analysis');
   const editTimeline=useAppStore(currentTool);
-  const chooseRange=useTimeline(s=>s.selectRange) && editTimeline==='stretch';
-  const activeTool = useAppStore(state => chooseRange ? 'time' : editTimeline || state.activeTab === 'analysis' ? null : selectionTool(state));
+  const activeTool = useAppStore(state => editTimeline || state.activeTab === 'analysis' ? null : selectionTool(state));
   const brushSize = useAppStore(state => state.brushSize);
   const selections = useAppStore(state => state.selections);
   const loopSelections = useAppStore(state => state.loopOverride ?? state.selections);
@@ -82,6 +80,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const gestureRef = useRef<
     | { kind: 'single' | 'timeline'; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
     | { kind: 'place'; origin: Placement; start: NormalizedPoint; view: SpectrogramTimeView; dragged: boolean }
+    | LevelDrag
     | { kind: 'pinch'; start: Pinch; view: SpectrogramTimeView }
     | null
   >(null);
@@ -93,6 +92,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
 
   const currentAudioState = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
   const graph=usePreviewGraph(currentAudioState);
+  // A new peak preview can rescale the plot. Keep a stable amplitude axis
+  // under the finger until the gesture ends.
+  const [heldRange, setHeldRange] = useState<number | null>(null);
+  const range = heldRange ?? graph.range;
   const spectralTraces = useAnalysis(currentAudioState?.audioBuffer, s => s.visible.some(id => id !== 'onsets' && id !== 'tempo'));
   const length = currentAudioState?.audioBuffer.length ?? 0;
   const projectTime = placing && blend === 100;
@@ -286,6 +289,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       syncDraftSelection(null);
       cancelTimeEdit();
       const drag = gestureRef.current;
+      if (drag?.kind === 'level') {
+        cancelLevelDrag(drag);
+        setHeldRange(null);
+      }
       if (drag?.kind === 'place' && usePlacement.getState().draft?.clip === drag.origin.clip)
         usePlacement.setState({ draft: drag.origin });
       const [a, b] = pointers.values();
@@ -299,6 +306,12 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     if (origin) {
       const start = { x: (e.clientX - rect.left) / rect.width, y: displayPoint.y };
       gestureRef.current = { kind: 'place', origin, start, view: spectrogramView, dragged: false };
+      return;
+    }
+    const level = beginLevelDrag(e.target, e.clientY, range);
+    if (level) {
+      gestureRef.current = level;
+      setHeldRange(range);
       return;
     }
     if (editTimeline && !e.altKey && beginTimeEdit(displayPoint,rect.width,rect.height)) {
@@ -357,6 +370,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       return;
     }
 
+    if (gesture.kind === 'level') {
+      moveLevelDrag(gesture, e.clientY, e.pointerType === 'touch');
+      return;
+    }
     if (gesture.kind === 'place') {
       if (usePlacement.getState().draft?.clip !== gesture.origin.clip) return;
       const raw = { x: (e.clientX - rect.left) / rect.width, y: displayPoint.y };
@@ -405,6 +422,11 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     const gesture = gestureRef.current;
     if (!pointersRef.current.has(e.pointerId)) return;
     if (gesture && gesture.kind !== 'pinch' && !isProcessing) updateGesture(e);
+    if (gesture?.kind === 'level' && !isProcessing) {
+      finishLevelDrag(gesture, e.clientX, e.clientY);
+      setHeldRange(null);
+      gestureRef.current = null;
+    }
     if (gesture?.kind === 'place') {
       const p = usePlacement.getState().draft;
       if (p?.clip === gesture.origin.clip && !isProcessing) {
@@ -425,13 +447,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     }
     if (draft && isValidSelection(draft, getViewSpan(gesture.view))) {
       const committedSelection = normalizeSelection(draft as SelectionArea);
-      if (chooseRange) {
-        const s=useAppStore.getState();
-        replaceSelections({...committedSelection,startX:graph.sourceX(committedSelection.startX),
-          endX:graph.sourceX(committedSelection.endX)});
-        s.setEffect({...s.trackTools.stretch,range:0,pins:straight()});
-        useTimeline.setState({selectRange:false,selected:0});
-      } else if (editMode === 'instant') {
+      if (editMode === 'instant') {
         void applyGainEdit({
           selections: [committedSelection],
           gainDb: gain,
@@ -450,6 +466,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const cancelGesture = (e: PointerEvent<HTMLDivElement>) => {
     if (!pointersRef.current.delete(e.pointerId)) return;
     const drag = gestureRef.current;
+    if (drag?.kind === 'level') {
+      cancelLevelDrag(drag);
+      setHeldRange(null);
+    }
     if (drag?.kind === 'place' && usePlacement.getState().draft?.clip === drag.origin.clip)
       usePlacement.setState({ draft: drag.origin });
     cancelTimeEdit();
@@ -462,6 +482,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     // Positions use the current rect, so a height change needs no reset.
     cancelTimeEdit();
     pointersRef.current.clear();
+    setHeldRange(null);
     gestureRef.current = null;
     syncDraftSelection(null);
   }, [currentAudioState, isProcessing, activeTool, canvasSize.width, editTimeline, placing]);
@@ -474,7 +495,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     <div className="editor-row">
     <div className="editor-timeline">
     <main
-      className={'flex-1 relative bg-surface-main overflow-hidden isolate' + (currentAudioState ? placing ? ' region-moving touch-none' : ' cursor-crosshair touch-none' : '')}
+      className={'flex-1 relative bg-surface-main overflow-hidden isolate' + (currentAudioState ? placing ? ' region-moving touch-none' : heldRange ? ' level-drag touch-none' : ' cursor-crosshair touch-none' : '')}
       ref={containerRef}
       aria-label="Spectrogram"
       onPointerDown={startGesture}
@@ -489,10 +510,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       <canvas key={software ? '2d' : 'gpu'} hidden={!currentAudioState} ref={canvasRef}
         className="absolute inset-0 w-full h-full pointer-events-none" style={{ opacity: layerOpacity(blend).spectrum }} />
       {currentAudioState && <>
-        <Waveform {...props} audio={graph.wave} remap={graph.remap} page={graph.page} range={graph.range} color={graph.color} />
-        <RepairLayer {...props} range={graph.range}/>
+        <Waveform {...props} audio={graph.wave} remap={graph.remap} page={graph.page} range={range} color={graph.color} />
+        <RepairLayer {...props} range={range}/>
         <GateLayer {...props} />
-        <LevelGuides channels={channelCount} height={canvasSize.height} range={graph.range} />
+        <LevelGuides channels={channelCount} height={canvasSize.height} range={range} />
         {editTimeline && <TimeLayer {...props}/>}
         {map && <SelectionLayer {...props} selections={placing ? displayed : selections} preview={!placing && gainPreview} />}
         <AnalysisPlot {...props} />
@@ -530,8 +551,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
               </span>
             ) : null}
             <div className="absolute left-3 right-0 top-1 bottom-1">
-              {(amplitudeScale ? [{ progress: waveformY(1,graph.range), label: '+1' }, { progress: .5, label: '0' },
-                { progress: waveformY(-1,graph.range), label: '−1' }] : frequencyTicks).map((tick) => (
+              {(amplitudeScale ? [{ progress: waveformY(1,range), label: '+1' }, { progress: .5, label: '0' },
+                { progress: waveformY(-1,range), label: '−1' }] : frequencyTicks).map((tick) => (
                 <div
                   key={`${pane.id}-${tick.progress}-${tick.label}`}
                   className="absolute left-0 flex items-center gap-1"
@@ -580,7 +601,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
           style={{ left: left * 100 + '%', width: (right - left) * 100 + '%' }} />;
       })}
       {currentAudioState && <Playhead displayX={graph.displayX} view={spectrogramView} />}
-      {placing && <RegionGhost {...props} range={graph.range} />}
+      {placing && <RegionGhost {...props} range={range} />}
       </div>
     </main>
     {currentAudioState && <AnalysisLane {...props}/>}

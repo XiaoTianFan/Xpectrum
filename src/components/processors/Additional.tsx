@@ -1,3 +1,4 @@
+import { levelLimits } from '../../lib/analysis/levelOverlay';
 import { fadeGain } from '../../lib/processors/dynamics';
 import { useAppStore } from '../../store';
 import type { Tools } from '../../lib/processors/model';
@@ -150,9 +151,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
         <Slider
           name="Threshold"
           unit="dBFS"
-          min={-65}
-          max={0}
-          step={0.5}
+          {...levelLimits.deess}
           value={v.threshold}
           neutral={d.threshold}
           change={(threshold) => set({ ...v, threshold })}
@@ -175,7 +174,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
           neutral={d.release}
           change={(release) => set({ ...v, release })}
         />
-        <p>Dashed lines mark the RMS threshold for the selected band. Teal shading shows sibilance reduction.</p>
+        <p>Drag either dashed line to set the band RMS threshold. Teal shading shows sibilance reduction.</p>
       </>
     );
   }
@@ -213,9 +212,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
         <Slider
           name="Ceiling"
           unit={v.truePeak ? 'dBTP' : 'dBFS'}
-          min={-24}
-          max={0}
-          step={0.1}
+          {...levelLimits.clipper}
           value={v.ceiling}
           neutral={d.ceiling}
           change={(ceiling) => set({ ...v, ceiling })}
@@ -248,7 +245,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
             4× oversampling
           </label>
         )}
-        <p>Dashed lines show the ceiling. Red tips show how much each channel loses.</p>
+        <p>Drag either dashed line to set the ceiling. Red tips show how much each channel loses.</p>
       </>
     );
   }
@@ -258,9 +255,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
       <Slider
         name="Clip threshold"
         unit="dBFS"
-        min={-18}
-        max={0}
-        step={0.01}
+        {...levelLimits.declip}
         value={v.threshold}
         neutral={d.threshold}
         change={(threshold) => set({ ...v, threshold })}
@@ -285,7 +280,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
         change={(maxMs) => set({ ...v, maxMs })}
       />
       <p>
-        Set the dashed threshold just below the flat peaks. Teal tips show the restored part of each peak,
+        Drag the dashed threshold just below the flat peaks. Teal tips show the restored part of each peak,
         including any audio above 0 dBFS.
       </p>
     </>

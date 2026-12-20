@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { PAGE_SIZE, PcmAudio } from '../dsp/pcm';
 import { declip } from '../processors/dynamics';
 import { toolsFor } from '../processors/model';
-import { guideRows, levelGuide, peakEdits, waveformY } from './levelOverlay';
+import { guideDb, guideRows, levelGuide, levelLimits, withLevel, peakEdits, waveformY } from './levelOverlay';
 
 const rate = 48000;
 const tools = toolsFor(rate);
@@ -105,5 +105,26 @@ test('real de-clipping joins both ends to the original plateau and exposes the f
     assert.ok(p.high > 1 && p.low < -1);
     assert.ok(waveformY(p.high, range) < waveformY(1, range));
     assert.ok(waveformY(p.low, range) > waveformY(-1, range));
+  }
+});
+
+test('dragging either polarity follows the slider scale, bounds and precision', () => {
+  for (const kind of ['declip', 'deess', 'clipper', 'gate', 'loudness'] as const) {
+    const { min, max, step } = levelLimits[kind];
+    const effect = tools[kind];
+    for (const range of [1, 1.42]) {
+      for (const db of [max, min, -8, -4.5]) {
+        const rows = guideRows(db, range, 600);
+        for (const row of rows) {
+          const next = guideDb(row, range, kind);
+          assert.equal(next, db);
+          assert.equal(levelGuide(withLevel(effect, next)).db, db);
+        }
+      }
+      assert.equal(guideDb(0.5, range, kind), min);
+      assert.equal(guideDb(-0.1, range, kind), max);
+      const above = waveformY(10 ** ((-1 + 0.6 * step) / 20), range);
+      assert.equal(guideDb(above, range, kind), -1 + step);
+    }
   }
 });

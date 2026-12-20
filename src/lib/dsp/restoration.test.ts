@@ -4,8 +4,8 @@ import { stretchSource } from '../../../dsp/stretch.mjs';
 import { repair } from '../processors/repair';
 import { declick, dehum, denoise, noiseProfile } from '../processors/restore';
 import { toolsFor } from '../processors/model';
-import { retime } from '../processors/retime';
-import { joinWarps, mapTime, straight } from '../processors/warp';
+import { retime, timeReader } from '../processors/retime';
+import { joinWarps, makeWarp, mapTime, neutralTime, straight, stretchFrames } from '../processors/warp';
 import { align } from '../processors/alignment';
 import { useAppStore, type AudioHistoryState, type SelectionArea } from '../../store';
 import { PcmAudio } from './pcm';
@@ -162,14 +162,7 @@ test('pins warp a transient and time maps compose across repeated edits', async 
   const {
     planes: [y],
     map,
-  } = await retime(
-    [x],
-    rate,
-    { ...defaults.stretch, pins, preserve: false },
-    { start: 0, end: x.length },
-    tick,
-    init,
-  );
+  } = await retime([x], rate, { ...defaults.stretch, pins, preserve: false }, { start: 0, end: x.length }, tick, init);
   // Downsampling immediately after this pin filters the impulse.
   assert.ok(y[rate] > 0.6);
   assert.equal(y.indexOf(y.reduce((a, b) => Math.max(a, b), 0)), rate);
@@ -237,4 +230,77 @@ test('a full-band dropout spanning multiple tiles and one-sided edge windows rem
   near(rms(y.subarray(2 * rate, 3 * rate)), 0.2 / Math.SQRT2, 0.01);
   const tail = new Float32Array(Math.round(rate * 0.32) + 1);
   assert.ok(dehum([tail], rate, defaults.dehum, tick).planes[0].every(Number.isFinite));
+});
+
+test('stretch integrates the curve over output time, with a sample-accurate endpoint and invertible seek map', () => {
+  const opt = { ...defaults.stretch, mode: 'curve' as const, percent: 125 };
+  const span = { start: 0, end: 2 * rate };
+  for (const y of [-1, 0, 1]) {
+    const constant = {
+      ...opt,
+      curve: [
+        { x: 0, y },
+        { x: 1, y },
+      ],
+    };
+    const n = stretchFrames(constant, span.end);
+    assert.equal(n, 2 * rate * 1.25 * 2 ** y);
+    assert.deepEqual(makeWarp(constant, span, rate, span.end), [
+      { x: 0, y: 0 },
+      { x: 2, y: n / rate },
+    ]);
+    assert.equal(neutralTime({ ...constant, percent: 100 }), y === 0);
+  }
+  const rising = {
+    ...opt,
+    curve: [
+      { x: 0, y: 0 },
+      { x: 1, y: 1 },
+    ],
+  };
+  const warp = makeWarp(rising, span, rate, span.end);
+  const end = Math.round(5 * Math.LN2 * rate) / rate;
+  assert.equal(warp.at(-1).y, end);
+  assert.equal(warp.at(-1).x, 2);
+  assert.ok(warp.every((q, i) => !i || (q.x > warp[i - 1].x && q.y > warp[i - 1].y)));
+  for (let t = 0; t < 1; t += 0.007) {
+    const source = mapTime(warp, t * end, true);
+    near(source, 4 * (1 - 2 ** -t), 1 / rate);
+    near(mapTime(warp, source), t * end, 1e-8);
+  }
+});
+
+test('curve audio changes speed locally with pitch preservation or varispeed across preview pages', async () => {
+  const x = signal(440);
+  const span = { start: 0, end: x.length };
+  const opt = {
+    ...defaults.stretch,
+    mode: 'curve' as const,
+    curve: [
+      { x: 0, y: -1 },
+      { x: 0.35, y: -1 },
+      { x: 0.65, y: 1 },
+      { x: 1, y: 1 },
+    ],
+  };
+  for (const algorithm of ['music', 'rhythm', 'tape'] as const) {
+    const effect = {
+      ...opt,
+      preserve: algorithm !== 'tape',
+      algorithm: algorithm === 'rhythm' ? algorithm : ('music' as const),
+    };
+    const {
+      planes: [y],
+      map,
+    } = await retime([x], rate, effect, span, tick, init);
+    assert.equal(y.length, stretchFrames(opt, x.length));
+    assert.equal(map.at(-1).y, y.length / rate);
+    assert.ok(y.every(Number.isFinite));
+    near(frequency(y, 0.1, 0.45), effect.preserve ? 440 : 880, 4);
+    near(frequency(y, 1.2, 1.5), effect.preserve ? 440 : 220, 4);
+    const reader = await timeReader(PcmAudio.fromChannels([x], rate), effect, span, init);
+    assert.deepEqual(reader.map, map);
+    assert.equal(reader.size, y.length);
+    if (!effect.preserve) assert.deepEqual(reader.read(32123, 12000)[0], y.slice(32123, 44123));
+  }
 });

@@ -1,3 +1,4 @@
+import { levelLimits } from '../../lib/analysis/levelOverlay';
 import { parameterReset } from '../parameterReset';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
@@ -33,7 +34,7 @@ export function GateControls({ audio, gate }: { audio: PcmAudio; gate: NoiseGate
     return () => useOverlay.setState({ audio: null, trace: null });
   }, [audio, trace]);
   return <>
-    <Slider name="Threshold" unit="dBFS" min={-96} max={0} step={.1} neutral={defaultGate.threshold} value={gate.threshold} change={threshold => update({threshold})}/>
+    <Slider name="Threshold" unit="dBFS" {...levelLimits.gate} neutral={defaultGate.threshold} value={gate.threshold} change={threshold => update({threshold})}/>
     <div className="fx-segment" {...parameterReset(() => update({mute:false,trim:false}))}>
       <button aria-pressed={!gate.mute && !gate.trim} onClick={() => update({mute:false,trim:false})}>Reduce</button>
       <button aria-pressed={gate.mute} onClick={() => update({mute:true,trim:false})}>Mute (−∞)</button>

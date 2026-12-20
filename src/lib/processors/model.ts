@@ -54,7 +54,7 @@ export const toolsFor = (rate: number): Tools => ({
   declick: { kind: 'declick', sensitivity: 55, width: 2, crackle: true },
   dehum: { kind: 'dehum', hz: 50, harmonics: 5, drift: 1, depth: 30 },
   pitch: { kind: 'pitch', semitones: 0, cents: 0, automate: true, line: flat() },
-  stretch: { kind: 'stretch', algorithm: 'music', preserve: true, range: -1, percent: 100, pins: straight() },
+  stretch: { kind: 'stretch', algorithm: 'music', preserve: true, mode: 'interval', percent: 100, pins: straight(), curve: flat() },
 });
 export type Rendered = {
   kind: 'rendered';

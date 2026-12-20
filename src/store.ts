@@ -109,7 +109,7 @@ function timeHistory(state: AppState, step:number) {
 }
 
 function selectionMonitor(s: AppState) {
-  return s.processorPanel==='repair' || s.processorPanel==='stretch' || s.processorPanel==='fade' ? null : s.monitor;
+  return s.processorPanel==='repair' || s.processorPanel==='fade' ? null : s.monitor;
 }
 
 export interface AppState {

@@ -1,7 +1,9 @@
+import { levelLimits } from '../lib/analysis/levelOverlay';
+import { timeline } from '../lib/processors/warp';
 import { useEffect } from 'react';
 import { PickRegion, PlacementBar } from './RegionPlacement';
 import { usePlacement } from '../lib/placement';
-import { currentTool, deletePoint, useTimeline } from './processors/TimeLayer';
+import { currentTool, deletePoint, setStretchMode, useTimeline } from './processors/TimeLayer';
 import { Trash2, Brush, Lasso, MoveHorizontal, MoveVertical, SlidersHorizontal, SquareDashed, SquarePlus } from 'lucide-react';
 import { selectionTool, useAppStore } from '../store';
 import { getViewSpan, isSpectrogramViewZoomed } from '../lib/spectrogramView';
@@ -26,7 +28,9 @@ export function MobileToolbar({ open, setOpen }: { open: boolean; setOpen: (open
     if (placing && open) setOpen(false);
   }, [placing, open, setOpen]);
   if (placing) return <PlacementBar mobile />;
-  if (tool && !open) return <MobileTimeline tool={tool} parameters={()=>setOpen(true)}/>;
+  if (tool) return open
+    ? <div className="shrink-0 border-b border-surface-border lg:hidden"><GestureHelp open timeline /></div>
+    : <MobileTimeline tool={tool} parameters={()=>setOpen(true)}/>;
   const style = 'flex flex-col items-center justify-center gap-1 h-12 rounded-sm text-[11px] font-semibold';
 
   return (
@@ -58,29 +62,34 @@ export function MobileToolbar({ open, setOpen }: { open: boolean; setOpen: (open
 
 function MobileTimeline({tool,parameters}:{tool:'pitch'|'stretch';parameters:()=>void}) {
   const effect=useAppStore(s=>s.trackTools[tool]);
-  const {draw,selectRange,selected}=useTimeline();
+  const {draw,selected}=useTimeline();
   const busy=useAppStore(s=>s.isProcessing);
   const zoomed=useAppStore(s=>isSpectrogramViewZoomed(s.spectrogramView));
   const {resetSpectrogramView,setProcessorPanel,setEffect}=useAppStore.getState();
   const pitch=effect.kind==='pitch';
-  const points=pitch?effect.line:effect.pins;
+  const points=timeline(effect);
+  const envelope=pitch || effect.mode==='curve';
   return <div className="time-mobile shrink-0 lg:hidden">
     <button disabled={busy} onClick={()=>setProcessorPanel(null)}>Done</button>
     {zoomed && <button onClick={resetSpectrogramView}>Fit</button>}
-    {!zoomed && <strong>{pitch?'Pitch':'Stretch'}</strong>}
-    {pitch?<button disabled={busy} aria-pressed={draw && effect.automate} onClick={()=>{
-      if(!effect.automate) setEffect({...effect,automate:true});
+    {pitch && !zoomed && <strong>Pitch</strong>}
+    {!pitch && <>
+      <button disabled={busy} aria-pressed={!envelope} onClick={()=>setStretchMode(effect,'interval')}>Interval</button>
+      <button disabled={busy} aria-pressed={envelope} onClick={()=>setStretchMode(effect,'curve')}>Curve</button>
+    </>}
+    {envelope && <button disabled={busy} aria-pressed={draw && (!pitch || effect.automate)} onClick={()=>{
+      if(pitch && !effect.automate) setEffect({...effect,automate:true});
       else useTimeline.setState({draw:!draw});
-    }}>{!effect.automate?'Automate':draw?'Freehand':'Points'}</button>:
-      <button disabled={busy} aria-pressed={selectRange} onClick={()=>useTimeline.setState({selectRange:!selectRange})}>
-        {selectRange?'Range':'Pins'}</button>}
-    <button disabled={busy || !selected || selected>=points.length-1} aria-label={pitch?'Delete point':'Delete pin'} onClick={deletePoint}>
+    }}>{pitch && !effect.automate?'Automate':draw?'Freehand':'Points'}</button>}
+    <button disabled={busy || !selected || selected>=points.length-1} aria-label={envelope?'Delete point':'Delete pin'} onClick={deletePoint}>
       <Trash2 size={16}/></button>
     <button className="parameters" onClick={parameters} aria-label="Tools">Tools</button>
   </div>;
 }
 
-function GestureHelp({ open }: { open: boolean }) {
+function GestureHelp({ open, timeline = false }: { open: boolean; timeline?: boolean }) {
+  const level = useAppStore(s => s.processorPanel && s.processorPanel in levelLimits &&
+    (s.processorPanel !== 'gate' || s.gatePreview));
   const view = useAppStore(state => state.spectrogramView);
   const reset = useAppStore(state => state.resetSpectrogramView);
   const inverted = useAppStore(s => s.selectionInverted);
@@ -94,7 +103,7 @@ function GestureHelp({ open }: { open: boolean }) {
   const instant = useAppStore(state => state.editMode === 'instant');
   const zoomed = isSpectrogramViewZoomed(view);
   const showActions = useAppStore(s => s.activeTab === 'edit' && !s.processorPanel) && hasSelection && !instant && !open;
-  const hint = !active ? 'Tap to seek' : instant ? 'Drag to apply gain' : adding ? 'Drag to add' : 'Drag to select';
+  const hint = timeline ? 'Tap ruler to seek' : level ? 'Drag a dashed line' : !active ? 'Tap to seek' : instant ? 'Drag to apply gain' : adding ? 'Drag to add' : 'Drag to select';
 
   if (!loaded) return null;
   return (
@@ -106,13 +115,13 @@ function GestureHelp({ open }: { open: boolean }) {
       {showActions ? <PickRegion compact /> : <span className={hasSelection ? "selection-hint text-center" : "text-center"}>
         {zoomed ? 'Pan with two fingers' : hasSelection ? hint : hint + ' · Pinch to zoom'}
       </span>}
-      {hasSelection && !instant && (
+      {hasSelection && !timeline && !instant && (
         <button aria-label="Add to selection" aria-pressed={adding} onClick={() => { useAppStore.getState().setActiveTab('edit'); toggleAddSelection(); }}
           className="h-11 px-1.5 flex items-center gap-1 font-bold text-brand-blue rounded-sm aria-pressed:bg-brand-blue aria-pressed:text-white">
           <SquarePlus size={15} />Add
         </button>
       )}
-      {hasSelection && <button aria-label="Invert selection" aria-pressed={inverted}
+      {hasSelection && !timeline && <button aria-label="Invert selection" aria-pressed={inverted}
         className="h-11 px-1 text-brand-blue font-bold rounded-sm aria-pressed:bg-brand-blue aria-pressed:text-white"
         onClick={useAppStore.getState().invertSelection}>Invert</button>}
       <button aria-label="Clear selection" className="h-11 min-w-11 px-1 text-brand-blue font-bold disabled:text-stone-400"

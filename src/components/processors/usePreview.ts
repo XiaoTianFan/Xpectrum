@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useAppStore } from '../../store';
 import type { Effect, Rendered } from '../../lib/processors/model';
-import { selectionSpans } from '../../lib/dsp/playbackLoop';
 import { PcmAudio } from '../../lib/dsp/pcm';
 import { processEffect } from '../../lib/processors/render';
 import { processAudioToSpectrogram } from '../../lib/audioEngine';
@@ -9,7 +8,7 @@ import { timeReader } from '../../lib/processors/retime';
 import { previewMix } from '../../lib/stems/mix';
 import { separated } from '../../lib/stems/session';
 import { useTimeline } from './TimeLayer';
-import { mapTime, type Pitch, type Stretch } from '../../lib/processors/warp';
+import { mapTime, withTimeline, type Pitch, type Stretch } from '../../lib/processors/warp';
 
 let factory: Promise<typeof import('virtual:offline-stretch')>;
 const warm = () => (factory ??= import('virtual:offline-stretch'));
@@ -36,8 +35,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         timer = 0;
         const current = useTimeline.getState().drag;
         if (current?.effect !== committed || !current.moved) return;
-        const edit =
-          committed.kind === 'pitch' ? { ...committed, line: current.points } : { ...committed, pins: current.points };
+        const edit = withTimeline(committed, current.points);
         setDraft({ original: committed, edit });
       }, 100);
     });
@@ -48,7 +46,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
   }, [committed]);
   const effect = draft?.original === committed ? draft.edit : committed;
   const moving = effect !== committed;
-  const scoped = effect.kind === 'repair' || effect.kind === 'stretch' || effect.kind === 'fade';
+  const scoped = effect.kind === 'repair' || effect.kind === 'fade';
   const selections = useAppStore((s) => (scoped ? s.selections : null));
   const inverted = useAppStore((s) => effect.kind === 'repair' && s.selectionInverted);
   const [error, setError] = useState('');
@@ -99,11 +97,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         return;
       }
       if (!timed) return;
-      const span =
-        effect.kind === 'stretch' && effect.range >= 0
-          ? selectionSpans(selections, audio.length)[effect.range]
-          : { start: 0, end: audio.length };
-      if (!span) return;
+      const span = { start: 0, end: audio.length };
       const reader = await timeReader(audio, effect, span, init);
       if (!valid() || ready) return;
       let peak = 0,
