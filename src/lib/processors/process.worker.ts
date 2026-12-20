@@ -97,7 +97,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         fade(planes, selectionSpans(region.selections, planes[0].length), effect);
         break;
       case 'loudness':
-        report = reachTarget(planes, rate, effect, progress);
+        report = reachTarget(planes, rate, effect, progress, await loadDetector());
         break;
       case 'repair':
         planes = planes.map((x, c) => repair(x, rate, effect, region, partial(c)));

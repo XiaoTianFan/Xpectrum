@@ -86,6 +86,30 @@ export class LoudnessGate {
   }
 }
 
+// Offline jobs keep only ten block powers per second. Gate those directly
+// in linear energy so a group sitting within 0.005 LU of the relative
+// threshold cannot all flip in or out when the histogram rounds a bin.
+export class IntegratedGate {
+  private blocks: number[] = [];
+  private energy = 0;
+
+  add(power: number) {
+    if (power <= 10 ** ((-70 + 0.691) / 10)) return;
+    this.blocks.push(power);
+    this.energy += power;
+  }
+
+  get integrated() {
+    const threshold = this.energy / (10 * this.blocks.length);
+    let sum = 0, count = 0;
+    for (const power of this.blocks) if (power > threshold) {
+      sum += power;
+      count++;
+    }
+    return count ? toLUFS(sum / count) : -Infinity;
+  }
+}
+
 export class Loudness {
   private left: KWeight;
   private right: KWeight;
@@ -97,13 +121,14 @@ export class Loudness {
   private smoothM?: number;
   private smoothS?: number;
   private blocks = 0;
-  private gate = new LoudnessGate();
+  private gate: IntegratedGate | LoudnessGate;
   dynamics?: Dynamics;
   private history = new Float32Array(2 * HISTORY).fill(-Infinity);
   momentary = -Infinity;
   shortTerm = -Infinity;
 
-  constructor(rate: number) {
+  constructor(rate: number, mode: 'live' | 'offline' = 'live') {
+    this.gate = mode === 'offline' ? new IntegratedGate() : new LoudnessGate();
     this.left = new KWeight(rate);
     this.right = new KWeight(rate);
     this.hop = Math.round(rate / 10);

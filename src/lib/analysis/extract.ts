@@ -17,7 +17,7 @@ export function createAnalysis(rate: number, length: number, options: Options) {
     if (options.groups.includes(features[id][1])) series[id] = new Float32Array(frames * dimensions(id));
   }
   const { pitch, chroma, flux, rms, centroid, mel } = series;
-  const loudness = rms && new Loudness(rate);
+  const loudness = rms && new Loudness(rate, 'offline');
   const size = n / 2, step = rate / n, gate = 10 ** (options.gate / 20);
   const re = new Float32Array(n), im = new Float32Array(n);
   const hann = Float32Array.from({ length: n }, (_, i) => .5 - .5 * Math.cos(2 * Math.PI * i / n));

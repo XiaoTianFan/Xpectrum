@@ -190,22 +190,30 @@ export function inspect(
   }
   // A meter may start with silence or mirror the edge like libswresample.
   // Include the leading and trailing interpolation tails of the zero pad.
-  const edge = new Float32Array(3 * taps);
-  for (const start of [0, Math.max(0, n - taps / 2)]) {
-    const end = Math.min(n, start + taps / 2);
-    for (const mirror of [false, true]) {
-      for (let j = 0; j < edge.length; j++) {
-        const index = j + start - taps;
-        const k = !mirror ? index : index < 0 ? -index : index >= n ? 2 * n - 1 - index : index;
-        edge[j] = x[k] ?? 0;
-      }
-      for (let i = mirror ? start : start - taps / 2; i < (mirror ? end : end + taps / 2); i++) {
-        if (i >= start && i < end && !mirror) continue;
-        const b = Math.min(peaks.length - 1, Math.max(0, Math.floor(i / step)));
-        peaks[b] = Math.max(peaks[b], at(edge, taps - pad + i - start));
-      }
+  // Run edge phases in the same SIMD batches as the interior. Use a
+  // scalar dot product only for a partial final bin on mirrored data.
+  const edge = (first: number, last: number, mirror: boolean) => {
+    const start = Math.floor(first / step) * step;
+    const bins = Math.ceil((last - start) / step);
+    const full = mirror && last === n ? Math.floor((n - start) / step) : bins;
+    for (let j = 0; j < bins * step + taps; j++) {
+      const i = start - pad + j;
+      const k = !mirror ? i : i < 0 ? -i : i >= n ? 2 * n - 1 - i : i;
+      samples[j] = k >= 0 && k < n ? x[k] : 0;
     }
-  }
+    skip.fill(0, 0, full);
+    const measured = detector.measure(full);
+    for (let j = 0; j < full; j++) {
+      const b = Math.min(peaks.length - 1, Math.max(0, start / step + j));
+      peaks[b] = Math.max(peaks[b], measured[j]);
+    }
+    for (let j = full * step; j < last - start; j++)
+      peaks[peaks.length - 1] = Math.max(peaks[peaks.length - 1], at(samples, j));
+  };
+  edge(-taps / 2, 0, false);
+  edge(n, n + taps / 2, false);
+  edge(0, Math.min(n, halo * step), true);
+  if (n > halo * step) edge(n - taps / 2, n, true);
   let top = 0;
   for (let j = 0; j < peaks.length; j++) top = Math.max(peaks[j], top);
   return top;

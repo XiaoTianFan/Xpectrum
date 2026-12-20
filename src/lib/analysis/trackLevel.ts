@@ -5,7 +5,7 @@ export type TrackLevel = { lufs: number; peakDb: number };
 // Run the same K weighting and absolute/relative gates as Analysis without
 // calculating spectra, storing feature lanes or making a full copy of a take.
 export function levelScan(rate: number) {
-  const meter = new Loudness(rate);
+  const meter = new Loudness(rate, 'offline');
   let peak = 0;
   return {
     push(planes: Float32Array[]) {
