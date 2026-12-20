@@ -9,6 +9,14 @@ use std::arch::wasm32::*;
 #[inline(always)]
 pub fn logistic(x: v128) -> v128 {
     let x = f32x4_pmin(f32x4_pmax(x, f32x4_splat(-18.)), f32x4_splat(18.));
+    let one = f32x4_splat(1.);
+    f32x4_div(one, f32x4_add(one, exp_neg(x)))
+}
+
+// exp(-x) on the bounded logits used by the gates and separator masks.
+// Inputs stay within [-18, 80], so every exponent is a normal float.
+#[inline(always)]
+pub fn exp_neg(x: v128) -> v128 {
     let e = f32x4_mul(x, f32x4_splat(-std::f32::consts::LOG2_E));
     let round = f32x4_splat(12582912.); // 1.5 * 2^23 has unit spacing
     let biased = f32x4_add(e, round);
@@ -24,8 +32,7 @@ pub fn logistic(x: v128) -> v128 {
     for v in [1. / 120., 1. / 24., 1. / 6., 0.5, 1., 1.] {
         y = f32x4_add(f32x4_splat(v), f32x4_mul(y, r));
     }
-    let one = f32x4_splat(1.);
-    f32x4_div(one, f32x4_add(one, f32x4_mul(y, scale)))
+    f32x4_mul(y, scale)
 }
 
 #[inline(always)]

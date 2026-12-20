@@ -280,3 +280,57 @@ test('the compatibility engine matches SIMD Lite on mono and stereo', async () =
     for (const [i, x] of portable(planes).entries()) assert.equal(worst(x, output[i]), 0);
   }
 });
+
+test('Lite keeps a hard pan inside a stereo section and clears every output on the next silent page', async () => {
+  const rate = 48000;
+  const weights = gunzipSync(readFileSync(new URL('../stems/weights/lite.bin', import.meta.url)));
+  const predict = await prepareLite(wasm, weights, rate, true);
+  const n = HOP * 100,
+    l = tone(n, 160, rate),
+    r = tone(n, 217, rate);
+  for (let j = 0; j < n; j++) {
+    l[j] += 0.14 * Math.sin(j * j * 0.00007);
+    r[j] += 0.17 * Math.cos(j * j * 0.00013);
+  }
+  r.fill(0, 24 * HOP, 76 * HOP);
+  const y = predict([l, r]);
+  for (const k of [1, 3, 5]) {
+    const silence = y[k].subarray(26 * HOP, 74 * HOP);
+    assert.ok(silence.every((v) => Math.abs(v) < 1e-6));
+    assert.ok(y[k - 1].subarray(26 * HOP, 74 * HOP).some((v) => Math.abs(v) > 0.001));
+  }
+  const empty = predict([new Float32Array(n), new Float32Array(n)]);
+  assert.ok(empty.every((x) => x.every((v) => v === 0)));
+});
+
+test('Lite keeps levels consistent across native bass bin boundaries at 44.1, 48 and 96 kHz', async () => {
+  const weights = gunzipSync(readFileSync(new URL('../stems/weights/lite.bin', import.meta.url)));
+  const synth = (t: number, k: number) =>
+    0.4 * Math.sin(2 * Math.PI * (58 * t + 0.3 * Math.sin(2 * t))) +
+    0.2 * Math.sin(2 * Math.PI * 123 * t) +
+    0.15 * Math.sin(2 * Math.PI * 231 * t + 0.45 * k) +
+    0.09 * Math.cos(2 * Math.PI * 642 * t + 0.5) +
+    0.37 * Math.exp(-38 * (t % 0.21)) * Math.sin(2 * Math.PI * (972 * t + 1300 * t * t));
+  const levels = async (rate: number) => {
+    const predict = await prepareLite(wasm, weights, rate);
+    const x = [0, 1].map((k) => Float32Array.from({ length: rate * 3 }, (_, j) => synth(j / rate, k)));
+    const job = segments(x[0].length, rate, 'lite')[0],
+      convert = converters(rate, 'lite');
+    const est = convert.write(predict(convert.read(x, job)), job);
+    return [0, 2, 4].map((c) =>
+      Array.from({ length: 26 }, (_, k) => {
+        let sum = 0;
+        for (let j = 0; j < rate / 10; j++) sum += est[c][((k + 2) * rate) / 10 + j] ** 2;
+        return 10 * Math.log10(sum / (rate / 10));
+      }),
+    );
+  };
+  const ref = await levels(44100);
+  for (const rate of [48000, 96000]) {
+    const x = await levels(rate);
+    const errors = x.map((row, c) => row.reduce((a, v, j) => a + Math.abs(v - ref[c][j]), 0) / row.length);
+    // The three components vary widely in level. The quietest residual
+    // can move the most. The dominant bass should be stable to 0.1 dB.
+    assert.ok(errors[0] < 3.6 && errors[1] < 0.1 && errors[2] < 1.1, rate + ' Hz ' + errors);
+  }
+});

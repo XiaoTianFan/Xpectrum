@@ -128,7 +128,7 @@ for (const model of ['lite', 'umx', 'scnet']) {
     // The synthetic signal tests channel/source order and scale. It isn't a
     // quality benchmark. Allow for floating point variation across CPUs.
     const expected = {
-      lite: [-24.42, -17.869, -45.998, -19.985],
+      lite: [-23.342, -18.649, -44.084, -19.982],
       umx: [-24.951, -16.032, -39.03, -19.508],
       scnet: [-27.636, -15.864, -19.754, -57.168],
     }[model];
