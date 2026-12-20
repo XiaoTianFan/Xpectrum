@@ -3,6 +3,7 @@ import { Frames, batchSize, type Spectrum } from './frames';
 import type { Progress } from './repair';
 import type { Dereverb } from './envelope';
 
+export const roomSpacing = (rate: number) => (rate < 13000 ? 4 : rate < 28000 ? 2 : 1);
 const unit = (n: number) => Math.min(1, Math.max(0, n));
 
 // Solve a diagonally loaded complex Hermitian normal equation in place.
@@ -47,24 +48,34 @@ function identify(
   lag: number,
   stride: number,
   taps: number,
+  spacing: 1 | 2 | 4,
   progress: Progress,
 ) {
   const context = lag + (taps - 1) * stride;
-  const count = Math.floor((planes[0].length - WINDOW_SIZE) / HOP_SIZE) + 1;
-  const frames = Math.min(768, count);
+  const count = Math.floor((planes[0].length * spacing - WINDOW_SIZE) / HOP_SIZE) + 1;
+  // At high sample rates 768 frames may cover barely two seconds. Use
+  // the smaller number of fitted bins to survey a longer span. Bound the
+  // complex history to 32 MiB even on large multichannel recordings.
+  const frames = Math.min(
+    count,
+    1536,
+    Math.max(768, Math.round(345600 / bins)),
+    Math.floor((kernel.input.length / 3 - 4) / planes.length),
+    Math.floor(4194304 / (planes.length * bins)),
+  );
   if (frames - context < 140) return;
   const sections = count <= frames ? 1 : Math.min(6, Math.floor(frames / (context + 72)));
   const span = Math.floor(frames / sections);
   const length = span * sections * planes.length;
   const re = new Float32Array(length * bins),
     im = new Float32Array(re.length);
-  const batch = new Frames(kernel);
+  const batch = new Frames(kernel, spacing);
   for (let c = 0; c < planes.length; c++) {
     for (let j = 0; j < sections; j++) {
       const base = sections === 1 ? 0 : Math.round(((count - span) * j) / (sections - 1));
       for (let start = 0; start < span; start += batchSize) {
         const size = Math.min(batchSize, span - start);
-        batch.read(planes[c], BINS + (base + start) * HOP_SIZE, size);
+        batch.read(planes[c], (BINS + (base + start) * HOP_SIZE) / spacing, size);
         for (let t = 0; t < size; t++) {
           const { r, i } = batch.bins[t];
           const p = (c * sections + j) * span + start + t;
@@ -81,8 +92,10 @@ function identify(
   const m = new Float64Array(taps * cols),
     q = new Float64Array(m.length);
   const coefficients = new Float32Array(taps * bins * 2);
+  const directSound = new Float32Array(bins);
   const trust = new Float32Array(bins),
     evidence = new Float32Array(bins);
+  let supported = 0;
   const power = new Float64Array(length),
     weight = new Float64Array(length);
   for (let k = 0; k < bins; k++) {
@@ -119,6 +132,7 @@ function identify(
       }
     }
     if (observations < 10 * taps || dry < 1e-12) continue;
+    if (density > 0.17) supported++;
     if (kernel.roomCovariance) {
       const { input, output } = kernel,
         n = length + 3;
@@ -184,6 +198,7 @@ function identify(
     const strength = Math.sqrt(fit / dry),
       shared = Math.hypot(projectionR, projectionI) / dry;
     const late = Math.sqrt(emphasis / weighted);
+    directSound[k] = unit((shared - 0.26) / 0.24) * unit((strength - 0.4) / 0.19);
     evidence[k] = unit((late - 0.125) / 0.14) * unit((0.32 - shared) / 0.18) * (0.3 + 0.7 * diffuse);
     trust[k] =
       sparse *
@@ -236,7 +251,7 @@ function identify(
       evidence[k] = Math.max(evidence[k], echo);
     }
   }
-  return { coefficients, trust, evidence };
+  return { coefficients, trust, evidence, supported, directSound };
 }
 
 // Limit the predictive pass to the frequencies resolved by a compact
@@ -248,13 +263,24 @@ export function roomPrediction(
   kernel: Kernel,
   progress: Progress,
 ) {
-  const bins = Math.min(BINS, Math.ceil((10800 * WINDOW_SIZE) / rate));
-  const lag = Math.max(1, Math.round((opt.early * 0.001 * rate) / HOP_SIZE));
-  const stride = Math.max(1, Math.round((rate * 0.009) / HOP_SIZE));
-  const taps = Math.max(4, Math.min(10, Math.round((0.084 * rate) / (HOP_SIZE * stride))));
-  const model = identify(planes, kernel, bins, lag, stride, taps, progress);
+  const spacing = roomSpacing(rate);
+  const bins = Math.min(BINS / spacing, Math.ceil((10800 * WINDOW_SIZE) / (rate * spacing)));
+  const framesPerSecond = (rate * spacing) / HOP_SIZE;
+  // One hop shares 75% of the window and fits the dry signal itself.
+  const lag = Math.max(2, Math.round(opt.early * 0.001 * framesPerSecond));
+  const stride = Math.max(1, Math.round(framesPerSecond * 0.009));
+  const taps = Math.max(4, Math.min(10, Math.round((0.084 * framesPerSecond) / stride)));
+  const model = identify(planes, kernel, bins, lag, stride, taps, spacing, progress);
   if (!model) return;
-  const { coefficients, trust, evidence } = model;
+  const { coefficients, trust, evidence, supported, directSound } = model;
+  // With many well-observed but predominantly dry bins, back off the
+  // late-field model too. Sparse recordings leave the envelope fallback
+  // intact. Raising sensitivity lets the user override this protection.
+  const direct = 1 - unit((evidence.reduce((a, b) => a + b, 0) / bins - 0.14) / 0.27);
+  const confidence =
+    1 - 0.93 * direct * unit((supported / bins - 0.05) / 0.16) * (1 - 0.75 * unit((opt.sensitivity - 55) / 45));
+  for (let k = 0; k < bins; k++) trust[k] *= confidence;
+
   const floor = 10 ** (-opt.reduction / 20);
   const amount = ((1 - floor) / 0.75) * (0.45 + opt.sensitivity / 100);
   const capacity = lag + (taps - 1) * stride;
@@ -268,7 +294,8 @@ export function roomPrediction(
   function apply(spectra: Spectrum[], gain: Float64Array) {
     for (let j = 0; j < taps; j++) tapsAt[j] = (pos + capacity - lag - j * stride) % capacity;
     for (let k = 0; k < bins; k++) {
-      const dry = 1 - (1 - gain[k]) * (0.5 + 0.5 * evidence[k]);
+      const dry =
+        1 - (1 - gain[k]) * (0.5 + 0.5 * evidence[k] - 0.48 * directSound[k] * (1 - evidence[k])) * confidence;
       re[k] = dry;
       im[k] = 0;
       if (!trust[k]) continue;
@@ -296,16 +323,20 @@ export function roomPrediction(
       // phase, polarity and balance. Never transfer a sample to silence.
       const mag = pr * pr + pi * pi;
       const scale = Math.min(
-        (trust[k] * 1.18 * amount) / Math.max(power, Math.sqrt(mag) / 0.73),
+        (trust[k] * 1.31 * amount) / Math.max(power, Math.sqrt(mag) / 0.73),
         0.95 / Math.sqrt(mag + 1e-30),
       );
       const a = dry * (1 - scale * pr),
         b = -dry * scale * pi;
       const abs = Math.sqrt(a * a + b * b);
-      const limit = abs > 1 ? 1 / abs : abs < floor ? floor / Math.max(abs, 1e-12) : 1;
+      // A reflection can cancel part of the direct signal. Allow less
+      // than 1 dB of recovery, proportional to confidence in the fit.
+      const ceiling = 1 + 0.11 * trust[k];
+      const limit = abs > ceiling ? ceiling / abs : abs < floor ? floor / Math.max(abs, 1e-12) : 1;
       re[k] = a * limit;
       im[k] = b * limit;
     }
+    if (confidence < 1) for (let k = bins; k < gain.length; k++) gain[k] = 1 - (1 - gain[k]) * confidence;
     for (let c = 0; c < spectra.length; c++) {
       const frame = history[c][pos];
       frame.r.set(spectra[c].r.subarray(0, bins));

@@ -27,17 +27,20 @@ const tone = (hz: number) =>
 
 test('the complex batch FFT round-trips DC, Nyquist, incomplete batches and both file edges', () => {
   for (const kernel of [accelerated, portable])
-    for (const length of [1, 563, batchSize * H + 57]) {
-      const frames = new Frames(kernel);
-      const x = Float32Array.from({ length }, (_, j) => 0.5 + Math.sin(0.37 * j) + (j % 2 ? 1 : -1));
-      const y = new Float32Array(length);
-      for (let center = -H; center < length + B; center += H * batchSize) {
-        const count = Math.min(batchSize, Math.ceil((length + B - center) / H));
-        frames.read(x, center, count);
-        frames.add(y, center, count);
+    for (const spacing of [1, 2, 4] as const)
+      for (const length of [1, 563, (batchSize * H) / spacing + 57]) {
+        const hop = H / spacing,
+          half = B / spacing;
+        const frames = new Frames(kernel, spacing);
+        const x = Float32Array.from({ length }, (_, j) => 0.5 + Math.sin(0.37 * j) + (j % 2 ? 1 : -1));
+        const y = new Float32Array(length);
+        for (let center = -hop; center < length + half; center += hop * batchSize) {
+          const count = Math.min(batchSize, Math.ceil((length + half - center) / hop));
+          frames.read(x, center, count);
+          frames.add(y, center, count);
+        }
+        assert.ok(y.every((v, i) => Math.abs(v - x[i]) < 1e-6));
       }
-      assert.ok(y.every((v, i) => Math.abs(v - x[i]) < 1e-6));
-    }
 });
 
 test('time repair restores even sub-frame gaps, preserving every other sample and partial strength', () => {

@@ -1,7 +1,8 @@
-import { BINS, HOP_SIZE as hop, WINDOW_SIZE, javascriptKernel, type Kernel } from '../dsp/kernel';
+import { BINS, HOP_SIZE, WINDOW_SIZE, javascriptKernel, type Kernel } from '../dsp/kernel';
 import type { Progress } from './repair';
 import { batchSize, Frames } from './frames';
-import { roomPrediction } from './roomPrediction';
+import { roomPrediction, roomSpacing } from './roomPrediction';
+import { cancelReflection, mixReflection } from './reflection';
 import type { Trace } from './dynamics';
 
 export type Dereverb = { kind: 'dereverb'; reduction: number; decay: number; early: number; sensitivity: number };
@@ -21,19 +22,24 @@ function reshape(
   purpose: 'room' | 'formant',
   trace?: Trace,
   prediction?: ReturnType<typeof roomPrediction>,
+  inPlace = false,
 ) {
   const length = planes[0].length;
   const formant = purpose === 'formant';
+  const spacing = formant ? 1 : roomSpacing(rate);
+  const hop = HOP_SIZE / spacing;
+  const lastBin = BINS / spacing;
+  const size = WINDOW_SIZE / spacing;
   const hz = [0];
   while (hz.at(-1) < rate / 2) {
     const f = hz.at(-1);
     const step = formant ? Math.max(31, f * 0.025) : Math.max(65, f * 0.055);
-    hz.push(f + Math.max(step, rate / WINDOW_SIZE));
+    hz.push(f + Math.max(step, rate / size));
   }
-  const index = new Uint16Array(BINS + 1);
-  const mix = new Float64Array(BINS + 1);
-  for (let k = 0, j = 0; k <= BINS; k++) {
-    const f = (k * rate) / WINDOW_SIZE;
+  const index = new Uint16Array(lastBin + 1);
+  const mix = new Float64Array(lastBin + 1);
+  for (let k = 0, j = 0; k <= lastBin; k++) {
+    const f = (k * rate) / size;
     while (hz[j + 1] < f) j++;
     index[k] = j;
     mix[k] = (f - hz[j]) / (hz[j + 1] - hz[j]);
@@ -41,21 +47,33 @@ function reshape(
   const power = new Float64Array(hz.length);
   const gain = new Float64Array(hz.length);
   const update = design(hz, (hop * 1000) / rate);
-  const output = planes.map((x) => x.slice());
-  const batches = planes.map(() => new Frames(kernel));
-  const gains = new Float64Array(BINS + 1);
-  const bins = new Float64Array(BINS + 1);
+  // A verified echo already allocated the result. Preserve just the three
+  // overlapping hops of input before adding the spectral delta in place.
+  const output = inPlace ? planes : planes.map((x) => x.slice());
+  const staging = inPlace ? planes.map(() => new Float32Array((batchSize + 3) * hop)) : null;
+  const batches = planes.map(() => new Frames(kernel, spacing));
+  const gains = new Float64Array(lastBin + 1);
+  const bins = new Float64Array(lastBin + 1);
   const frames = batches.map((b) => b.bins[0]);
-  for (let center = -hop; center < length + BINS; center += batchSize * hop) {
-    const count = Math.min(batchSize, Math.ceil((length + BINS - center) / hop));
-    for (let c = 0; c < planes.length; c++) batches[c].read(planes[c], center, count);
+  for (let center = -hop; center < length + lastBin; center += batchSize * hop) {
+    const count = Math.min(batchSize, Math.ceil((length + lastBin - center) / hop));
+    for (let c = 0; c < planes.length; c++) {
+      if (staging) {
+        const buf = staging[c],
+          start = center + hop;
+        buf.copyWithin(0, batchSize * hop);
+        buf.fill(0, 3 * hop);
+        buf.set(planes[c].subarray(start, start + count * hop), 3 * hop);
+        batches[c].read(buf, lastBin, count);
+      } else batches[c].read(planes[c], center, count);
+    }
     for (let j = 0; j < count; j++) {
       const p = center + j * hop;
       power.fill(0);
       if (formant) bins.fill(0);
       for (let c = 0; c < frames.length; c++) {
         const frame = (frames[c] = batches[c].bins[j]);
-        for (let k = 0; k <= BINS; k++) {
+        for (let k = 0; k <= lastBin; k++) {
           const e = frame.r[k] ** 2 + frame.i[k] ** 2;
           if (formant) bins[k] += e;
           power[index[k]] += e * (1 - mix[k]);
@@ -63,7 +81,7 @@ function reshape(
         }
       }
       update(power, gain);
-      for (let k = 0; k <= BINS; k++) {
+      for (let k = 0; k <= lastBin; k++) {
         const b = index[k];
         gains[k] = gain[b] + mix[k] * (gain[b + 1] - gain[b]);
       }
@@ -73,7 +91,7 @@ function reshape(
         after = 0;
       for (const frame of frames) {
         const { r, i } = frame;
-        for (let k = 0; k <= BINS; k++) {
+        for (let k = 0; k <= lastBin; k++) {
           const predict = prediction && k < prediction.bins;
           const a = predict ? prediction.re[k] : gains[k],
             b = predict ? prediction.im[k] : 0;
@@ -111,6 +129,7 @@ export function dereverb(
   progress: Progress,
   kernel: Kernel = javascriptKernel(),
 ) {
+  const hop = HOP_SIZE / roomSpacing(rate);
   const trace: Trace = {
     step: hop,
     values: new Float32Array(Math.ceil(input[0].length / hop)),
@@ -149,8 +168,21 @@ export function dereverb(
       pos = (pos + 1) % delay;
     };
   };
-  const prediction = roomPrediction(input, rate, opt, kernel, (n) => progress(n * 0.38));
-  const planes = reshape(input, rate, design, (n) => progress(0.38 + n * 0.62), kernel, 'room', trace, prediction);
+  const direct = cancelReflection(input, rate, opt, kernel, (n) => progress(0.09 * n));
+  const work = direct ?? input;
+  const prediction = roomPrediction(work, rate, opt, kernel, (n) => progress(0.09 + n * 0.33));
+  const planes = reshape(
+    work,
+    rate,
+    design,
+    (n) => progress(0.42 + n * (direct ? 0.53 : 0.58)),
+    kernel,
+    'room',
+    direct ? undefined : trace,
+    prediction,
+    !!direct,
+  );
+  if (direct) mixReflection(input, planes, opt.reduction, hop, trace.values, (n) => progress(0.95 + 0.05 * n));
   const count = trace.values.reduce((n, v) => n + Number(v >= 1), 0);
   const note = count
     ? ((count * hop) / rate).toFixed(2) + ' s with at least 1 dB reduction'
