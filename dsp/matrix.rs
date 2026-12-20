@@ -5,9 +5,9 @@
 use std::arch::wasm32::*;
 pub struct Params<'a>(pub &'a [f32]);
 pub struct Matrix<'a> {
-    gain: &'a [f32],
-    bias: &'a [f32],
-    weights: &'a [i8],
+    pub(super) gain: &'a [f32],
+    pub(super) bias: &'a [f32],
+    pub(super) weights: &'a [i8],
     k: usize,
 }
 impl<'a> Params<'a> {

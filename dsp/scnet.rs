@@ -9,11 +9,13 @@
 mod fourier;
 #[allow(dead_code)]
 mod matrix;
+mod packed;
 mod resample;
 mod simd;
 mod spectral;
 
-use matrix::{Matrix, Params};
+use matrix::Params;
+use packed::Packed;
 use std::cell::RefCell;
 
 fn sigmoid(v: f32) -> f32 {
@@ -112,7 +114,7 @@ const INPUT: [usize; 3] = [4, 32, 64];
 const SKIP: [usize; 3] = [32, 64, 128];
 
 enum Linear<'a> {
-    Int(Matrix<'a>),
+    Int(Packed<'a>),
     Float {
         b: &'a [f32],
         w: &'a [f32],
@@ -122,7 +124,7 @@ enum Linear<'a> {
 impl<'a> Params<'a> {
     fn linear(&mut self, k: usize, n: usize) -> Linear<'a> {
         if self.take(1)[0] == 1. {
-            Linear::Int(self.layer(k, n))
+            Linear::Int(self.packed(k, n))
         } else {
             Linear::Float {
                 b: self.take(n),
@@ -136,19 +138,7 @@ impl Linear<'_> {
     fn run(&self, x: &[f32]) -> Vec<f32> {
         match self {
             Self::Int(matrix) => matrix.run(x),
-            Self::Float { b, w, k } => {
-                let n = b.len();
-                let mut y = vec![0.; x.len() / k * n];
-                for (input, out) in x.chunks_exact(*k).zip(y.chunks_exact_mut(n)) {
-                    out.copy_from_slice(b);
-                    for (&v, col) in input.iter().zip(w.chunks_exact(n)) {
-                        for (u, c) in out.iter_mut().zip(col) {
-                            *u += c * v;
-                        }
-                    }
-                }
-                y
-            }
+            Self::Float { b, w, k } => packed::floats(x, w, b, *k),
         }
     }
 }
@@ -242,10 +232,15 @@ fn residual(p: &mut Params, block: &mut [f32], c: usize) {
 // sum of the decoder input and its matching encoder skip connection.
 fn conv3(p: &mut Params, x: &[f32], c: usize, decode: bool) -> Vec<f32> {
     let width = if decode { 2 * c } else { c };
-    let layer = p.linear(9 * width, width);
+    let (layer, input) = if decode && p.0[0] == 1. {
+        p.take(1);
+        (Linear::Int(p.interleave(9 * width, width, c)), c)
+    } else {
+        (p.linear(9 * width, width), width)
+    };
     let size = c * T;
     let mut y = Vec::with_capacity(x.len());
-    let mut patch = vec![0.; 9 * width * T];
+    let mut patch = vec![0.; 9 * input * T];
     for f in 0..x.len() / size {
         patch.fill(0.);
         for k in 0..3 {
@@ -259,9 +254,9 @@ fn conv3(p: &mut Params, x: &[f32], c: usize, decode: bool) -> Vec<f32> {
                         continue;
                     }
                     let src = &row[(t + j - 1) * c..(t + j) * c];
-                    let off = (t * 9 + 3 * k + j) * width;
+                    let off = (t * 9 + 3 * k + j) * input;
                     patch[off..off + c].copy_from_slice(src);
-                    if decode {
+                    if input > c {
                         patch[off + c..off + 2 * c].copy_from_slice(src);
                     }
                 }
@@ -328,10 +323,10 @@ fn dual_path(p: &mut Params, x: &mut [f32], times: usize, h: usize, frequency: b
     let mut scaled = x.to_vec();
     norm.apply(&mut scaled);
     let pairs = [
-        (p.layer(h, h * 4), p.layer(h, h * 4)),
-        (p.layer(h, h * 4), p.layer(h, h * 4)),
+        (p.packed(h, h * 4), p.packed(h, h * 4)),
+        (p.packed(h, h * 4), p.packed(h, h * 4)),
     ];
-    let projection = p.layer(h * 2, h);
+    let projection = p.packed(h * 2, h);
     let index = |t: usize, s: usize| {
         if frequency {
             t * times + s
@@ -339,6 +334,7 @@ fn dual_path(p: &mut Params, x: &mut [f32], times: usize, h: usize, frequency: b
             s * times + t
         }
     };
+    let mut scratch = vec![0i16; 4 * h];
     for base in (0..count).step_by(8) {
         let batch = 8.min(count - base);
         let width = batch * h;
@@ -359,10 +355,7 @@ fn dual_path(p: &mut Params, x: &mut [f32], times: usize, h: usize, frequency: b
                 let t = if d == 0 { j } else { steps - 1 - j };
                 let group = &mut gates[t * 4 * width..(t + 1) * 4 * width];
                 if j > 0 {
-                    let recurrent = r.run(&hidden);
-                    for (v, z) in group.iter_mut().zip(recurrent) {
-                        *v += z;
-                    }
+                    r.apply::<true>(&hidden, group, &mut scratch);
                 }
                 for i in 0..batch {
                     let a = i * h;

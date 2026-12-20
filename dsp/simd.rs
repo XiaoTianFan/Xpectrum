@@ -76,7 +76,11 @@ pub fn gates(v: &[f32], state: &mut [f32], out: &mut [f32]) {
 }
 #[cfg(target_feature = "simd128")]
 pub fn quantize(src: &[f32], dst: &mut [i16]) -> f32 {
-    let q = (i32::MAX as usize / 128 / src.len()).min(32767) as f32;
+    quantize_width(src, dst, src.len())
+}
+#[cfg(target_feature = "simd128")]
+pub fn quantize_width(src: &[f32], dst: &mut [i16], width: usize) -> f32 {
+    let q = (i32::MAX as usize / 128 / width).min(32767) as f32;
     let mut peak = f32x4_splat(1e-10);
     for x in src.chunks_exact(4) {
         peak = f32x4_pmax(peak, f32x4_abs(load(x)));
