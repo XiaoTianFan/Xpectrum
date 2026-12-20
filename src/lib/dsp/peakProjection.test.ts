@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { declip } from '../processors/dynamics';
+import { PeakCache } from '../processors/peakCache';
 import { toolsFor } from '../processors/model';
 import { wasmKernel } from './kernel';
 
@@ -58,4 +59,48 @@ test('an intact correlated stereo channel can supply the missing peak without im
   const out = clipped.slice();
   declip([out, unrelated], rate, options, undefined, undefined, kernel);
   assert.deepEqual(out, reference);
+});
+
+test('De-clip strength reuses only the same detection settings and recording and honours the cache cap', () => {
+  const a = Float32Array.from(
+    { length: 24000 },
+    (_, j) => 0.91 * Math.sin(0.104 * j) + 0.29 * Math.cos(0.32 * j) + 0.22 * Math.sin(0.039 * j),
+  );
+  const source = flatten(a);
+  const settings = toolsFor(rate).declip;
+  let calls = 0;
+  const counting = {
+    ...kernel,
+    peakProjection(lags: number, floor: number) {
+      calls++;
+      kernel.peakProjection(lags, floor);
+    },
+  };
+  const process = (cache: PeakCache, revision: number, threshold: number, strength: number, hit: boolean) => {
+    const option = { ...settings, threshold, strength };
+    const dry = revision === 1 ? source.slice() : source.map((x) => -x);
+    const expected = dry.slice(),
+      hot = dry.slice();
+    const refWrites: number[] = [],
+      writes: number[] = [];
+    const ref = declip([expected], rate, option, undefined, (i) => refWrites.push(i), kernel);
+    calls = 0;
+    const result = cache.process(revision, [hot], rate, option, undefined, (i) => writes.push(i), counting);
+    assert.equal(calls === 0, hit);
+    assert.deepEqual(result, ref);
+    assert.deepEqual(hot, expected);
+    assert.deepEqual(writes, refWrites);
+  };
+  const cache = new PeakCache();
+  process(cache, 1, -0.3, 50, false);
+  process(cache, 1, -0.3, 1, true);
+  process(cache, 1, -0.3, 0, true);
+  process(cache, 1, -0.3, 100, true);
+  process(cache, 1, -2, 70, false);
+  process(cache, 2, -2, 70, false);
+  cache.clear();
+  process(cache, 2, -2, 70, false);
+  const small = new PeakCache(0);
+  process(small, 2, -2, 70, false);
+  process(small, 2, -2, 80, false);
 });

@@ -1,3 +1,4 @@
+import { PeakCache } from './peakCache';
 import { trackChanges } from './changes';
 import { fadeSpans, localSpans, type LocalEdit } from './localEdit';
 import { loadKernel } from '../dsp/kernel';
@@ -11,7 +12,7 @@ import type { NoiseReading } from './noiseCurve';
 import { loadDetector } from './trueCeiling';
 import { loadOversampler } from './oversample';
 import { clip } from './clipper';
-import { deess, declip, fade, image, peakTrace, trimGate, type Trace } from './dynamics';
+import { deess, fade, image, peakTrace, trimGate, type Trace } from './dynamics';
 import { equalize } from './eq';
 import { loadConvolution } from './convolution';
 import { applyGate } from './gate';
@@ -25,6 +26,7 @@ import type { SampleSpan } from '../dsp/audition';
 import { retime } from './retime';
 
 type Job = {
+  repairSource?: number;
   planes: Float32Array[];
   rate: number;
   effect: Exclude<Effect, { kind: 'stems' }>;
@@ -42,6 +44,7 @@ function once<T>(load: () => Promise<T>) {
   let ready: Promise<T>;
   return () => (ready ??= load());
 }
+const repaired = new PeakCache();
 const convolution = once(loadConvolution);
 const oversampler = once(loadOversampler);
 const detectorBank = once(loadDetector);
@@ -72,6 +75,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       effect.kind === 'deplosive' ||
       (effect.kind === 'gate' && !effect.trim);
     const changes = sparse ? trackChanges(planes[0].length) : undefined;
+    if (effect.kind !== 'declip') repaired.clear();
     switch (effect.kind) {
       case 'eq':
         equalize(planes, rate, effect, effect.phase === 'linear' ? await convolution() : undefined);
@@ -115,7 +119,15 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
       case 'declip':
-        ({ trace, note } = declip(planes, rate, effect, progress, changes?.mark, await fftWorkspace(data.kernel)));
+        ({ trace, note } = repaired.process(
+          data.repairSource,
+          planes,
+          rate,
+          effect,
+          progress,
+          changes?.mark,
+          await fftWorkspace(data.kernel),
+        ));
         break;
       case 'image':
         planes = image(planes, rate, effect, progress);

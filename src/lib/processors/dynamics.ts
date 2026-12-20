@@ -279,6 +279,7 @@ export function declip(
   progress?: (n: number) => void,
   mark?: Mark,
   kernel?: Kernel,
+  save?: (channel: number, index: number, estimate: number) => void,
 ) {
   const threshold = db(opt.threshold),
     limit = Math.max(2, Math.round((rate * opt.maxMs) / 1000));
@@ -424,9 +425,10 @@ export function declip(
         for (let i = Math.max(start, left); i < Math.min(end, left + length); i++) {
           const original = x[i];
           const index = base + i - left;
-          const delta = ((z[i] - original) * opt.strength) / 100;
-          if (Math.abs(delta) < peak * 1e-6) continue;
-          samples[index] = original + delta;
+          const full = z[i] - original;
+          if (Math.abs(full) < peak * 1e-6) continue;
+          save?.(channel, index, z[i]);
+          samples[index] = original + (full * opt.strength) / 100;
           mark?.(index);
           const bin = Math.floor(index / trace.step);
           values[bin] = Math.max(values[bin], 20 * Math.log10(samples[index] / original));

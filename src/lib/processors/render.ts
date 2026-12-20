@@ -19,6 +19,14 @@ import type { Effect, Rendered } from './model';
 
 // Auto-learning depends only on the immutable source revision.
 const peaks = new WeakMap<PcmAudio, { sample?: number; truePeak?: number }>();
+// Identify an immutable PCM revision without retaining the audio or
+// relying on the filename (which survives edits, undo and A/B changes).
+const revisions = new WeakMap<PcmAudio, number>();
+let serial = 0;
+function revision(audio: PcmAudio) {
+  if (!revisions.has(audio)) revisions.set(audio, ++serial);
+  return revisions.get(audio);
+}
 const prints = new WeakMap<PcmAudio, Float64Array[]>();
 const observers = new Set<() => void>();
 export function onProfile(notify: () => void) {
@@ -160,6 +168,7 @@ async function runEffect(
           planes,
           kernel,
           rate: audio.sampleRate,
+          repairSource: effect.kind === 'declip' ? revision(audio) : undefined,
           effect: settings,
           measured: peaks.get(audio)?.[mode] ?? (mode === 'sample' ? cachedLevels(audio)?.peak : undefined),
           plan,
