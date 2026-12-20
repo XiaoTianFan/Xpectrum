@@ -24,7 +24,13 @@ export function segments(length: number, rate: number, model: StemModel) {
   const maxFrames = native ? Math.min(384, 262144 / hop) + 32 + 7 : fixed ? 192 : 320;
 
   const overlap = (fixed ? 36 : native ? 32 : 56) * hop;
-  const stride = (maxFrames - 1) * hop - 2 * margin - overlap;
+  const span = (maxFrames - 1) * hop - 2 * margin;
+  const maxStride = span - overlap;
+  // SCNet always consumes 192 frames. Share unused tail context across
+  // the existing windows so they see real audio and overlap more. A
+  // minimum stride keeps two nearly identical windows from lining up.
+  const intervals = Math.max(1, Math.ceil((total - span) / maxStride));
+  const stride = fixed ? Math.max(overlap, Math.ceil((total - span) / intervals)) : maxStride;
   const pad = ratio === 1 ? 0 : Math.ceil(48 * Math.max(1, ratio));
   const jobs = [];
   for (let base = 0; ; base += stride) {
@@ -53,7 +59,7 @@ export function segments(length: number, rate: number, model: StemModel) {
         offset,
         size,
         frames,
-        fade: base === 0 ? 0 : Math.round((base + overlap) * ratio) - from,
+        fade: base === 0 ? 0 : Math.round((base + span - stride) * ratio) - from,
       });
     if (final) break;
   }

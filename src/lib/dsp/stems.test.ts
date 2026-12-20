@@ -72,6 +72,29 @@ test('model windows cover the entire native clock with complementary fades, incl
     }
 });
 
+test('Detail reuses spare window context without adding predictions or shifting the native clock', () => {
+  const span = 185 * HOP;
+  const stride = 149 * HOP;
+  for (const rate of [8000, 44100, 48000, 192000]) {
+    const ratio = rate / 44100;
+    for (const samples of [span + 12, span + stride - 8, span + stride + 7, 8.5 * 44100, 44100 * 181 + 71]) {
+      const length = Math.round(samples * ratio);
+      const total = Math.round(length / ratio);
+      const jobs = segments(length, rate, 'scnet');
+      assert.equal(jobs.length, 1 + Math.ceil((total - span) / stride));
+      assert.equal(jobs.at(-1).to, length);
+      for (const [i, j] of jobs.entries()) {
+        const tail = j.offset + j.size - j.last;
+        assert.ok(tail <= 3 * HOP + (jobs.length === 2 ? 36 * HOP : jobs.length));
+        if (i) {
+          assert.equal(j.from + j.fade, jobs[i - 1].to);
+          assert.ok(j.from > jobs[i - 1].from);
+        }
+      }
+    }
+  }
+});
+
 test('converter uses the same clock across segment boundaries and preserves native length', () => {
   for (const rate of [8000, 44100, 48000, 96000, 192000]) {
     const convert = converters(rate);
