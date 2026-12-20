@@ -50,7 +50,11 @@ pub unsafe fn expand(n: usize) {
         let to = phases().add((p + 1) * WIDTH);
         let filter = kernels().add(p * UP);
         for j in (0..n + DOWN).step_by(16) {
-            let z = convolve::<UP>(input().add(j + 1), filter);
+            let z = if p == 1 {
+                pairs::<{ UP / 2 }>(input().add(j + 1), input().add(j + UP), filter)
+            } else {
+                convolve::<UP>(input().add(j + 1), filter)
+            };
             for k in 0..4 {
                 v128_store(to.add(j + 4 * k).cast(), z[k]);
             }
@@ -58,24 +62,49 @@ pub unsafe fn expand(n: usize) {
     }
 }
 
+// Phase 2 is symmetric. Phases 1 and 3 are mirror images. Phase 0
+// has its centre on an integer sample with a single unpaired outer tap.
+#[inline(always)]
+unsafe fn pairs<const COUNT: usize>(a: *const f32, b: *const f32, h: *const f32) -> [v128; 4] {
+    let mut z = [f32x4_splat(0.); 4];
+    for j in 0..COUNT {
+        let weight = f32x4_splat(*h.add(j));
+        for (k, v) in z.iter_mut().enumerate() {
+            let x = v128_load(a.add(j + 4 * k).cast());
+            let y = v128_load(b.sub(j).add(4 * k).cast());
+            *v = f32x4_add(*v, f32x4_mul(weight, f32x4_add(x, y)));
+        }
+    }
+    z
+}
+
 #[no_mangle]
 pub unsafe fn reduce(n: usize) {
     assert!(n <= BLOCK);
+    let h = kernels().add(3 * UP);
     for j in (0..n).step_by(16) {
-        let mut sum = [f32x4_splat(0.); 4];
-        for p in 0..4 {
-            let z = convolve::<DOWN>(
-                phases().add(p * WIDTH + j),
-                kernels().add(3 * UP + p * DOWN),
-            );
-            for k in 0..4 {
-                sum[k] = f32x4_add(sum[k], z[k]);
-            }
-        }
+        let src = phases().add(j);
+        let mid = DOWN / 2;
+        let a = pairs::<{ DOWN / 2 - 1 }>(src.add(1), src.add(DOWN - 1), h.add(1));
+        let b = pairs::<DOWN>(src.add(WIDTH), src.add(3 * WIDTH + DOWN - 1), h.add(DOWN));
+        let c = pairs::<{ DOWN / 2 }>(
+            src.add(2 * WIDTH),
+            src.add(2 * WIDTH + DOWN - 1),
+            h.add(2 * DOWN),
+        );
         for k in 0..4 {
+            let first = f32x4_mul(f32x4_splat(*h), v128_load(src.add(4 * k).cast()));
+            let center = f32x4_mul(
+                f32x4_splat(*h.add(mid)),
+                v128_load(src.add(mid + 4 * k).cast()),
+            );
+            let sum = f32x4_add(
+                f32x4_add(first, center),
+                f32x4_add(f32x4_add(a[k], c[k]), b[k]),
+            );
             v128_store(
                 output().add(j + 4 * k).cast(),
-                f32x4_mul(sum[k], f32x4_splat(0.25)),
+                f32x4_mul(sum, f32x4_splat(0.25)),
             );
         }
     }
@@ -195,5 +224,116 @@ pub unsafe fn collapse(n: usize, depth: usize, fold: f32) {
         for p in 0..4 {
             *phases().add(p * WIDTH + j) = *src.add(4 * (j + 8) + p);
         }
+    }
+}
+// Ten levels of Lambert's continued fraction for tanh on [-1.25, 1.25].
+// Four double-angle steps extend it to [-20,20]. Carry a numerator and a
+// denominator so the inner loop needs only one division. Double precision
+// is important when cancelling the DC offset of the asymmetric curves.
+#[inline(always)]
+fn tanh2(x: v128) -> v128 {
+    let t = f64x2_mul(
+        f64x2_splat(1. / 16.),
+        f64x2_pmax(f64x2_splat(-20.), f64x2_pmin(f64x2_splat(20.), x)),
+    );
+    let r = f64x2_mul(t, t);
+    let mut n = f64x2_splat(55.);
+    for c in [25740., 2837835., 91891800., 654729075.] {
+        n = f64x2_add(f64x2_splat(c), f64x2_mul(n, r));
+    }
+    n = f64x2_mul(n, t);
+    let mut d = f64x2_add(f64x2_splat(1485.), r);
+    for c in [315315., 18918900., 310134825., 654729075.] {
+        d = f64x2_add(f64x2_splat(c), f64x2_mul(d, r));
+    }
+    for _ in 0..4 {
+        let next = f64x2_mul(f64x2_add(n, n), d);
+        d = f64x2_add(f64x2_mul(n, n), f64x2_mul(d, d));
+        n = next;
+    }
+    f64x2_div(n, d)
+}
+
+#[inline(always)]
+fn transfer<const MODE: usize>(x: v128, gain: v128, mix: v128, trim: v128) -> v128 {
+    let v = f64x2_mul(x, gain);
+    let one = f64x2_splat(1.);
+    if MODE >= 6 {
+        let square = f64x2_mul(v, v);
+        let envelope = f64x2_div(square, f64x2_add(one, square));
+        let partials = match MODE {
+            6 => one,
+            7 => v,
+            _ => f64x2_add(one, v),
+        };
+        return f64x2_mul(mix, f64x2_mul(envelope, partials));
+    }
+    let curved = match MODE {
+        0 => f64x2_div(v, f64x2_sqrt(f64x2_add(one, f64x2_mul(v, v)))),
+        1 => f64x2_sub(
+            tanh2(f64x2_add(v, f64x2_splat(0.4))),
+            tanh2(f64x2_splat(0.4)),
+        ),
+        2 => tanh2(v),
+        3 => f64x2_pmax(f64x2_splat(-1.), f64x2_pmin(one, v)),
+        4 => {
+            let neg = f64x2_lt(v, f64x2_splat(0.));
+            let a = f64x2_splat(0.55);
+            let arg = v128_bitselect(f64x2_div(v, a), v, neg);
+            let value = tanh2(arg);
+            v128_bitselect(f64x2_mul(value, a), value, neg)
+        }
+        _ => unreachable!(),
+    };
+    f64x2_mul(mix, f64x2_sub(f64x2_mul(trim, curved), x))
+}
+
+unsafe fn shape<const MODE: usize>(src: *mut f32, len: usize, gain: f64, mix: f64, trim: f64) {
+    let g = f64x2_splat(gain);
+    let m = f64x2_splat(mix);
+    let t = f64x2_splat(trim);
+    for i in (0..len).step_by(4) {
+        let x = v128_load(src.add(i).cast());
+        let lo = transfer::<MODE>(f64x2_promote_low_f32x4(x), g, m, t);
+        let hi = transfer::<MODE>(
+            f64x2_promote_low_f32x4(i32x4_shuffle::<2, 3, 2, 3>(x, x)),
+            g,
+            m,
+            t,
+        );
+        v128_store(
+            src.add(i).cast(),
+            i32x4_shuffle::<0, 1, 4, 5>(f32x4_demote_f64x2_zero(lo), f32x4_demote_f64x2_zero(hi)),
+        );
+    }
+}
+
+// One call per block. Match Curve in oversample.ts. MODE=5 (Wavefold)
+// uses four-wide sine evaluation in collapse for the deepest cascades.
+#[no_mangle]
+pub unsafe fn shape_curve(n: usize, depth: usize, mode: usize, gain: f64, mix: f64, trim: f64) {
+    assert!(n <= BLOCK && depth <= 4 && (depth == 0 || n <= BLOCK - 16));
+    let run = |src: *mut f32, size: usize| match mode {
+        0 => shape::<0>(src, size, gain, mix, trim),
+        1 => shape::<1>(src, size, gain, mix, trim),
+        2 => shape::<2>(src, size, gain, mix, trim),
+        3 => shape::<3>(src, size, gain, mix, trim),
+        4 => shape::<4>(src, size, gain, mix, trim),
+        6 => shape::<6>(src, size, gain, mix, trim),
+        7 => shape::<7>(src, size, gain, mix, trim),
+        8 => shape::<8>(src, size, gain, mix, trim),
+        _ => unreachable!(),
+    };
+    if depth == 0 {
+        for p in 0..4 {
+            run(phases().add(p * WIDTH), n + DOWN)
+        }
+    } else {
+        let src = if depth % 2 == 0 {
+            std::ptr::addr_of_mut!(EVEN).cast::<f32>()
+        } else {
+            std::ptr::addr_of_mut!(ODD).cast::<f32>()
+        };
+        run(src, (4 * (n + DOWN + 16)) << depth);
     }
 }

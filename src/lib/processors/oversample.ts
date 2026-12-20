@@ -35,11 +35,14 @@ const bounds = interpolate.map((h) => {
 const base = Math.max(1, ...bounds.map((b) => b[0]));
 const gradient = Math.max(...bounds.map((b) => b[1]));
 
+// Stable operation IDs shared with shape_curve in dsp/oversample.rs.
+const curves = { tape: 0, tube: 1, soft: 2, crunch: 3, diode: 4, fold: 5, even: 6, odd: 7, both: 8 } as const;
+export type Curve = { style: keyof typeof curves; gain: number; mix: number; trim: number };
 export type Oversampler = {
   input: Float32Array;
   phases: Float32Array[];
   output: Float32Array;
-  overshape?(n: number, depth: number, shape: (v: number) => number, fold: number): void;
+  overshape?(n: number, depth: number, shape: (v: number) => number, curve?: Curve): void;
   expand(count: number): void;
   reduce(count: number): void;
 };
@@ -85,6 +88,7 @@ type Exports = {
   output(): number;
   kernels(): number;
   mid(): number;
+  shape_curve(n: number, depth: number, mode: number, gain: number, mix: number, trim: number): void;
   cascade(n: number, depth: number): number;
   collapse(n: number, depth: number, fold: number): void;
   expand(count: number): void;
@@ -103,13 +107,15 @@ export function simdOversampler(instance: WebAssembly.Instance): Oversampler {
     phases: decimate.map((_, p) => view(wasm.phases() + p * width * 4, width)),
     expand: wasm.expand,
     reduce: wasm.reduce,
-    overshape(n, depth, shape, fold) {
-      const pointer = wasm.cascade(n, depth);
-      if (!fold) {
+    overshape(n, depth, shape, curve) {
+      const pointer = depth ? wasm.cascade(n, depth) : 0;
+      if (curve && curve.style !== 'fold') {
+        wasm.shape_curve(n, depth, curves[curve.style], curve.gain, curve.mix, curve.trim);
+      } else if (depth && !curve) {
         const fine = view(pointer, (4 * (n + down + 16)) << depth);
         for (let i = 0; i < fine.length; i++) fine[i] = shape(fine[i]);
       }
-      wasm.collapse(n, depth, fold);
+      if (depth) wasm.collapse(n, depth, curve?.style === 'fold' ? curve.gain : 0);
     },
   };
 }
@@ -176,10 +182,10 @@ export function residual(
   x: Float32Array,
   engine: Oversampler,
   shape: (x: number) => number,
-  options: { clip?: Clipping; depth?: number; fold?: number } = {},
+  options: { clip?: Clipping; depth?: number; curve?: Curve } = {},
 ) {
   const { input, output, phases } = engine;
-  const { clip, depth = 0, fold = 0 } = options;
+  const { clip, depth = 0, curve } = options;
   const extra = depth && !engine.overshape ? cascade(depth, shape) : null;
   const guard = depth ? 8 : 0;
   const halo = pad + guard;
@@ -204,7 +210,7 @@ export function residual(
     engine.expand(n + 2 * guard);
     let affected = !clip;
     if (extra) extra(phases, n);
-    else if (depth) engine.overshape(n, depth, shape, fold);
+    else if (depth || (curve && curve.style !== 'fold' && engine.overshape)) engine.overshape(n, depth, shape, curve);
     else
       for (const phase of phases) {
         if (!clip) {

@@ -1,6 +1,6 @@
 import { CrossoverBlocks } from './prediction';
 import type { Kernel } from '../dsp/kernel';
-import { portableOversampler, residual, type Oversampler } from './oversample';
+import { portableOversampler, residual, type Oversampler, type Curve } from './oversample';
 import { shiftFormants } from './envelope';
 import { zeroPhaseHighpass } from './stereoWidth';
 import type { Progress } from './repair';
@@ -37,7 +37,7 @@ export const defaultColoration = (rate: number): Coloration => ({
 });
 
 type Shape = Saturation['style'] | Coloration['overdrive']['style'];
-type Transfer = (x: number) => number;
+type Transfer = { run: (x: number) => number; curve: Curve };
 
 // Produce just the nonlinear residual. Ease in from exact bypass at
 // zero drive, with partial make-up attenuation for level comparisons.
@@ -61,7 +61,7 @@ function shaper(style: Shape, drive: number): Transfer {
         return Math.sin(v);
     }
   };
-  return (x) => amount * (trim * curve(gain * x) - x);
+  return { run: (x) => amount * (trim * curve(gain * x) - x), curve: { style, gain, trim, mix: amount } };
 }
 
 function driveBands(opt: Coloration['saturation']): ColorBand[] {
@@ -89,8 +89,15 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
   if (!saturation && !over && !excite) return;
   engine ??= portableOversampler();
   const transfers = bands.map((b) => shaper(b.style, b.drive));
-  const extra =
-    overdrive.style === 'fold' ? Math.max(0, Math.ceil((overdrive.drive - 12) / 6)) : overdrive.drive > 18 ? 1 : 0;
+  // A +6 dB drive step roughly doubles the slope at a zero crossing.
+  // Keep the same oversampling ratio throughout the take and between
+  // channels. Sharp corners need more bandwidth even at moderate drive.
+  const extra = Math.min(
+    4,
+    overdrive.style === 'fold'
+      ? Math.max(0, Math.ceil((overdrive.drive - 12) / 6))
+      : Math.max(2, Math.ceil(overdrive.drive / 8)),
+  );
   const distort = shaper(overdrive.style, overdrive.drive);
   const even = exciter.harmonics === 'odd' ? 0 : 1;
   const odd = exciter.harmonics === 'even' ? 0 : 1;
@@ -137,7 +144,10 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
           } else upper.fill(0);
           if (bands[j].drive) {
             for (let i = 0; i < count; i++) part[i] = remainder[i] - upper[i];
-            residual(part, engine, transfers[j]);
+            residual(part, engine, transfers[j].run, {
+              curve: transfers[j].curve,
+              depth: Math.min(4, Math.max(0, Math.ceil((bands[j].drive - 6) / 6))),
+            });
             for (let i = 0; i < count; i++) wet[i] += part[i];
           }
           [upper, remainder] = [remainder, upper];
@@ -145,9 +155,9 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
       }
       if (over) {
         part.set(wet);
-        residual(part, engine, distort, {
+        residual(part, engine, distort.run, {
           depth: extra,
-          fold: overdrive.style === 'fold' ? 10 ** (overdrive.drive / 20) : 0,
+          curve: distort.curve,
         });
         const high = next.subarray(0, count);
         high.set(part);
@@ -157,7 +167,10 @@ function nonlinear(planes: Float32Array[], rate: number, opt: Coloration, progre
       if (excite) {
         part.set(wet);
         zeroPhaseHighpass(part, rate, exciter.frequency);
-        residual(part, engine, addHarmonics);
+        residual(part, engine, addHarmonics, {
+          depth: 2,
+          curve: { style: exciter.harmonics, gain: 5, mix: exciter.amount / 500, trim: 1 },
+        });
         zeroPhaseHighpass(part, rate, exciter.frequency);
         for (let i = 0; i < count; i++) wet[i] += part[i];
       }
