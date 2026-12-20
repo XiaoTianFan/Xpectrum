@@ -275,14 +275,19 @@
   .open-audio button { font-size:13px; padding-inline:8px; }
 }
 .import-spinner { width:34px; height:34px; border:3px solid var(--color-brand-blue); border-top-color:transparent; border-radius:50%; animation: spin 1s linear infinite; }
+/* With playback visible, let the footer own the home-indicator inset.
+   Keep the workspace inset for views without playback controls. */
+.workspace:has(> .transport) { padding-bottom: 0; }
 .transport {
+  --transport-gap: 3px;
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
   align-items:center;
   column-gap:12px;
   flex-shrink: 0;
   border-top: 1px solid var(--color-surface-border);
-  padding: 3px clamp(12px, 1.6vw, 32px);
+  padding-block: max(var(--transport-gap), env(safe-area-inset-bottom, 0px));
+  padding-inline: clamp(12px, 1.6vw, 32px);
 }
 .transport input { accent-color:var(--color-brand-blue); cursor:pointer; min-width:0; }
 /* Keep the range inside its own column so the right edge of Speed
@@ -330,10 +335,9 @@
   .seek { display:none; }
   .with-seek .seek { display:flex; grid-column:1/-1; max-width:none; }
   .seek input { height:32px; }
-  .with-seek { padding-top:0; }
 }
 @media (max-height: 500px) and (min-width:550px) {
-  .transport { min-height:48px; padding:2px 10px; column-gap:7px; }
+  .transport { --transport-gap:2px; min-height:48px; padding-inline:10px; column-gap:7px; }
   .app-header { min-height:48px; padding-block:2px; }
 }
 @media (max-width: 359px) {
@@ -423,7 +427,7 @@
   .transport.has-audition { grid-template-columns: auto auto minmax(0, 1fr); }
 }
 @media (max-width: 469px) {
-  .transport.has-audition { grid-template-columns: auto minmax(0, 1fr); padding-block: 2px; }
+  .transport.has-audition { grid-template-columns: auto minmax(0, 1fr); --transport-gap: 2px; }
   .has-audition .transport-controls { grid-column: 1/-1; justify-content: space-around; }
   .audition { min-width: 46vw; }
   .audition button { flex: 1; }
