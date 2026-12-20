@@ -40,9 +40,59 @@ function harmonic(x: Float32Array, start: number, end: number, peak: number) {
   }
   if (good < 6 || xx < peak * peak * 0.02) return 0;
   const cos = xy / xx;
-  if (cos >= 1 || cos <= 0 || yy - xy * cos > xx * 2e-9) return 0;
-  const omega = Math.acos(cos);
-  return omega * (end - start + 1) < 2.9 ? omega : 0;
+  if (cos <= 0 || yy - xy * cos > xx * 2e-9) return 0;
+
+  // For bass, 1 - cos(w) can be smaller than one quantization step.
+  // Refit cos(lag*w) over a wider baseline, keeping lag*w small enough
+  // that the nearest intact half-cycle normally supplies both neighbours.
+  let omega = cos < 1 ? Math.acos(cos) : 0;
+  const span = end - start + 1;
+  const lag = Math.floor(Math.min(128, span / 3, 0.3 / omega));
+  if (lag >= 3) {
+    let sum = 0,
+      energy = 0,
+      count = 0;
+    for (let side = 0; side < 2; side++) {
+      const direction = side ? 1 : -1;
+      const first = side ? end : start - 1;
+      for (let j = 0; j < 2 * lag; j += Math.max(1, lag >> 3)) {
+        const at = first + direction * j;
+        const far = at + direction * 2 * lag;
+        if (far < 0 || far >= x.length) break;
+        const l = x[at],
+          v = x[at + direction * lag],
+          r = x[far];
+        if (Math.max(Math.abs(l), Math.abs(v), Math.abs(r)) >= peak * 0.999999) continue;
+        sum += (v * (l + r)) / 2;
+        energy += v * v;
+        count++;
+      }
+    }
+    if (count >= 4 && energy > peak * peak * 0.08 && sum < energy && sum > 0) omega = Math.acos(sum / energy) / lag;
+  }
+
+  // A few samples of a complex bass note can look perfectly sinusoidal
+  // yet extrapolate to a much taller peak. Require the interpolant through
+  // both endpoints to predict the observed flanks before trusting it.
+  const angle = omega * span;
+  if (!omega || angle >= 2.9) return 0;
+  const a = x[start - 1],
+    b = x[end],
+    c = Math.cos(angle),
+    d = Math.sin(angle);
+  const before = (b - a * c) / d,
+    after = (a - b * c) / d;
+  const tolerance = 0.001 * peak;
+  for (let j = 1; j <= Math.max(32, 4 * lag); j *= 2) {
+    const l = start - 1 - j,
+      r = end + j;
+    if (l < 0 || r >= x.length || Math.max(Math.abs(x[l]), Math.abs(x[r])) >= peak * 0.999999) break;
+    const cosJ = Math.cos(j * omega),
+      sinJ = Math.sin(j * omega);
+    if (Math.max(Math.abs(x[l] - a * cosJ + before * sinJ), Math.abs(x[r] - b * cosJ + after * sinJ)) > tolerance)
+      return 0;
+  }
+  return omega;
 }
 
 // If the other microphone is an exceptionally close, quieter copy,
@@ -301,7 +351,7 @@ export function declip(
   // Keep the STFT grid, overlap and predictor context continuous when
   // a plateau straddles a boundary, including the second pass over a
   // nearby repair. Keep the same grid throughout the 0.1–20 ms control.
-  const margin = 2 * Math.max(limit, Math.ceil(rate * 0.02)) + 300 + spectralMargin;
+  const margin = 2 * Math.max(limit, Math.ceil(rate * 0.02)) + 512 + spectralMargin;
   const pad = Math.ceil(margin / WINDOW_SIZE) * WINDOW_SIZE;
   const block = Math.max(65536, pad),
     totalLength = planes[0].length;
@@ -352,8 +402,8 @@ export function declip(
         count += applyPeaks(planes, trace, opt.strength, plan, saved, true, mark);
         continue;
       }
-      predictor ??= new GapPredictor(rate, Math.min(limit, 256));
-      short ??= new GapPredictor(rate, 6, 12);
+      predictor ??= new GapPredictor(rate, Math.min(limit, 256), { penalty: 'slope' });
+      short ??= new GapPredictor(rate, 6, { order: 12, penalty: 'slope' });
       prior ??= new Float32Array(capacity);
       proposal ??= new Float32Array(capacity);
       damaged.length = 0;

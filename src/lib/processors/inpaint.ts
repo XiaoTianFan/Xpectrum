@@ -5,6 +5,7 @@ import { burg } from './prediction';
 // All scratch buffers are reused between events, including the Toeplitz solve.
 export class GapPredictor {
   private order: number;
+  private slope: boolean;
   private context: number;
   private forward: Float64Array;
   private backward: Float64Array;
@@ -13,8 +14,9 @@ export class GapPredictor {
   private reverse: Float64Array;
   readonly result: Float64Array;
 
-  constructor(rate: number, maximum: number, order?: number) {
-    this.order = order ?? Math.min(48, Math.max(12, Math.round(rate * 0.0005)));
+  constructor(rate: number, maximum: number, options: { order?: number; penalty?: 'amplitude' | 'slope' } = {}) {
+    this.slope = options.penalty === 'slope';
+    this.order = options.order ?? Math.min(48, Math.max(12, Math.round(rate * 0.0005)));
     this.context = 6 * this.order;
     this.forward = new Float64Array(2 * this.context);
     this.backward = new Float64Array(this.forward.length);
@@ -81,15 +83,24 @@ export class GapPredictor {
       for (let i = 0; i <= p - j; i++) v += a[i] * a[i + j];
       r[j] = v;
     }
+    // A missing peak must stay loud. Penalizing its level biases a
+    // poorly conditioned fit toward a flat top. Penalize first differences
+    // instead, including the joins, by adding the diagonals of DᵀD.
+    if (this.slope) {
+      const weight = 1e-9 * r[0];
+      r[0] += 2 * weight;
+      r[1] -= weight;
+    }
     for (let i = 0; i < n; i++) {
       let rhs = 0;
-      for (let j = 1; j <= p; j++) {
+      // Only the observed samples contribute to the right-hand side.
+      for (let j = Math.min(i + 1, n - i); j <= p; j++) {
         if (i < j) rhs -= r[j] * x[start + i - j];
         if (i + j >= n) rhs -= r[j] * x[start + i + j];
       }
       z[i] = rhs;
     }
-    return solveToeplitz(r, z, b, n, p, 1e-10);
+    return solveToeplitz(r, z, b, n, p, this.slope ? 1e-13 : 1e-10);
   }
 }
 

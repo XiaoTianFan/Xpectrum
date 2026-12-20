@@ -42,7 +42,7 @@ test('an isolated plateau gets both staggered fits at each SIMD boundary and in 
   for (const center of [2560, 3072, 4096, 7687]) {
     const original = Float32Array.from({ length: 8139 }, (_, j) => {
       const t = j - center;
-      return 0.18 * Math.cos(t * 0.032) + 0.13 * Math.cos(t * 0.185) + 1.33 * Math.exp(-t * t / 333);
+      return 0.18 * Math.cos(t * 0.032) + 0.13 * Math.cos(t * 0.185) + 1.33 * Math.exp((-t * t) / 333);
     });
     const clipped = flatten(original);
     const fast = clipped.slice(),
@@ -242,5 +242,44 @@ test('changing the guide eligibility invalidates a cached estimate even with the
     assert.equal(loss(fresh[0], cached[0]) + loss(fresh[1], cached[1]), 0);
     if (threshold === -6) assert.ok(loss(original, cached[0]) > 0.00001);
     else assert.ok(loss(original, cached[0]) < 0.000001);
+  }
+});
+
+test('De-clip verifies both shoulders before extrapolating a low note with upper harmonics', () => {
+  for (const [sr, hz] of [
+    [44100, 81],
+    [96000, 121],
+    [192000, 317],
+  ]) {
+    const original = Float32Array.from({ length: Math.ceil(sr * 0.19) }, (_, i) => {
+      const phase = (2 * Math.PI * hz * i) / sr + 0.8421;
+      return 1.47 * (Math.sin(phase) + 0.06 * Math.cos(4 * phase) + 0.03 * Math.sin(5 * phase));
+    });
+    const clipped = flatten(original);
+    const rebuilt = clipped.slice();
+    declip([rebuilt], sr, { ...options, maxMs: 20 }, undefined, undefined, kernel);
+    assert.ok(loss(original, rebuilt) < 0.1 * loss(original, clipped), 'Unexpected peak growth at ' + hz + ' Hz');
+    assert.ok(rebuilt.every((v, i) => Math.abs(clipped[i]) === 1 || v === clipped[i]));
+  }
+});
+
+test('wide-baseline pitch fitting resolves 16-bit bass curvature at high sample rates', () => {
+  for (const [sr, hz] of [
+    [44100, 50],
+    [96000, 80],
+    [192000, 25],
+  ]) {
+    const original = Float32Array.from(
+      { length: Math.round((12 * sr) / hz) },
+      (_, i) => 1.94 * Math.sin((2 * Math.PI * hz * i) / sr + 0.001),
+    );
+    const clipped = flatten(original.map((s) => Math.round(s * 32768) / 32768));
+    const rebuilt = clipped.slice();
+    declip([rebuilt], sr, { ...options, maxMs: 20 }, undefined, undefined, kernel);
+    assert.ok(
+      loss(original, rebuilt) < 0.00001 * loss(original, clipped),
+      'Low-frequency prediction lost precision at ' + sr + ' Hz',
+    );
+    assert.ok(rebuilt.every((v, i) => Math.abs(clipped[i]) === 1 || v === clipped[i]));
   }
 });
