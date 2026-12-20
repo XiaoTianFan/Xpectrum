@@ -53,37 +53,87 @@ function correction(l: number, r: number, frames: number) {
   return Math.max(-18, Math.min(18, 10 * Math.log10(r / l)));
 }
 
+// These windows contain at most 40 measurements.
+function insert(values: Float64Array, size: number, x: number) {
+  let j = size;
+  while (j > 0 && values[j - 1] > x) {
+    values[j] = values[j - 1];
+    j--;
+  }
+  values[j] = x;
+}
+
+function median(values: Float64Array, n: number) {
+  return n ? 0.5 * (values[n >> 1] + values[(n - 1) >> 1]) : 0;
+}
+
+// Successive regressions share all but one pair at either end. Keep a
+// sorted window of valid slopes. A duplicate leaves one copy at a time.
+// Advance this window on every hop, including a one-sided dropout.
+function rollingSlope(level: Float64Array, valid: Uint8Array, half: number) {
+  const values = new Float64Array(2 * half);
+  const lag = Math.max(1, half >> 1);
+  let first = 0,
+    next = 0,
+    size = 0;
+  return (index: number) => {
+    const start = Math.max(0, index - half);
+    const stop = Math.min(valid.length, index + half) - lag;
+    for (; first < start; first++) {
+      if (valid[first] !== 1 || valid[first + lag] !== 1) continue;
+      const old = (level[first + lag] - level[first]) / lag;
+      let i = 0;
+      while (i < size && values[i] !== old) i++;
+      if (i < size) {
+        size--;
+        for (; i < size; i++) values[i] = values[i + 1];
+      }
+    }
+    for (; next < stop; next++) {
+      if (valid[next] !== 1 || valid[next + lag] !== 1) continue;
+      insert(values, size++, (level[next + lag] - level[next]) / lag);
+    }
+    return median(values, size);
+  };
+}
+
 // Robust local regression on short-term RMS ratios. A fixed imbalance
 // becomes a constant, and a slow pan a line. Use the median slope and
 // residual to limit the influence of isolated one-sided hits.
-function trend(level: Float64Array, valid: Uint8Array, index: number, half: number, values: Float64Array) {
+function trend(
+  level: Float64Array,
+  valid: Uint8Array,
+  index: number,
+  half: number,
+  values: Float64Array,
+  change: number,
+) {
   const start = Math.max(0, index - half),
     stop = Math.min(valid.length, index + half);
-  // Insertion sort the small (at most 40 element) active prefix in place.
-  function median(n: number) {
-    if (!n) return 0;
-    for (let i = 1; i < n; i++) {
-      const x = values[i];
-      let j = i;
-      while (j > 0 && values[j - 1] > x) {
-        values[j] = values[j - 1];
-        j--;
-      }
-      values[j] = x;
-    }
-    return 0.5 * (values[n >> 1] + values[(n - 1) >> 1]);
-  }
-  const offset = Math.max(1, half >> 1);
+  const slope = Math.min(0.75, Math.max(-0.75, change));
   let count = 0;
-  for (let j = start; j < stop - offset; j++)
-    if (valid[j] === 1 && valid[j + offset] === 1) values[count++] = (level[j + offset] - level[j]) / offset;
-  const slope = Math.min(0.75, Math.max(-0.75, median(count)));
-  count = 0;
-  for (let j = start; j < stop; j++) if (valid[j] === 1) values[count++] = level[j] - slope * (j - index + 0.5);
+  for (let j = start; j < stop; j++) if (valid[j] === 1) insert(values, count++, level[j] - slope * (j - index + 0.5));
   if (!count) return NaN;
-  const estimate = median(count);
-  for (let i = 0; i < count; i++) values[i] = Math.abs(values[i] - estimate);
-  const mad = median(count);
+  const estimate = median(values, count);
+  // Residuals are already sorted. Merge their two increasing sequences
+  // of absolute deviations, stopping at the middle pair.
+  let lo = (count >> 1) - 1,
+    hi = lo + 1,
+    distance = 0,
+    previous = 0;
+  for (let i = 0; i <= count >> 1; i++) {
+    previous = distance;
+    const left = lo >= 0 ? estimate - values[lo] : Infinity;
+    const right = hi < count ? values[hi] - estimate : Infinity;
+    if (left < right) {
+      distance = left;
+      lo--;
+    } else {
+      distance = right;
+      hi++;
+    }
+  }
+  const mad = count & 1 ? distance : 0.5 * (previous + distance);
   const scale = Math.max(0.5, mad * 3.5);
   // A consistent drift merits tighter tracking than uncorrelated
   // stereo noise. Estimate local scatter after removing a linear pan.
@@ -167,11 +217,13 @@ function adaptiveMatch([left, right]: Float32Array[], rate: number) {
   }
   const target = new Float64Array(count + 1),
     values = new Float64Array(2 * half);
+  const localSlope = rollingSlope(level, valid, half);
   let previous = 0;
   for (let j = 0; j <= count; j++) {
     const current = valid[Math.min(j, count - 1)],
       last = valid[Math.max(0, j - 1)];
-    let v = current === 2 && last === 2 ? 0 : trend(level, valid, j, half, values);
+    const change = localSlope(j);
+    let v = current === 2 && last === 2 ? 0 : trend(level, valid, j, half, values, change);
     if (!Number.isFinite(v)) v = current === 2 || last === 2 ? 0 : previous;
     target[j] = previous = v;
   }
