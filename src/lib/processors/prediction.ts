@@ -100,7 +100,7 @@ export function edgePeriod(x: Float32Array, rate: number, right: boolean, dc = 0
 // Extrapolate into a scratch margin only. Neither predictions nor
 // synthetic cycles are appended to the audio. The lattice form avoids
 // ill-conditioned polynomial coefficients on pitched or oversampled input.
-function padCrossover(rate: number, x: Float32Array, right: boolean, output: Float32Array) {
+export function predictMargin(rate: number, x: Float32Array, right: boolean, output: Float32Array) {
   const pad = output.length;
   if (!pad) return;
   const first = right ? x.length - 1 : 0,
@@ -184,11 +184,11 @@ export class CrossoverBlocks {
         for (let j = 0; j < length; j++) side[j] = (tail[j] - right[x.length - length + j]) * 0.5;
         tail = side;
       }
-      padCrossover(rate, tail, true, suffix);
+      predictMargin(rate, tail, true, suffix);
     }
     if (right) for (let i = 0; i < available; i++) original[pad + i] = (x[start + i] - right[start + i]) * 0.5;
     else original.set(x.subarray(start, start + available), pad);
-    if (!start) padCrossover(rate, original.subarray(pad, pad + available), false, original.subarray(0, pad));
+    if (!start) predictMargin(rate, original.subarray(pad, pad + available), false, original.subarray(0, pad));
     if (available < count + pad) original.set(suffix.subarray(0, count + pad - available), pad + available);
     return original.subarray(0, count + 2 * pad);
   }

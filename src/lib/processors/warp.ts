@@ -1,7 +1,9 @@
 import type { SelectionArea } from '../../store';
 import type { SampleSpan } from '../dsp/audition';
 
-export type Point = { x: number; y: number };
+// Only time maps carry logSpeedRatio, the natural log of the source
+// speed change between this knot and the next. Pins remain linear.
+export type Point = { x: number; y: number; logSpeedRatio?: number };
 export type Pitch = { kind: 'pitch'; semitones: number; cents: number; automate: boolean; line: Point[] };
 export type Stretch = {
   kind: 'stretch';
@@ -56,6 +58,15 @@ export function mapTime(points: Point[] | undefined, value: number, reverse = fa
     a = points[k],
     b = points[k + 1];
   if (reverse && a.y === b.y) return a.x;
+  // Integrate between knots exactly, in either direction. Preserve
+  // linear extrapolation outside the file for latency compensation.
+  const h = a.logSpeedRatio;
+  if (h && value >= (reverse ? a.y : a.x) && value <= (reverse ? b.y : b.x)) {
+    const factor = Math.expm1(h);
+    return reverse
+      ? a.x + ((b.x - a.x) * Math.expm1((h * (value - a.y)) / (b.y - a.y))) / factor
+      : a.y + ((b.y - a.y) * Math.log1p((factor * (value - a.x)) / (b.x - a.x))) / h;
+  }
   return reverse
     ? a.x + ((b.x - a.x) * (value - a.y)) / (b.y - a.y)
     : a.y + ((b.y - a.y) * (value - a.x)) / (b.x - a.x);
@@ -90,6 +101,7 @@ function curveMap(curve: Point[], output: number) {
     const steps = Math.max(1, Math.ceil(Math.min(256 * Math.abs(b.y - a.y), (b.x - a.x) * output * 1000)));
     for (let j = 1; j <= steps; j++) {
       const f = j / steps;
+      if (a.y !== b.y) points.at(-1).logSpeedRatio = ((a.y - b.y) * Math.LN2) / steps;
       points.push({ x: distance + sourceDistance(a, b, f), y: j === steps ? b.x : a.x + (b.x - a.x) * f });
     }
     distance = points.at(-1).x;
@@ -103,7 +115,7 @@ export function makeWarp(opt: Stretch, span: SampleSpan, rate: number, length: n
     duration = (span.end - span.start) / rate;
   const output = stretchFrames(opt, span.end - span.start) / rate;
   const points = opt.mode === 'curve' ? curveMap(opt.curve, output) : opt.pins;
-  const map = points.map(({ x, y }) => ({ x: start + x * duration, y: start + y * output }));
+  const map = points.map((p) => ({ ...p, x: start + p.x * duration, y: start + p.y * output }));
   if (start > 0) map.unshift({ x: 0, y: 0 });
   if (span.end < length) map.push({ x: length / rate, y: (length - span.end) / rate + start + output });
   return map;

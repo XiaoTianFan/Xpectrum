@@ -1,3 +1,4 @@
+import { tapeReader, loadRate, type Converter } from './varispeed';
 import type initStretch from 'virtual:offline-stretch';
 import { bestLag } from '../dsp/playbackRate';
 import type { SampleSpan } from '../dsp/audition';
@@ -97,78 +98,15 @@ function rhythmReader(src: PcmAudio) {
   };
 }
 
-// A freehand curve can cross many segments per audio block. Keep one
-// reusable filter per fractional delay. The window is fixed, only the
-// low-pass cutoff changes with speed.
-function tapeReader(src: PcmAudio) {
-  const radius = 40,
-    phases = 512;
-  const cutoffs = new Float64Array(phases + 1);
-  const cache: Float32Array[] = [];
-  const windows: Float64Array[] = [];
-  function filter(phase: number, cutoff: number) {
-    if (cutoffs[phase] === cutoff) return cache[phase];
-    const taps = (cache[phase] ??= new Float32Array(2 * radius + 1));
-    const window = (windows[phase] ??= new Float64Array(taps.length));
-    if (!cutoffs[phase]) {
-      for (let j = 0; j < taps.length; j++)
-        window[j] = 0.5 + 0.5 * Math.cos((Math.PI * (j - radius - phase / phases)) / radius);
-    }
-    let sum = 0;
-    for (let j = 0; j < taps.length; j++) {
-      const x = Math.PI * (j - radius - phase / phases);
-      const value = (x ? Math.sin(cutoff * x) / x : cutoff) * window[j];
-      sum += value;
-      taps[j] = value;
-    }
-    for (let j = 0; j < taps.length; j++) taps[j] /= sum;
-    cutoffs[phase] = cutoff;
-    return taps;
-  }
-  return ({ out, offset, map, rate, start, end, progress }: Job) => {
-    const highCut = (k: number) =>
-      k < 0 || k >= map.length - 1 ? 1 : 0.94 / Math.max(1, (map[k + 1].x - map[k].x) / (map[k + 1].y - map[k].y));
-    // Jump straight to the requested page, including after a seek through
-    // a densely drawn curve. Segment boundaries round to sample indices.
-    const first = segment(map, (start - 0.5) / rate, true);
-    for (let k = first; k < map.length - 1 && Math.round(map[k].y * rate) < end; k++) {
-      const a = map[k],
-        b = map[k + 1],
-        speed = (b.x - a.x) / (b.y - a.y);
-      const left = Math.max(start, Math.round(a.y * rate)),
-        right = Math.min(end, Math.round(b.y * rate));
-      if (right <= left) continue;
-      const origin = Math.max(0, Math.floor(a.x * rate + (left - a.y * rate) * speed) - radius);
-      const count = Math.ceil(a.x * rate + (right - a.y * rate) * speed) + radius + 1 - origin;
-      const input = src.planes.map((_, c) => src.read(c, origin, count));
-      const mid = highCut(k),
-        before = Math.min(mid, highCut(k - 1)),
-        after = Math.min(mid, highCut(k + 1));
-      for (let p = left; p < right; p++) {
-        const position = a.x * rate + (p - a.y * rate) * speed;
-        const center = Math.floor(position),
-          phase = Math.round((position - center) * phases);
-        // Transition the anti-alias filter on the slower side of each pin.
-        const cutoff = Math.min(
-          mid,
-          before + ((mid - before) * (p - Math.round(a.y * rate))) / radius,
-          after + ((mid - after) * (Math.round(b.y * rate) - p)) / radius,
-        );
-        const taps = filter(phase, cutoff);
-        for (let c = 0; c < out.length; c++) {
-          let value = 0;
-          for (let j = 0; j < taps.length; j++) value += taps[j] * (input[c][center - origin - radius + j] ?? 0);
-          out[c][p - offset] = value;
-        }
-        if (p % 32768 === 0) progress((p - start) / (end - start));
-      }
-    }
-  };
-}
-
 // Both live monitoring and the offline worker use this same renderer.
 // The preview only materializes a bounded ring of blocks that playback requests.
-export async function timeReader(src: PcmAudio, opt: Pitch | Stretch, span: SampleSpan, init: typeof initStretch) {
+export async function timeReader(
+  src: PcmAudio,
+  opt: Pitch | Stretch,
+  span: SampleSpan,
+  init: typeof initStretch,
+  converter?: Converter,
+) {
   const { length, sampleRate: rate } = src;
   const map =
     opt.kind === 'stretch'
@@ -190,9 +128,9 @@ export async function timeReader(src: PcmAudio, opt: Pitch | Stretch, span: Samp
   const start = span.start,
     end = size - (length - span.end);
   const fade = Math.min(Math.round(rate * 0.005), Math.floor(Math.min(end - start, span.end - start) / 2));
-  const draw =
+  const draw: (job: Job) => void =
     opt.kind === 'stretch' && !opt.preserve
-      ? tapeReader(src)
+      ? tapeReader(src, map, converter ?? (await loadRate()))
       : opt.kind === 'stretch' && opt.algorithm === 'rhythm'
         ? rhythmReader(src)
         : spectralReader(src, await init(), opt.kind === 'pitch' ? opt : undefined);
@@ -233,9 +171,10 @@ export async function retime(
   span: SampleSpan,
   progress: Progress,
   init: typeof initStretch,
+  converter?: Converter,
 ) {
   if (neutralTime(opt)) return { planes, map: undefined };
-  const reader = await timeReader(PcmAudio.fromChannels(planes, rate), opt, span, init);
+  const reader = await timeReader(PcmAudio.fromChannels(planes, rate), opt, span, init, converter);
   // Bound the resampling scratch space even for a multi-hour varispeed edit.
   const output = planes.map(() => new Float32Array(reader.size));
   // Keep synthesis boundaries identical to uninterrupted preview playback.
@@ -254,7 +193,7 @@ export function alignedStream(src: PcmAudio, map: Point[]) {
   const rate = src.sampleRate;
   const length = Math.round(map.at(-1).y * rate);
   const draw = rhythmReader(src);
-  const chunk = 8 * Math.round(rate * .012);
+  const chunk = 8 * Math.round(rate * 0.012);
   return PcmAudio.stream(rate, src.numberOfChannels, length, chunk, (start, count) => {
     const out = src.planes.map(() => new Float32Array(count));
     draw({ src, out, offset: start, map, rate, start, end: start + count, progress: () => {} });
