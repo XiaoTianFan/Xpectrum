@@ -174,6 +174,28 @@ test('De-plosive spares a kick pattern while reducing a different, isolated mic 
   assert.deepEqual(wet.subarray(Math.floor(3.5 * rate)), music.subarray(Math.floor(3.5 * rate)));
 });
 
+test('De-plosive recognizes a changing kick pitch from the repeated upper attack', () => {
+  const frequencies = [67, 53, 48, 71, 52, 65, 63, 55, 57];
+  const music = new Float32Array(rate * 5);
+  for (const [j, hz] of frequencies.entries()) {
+    const start = Math.round(rate * (0.25 + 0.47 * j));
+    for (let i = 0; i < rate * 0.225; i++) {
+      const t = i / rate;
+      const f = 2 * Math.PI * t * (hz + 52 * Math.exp(-82 * t));
+      const body = Math.sin(f) + 0.4 * Math.sin(1.82 * f) + 0.19 * Math.sin(2 * f);
+      const attack = Math.cos(2 * Math.PI * 1750 * t) + 0.25 * Math.cos(2 * Math.PI * 3150 * t);
+      music[start + i] = 0.42 * body * Math.exp(-26 * t) + 0.21 * attack * Math.exp(-160 * t);
+    }
+  }
+  const bump = music.map((_, i) => 0.49 * Math.sin(182 * i / rate) * Math.exp(-(((i / rate - 3.31) / 0.029) ** 2)));
+  const dry = music.slice();
+  const wet = music.map((v, i) => v + bump[i]);
+  const { trace } = deplosive([dry, wet], rate, defaultDeplosive, noop);
+  assert.deepEqual(dry, music);
+  assert.ok(!trace.values.some(Boolean));
+  assert.ok(rms(wet.map((v, i) => v - music[i])) < 0.2 * rms(bump));
+});
+
 test('adaptive matching ignores isolated hits and releases across genuinely one-sided audio', () => {
   const input = new Float32Array(rate * 4).fill(0.015);
   const settings = { ...defaultMixing, match: 'adaptive' as const };

@@ -8,9 +8,88 @@ export const defaultDeplosive: Deplosive = { kind: 'deplosive', sensitivity: 55,
 
 const clamp = (v: number) => Math.min(1, Math.max(0, v));
 
+// A single clean thump can ring at one frequency. Its second difference
+// will be proportional to the waveform, even as the pitch varies between
+// events. Look for a broadband hit accompanied by a sharp upper-band attack
+// before widening the search for repeated percussion.
+function percussion(low: Float32Array, upper: Float64Array, at: number, sr: number) {
+  const frame = Math.floor(at / hop);
+  const left = Math.max(1, frame - Math.round((0.043 * sr) / hop));
+  const right = Math.min(upper.length - 1, frame + Math.round((0.011 * sr) / hop));
+  let attack = 0,
+    rise = low[at] * low[at] * 0.0015;
+  for (let i = left; i <= right; i++) {
+    const delta = Math.max(0, upper[i] - upper[i - 1]);
+    attack = Math.max(attack, delta);
+    rise += delta;
+  }
+  const sharp = clamp((attack / (rise + 1e-20) - 0.24) / 0.38);
+  if (sharp < 0.05) return 0;
+  const radius = Math.round(sr * 0.055);
+  let xy = 0,
+    xx = 0,
+    yy = 0;
+  for (let i = Math.max(1, at - radius); i < Math.min(low.length - 1, at + radius); i++) {
+    const x = low[i],
+      y = 2 * x - low[i + 1] - low[i - 1];
+    xx += x * x;
+    yy += y * y;
+    xy += x * y;
+  }
+  const residual = 1 - (xy * xy) / (xx * yy + 1e-24);
+  return sharp * clamp((residual - 0.08) / 0.18);
+}
+
+// Compare positive energy changes at the lag found in the bass. Tolerate
+// one detector hop of jitter and discount attacks below the local floor.
+function attackMatch(upper: Float64Array, first: number, second: number, sr: number, floor: number) {
+  const a = Math.round(first / hop),
+    b = Math.round(second / hop);
+  const half = Math.round((0.04 * sr) / hop);
+  const from = Math.max(0, a - half, a + 1 - b);
+  const to = Math.min(upper.length, a + half, a + upper.length - 1 - b);
+  let high = 0;
+  for (let d = -1; d <= 1; d++) {
+    let xy = 0,
+      xx = 0,
+      yy = 0;
+    for (let p = from + 1; p < to; p++) {
+      const h = p - a + b + d;
+      const x = Math.max(0, upper[p] - upper[p - 1]);
+      const y = Math.max(0, upper[h] - upper[h - 1]);
+      xx += x * x;
+      yy += y * y;
+      xy += x * y;
+    }
+    high = Math.max(high, xy / (1e-20 + floor + Math.sqrt(xx * yy)));
+  }
+  return high;
+}
+
+function correlation(low: Float32Array, at: number, other: number, start: number, end: number) {
+  let xy = 0,
+    xx = 0,
+    yy = 0;
+  for (let i = start; i < end; i += 3) {
+    const x = low[at + i],
+      y = low[other + i];
+    xy += x * y;
+    xx += x * x;
+    yy += y * y;
+  }
+  return Math.abs(xy) / Math.sqrt(xx * yy + 1e-20);
+}
+
+function track(best: Float32Array, second: Float32Array, j: number, v: number) {
+  if (v > best[j]) {
+    second[j] = best[j];
+    best[j] = v;
+  } else second[j] = Math.max(second[j], v);
+}
+
 // Very similar low-frequency hits in the same track are often a kick
 // drum or bass pattern. Verify by waveform, independently of the tempo.
-function protectRepeats(low: Float32Array, sr: number, values: Float32Array, sensitivity: number) {
+function protectRepeats(low: Float32Array, upper: Float64Array, sr: number, values: Float32Array, sensitivity: number) {
   const radius = Math.round(0.06 * sr);
   const shift = Math.round(0.01 * sr);
   const peaks: { start: number; end: number; at: number }[] = [];
@@ -32,12 +111,11 @@ function protectRepeats(low: Float32Array, sr: number, values: Float32Array, sen
   }
   const best = new Float32Array(peaks.length),
     otherMatch = new Float32Array(peaks.length);
-  function track(j: number, v: number) {
-    if (v > best[j]) {
-      otherMatch[j] = best[j];
-      best[j] = v;
-    } else otherMatch[j] = Math.max(otherMatch[j], v);
-  }
+  const guard = clamp((0.82 - sensitivity) / 0.27);
+  const attacks = guard && peaks.length > 1 ? peaks.map((p) => percussion(low, upper, p.at, sr)) : null;
+  const strong = new Float32Array(peaks.length),
+    next = new Float32Array(peaks.length);
+  const extended = Math.round(0.035 * sr);
   for (let j = 0; j < peaks.length; j++) {
     const { at } = peaks[j];
     for (let k = j + 1; k < Math.min(peaks.length, j + 13); k++) {
@@ -55,25 +133,40 @@ function protectRepeats(low: Float32Array, sr: number, values: Float32Array, sen
           h = pass ? offset + 1 : shift;
         for (let d = l; d <= h; d += pass ? 2 : 3) {
           if (d < -shift || d > shift) continue;
-          let xy = 0,
-            xx = 0,
-            yy = 0;
-          for (let i = a; i < b; i += 3) {
-            const x = low[at + i],
-              y = low[other + i + d];
-            xy += x * y;
-            xx += x * x;
-            yy += y * y;
-          }
-          const c = Math.abs(xy) / Math.sqrt(xx * yy + 1e-20);
+          const c = correlation(low, at, other + d, a, b);
           if (c > maximum) {
             maximum = c;
             offset = d;
           }
         }
       }
-      track(j, maximum);
-      track(k, maximum);
+      track(best, otherMatch, j, maximum);
+      track(best, otherMatch, k, maximum);
+      if (!attacks) continue;
+      const evidence = Math.min(attacks[j], attacks[k]);
+      if (evidence < 0.05) continue;
+
+      // A kick mixed with a changing bass line can move the dominant
+      // crest several cycles away from the matching attack.
+      if (maximum < 0.88) {
+        for (let d = -extended; d <= extended; d += 3) {
+          if (Math.abs(d) <= shift) continue;
+          const x = other + d;
+          const c = correlation(low, at, x, Math.max(a, -x), Math.min(b, low.length - x));
+          if (c > maximum) {
+            maximum = c;
+            offset = d;
+          }
+        }
+      }
+      if (maximum < 0.58) continue;
+      const high = attackMatch(upper, at, other + offset, sr, (low[at] * low[other] * 0.003) ** 2);
+      const l = peaks[j].end - peaks[j].start + 1,
+        r = peaks[k].end - peaks[k].start + 1;
+      const duration = clamp((Math.min(l, r) / Math.max(l, r) - 0.55) / 0.4);
+      const score = maximum + 0.81 * Math.max(0, high - 0.3) - 0.23 + 0.2 * duration - 0.3 * (1 - evidence);
+      track(strong, next, j, score);
+      track(strong, next, k, score);
     }
   }
   for (let j = 0; j < peaks.length; j++) {
@@ -87,12 +180,18 @@ function protectRepeats(low: Float32Array, sr: number, values: Float32Array, sen
     let strength = 0;
     for (let i = start; i <= end; i++) strength = Math.max(strength, values[i]);
     const short = clamp(1 - ((end - start) * hop) / (sr * 0.036));
-    const weak = short * clamp((16 - strength) / 7) * (1 - clamp((sensitivity - 0.55) / 0.25));
+    const weak =
+      clamp(short * (1 + 0.4 * clamp((7 - strength) / 2))) *
+      clamp((16 - strength) / 7) *
+      (1 - clamp((sensitivity - 0.55) / 0.25));
     const repetition =
       clamp((count - 1) / 2.5 + weak * 0.7) * (0.58 + 0.5 * clamp((0.045 - ((end - start) * hop) / sr) / 0.024));
     const score = Math.max(best[j] - 0.03, 0.5 * (best[j] + otherMatch[j]));
     const keep = clamp((score - 0.945 + 0.295 * repetition - 0.09 * (sensitivity - 0.55)) / 0.105);
-    for (let i = start; i <= end; i++) values[i] *= (1 - keep) * (1 - weak);
+    // Require two supporting matches unless one is exceptionally strong.
+    const support = Math.max(strong[j] - 0.195, 0.5 * (strong[j] + next[j]));
+    const repeated = clamp((support - 0.9) / 0.1) * guard;
+    for (let i = start; i <= end; i++) values[i] *= (1 - Math.max(keep, repeated)) * (1 - weak);
   }
 }
 
@@ -217,7 +316,7 @@ export function deplosive(
       const dominance = clamp((10 * Math.log10(bump / (full + floor)) + 10 + 10 * (sensitivity - 0.55)) / 7);
       if (amount > 0.095) values[j] = amount * 24 * Math.max(dominance, clamp((sensitivity - 0.6) / 0.3));
     }
-    protectRepeats(low, sr, values, sensitivity);
+    protectRepeats(low, upper, sr, values, sensitivity);
     for (let i = 0; i < frames; i++) values[i] *= depth / 24;
     // Extend by two hops, then smooth on both sides in dB. Overlap
     // the masked difference only, so untouched samples remain exact.
