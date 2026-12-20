@@ -7,6 +7,7 @@ import {
   makeWarp,
   withTimeline,
   mapRegions,
+  scaleRegions,
   mapTime,
   segment,
   type Pitch,
@@ -102,6 +103,7 @@ export function usePreviewGraph(audio: AudioHistoryState) {
     const wave = buffer
       ? { ...audio, audioBuffer: buffer, duration: buffer.duration, channels: buffer.numberOfChannels }
       : audio;
+    const mixScale = edit?.kind === 'mixing' && buffer ? audio.audioBuffer.length / buffer.length : 1;
     const end = warp?.at(-1);
     const sourceX = (x: number) => (end ? mapTime(warp, x * end.y, true) / end.x : x);
     const displayX = (x: number) => (end ? mapTime(warp, x * end.x) / end.y : x);
@@ -119,8 +121,9 @@ export function usePreviewGraph(audio: AudioHistoryState) {
       spectrum,
       output,
       page,
-      selections: warp ? mapRegions(selections, warp) : selections,
-      duration: end?.y ?? audio?.duration,
+      selections: warp ? mapRegions(selections, warp) : scaleRegions(selections, mixScale),
+      mixScale,
+      duration: end?.y ?? (mixScale !== 1 ? buffer.duration : audio?.duration),
       sourceX,
       displayX,
       remap: warp && !buffer ? sourceX : null,

@@ -88,7 +88,7 @@ export function Slider({ name, value, neutral, min, max, unit, step = 1, change,
   </div>;
 }
 
-export function Amount({ value, change }: { value: number; change: (amount: number) => void }) {
+export function Amount({ value, change, disabled = false }: { disabled?: boolean; value: number; change: (amount: number) => void }) {
   const pointer = useRef<{ y: number; x: number; start: number }>(null);
   const update = (n: number) => change(Math.max(0, Math.min(100, Math.round(n))));
   const move = (e: PointerEvent) => {
@@ -98,7 +98,7 @@ export function Amount({ value, change }: { value: number; change: (amount: numb
   };
   const angle = (n: number) => (135 + n * 2.7) * Math.PI / 180;
   const point = (n: number, r: number) => [22+r*Math.cos(angle(n)),22+r*Math.sin(angle(n))];
-  return <div className="eq-amount" role="slider" tabIndex={0} aria-valuemin={0} aria-valuemax={100}
+  return <div className="eq-amount" role="slider" aria-disabled={disabled} inert={disabled} tabIndex={disabled ? -1 : 0} aria-valuemin={0} aria-valuemax={100}
     aria-label="EQ amount" aria-valuenow={value} aria-valuetext={value + '%'}
     title="EQ amount · Drag up or right. Double-click or double-tap for 100%."
     onPointerDown={e => {

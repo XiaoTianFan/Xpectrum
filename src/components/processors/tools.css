@@ -386,3 +386,8 @@ body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
 .delay-fields { display: grid; grid-template-columns: 1.1fr 1fr; gap: 10px; }
 .delay-fields .fx-control label { gap: 4px; }
 .delay-fields .fx-control input[type=number] { flex: 1; width: 0; padding-inline: 3px; }
+
+.fx-tools .eq-amount[aria-disabled=true],
+.fx-tools .eq-strip button:disabled,
+.fx-tools .fx-grid button:disabled { opacity: .66; cursor: default; }
+.fx-tools .fx-grid button:disabled:hover { color: inherit; border-color: var(--line); }

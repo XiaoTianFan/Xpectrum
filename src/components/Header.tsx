@@ -1,5 +1,6 @@
+import { editorDuration } from '../lib/processors/mixing';
 import { ChangeEvent, type RefObject, useEffect, useRef, useState } from 'react';
-import { Activity, AudioLines, SlidersVertical, FolderOpen, Video } from 'lucide-react';
+import { Activity, AudioLines, SlidersVertical, FolderOpen, Video, X, ArrowUpRight } from 'lucide-react';
 import { useAppStore } from '../store';
 import { processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
 import { stopLiveInput } from '../lib/audioSession';
@@ -18,6 +19,7 @@ interface HeaderProps {
 }
 
 export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) {
+  const about = useRef<HTMLDialogElement>(null);
   const importRef = useRef<AbortController>(null);
   const [fileName, setFileName] = useState('');
   const [progress, setProgress] = useState<string | null>(null);
@@ -33,7 +35,8 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
   const timeLabel = useAppStore(state => {
     const current = state.audioHistory[state.currentHistoryIndex];
     if (!current) return '--:-- / --:--';
-    return `${formatTime(state.playheadProgress * current.duration / 100)} / ${formatTime(current.duration)}`;
+    const duration = editorDuration(state);
+    return `${formatTime(state.playheadProgress * duration / 100)} / ${formatTime(duration)}`;
   });
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
@@ -100,7 +103,8 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
   return (
     <>
       <header className={'app-header' + (video ? ' has-video' : '')}>
-        <div className="wordmark">Xpectrum</div>
+        <button className="wordmark" aria-label="About Xpectrum" aria-haspopup="dialog"
+          title="About Xpectrum" onClick={() => about.current?.showModal()}>Xpectrum</button>
         <nav aria-label="Workspace view" className="view-switch">
           <button aria-pressed={view === 'spectrogram'} onClick={() => switchView('spectrogram')}>
             <Activity size={19} />Editor
@@ -141,6 +145,18 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
           </div>
         )}
       </header>
+      <dialog ref={about} className="about-dialog" aria-labelledby="about-title"
+        onClick={e => { if (e.target === e.currentTarget) about.current?.close(); }}>
+        <section>
+          <button aria-label="Close About" onClick={() => about.current?.close()}><X size={19} /></button>
+          <h2 id="about-title">About Xpectrum</h2>
+          <p>Explore sound in a waveform or spectrogram, repair recordings, and compare mixes with live meters.</p>
+          <p>Audio and video files are processed locally in your browser.</p>
+          <a href="https://xiaotianfanx.com/" target="_blank" rel="noopener noreferrer">
+            About the author · xiaotianfanx.com <ArrowUpRight size={16} aria-hidden="true" />
+          </a>
+        </section>
+      </dialog>
       <div className="source-controls">
         <RecordingBar metering={view === 'metering'} />
         {tracks && (

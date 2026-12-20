@@ -1,3 +1,4 @@
+import { scaleRegions } from '../lib/processors/warp';
 import {hitSelection,resizeSelection,type ResizeHit} from '../lib/resizeSelection';
 import { useEditorHistory } from './EditorHistory';
 import { PlacementBar, RegionGhost } from './RegionPlacement';
@@ -105,7 +106,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     [projectTime, graph.selections, length]);
   const amplitudeScale = blend === 100 && !spectralTraces && !displayed.some(s => s.type !== 'time') &&
     (!currentSelection || currentSelection.type === 'time');
-  const channelCount = currentAudioState?.channels ?? 1;
+  const channelCount = graph.mixScale !== 1 ? graph.wave.channels : currentAudioState?.channels ?? 1;
   const isLooping = useAppStore(state => state.isLooping);
   const audition = useAppStore(timelineMode);
   const monitoring = useAppStore(s => !!s.audition);
@@ -118,8 +119,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   const projectedLength = length + before + after || 1;
   const marginLeft = before / projectedLength * 100 + '%';
   const marginRight = after / projectedLength * 100 + '%';
-  const loopSpans = useMemo(() => isLooping ? auditionSpans(loopSelections, length, audition, true, monitoring && gainPreview) : [],
-    [isLooping, loopSelections, length, audition, gainPreview, monitoring]);
+  const loopLength = graph.mixScale !== 1 ? graph.wave.audioBuffer.length : length;
+  const loopSpans = useMemo(() => isLooping
+    ? auditionSpans(scaleRegions(loopSelections, graph.mixScale), loopLength, audition, true, monitoring && gainPreview)
+    : [], [isLooping, loopSelections, graph.mixScale, loopLength, audition, gainPreview, monitoring]);
 
   const minSpan = Math.max(0.01, 4 / Math.max(currentAudioState?.frames ?? 0, 1));
   const timeTickCount = canvasSize.width < 480 ? 3 : 5;
@@ -265,8 +268,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
   }, [currentAudioState, isProcessing, minSpan, setSpectrogramView, spectrogramView]);
 
   const findEdge = (point: NormalizedPoint, rect: DOMRect, touch: boolean) =>
-    !placing && !analyzing && !editTimeline && graph.selections===selections
-      ? hitSelection(selections, channelCount, spectrogramView, point, rect.width, rect.height, touch)
+    !placing && !analyzing && !editTimeline && (graph.mixScale !== 1 || graph.selections===selections)
+      ? hitSelection(graph.selections, channelCount, spectrogramView, point, rect.width, rect.height, touch)
       : null;
 
   const startGesture = (e: PointerEvent<HTMLDivElement>) => {
@@ -449,9 +452,12 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
     if (gesture?.kind==='timeline') commitTimeEdit();
     const draft = draftSelectionRef.current;
     cancelGesture(e);
+    // The visible delay preview includes a tail. Store normalized edits
+    // against the original track until Apply commits the new duration.
+    const toSource = (area: SelectionArea) => scaleRegions([area], 1 / graph.mixScale)[0];
     if(gesture?.kind==='resize' && !isProcessing){
-      if(draft && isValidSelection(draft,getViewSpan(gesture.view)) && selections.includes(gesture.hit.selection)){
-        useAppStore.getState().setRegions(selections.map(s=>s===gesture.hit.selection ? draft as SelectionArea : s));
+      if(draft && isValidSelection(draft,getViewSpan(gesture.view)) && graph.selections.includes(gesture.hit.selection)){
+        useAppStore.getState().setRegions(selections.map(s=>s.id===gesture.hit.selection.id ? toSource(draft as SelectionArea) : s));
       }
       return;
     }
@@ -463,7 +469,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       return;
     }
     if (draft && isValidSelection(draft, getViewSpan(gesture.view))) {
-      const committedSelection = normalizeSelection(draft as SelectionArea);
+      const committedSelection = toSource(normalizeSelection(draft as SelectionArea));
       if (editMode === 'instant') {
         replaceSelections(committedSelection);
         void applyGainEdit({
@@ -538,7 +544,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
         <GateLayer {...props} />
         <LevelGuides channels={channelCount} height={canvasSize.height} range={range} />
         {editTimeline && <TimeLayer {...props}/>}
-        {map && <SelectionLayer {...props} selections={placing ? displayed : selections} preview={!placing && gainPreview} />}
+        {map && <SelectionLayer {...props} selections={placing || graph.mixScale !== 1 ? displayed : selections} preview={!placing && gainPreview} />}
         <AnalysisPlot {...props} />
       </>}
 
@@ -622,8 +628,8 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       ) : null}
 
       {loopSpans.map(({ start, end }) => {
-        const left = worldXToDisplayX(graph.displayX(start / length), spectrogramView);
-        const right = worldXToDisplayX(graph.displayX(end / length), spectrogramView);
+        const left = worldXToDisplayX(graph.displayX(start / loopLength), spectrogramView);
+        const right = worldXToDisplayX(graph.displayX(end / loopLength), spectrogramView);
         if (right <= 0 || left >= 1) return null;
         return <div key={start} aria-hidden="true"
           className="loop-span absolute top-0 z-20 h-2 border-x-[3px] border-t-[3px] border-brand-blue pointer-events-none"

@@ -1,3 +1,4 @@
+import { editorDuration } from '../lib/processors/mixing';
 import { parameterReset } from './parameterReset';
 import { useEffect, useRef, type ChangeEvent, type MouseEvent } from 'react';
 import { AudioLines, Headphones, Link2, Pause, Play, Repeat, SkipBack, SkipForward, Volume1, Volume2, VolumeX, X } from 'lucide-react';
@@ -184,7 +185,7 @@ function SpeedControl({ disabled }: { disabled: boolean }) {
 function Seek({ onSeek, disabled }: { onSeek: (progress: number) => void; disabled: boolean }) {
   const range = useRef<HTMLInputElement>(null);
   const elapsed = useRef<HTMLSpanElement>(null);
-  const duration = useAppStore(s => s.audioHistory[s.currentHistoryIndex]?.duration ?? 0);
+  const duration = useAppStore(editorDuration);
   useEffect(() => {
     const update = () => {
       const value = useAppStore.getState().playheadProgress;

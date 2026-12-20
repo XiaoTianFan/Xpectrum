@@ -188,7 +188,7 @@ export function TrackTools({ close }: { close: () => void }) {
     (effect.kind === 'eq' && !hasEQ);
   const auto = usePreview(effect, audio, disabled, !!page || modal || armedEQ);
   const listening = auto.listen;
-  if (!audio) return null;
+  const unavailable = !audio || processing;
   const working = progress !== null;
   const report = prepared?.report;
   const title = page ? titles[page] : 'EQ';
@@ -260,7 +260,7 @@ export function TrackTools({ close }: { close: () => void }) {
       {!listening && prepared && <p>Toggle Preview during playback to compare.</p>}
     </div>
   );
-  if (page)
+  if (page && audio)
     return (
       <section className="fx-tools">
         <header>
@@ -317,7 +317,7 @@ export function TrackTools({ close }: { close: () => void }) {
         <button
           aria-label="Equalizer"
           aria-haspopup="dialog"
-          disabled={processing}
+          disabled={unavailable}
           onClick={() => {
             arm(true);
             setModal(true);
@@ -329,9 +329,10 @@ export function TrackTools({ close }: { close: () => void }) {
           <EQCurve rate={rate} eq={eq} />
         </button>
         <Amount
+          disabled={unavailable}
           value={eq.amount}
           change={(amount) => {
-            if (!processing) {
+            if (!unavailable) {
               const next = { ...eq, amount };
               arm(true);
               setEffect(next);
@@ -343,14 +344,14 @@ export function TrackTools({ close }: { close: () => void }) {
       {toolGroups.map((group) => (
         <div key={group.label} role="group" aria-label={group.label} className="fx-buttons fx-grid">
           {group.tools.map(([kind, Icon]) => (
-            <button key={kind} disabled={processing} onClick={() => setProcessorPanel(kind)}>
+            <button key={kind} disabled={unavailable} onClick={() => setProcessorPanel(kind)}>
               <Icon size={15} />
               {titles[kind]}
             </button>
           ))}
         </div>
       ))}
-      {modal && <Equalizer eq={eq} rate={rate} close={() => setModal(false)} busy={working} actions={actions} />}
+      {audio && modal && <Equalizer eq={eq} rate={rate} close={() => setModal(false)} busy={working} actions={actions} />}
     </section>
   );
 }

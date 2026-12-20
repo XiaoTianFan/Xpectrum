@@ -1,6 +1,8 @@
+import { useAppStore, type AudioHistoryState } from '../../store';
+import { PcmAudio } from './pcm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mixChannels, defaultMixing } from '../processors/mixing';
+import { mixChannels, defaultMixing, editorDuration, mixTimeScale } from '../processors/mixing';
 import { defaultDeplosive, deplosive } from '../processors/deplosive';
 
 const rate = 48000;
@@ -9,12 +11,14 @@ const close = (x: number, y: number, tolerance = 1e-6) => assert.ok(Math.abs(x -
 const tone = (hz: number, t: number) => Math.sin(2 * Math.PI * hz * t);
 const noop = () => {};
 
-test('signed interchannel delay pads the delayed channel only and never wraps its tail', () => {
+test('signed delay keeps the head at sample zero and retains every sample of both channels', () => {
   const a = Float32Array.of(1, 2, 3, 4);
   for (const delay of [-2, 2, 0, 12]) {
     const mixed = mixChannels([a.slice(), a.slice()], rate, { ...defaultMixing, delay }).planes;
-    const shifted = Float32Array.from(a, (_, i) => a[i - Math.abs(delay)] ?? 0);
-    assert.deepEqual(mixed, delay < 0 ? [shifted, a] : [a, shifted]);
+    const pad = new Float32Array(Math.abs(delay));
+    const shifted = Float32Array.of(...pad, ...a);
+    const fixed = Float32Array.of(...a, ...pad);
+    assert.deepEqual(mixed, delay < 0 ? [shifted, fixed] : [fixed, shifted]);
   }
   const mono = mixChannels([a.slice()], rate, { ...defaultMixing, invertLeft: true }).planes;
   assert.deepEqual(mono, [a.map((v) => -v), a]);
@@ -106,4 +110,48 @@ test('a short sustained bass note has no missing-context pop in its center', () 
     assert.ok(!trace.values.some(Boolean));
     assert.deepEqual(wet, dry);
   }
+});
+
+test('delay retains both tails through Mid/Side processing and mono expansion', () => {
+  const x = Float32Array.of(1, 2);
+  const { planes } = mixChannels([x], rate, { ...defaultMixing, delay: -1 });
+  assert.deepEqual(planes, [Float32Array.of(0, 1, 2), Float32Array.of(1, 2, 0)]);
+  const wet = mixChannels([x, x.slice()], rate, { ...defaultMixing, delay: 1, mid: 20 * Math.log10(2) });
+  assert.deepEqual(wet.planes, [Float32Array.of(1.5, 3.5, 1), Float32Array.of(0.5, 2.5, 3)]);
+});
+
+test('preview, apply, undo and redo preserve absolute cursor and selection times for both delay directions', () => {
+  const state = useAppStore.getState;
+  const revision = (size: number) =>
+    ({
+      audioBuffer: PcmAudio.fromChannels([new Float32Array(size)], rate),
+      duration: size / rate,
+      sampleRate: rate,
+    }) as AudioHistoryState;
+  for (const delay of [-4800, 4800])
+    for (const listen of [false, true]) {
+      const dry = revision(rate),
+        wet = revision(rate + Math.abs(delay));
+      state().loadAudioDocument(dry);
+      state().replaceSelections({ id: 'a', type: 'time', startX: 0.25, endX: 0.75, startY: 0, endY: 1 });
+      const effect = { ...defaultMixing, delay };
+      state().setMonitor({ kind: 'rendered', effect, buffer: wet.audioBuffer, peak: 0, listen });
+      close(mixTimeScale(state()), listen ? 1 / 1.1 : 1);
+      state().setPlayheadProgress(50 / editorDuration(state()));
+      state().pushAudioHistory(
+        { ...wet, operation: { type: 'mixing', id: 'test', createdAt: 1, effect } },
+        { preserveSelections: true },
+      );
+      const check = (duration: number) => {
+        close(editorDuration(state()), duration);
+        close(state().playheadProgress * duration, 50);
+        close(state().selections[0].startX * duration, 0.25);
+        close(state().selections[0].endX * duration, 0.75);
+      };
+      check(1.1);
+      state().undo();
+      check(1);
+      state().redo();
+      check(1.1);
+    }
 });

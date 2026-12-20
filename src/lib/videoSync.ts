@@ -1,3 +1,4 @@
+import { editorDuration } from './processors/mixing';
 import { playbackMap } from './processors/alignedPlayback';
 import { mapTime, segment } from './processors/warp';
 import type { VideoSource } from './importAudio';
@@ -26,7 +27,7 @@ export function followCursor(update: (seconds: number, moving: boolean, jump: bo
     const state = useAppStore.getState();
     const file = state.audioHistory[state.currentHistoryIndex];
     if (!file) return;
-    const cursor = file.duration * state.playheadProgress / 100;
+    const cursor = editorDuration(state) * state.playheadProgress / 100;
     const time = mapTime(file.timeMap,cursor,true);
     const preview = playbackMap(state);
     let speed=Number(state.speed);

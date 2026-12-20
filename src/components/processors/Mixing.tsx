@@ -95,8 +95,7 @@ export function Mixing({ value: v, rate, mono }: { value: Mix; rate: number; mon
       </div>
       {v.delay !== 0 && (
         <p>
-          {v.delay < 0 ? 'Left' : 'Right'} delayed by {Math.abs(v.delay)} samples. The delayed tail is cropped to the
-          track length.
+          {v.delay < 0 ? 'Left' : 'Right'} delayed by {Math.abs(v.delay)} samples. The track extends by {Math.abs(ms)} ms to keep the full tail.
         </p>
       )}
       {!mono && (

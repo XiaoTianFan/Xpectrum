@@ -1,7 +1,8 @@
+import { editorDuration } from './lib/processors/mixing';
 import { defaultSimilarity, type Similarity } from './lib/similarity';
 import { appendRevision, beginGesture, change, emptyHistory, finishGesture, regionState, travel, type EditorHistory } from './lib/editorHistory';
 import type { Alignment } from './lib/processors/alignment';
-import { mapRegions, mapTime, rebaseStretch, type Stretch, type Point } from './lib/processors/warp';
+import { mapRegions, mapTime, scaleRegions, rebaseStretch, type Stretch, type Point } from './lib/processors/warp';
 import { toolsFor, type Panel, type Effect, type Monitor, type Tools } from './lib/processors/model';
 import type { TargetReport } from './lib/processors/target';
 import { adjustGain, resetGain, type LoudnessMatch } from './lib/loudnessMatch';
@@ -108,8 +109,8 @@ function timeHistory(state: AppState, step:number) {
   const op = (step > 0 ? after : before).operation;
   const tools = op?.anchors ? {trackTools:{...state.trackTools, stretch:step>0 ? op.anchors.after : op.anchors.before}} : {};
   if (op?.type==='match-level') return {volumeDb: step>0 ? 0 : op.previousVolume, loudnessMatch:null};
-  if (before.timeMap===after.timeMap) return tools;
-  const seconds=mapTime(before.timeMap,before.duration*state.playheadProgress/100,true);
+  if (before.timeMap===after.timeMap && before.duration===after.duration) return tools;
+  const seconds=mapTime(before.timeMap,editorDuration(state)*state.playheadProgress/100,true);
   return { ...tools, alignment:null, alignmentPreview:null, documentId:state.documentId+1,
     playheadProgress:100*clamp01(mapTime(after.timeMap,seconds)/after.duration),
   };
@@ -350,11 +351,20 @@ export const useAppStore = create<AppState>((set) => ({
       selections: [], addingSelection: false, selectionInverted: false, previewGainEdges: false,
     };
     if (warp) region.selections = mapRegions(state.selections,warp);
+    const extended = audioState.operation?.type === 'mixing' && audioState.duration > old.duration;
+    const scale = extended ? old.audioBuffer.length / audioState.audioBuffer.length : 1;
+    if (extended) region.selections = scaleRegions(region.selections, scale);
     return {
       ...appendRevision(state, audioState, region),
       trackTools, monitor: null, gatePreview: false,
       audition: options?.preserveSelections ? state.audition : null,
       loopOverride: options?.preserveSelections ? state.loopOverride : null,
+      ...(extended && {
+        alignment: null, alignmentPreview: null,
+        loopOverride: state.loopOverride && scaleRegions(state.loopOverride, scale),
+        playheadProgress: Math.min(100, state.playheadProgress * editorDuration(state) / audioState.duration),
+        documentId: state.documentId + 1,
+      }),
       ...(options?.placedAt !== undefined && {
         playheadProgress: 100 * options.placedAt / audioState.audioBuffer.length,
         documentId: state.documentId + 1,

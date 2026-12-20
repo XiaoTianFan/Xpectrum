@@ -1,3 +1,4 @@
+import { editorDuration } from './processors/mixing';
 import { defaultSimilarity } from './similarity';
 import { emptyHistory, finishGesture, fingerprintLevels } from './editorHistory';
 import { correspondingTime } from './processors/alignment';
@@ -119,7 +120,7 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   const doc = target.parked;
   const to = doc.audioHistory[doc.currentHistoryIndex];
   const convert = (t: number) => correspondingTime(state.alignmentPreview ?? state.alignment, state.activeRecording, id, t);
-  const seconds = Math.max(0, convert(from.duration * state.playheadProgress / 100));
+  const seconds = Math.max(0, convert(editorDuration(state) * state.playheadProgress / 100));
   const recordings = state.recordings.filter(r => !closing || r.id !== state.activeRecording).map(r => {
     if (r.id === state.activeRecording) return { ...r, parked: park(state) };
     if (r.id === id) return { ...r, parked: undefined };

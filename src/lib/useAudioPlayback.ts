@@ -1,6 +1,7 @@
+import { editorDuration, extendedMix, mixTimeScale } from './processors/mixing';
 import { activeAlignment, alignedAudio, playbackMap as previewWarp } from './processors/alignedPlayback';
 import { offsetBetween } from './processors/alignment';
-import { mapRegions, mapTime } from './processors/warp';
+import { mapRegions, mapTime, scaleRegions } from './processors/warp';
 import { getViewSpan, panTimeView } from './spectrogramView';
 import { playbackDb } from './loudnessMatch';
 import { amplitude } from './playbackGain';
@@ -108,10 +109,11 @@ export function useAudioPlayback() {
   const currentBuffer = useAppStore(monitorBuffer);
   const liveEQ = useAppStore(s => s.monitor?.kind === 'live' ? s.trackTools.eq : null);
   const warp = useAppStore(previewWarp);
+  const mixScale = useAppStore(mixTimeScale);
   const previousWarp = useRef(warp);
   const loop = useMemo(() => currentBuffer?.length && loopSelections
-    ? new PlaybackLoop(currentBuffer, warp ? mapRegions(loopSelections,warp) : loopSelections, audition, repeat, gainEdges) : null,
-    [currentBuffer, loopSelections, audition, repeat, gainEdges, warp]);
+    ? new PlaybackLoop(currentBuffer, warp ? mapRegions(loopSelections,warp) : scaleRegions(loopSelections, mixScale), audition, repeat, gainEdges) : null,
+    [currentBuffer, loopSelections, audition, repeat, gainEdges, warp, mixScale]);
 
   useEffect(() => {
     // Navigation may preserve this page in the back/forward cache. Relinquish
@@ -125,7 +127,7 @@ export function useAudioPlayback() {
 
   useEffect(() => {
     const state = useAppStore.getState();
-    const duration = state.audioHistory[state.currentHistoryIndex]?.duration ?? 0;
+    const duration = editorDuration(state);
     pauseOffsetSeconds = mapTime(warp, duration * state.playheadProgress / 100);
     latestWorkletPositionSeconds = pauseOffsetSeconds;
     endedPlayback = false;
@@ -212,8 +214,8 @@ export function useAudioPlayback() {
     if (!currentBuffer) return;
     const state = useAppStore.getState();
     const { length, sampleRate, duration } = currentBuffer;
-    const regions = state.loopOverride ?? state.selections;
-    const cursor = mapTime(warp, state.audioHistory[state.currentHistoryIndex].duration * state.playheadProgress / 100);
+    const regions = scaleRegions(state.loopOverride ?? state.selections, mixScale);
+    const cursor = mapTime(warp, editorDuration(state) * state.playheadProgress / 100);
     const target = adjacentBoundary(warp ? mapRegions(regions, warp) : regions, length, cursor * sampleRate, direction);
     // A loop exit isn't playable (ranges are half-open). Park exactly on
     // that sample rather than letting offsetAt rewind it to the first cut.
@@ -269,7 +271,7 @@ export async function seekPlaybackToProgress(progressPercent: number) {
 
   if (!currentBuffer) return;
 
-  const nextOffset = mapTime(previewWarp(state),clampProgress(progressPercent) / 100 * state.audioHistory[state.currentHistoryIndex].duration);
+  const nextOffset = mapTime(previewWarp(state),clampProgress(progressPercent) / 100 * editorDuration(state));
   seekToSeconds(playbackPosition(nextOffset, currentBuffer), currentBuffer.duration, currentBuffer.sampleRate);
 
   if (state.isPlaying) {
@@ -548,7 +550,7 @@ function monitorBuffer(state: AppState) {
   const monitor = state.monitor;
   if (!state.alignmentPreview && monitor?.kind === 'rendered' && monitor.listen) {
     const audio = monitor.removed ? monitor.difference : monitor.buffer;
-    return monitor.map ? audio : alignedAudio(audio,activeAlignment(state));
+    return monitor.map || extendedMix(state) ? audio : alignedAudio(audio,activeAlignment(state));
   }
   return alignedAudio(state.audioHistory[state.currentHistoryIndex]?.audioBuffer, activeAlignment(state)) ?? null;
 }

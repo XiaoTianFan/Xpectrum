@@ -1,3 +1,4 @@
+import { extendedMix } from './mixing';
 import type { AppState } from '../../store';
 import { PcmAudio } from '../dsp/pcm';
 import type { Offset } from './alignment';
@@ -21,6 +22,7 @@ export function activeAlignment(s: AppState) {
 }
 
 export function playbackMap(s: AppState) {
+  if (extendedMix(s)) return undefined;
   if (!s.alignmentPreview && s.monitor?.kind === 'rendered' && s.monitor.listen && s.monitor.map) return s.monitor.map;
   return activeAlignment(s)?.map;
 }

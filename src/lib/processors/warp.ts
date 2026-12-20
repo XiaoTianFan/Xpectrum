@@ -121,11 +121,21 @@ export function joinWarps(previous: Point[] | undefined, warp: Point[]) {
 export function mapRegions(areas: SelectionArea[], map: Point[], duration = map.at(-1).y) {
   const end = map.at(-1);
   const convert = (x: number) => mapTime(map, x * end.x) / duration;
-  return areas.map((s) => ({
+  return transformRegions(areas, convert, end.x / duration);
+}
+
+// Preserve absolute sample positions when only the available tail changes.
+export function scaleRegions(areas: SelectionArea[], ratio: number) {
+  if (ratio === 1 || !areas.length) return areas;
+  return transformRegions(areas, (x) => x * ratio, ratio, true);
+}
+
+function transformRegions(areas: SelectionArea[], convert: (x: number) => number, scale: number, preserveBands = false) {
+  return areas.map((s) => preserveBands && s.type === 'frequency' ? s : ({
     ...s,
     startX: convert(s.startX),
     endX: convert(s.endX),
-    brushSizeXNorm: s.brushSizeXNorm && (s.brushSizeXNorm * end.x) / duration,
+    brushSizeXNorm: s.brushSizeXNorm && s.brushSizeXNorm * scale,
     points: s.points?.map((p) => ({ ...p, x: convert(p.x) })),
   }));
 }

@@ -1,3 +1,23 @@
+import type { AppState } from '../../store';
+
+// Channel delay appends samples without stretching any existing time.
+// The transport runs over the full preview while edits stay in source time.
+export function extendedMix(state: AppState) {
+  const m = state.monitor;
+  return !state.alignmentPreview && m?.kind === 'rendered' && m.listen && m.effect.kind === 'mixing' && m.effect.delay
+    ? m.buffer
+    : null;
+}
+
+export function editorDuration(state: AppState) {
+  return extendedMix(state)?.duration ?? state.audioHistory[state.currentHistoryIndex]?.duration ?? 0;
+}
+
+export function mixTimeScale(state: AppState) {
+  const output = extendedMix(state);
+  return output ? state.audioHistory[state.currentHistoryIndex].audioBuffer.length / output.length : 1;
+}
+
 export type Mixing = {
   kind: 'mixing';
   left: number;
@@ -88,14 +108,17 @@ function matchLevels(left: Float32Array, right: Float32Array, rate: number, adap
 
 export function mixChannels(planes: Float32Array[], rate: number, opt: Mixing) {
   const stereo = planes.length === 2;
-  const left = planes[0],
-    right = stereo ? planes[1] : left.slice();
-  const note = stereo && opt.match !== 'off' ? matchLevels(left, right, rate, opt.match === 'adaptive') : undefined;
+  const note =
+    stereo && opt.match !== 'off' ? matchLevels(planes[0], planes[1], rate, opt.match === 'adaptive') : undefined;
   const delay = Math.round(Math.abs(opt.delay));
+  // Match the source levels before adding silence. Place the original PCM
+  // at its output offset, even when the delay exceeds the recording length.
+  const length = planes[0].length + delay;
+  const left = delay ? new Float32Array(length) : planes[0];
+  const right = delay ? new Float32Array(length) : stereo ? planes[1] : left.slice();
   if (delay) {
-    const x = opt.delay > 0 ? right : left;
-    x.copyWithin(delay, 0);
-    x.fill(0, 0, delay);
+    left.set(planes[0], opt.delay < 0 ? delay : 0);
+    right.set(stereo ? planes[1] : planes[0], opt.delay > 0 ? delay : 0);
   }
   const gl = gain(opt.left) * (opt.invertLeft ? -1 : 1);
   const gr = gain(opt.right) * (opt.invertRight ? -1 : 1);

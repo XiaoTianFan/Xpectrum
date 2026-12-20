@@ -111,6 +111,8 @@
   border-bottom: 1px solid var(--color-surface-border);
 }
 .wordmark {
+  justify-self: start;
+  cursor: pointer;
   font: 900 clamp(25px, 2.65vw, 42px)/1 var(--font-epilogue);
   color: var(--color-brand-blue);
   letter-spacing: -.065em;
@@ -483,3 +485,17 @@
   width: 100%; min-height: 44px; margin-top: 10px; border-radius: 6px;
   font-size: 13px; color: var(--color-brand-blue); background: #e2e9fc; font-weight: 700;
 }
+
+.about-dialog {
+  margin: auto; width: min(420px, 92vw); max-height: 90dvh;
+  color: #35312e; background: var(--color-surface-main); border: 1px solid var(--color-surface-border);
+  border-radius: 12px; box-shadow: 0 15px 48px #211a1433;
+}
+.about-dialog::backdrop { background: #151c324f; }
+.about-dialog section { padding: 24px; font: 500 14px/1.55 var(--font-manrope); }
+.about-dialog button { float: right; margin: -10px -10px 0 0; width: 44px; height: 44px; display: grid; place-items: center; }
+.about-dialog h2 { font: 800 20px/1.3 var(--font-epilogue); color: var(--color-brand-blue); }
+.about-dialog p { margin-top: 14px; }
+.about-dialog a { display: flex; gap: 4px; align-items: center; margin-top: 18px; padding-top: 16px;
+  border-top: 1px solid var(--color-surface-border); color: var(--color-brand-blue); font-size: 13px; font-weight: 700; }
+.about-dialog a:hover { text-decoration: underline; }
