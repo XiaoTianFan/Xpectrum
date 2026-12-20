@@ -126,3 +126,4 @@ mod lanes;
 mod lite;
 mod resample;
 mod spectral;
+mod spatial;

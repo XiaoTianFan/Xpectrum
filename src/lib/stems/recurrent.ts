@@ -9,6 +9,7 @@ export type Kernel = {
   memory: WebAssembly.Memory;
   model(slot: number, bytes: number): number;
   input(length: number): number;
+  refine(frames: number): void;
   umx(slot: number, frames: number): number;
   lite(hop: number, rate: number, channels: number): number;
   analyse(channels: number, gain: number): number;
@@ -141,6 +142,26 @@ export function acceleration(engine: Kernel) {
       write(planes);
       const ptr = engine.analyse(planes.length, gain);
       return new Float32Array(engine.memory.buffer, ptr, 4 * count).slice();
+    },
+    refine(x: Float32Array, magnitudes: Float32Array[], frames: number) {
+      const count = frames * BINS;
+      // Six complex planes for three stereo estimates fit exactly into the
+      // original mixture and four pairs of magnitudes. Bound the WASM
+      // staging area to less than an existing activation block.
+      const pairs = [...magnitudes, x.subarray(0, 2 * count), x.subarray(2 * count)];
+      const rows = pairs.flatMap((z) => [z.subarray(0, count), z.subarray(count)]);
+      const stride = frames * 128;
+      for (let j = 0; j < count; j += stride) {
+        const n = Math.min(stride, count - j);
+        const ptr = engine.input(n * 12);
+        const block = new Float32Array(engine.memory.buffer, ptr, n * 12);
+        for (let i = 0; i < 12; i++) block.set(rows[i].subarray(j, j + n), i * n);
+        engine.refine(frames);
+        // An allocation inside refine can grow the heap.
+        const output = new Float32Array(engine.memory.buffer, ptr, n * 12);
+        for (let i = 0; i < 12; i++) rows[i].set(output.subarray(i * n, (i + 1) * n), j);
+      }
+      return pairs;
     },
     synthesise(spectrum: Float32Array[], channels: number, gain: number, length: number) {
       write(spectrum);

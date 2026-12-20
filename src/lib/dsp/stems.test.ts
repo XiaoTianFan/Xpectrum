@@ -6,8 +6,8 @@ import { stemOutput, transferablePieces } from '../stems/output';
 import assert from 'node:assert/strict';
 import { PcmAudio, PAGE_SIZE } from './pcm';
 import { estimated, amplitudes, flatMix, mixReader, previewMix, renderMix, type Separation } from '../stems/mix';
-import { inferSegment, type Infer } from '../stems/network';
-import { converters, joinSegment, segments, HOP, nativeHop } from '../stems/segments';
+import { inferSegment, refine, type Infer } from '../stems/network';
+import { BINS, converters, joinSegment, segments, HOP, nativeHop } from '../stems/segments';
 
 const modes = ['umx', 'scnet'] as const;
 const tone = (length: number, frequency = 440, rate = 44100) =>
@@ -187,6 +187,41 @@ test('accelerated Fast analysis and synthesis preserve polarity, level, timing a
     assert.equal(stems.length, planes.length * 3);
     for (const [i, x] of planes.entries()) assert.ok(worst(x, stems[i]) < 1e-5);
     for (const y of stems.slice(planes.length)) assert.ok(y.every((v) => Math.abs(v) < 1e-6));
+  }
+});
+
+test('Fast stereo refinement preserves hard pans and matches the portable solver across block boundaries', async () => {
+  const frames = 11;
+  const count = frames * BINS;
+  const scalar = readFileSync(new URL('./separator-scalar.wasm', import.meta.url));
+  let seed = 7;
+  const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32;
+  const x = Float32Array.from({ length: 4 * count }, (_, j) =>
+    (j % count) % frames === (j < 2 * count ? 2 : 3) ? 0 : random() - 0.5,
+  );
+  const gains = Array.from({ length: 4 }, () =>
+    Float32Array.from({ length: 2 * count }, (_, i) => ((i % count) % frames === 1 ? 0 : random() ** 3)),
+  );
+  const expected = refine(
+    x.slice(),
+    gains.map((g) => g.slice()),
+    frames,
+  );
+  for (const engine of [wasm, scalar]) {
+    const dsp = acceleration(await recurrentEngine(engine));
+    const output = dsp.refine(
+      x.slice(),
+      gains.map((g) => g.slice()),
+      frames,
+    );
+    for (const [c, plane] of output.entries()) {
+      assert.equal(worst(plane, expected[c]), 0);
+      for (const t of [1, 2 + (c % 2)]) {
+        for (let j = t; j < count; j += frames) {
+          assert.ok(plane[j] === 0 && plane[j + count] === 0);
+        }
+      }
+    }
   }
 });
 

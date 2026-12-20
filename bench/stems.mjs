@@ -129,7 +129,7 @@ for (const model of ['lite', 'umx', 'scnet']) {
     // quality benchmark. Allow for floating point variation across CPUs.
     const expected = {
       lite: [-23.342, -18.649, -44.084, -19.982],
-      umx: [-24.951, -16.032, -39.03, -19.508],
+      umx: [-25.013, -16.035, -38.758, -19.523],
       scnet: [-27.636, -15.864, -19.754, -57.168],
     }[model];
     for (const [i, db] of scores.entries()) {

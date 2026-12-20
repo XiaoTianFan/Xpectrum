@@ -28,8 +28,7 @@ export function transform(planes: Float32Array[], model: StemModel, accelerator?
   // Keep a usable scale on antiphase material and digital silence.
   const rms = Math.sqrt(Math.max(1e-12, (energy / length) * 0.04, power / length - mean * mean));
   const gain = fast ? Math.min(10, Math.max(0.05, 0.12 / rms)) : 1 / (Math.sqrt(N) * rms);
-  if (fast && accelerator)
-    return { spectrum: accelerator.spectrum(planes, gain, count), gain, frames, count, length };
+  if (fast && accelerator) return { spectrum: accelerator.spectrum(planes, gain, count), gain, frames, count, length };
   const spectrum = new Float32Array(4 * count);
   const r = new Float32Array(N),
     i = new Float32Array(N);
@@ -88,8 +87,7 @@ function synthesize(
 }
 
 function blend(phase: number, spatial: number, amount: number) {
-  const value = Math.fround(phase);
-  return value + amount * (spatial - value);
+  return phase + amount * (spatial - phase);
 }
 
 // One stereo Wiener update per frequency. Initial soft masks provide
@@ -102,39 +100,50 @@ export function refine(x: Float32Array, magnitudes: Float32Array[], frames: numb
   // needed. Avoid allocating 42 MB of complex output for a full section.
   const result = [...magnitudes, x.subarray(0, 2 * count), x.subarray(2 * count)];
   const masks = new Float64Array(frames * 8);
-  const cov = new Float64Array(16),
-    matrices = new Float64Array(16);
+  const powers = new Float64Array(frames * 4);
+  const cov = new Float64Array(16);
   for (let f = 0; f < count; f += frames) {
     cov.fill(0);
     for (let j = f; j < f + frames; j++) {
-      let left = 0,
-        right = 0;
-      for (let s = 0; s < 4; s++) {
-        left += magnitudes[s][j];
-        right += magnitudes[s][j + count];
-      }
+      const rightIndex = j + count;
+      const left = magnitudes[0][j] + magnitudes[1][j] + magnitudes[2][j] + magnitudes[3][j];
+      const right =
+        magnitudes[0][rightIndex] + magnitudes[1][rightIndex] + magnitudes[2][rightIndex] + magnitudes[3][rightIndex];
       const lr = x[j],
         li = x[j + count],
         rr = x[j + 2 * count],
         ri = x[j + 3 * count];
+      const ll = lr * lr + li * li,
+        rr2 = rr * rr + ri * ri,
+        real = lr * rr + li * ri,
+        imag = li * rr - lr * ri;
       for (let s = 0; s < 4; s++) {
         const a = s * 4;
         const k = (j - f) * 8 + s * 2;
-        const ml = left > 1e-10 ? magnitudes[s][j] / left : +(s === 2);
-        const mr = right > 1e-10 ? magnitudes[s][j + count] / right : +(s === 2);
+        const u = magnitudes[s][j],
+          v = magnitudes[s][rightIndex];
+        const ml = left > 1e-20 ? u / left : +(s === 2);
+        const mr = right > 1e-20 ? v / right : +(s === 2);
         masks[k] = ml;
         masks[k + 1] = mr;
-        cov[a] += (lr * lr + li * li) * ml * ml;
-        cov[a + 1] += (rr * rr + ri * ri) * mr * mr;
-        cov[a + 2] += (lr * rr + li * ri) * ml * mr;
-        cov[a + 3] += (li * rr - lr * ri) * ml * mr;
+        const p = u * u + v * v;
+        powers[k >> 1] = Math.sqrt(p * Math.sqrt(p));
+        // Trust source-dominant frames for direction. Share confidence
+        // across channels so differences in level survive the update.
+        const certainty = (ml + mr) * (ml + mr);
+        const l = ml * certainty,
+          r = mr * certainty;
+        cov[a] += ll * l * l;
+        cov[a + 1] += rr2 * r * r;
+        cov[a + 2] += real * l * r;
+        cov[a + 3] += imag * l * r;
       }
     }
     for (let a = 0; a < 16; a += 4) {
-      const scale = 2 / (cov[a] + cov[a + 1] + 1e-20);
+      const scale = 2 / (cov[a] + cov[a + 1] + 1e-30);
       for (let k = a; k < a + 4; k++) cov[k] *= scale;
-      cov[a] += 0.005;
-      cov[a + 1] += 0.005;
+      cov[a] += 0.001;
+      cov[a + 1] += 0.001;
     }
     for (let j = f; j < f + frames; j++) {
       let l = 0,
@@ -143,51 +152,52 @@ export function refine(x: Float32Array, magnitudes: Float32Array[], frames: numb
         ci = 0;
       for (let s = 0; s < 4; s++) {
         const a = s * 4;
-        const p = magnitudes[s][j] ** 2 + magnitudes[s][j + count] ** 2;
-        l += matrices[a] = cov[a] * p;
-        r += matrices[a + 1] = cov[a + 1] * p;
-        cr += matrices[a + 2] = cov[a + 2] * p;
-        ci += matrices[a + 3] = cov[a + 3] * p;
+        const p = powers[(j - f) * 4 + s];
+        l += cov[a] * p;
+        r += cov[a + 1] * p;
+        cr += cov[a + 2] * p;
+        ci += cov[a + 3] * p;
       }
       const det = l * r - cr * cr - ci * ci;
-      const singular = det <= 1e-20;
+      const singular = det <= (l + r) ** 2 * 1e-12 + 1e-60;
       const lr = x[j],
         li = x[j + count],
         rr = x[j + 2 * count],
         ri = x[j + 3 * count];
-      const ur = singular ? 0 : (r * lr - cr * rr + ci * ri) / det;
-      const ui = singular ? 0 : (r * li - cr * ri - ci * rr) / det;
-      const vr = singular ? 0 : (l * rr - cr * lr - ci * li) / det;
-      const vi = singular ? 0 : (l * ri - cr * li + ci * lr) / det;
-      const amount = singular ? 0 : 0.65;
+      const inverse = singular ? 0 : 1 / det;
+      const ur = (r * lr - cr * rr + ci * ri) * inverse;
+      const ui = (r * li - cr * ri - ci * rr) * inverse;
+      const vr = (l * rr - cr * lr - ci * li) * inverse;
+      const vi = (l * ri - cr * li + ci * lr) * inverse;
+      const ll = lr * lr + li * li,
+        rr2 = rr * rr + ri * ri;
+      // Back off smoothly to the original masks on hard-panned input.
+      const balance = (ll - rr2) / (ll + rr2 + 1e-30);
+      const amount = singular ? 0 : 0.9 * (1 - (balance * balance) ** 2);
       for (let i = 0; i < estimated.length; i++) {
         const s = estimated[i],
           a = s * 4;
         const k = (j - f) * 8 + s * 2;
         const ml = masks[k],
           mr = masks[k + 1];
-        const u = matrices[a],
-          v = matrices[a + 1],
-          b = matrices[a + 2],
-          d = matrices[a + 3];
+        const p = powers[k >> 1];
+        const u = cov[a],
+          v = cov[a + 1],
+          b = cov[a + 2],
+          d = cov[a + 3];
         const left = result[2 * i],
           right = result[2 * i + 1];
-        left[j] = blend(lr * ml, u * ur + b * vr - d * vi, amount);
-        left[j + count] = blend(li * ml, u * ui + b * vi + d * vr, amount);
-        right[j] = blend(rr * mr, v * vr + b * ur + d * ui, amount);
-        right[j + count] = blend(ri * mr, v * vi + b * ui - d * ur, amount);
+        left[j] = blend(lr * ml, p * (u * ur + b * vr - d * vi), amount);
+        left[j + count] = blend(li * ml, p * (u * ui + b * vi + d * vr), amount);
+        right[j] = blend(rr * mr, p * (v * vr + b * ur + d * ui), amount);
+        right[j + count] = blend(ri * mr, p * (v * vi + b * ui - d * ur), amount);
       }
     }
   }
   return result;
 }
 
-export async function inferSegment(
-  planes: Float32Array[],
-  model: StemModel,
-  infer: Infer,
-  accelerator?: Acceleration,
-) {
+export async function inferSegment(planes: Float32Array[], model: StemModel, infer: Infer, accelerator?: Acceleration) {
   // Silence must remain digital silence, even when a model has biased
   // outputs. Avoid an expensive inference for fully silent segments.
   if (planes.every((channel) => !channel.some((v) => v !== 0))) {
@@ -204,7 +214,7 @@ export async function inferSegment(
         const k = c * count * 2 + j;
         magnitude[c * count + j] = Math.sqrt(spectrum[k] ** 2 + spectrum[k + count] ** 2);
       }
-    channels = refine(spectrum, await infer(magnitude, frames), frames);
+    channels = (accelerator?.refine ?? refine)(spectrum, await infer(magnitude, frames), frames);
   } else {
     const [stems] = await infer(spectrum, frames);
     // Preserve the complex masks. Spread a small share of any reconstruction
