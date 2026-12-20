@@ -119,8 +119,17 @@ def layout(data):
                 k += 31
             k += 9
         conv(start + 221)
-    for j in (885, 886, 943, 945):
-        put(arrays[g.node[j].input[1]].T)
+    # The 192-frame SCNet uses fixed orthonormal Fourier matrices.
+    # Verify the sign, scaling, and endpoint convention at pack time.
+    # Compute them with a mixed-radix transform in the browser.
+    phase = np.outer(np.arange(97), np.arange(192)) * (-2j * np.pi / 192)
+    forward = np.exp(phase) / np.sqrt(192)
+    inverse = forward.T.copy()
+    inverse[:, 1:-1] *= 2
+    for node, matrix in zip(
+        (885, 886, 943, 945), (forward.real, forward.imag, inverse.real, inverse.imag)
+    ):
+        np.testing.assert_allclose(arrays[g.node[node].input[1]].T, matrix, rtol=0, atol=1e-8)
     for layer, i in enumerate(j for j, n in enumerate(g.node) if n.op_type == "LSTM"):
         affine(i - (7 if layer % 2 else 6))
         n = g.node[i]
@@ -148,5 +157,5 @@ def layout(data):
         conv(k)
         for gap in (5, 8, 11):
             conv(k + gap, up=True)
-    assert size == 11500528
+    assert size == 11202544
     return json.dumps({"bytes": size, "ops": ops}, separators=(",", ":")) + "\n"

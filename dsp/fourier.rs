@@ -30,7 +30,7 @@ pub fn power(r: v128, i: v128) -> v128 {
 
 impl C {
     #[inline(always)]
-    fn mul(self, (r, i): (f32, f32)) -> Self {
+    pub fn mul(self, (r, i): (f32, f32)) -> Self {
         let a = f32x4_splat(r);
         let b = f32x4_splat(i);
         Self {
@@ -39,7 +39,7 @@ impl C {
         }
     }
     #[inline(always)]
-    fn add(self, x: Self) -> Self {
+    pub fn add(self, x: Self) -> Self {
         Self {
             a: f32x4_add(self.a, x.a),
             b: f32x4_add(self.b, x.b),
@@ -61,7 +61,7 @@ pub struct Plan {
 }
 impl Plan {
     pub fn new(n: usize) -> Self {
-        assert!(n.is_power_of_two() && (512..=16384).contains(&n));
+        assert!(n.is_power_of_two() && (64..=16384).contains(&n));
         Self {
             n,
             reverse: (0..n)
@@ -113,7 +113,9 @@ impl Plan {
         self.radix4::<1>(x);
         self.radix4::<4>(x);
         self.radix4::<16>(x);
-        self.radix4::<64>(x);
+        if self.n >= 256 {
+            self.radix4::<64>(x);
+        }
         if self.n >= 1024 {
             self.radix4::<256>(x);
         }

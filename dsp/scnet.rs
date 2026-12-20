@@ -1,7 +1,7 @@
 //! SCNet in frequency, time, channel order. Convolutions gather one
 //! frequency slice at a time, regardless of source length.
 //! The matching scnet_index.py layout is in traversal order. Each step
-//! consumes only its own parameters, except for the shared Fourier table.
+//! consumes only its own parameters.
 //! A job supplies 192 time frames of stereo spectra, with real and imaginary
 //! parts stored in four planes. It returns four sources in the same format.
 // The SCNet path batches both LSTM directions, including recurrent state.
@@ -29,7 +29,6 @@ struct Engine {
     output: Vec<f32>,
     skip: Vec<Vec<f32>>,
     offset: usize,
-    table: usize,
     plan: Option<fourier::Plan>,
     banks: [resample::Bank; 2],
 }
@@ -378,28 +377,75 @@ fn dual_path(p: &mut Params, x: &mut [f32], times: usize, h: usize, frequency: b
         }
     }
 }
-// Apply the original model's orthonormal real Fourier projections.
-// The reverse weights already include the conjugate-frequency factors.
-fn transform(x: &[f32], twiddle: &[f32], reverse: bool) -> Vec<f32> {
-    let (n, m) = if reverse { (R, T) } else { (T, R) };
-    let (a, b) = if reverse { (C * 2, C) } else { (C, C * 2) };
-    let mut y = vec![0.; F * m * b];
-    for f in 0..F {
-        for t in 0..m {
-            for j in 0..n {
-                let src = &x[(f * n + j) * a..(f * n + j + 1) * a];
-                let out = &mut y[(f * m + t) * b..(f * m + t + 1) * b];
-                let r = twiddle[t * n + j];
-                let i = twiddle[n * m + t * n + j];
+// SCNet's temporal projections are orthonormal DFTs, with conjugate
+// pairs folded on the return path. Factor 192 into three 64-point
+// transforms, grouped along the independent channel axis.
+fn transform(x: &[f32], reverse: bool) -> Vec<f32> {
+    use fourier::{zero, Plan, C as Complex};
+    use simd::{load, store};
+    use std::arch::wasm32::*;
+    const N: usize = T / 3;
+    let plan = Plan::new(N);
+    let scale = f32x4_splat((T as f32).sqrt().recip());
+    let roots: [(f32, f32); T] = std::array::from_fn(|i| {
+        let (s, c) = (-std::f64::consts::TAU * i as f64 / T as f64).sin_cos();
+        (c as f32, s as f32)
+    });
+    let (a, b) = if reverse {
+        (R * 2 * C, T * C)
+    } else {
+        (T * C, R * 2 * C)
+    };
+    let mut y = vec![0.; F * b];
+    let mut z = [[zero(); N]; 3];
+    for (src, out) in x.chunks_exact(a).zip(y.chunks_exact_mut(b)) {
+        for ch in (0..C).step_by(4) {
+            for (p, part) in z.iter_mut().enumerate() {
+                for j in 0..N {
+                    let t = 3 * j + p;
+                    part[plan.reverse[j]] = if reverse {
+                        // Forward transform of the conjugate reconstructs the
+                        // real output. Ignore DC and Nyquist imaginary parts.
+                        let k = t.min(T - t) * 2 * C + ch;
+                        let r = load(&src[k..]);
+                        let i = load(&src[k + C..]);
+                        Complex {
+                            a: r,
+                            b: if t == 0 || t == T / 2 {
+                                f32x4_splat(0.)
+                            } else if t < T / 2 {
+                                f32x4_neg(i)
+                            } else {
+                                i
+                            },
+                        }
+                    } else {
+                        Complex {
+                            a: load(&src[t * C + ch..]),
+                            b: f32x4_splat(0.),
+                        }
+                    };
+                }
+                plan.fft(part);
+            }
+            for t in 0..(if reverse { T } else { R }) {
+                let k = t % N;
+                let v = z[0][k]
+                    .add(z[1][k].mul(roots[t]))
+                    .add(z[2][k].mul(roots[2 * t % T]));
                 if reverse {
-                    for k in 0..C {
-                        out[k] += r * src[k] + i * src[k + C];
-                    }
+                    store(&mut out[t * C + ch..], f32x4_mul(v.a, scale));
                 } else {
-                    for k in 0..C {
-                        out[k] += r * src[k];
-                        out[k + C] += i * src[k];
-                    }
+                    let k = t * 2 * C + ch;
+                    store(&mut out[k..], f32x4_mul(v.a, scale));
+                    store(
+                        &mut out[k + C..],
+                        if t == 0 || t == T / 2 {
+                            f32x4_splat(0.)
+                        } else {
+                            f32x4_mul(v.b, scale)
+                        },
+                    );
                 }
             }
         }
@@ -484,17 +530,10 @@ pub fn sc_step(step: usize) -> *const f32 {
             let (v, skip) = encode(&mut p, &s.output, step);
             s.output = v;
             s.skip.push(skip);
-            if step == 2 {
-                s.table = w.len() - p.0.len();
-                p.take(4 * R * T);
-            }
         } else if step < 21 {
             let phase = (step - 3) % 6;
-            let fwd = s.table;
-            if phase == 2 {
-                s.output = transform(&s.output, &w[fwd..fwd + 2 * R * T], false);
-            } else if phase == 5 {
-                s.output = transform(&s.output, &w[fwd + 2 * R * T..fwd + 4 * R * T], true);
+            if phase == 2 || phase == 5 {
+                s.output = transform(&s.output, phase == 5);
             } else {
                 let (times, h) = if phase < 2 { (T, C) } else { (R, C * 2) };
                 dual_path(&mut p, &mut s.output, times, h, phase % 3 == 0);
