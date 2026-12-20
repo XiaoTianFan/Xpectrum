@@ -199,3 +199,24 @@ test('Combined effects preserve silence and stay finite on short inputs and acro
   const [y] = colorize([x], rate, d, noop);
   for (let j = rate * 2; j < y.length; j++) assert.ok(Math.abs(y[j] - ref[j - offset]) < 1e-5);
 });
+
+test('formant compensation follows steep vowel resonances at a high fundamental without losing level', () => {
+  const f = 329;
+  const x = new Float32Array(rate);
+  for (let h = 1; h * f < 8000; h++) {
+    const hz = h * f;
+    const level =
+      0.07 *
+      [
+        [790, 110],
+        [1230, 145],
+        [2660, 210],
+      ].reduce((v, [center, width]) => v + Math.exp(-0.5 * ((hz - center) / width) ** 2), 0.01);
+    for (let j = 0; j < rate; j++) x[j] += level * Math.cos((2 * Math.PI * hz * j) / rate + 0.3 * Math.sin(hz));
+  }
+  const [left, right] = shiftFormants([x, x.map((v) => -0.5 * v)], rate, -9, 130, noop);
+  assert.ok(Math.abs(db(left, 0.2, 0.8) - db(x, 0.2, 0.8)) < 0.2);
+  assert.ok(amplitude(left, 2 * f) > amplitude(x, 2 * f));
+  assert.ok(amplitude(left, 8 * f) < amplitude(x, 8 * f));
+  assert.ok(left.every((v, j) => Math.abs(right[j] + 0.5 * v) < 1e-6));
+});

@@ -18,14 +18,17 @@ function reshape(
   design: Designer,
   progress: Progress,
   kernel: Kernel,
+  purpose: 'room' | 'formant',
   trace?: Trace,
   prediction?: ReturnType<typeof roomPrediction>,
 ) {
   const length = planes[0].length;
+  const formant = purpose === 'formant';
   const hz = [0];
   while (hz.at(-1) < rate / 2) {
     const f = hz.at(-1);
-    hz.push(f + Math.max(65, rate / WINDOW_SIZE, f * 0.055));
+    const step = formant ? Math.max(31, f * 0.025) : Math.max(65, f * 0.055);
+    hz.push(f + Math.max(step, rate / WINDOW_SIZE));
   }
   const index = new Uint16Array(BINS + 1);
   const mix = new Float64Array(BINS + 1);
@@ -41,6 +44,7 @@ function reshape(
   const output = planes.map((x) => x.slice());
   const batches = planes.map(() => new Frames(kernel));
   const gains = new Float64Array(BINS + 1);
+  const bins = new Float64Array(BINS + 1);
   const frames = batches.map((b) => b.bins[0]);
   for (let center = -hop; center < length + BINS; center += batchSize * hop) {
     const count = Math.min(batchSize, Math.ceil((length + BINS - center) / hop));
@@ -48,10 +52,12 @@ function reshape(
     for (let j = 0; j < count; j++) {
       const p = center + j * hop;
       power.fill(0);
+      if (formant) bins.fill(0);
       for (let c = 0; c < frames.length; c++) {
         const frame = (frames[c] = batches[c].bins[j]);
         for (let k = 0; k <= BINS; k++) {
           const e = frame.r[k] ** 2 + frame.i[k] ** 2;
+          if (formant) bins[k] += e;
           power[index[k]] += e * (1 - mix[k]);
           power[index[k] + 1] += e * mix[k];
         }
@@ -61,6 +67,7 @@ function reshape(
         const b = index[k];
         gains[k] = gain[b] + mix[k] * (gain[b + 1] - gain[b]);
       }
+      if (formant) matchFormantEnergy(gains, bins);
       prediction?.apply(frames, gains);
       let before = 0,
         after = 0;
@@ -143,7 +150,7 @@ export function dereverb(
     };
   };
   const prediction = roomPrediction(input, rate, opt, kernel, (n) => progress(n * 0.38));
-  const planes = reshape(input, rate, design, (n) => progress(0.38 + n * 0.62), kernel, trace, prediction);
+  const planes = reshape(input, rate, design, (n) => progress(0.38 + n * 0.62), kernel, 'room', trace, prediction);
   const count = trace.values.reduce((n, v) => n + Number(v >= 1), 0);
   const note = count
     ? ((count * hop) / rate).toFixed(2) + ' s with at least 1 dB reduction'
@@ -151,7 +158,36 @@ export function dereverb(
   return { planes, trace, note };
 }
 
-// Shift a smoothed source envelope, not the carrier frequencies. Estimate
+function matchFormantEnergy(gains: Float64Array, bins: Float64Array) {
+  // Normalize using the gains actually interpolated at each FFT bin.
+  // Measuring band centres instead loses level at steep resonances.
+  let dry = 0,
+    wet = 0;
+  for (let k = 0; k <= BINS; k++) {
+    const e = k === 0 || k === BINS ? 0.5 * bins[k] : bins[k];
+    dry += e;
+    wet += e * gains[k] * gains[k];
+  }
+  // Cap total boost at 24 dB, including level compensation.
+  // Redistribute the remaining energy away from deep nulls.
+  const cap = 16;
+  const match = Math.min(4, Math.sqrt((dry + 1e-10) / (wet + 1e-10)));
+  let full = 0,
+    rest = 0;
+  for (let k = 0; k <= BINS; k++) {
+    const g = gains[k] * match;
+    const e = k === 0 || k === BINS ? 0.5 * bins[k] : bins[k];
+    if (g > cap) full += e * cap * cap;
+    else rest += e * g * g;
+    gains[k] = Math.min(cap, g);
+  }
+  if (full && rest > 1e-10) {
+    const correction = Math.min(1.25, Math.sqrt(Math.max(0, dry - full) / rest));
+    for (let k = 0; k <= BINS; k++) gains[k] = Math.min(cap, gains[k] * correction);
+  }
+}
+
+// Shift a smoothed spectral envelope over unchanged carriers. Estimate
 // power density (correcting for band width), then sample at f / ratio.
 // Limit deep-null boosts, avoid moving the Nyquist edge and match energy.
 export function shiftFormants(
@@ -170,10 +206,23 @@ export function shiftFormants(
     (hz, ms) => {
       const envelope = new Float64Array(hz.length);
       const density = new Float64Array(hz.length);
-      const low = new Float64Array(hz.length);
+
       const bandwidth = hz.map((f, j) => ((hz[j + 1] ?? f) - (hz[j - 1] ?? f)) / 2);
       const alpha = Math.exp(-ms / 13);
-      const weights = hz.map((f, j) => Math.exp(-(f - (hz[j - 1] ?? f)) / (Math.SQRT1_2 * smoothing)));
+      // A normalized Gaussian kernel in Hz keeps the same bandwidth
+      // across resonances despite the nonuniform analysis grid.
+      const width = Math.max(1, 0.9 * smoothing);
+      const filters = hz.map((f) => {
+        let low = 0,
+          high = hz.length;
+        while (hz[low] < f - width * 3.75) low++;
+        while (hz[high - 1] > f + width * 3.75) high--;
+        const w = Float64Array.from({ length: high - low }, (_, i) =>
+          Math.exp(-0.5 * ((hz[low + i] - f) / width) ** 2),
+        );
+        const normal = w.reduce((s, x, i) => s + x * bandwidth[i + low], 0);
+        return { low, weights: w.map((x) => x / normal) };
+      });
       const map = hz.map((f) => {
         const source = f / ratio;
         let k = 0;
@@ -183,29 +232,24 @@ export function shiftFormants(
         return { k, blend, edge };
       });
       return (power, gain) => {
-        let before = 0,
-          after = 0;
         for (let j = 0; j < hz.length; j++) {
-          density[j] = alpha * density[j] + ((1 - alpha) * power[j]) / bandwidth[j];
-          low[j] = j ? density[j] + weights[j] * (low[j - 1] - density[j]) : density[j];
+          density[j] = alpha * density[j] + (1 - alpha) * power[j];
         }
-        let y = low.at(-1);
-        for (let j = hz.length - 1; j >= 0; j--) {
-          if (j < hz.length - 1) y = low[j] + weights[j + 1] * (y - low[j]);
-          envelope[j] = Math.log(y + 1e-12);
+        for (let j = 0; j < hz.length; j++) {
+          const { low, weights } = filters[j];
+          let e = 0;
+          for (let k = 0; k < weights.length; k++) e += weights[k] * density[low + k];
+          envelope[j] = Math.log(e + 1e-14);
         }
         for (let j = 0; j < hz.length; j++) {
           const { k, blend, edge } = map[j];
           const target = envelope[k] + blend * (envelope[k + 1] - envelope[k]);
-          gain[j] = Math.exp(Math.max(-1.7, Math.min(1.7, 0.5 * (target - envelope[j]))) * edge);
-          before += power[j];
-          after += power[j] * gain[j] ** 2;
+          gain[j] = Math.exp(Math.max(-2.4, Math.min(2.4, 0.6 * (target - envelope[j]))) * edge);
         }
-        const match = Math.min(2, Math.sqrt((before + 1e-8) / (after + 1e-8)));
-        for (let j = 0; j < hz.length; j++) gain[j] *= match;
       };
     },
     progress,
     kernel,
+    'formant',
   );
 }
