@@ -144,7 +144,7 @@ In **Tools → Analysis**, choose **Run analysis** to calculate all available me
 - Inspect the playhead readings or expand **Track summary**. Only the fundamental appears by default. Use the eye buttons to layer the local tempo, spectral centroid, 85% roll-off and onset marks. The scale on the right shows BPM. The arrows jump between attacks.
 - **LUFS-I** shows integrated loudness for the full track. Select **Momentary LUFS** (400 ms) or **Short-term LUFS** (3 s) to follow loudness at the playhead.
 - Choose a **Detail lane** to view a separate time series or heatmap. Tap the lane to seek. Move vertically over a heatmap to inspect a pitch class, Mel band or coefficient at the playhead.
-- On a phone, the controls and timeline share the screen. Tap **Tools** again to expand the timeline. Tap a time to seek or pinch to zoom. Switch to **Edit** to draw with the overlays visible. **Hide all** hides the analysis without deleting it.
+- On a phone, Analysis opens in the same full-height drawer as Edit. Close the drawer or tap **Tools** again to see the timeline. Tap a time to seek or pinch to zoom. Switch to **Edit** to draw with the overlays visible. **Hide all** hides the analysis without deleting it.
 - **Download result** saves selected time series, track statistics or onset times as CSV, TSV or JSON. Choose multiple formats to receive a ZIP. Use **Visible** to save the active overlays and detail lane. [Analysis methods and limitations](docs/ANALYSIS.md) explains the measurements.
 
 ## Comparing recordings

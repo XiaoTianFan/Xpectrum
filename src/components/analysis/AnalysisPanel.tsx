@@ -68,12 +68,15 @@ export function AnalysisPanel({ audio }: { audio?: AudioHistoryState }) {
         </div>
       </fieldset>
       {!working && <button className="mir-run"
-        onClick={async () => {
+        onClick={async event => {
+          const panel = event.currentTarget.closest('.mir-panel');
           await start();
           setOpen(false);
           const current = useAppStore.getState();
-          if (current.activeTab === 'analysis' && current.audioHistory[current.currentHistoryIndex] === audio)
-            document.getElementById('tools-panel')?.scrollTo(0,0);
+          if (current.activeTab === 'analysis' && current.audioHistory[current.currentHistoryIndex] === audio) {
+            panel?.scrollTo(0, 0);
+            document.getElementById('tools-panel')?.scrollTo(0, 0);
+          }
         }}>
         <ChartNoAxesCombined size={16}/>{result ? 'Update analysis' : 'Run analysis'}
       </button>}

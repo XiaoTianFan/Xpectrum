@@ -291,21 +291,6 @@
   .noise-dialog .noise-legend, .noise-readout, .noise-footer { font-size:11px; }
   .noise-footer > button:last-child { padding-inline:14px; }
 }
-@media (width < 64rem) {
-  .processor-dock #tools-panel:has(.mir-panel) { padding-top:6px; gap:6px; }
-  .processor-dock #tools-panel:has(.mir-panel) .panel-heading {
-    display:flex; position:absolute; right:3px; top:6px; padding:0;
-  }
-  .processor-dock #tools-panel:has(.mir-panel) .panel-heading > :not(:last-child),
-  .processor-dock #tools-panel:has(.mir-panel) .editor-tabs svg { display:none; }
-  .processor-dock #tools-panel:has(.mir-panel) .editor-tabs {
-    display:flex; width:auto; margin-right:38px;
-  }
-  .processor-dock #tools-panel:has(.mir-panel) .editor-tabs button {
-    font-size:12px; padding:0 3px; flex:1 1 auto;
-  }
-}
-
 /* A light keyline keeps the level visible over dark, bright and mixed plots. */
 .level-guides { z-index: 7; color: #411655; }
 .level-guides > div { position: absolute; inset-inline: 0; overflow: clip; }

@@ -19,8 +19,8 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const metering = view === 'metering';
   const video = useAppStore(state => state.video);
-  const docked = useAppStore(s => s.processorPanel !== null || s.findingSimilar ||
-    (s.activeTab === 'analysis' && s.currentHistoryIndex >= 0)) && toolsOpen && !metering;
+  const docked = useAppStore(s => s.processorPanel !== null || s.findingSimilar) && toolsOpen && !metering;
+  const analysis = useAppStore(s => s.activeTab === 'analysis' && s.currentHistoryIndex >= 0) && toolsOpen && !metering;
   const warning = useAppStore(state => state.processingWarning);
   const clearWarning = useAppStore(state => state.setProcessingWarning);
   function switchView(next: View) {
@@ -47,11 +47,11 @@ export default function App() {
     <div className="workspace bg-surface-main text-stone-800 h-full flex flex-col font-manrope select-none">
       <Header view={view} switchView={switchView} fileInputRef={fileInput} onOpen={() => setToolsOpen(false)} />
       {!metering && <MobileToolbar open={toolsOpen} setOpen={setToolsOpen} />}
-      <div className={'flex-1 flex min-h-0 overflow-hidden relative' + (docked ? ' processor-dock' : '')}>
+      <div className={'flex-1 flex min-h-0 overflow-hidden relative' + (docked ? ' processor-dock' : analysis ? ' analysis-dock' : '')}>
         {!metering && <>
           {toolsOpen && !docked && (
             <button aria-label="Close tools" onClick={() => setToolsOpen(false)}
-              className="absolute inset-0 z-40 bg-black/25 lg:hidden" />
+              className="drawer-scrim absolute inset-0 z-40 bg-black/25 lg:hidden" />
           )}
           <LeftPanel open={toolsOpen} onClose={() => setToolsOpen(false)} />
           <SpectrogramCanvas chooseFile={() => fileInput.current?.click()} openMeters={() => switchView('metering')} />

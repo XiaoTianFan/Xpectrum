@@ -115,3 +115,24 @@
   .mir-checks { grid-template-columns: 1fr; }
   .mir-setup select { padding-inline: 2px; }
 }
+
+/* A tablet can keep the plot beside the readings. On phones, Analysis
+   uses the full Edit drawer, even after opening a file or running a job. */
+@media (640px <= width < 64rem) and (min-height:501px) {
+  .analysis-dock .drawer-scrim { display:none; }
+  .analysis-dock #tools-panel {
+    position:relative; inset:auto; width:clamp(282px,38vw,350px); padding:6px 10px 10px;
+    border-top:1px solid var(--color-surface-border); gap:6px; animation:none;
+  }
+  .analysis-dock #tools-panel .panel-heading {
+    display:flex; position:absolute; right:3px; top:6px; padding:0;
+  }
+  .analysis-dock #tools-panel .panel-heading > :not(:last-child),
+  .analysis-dock #tools-panel .editor-tabs svg { display:none; }
+  .analysis-dock #tools-panel .editor-tabs {
+    display:flex; width:auto; margin-right:38px;
+  }
+  .analysis-dock #tools-panel .editor-tabs button {
+    font-size:12px; padding:0 3px; flex:1 1 auto;
+  }
+}

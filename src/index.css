@@ -70,6 +70,12 @@
     env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
+@keyframes open-tools {
+  from { transform: translateX(-100%); }
+}
+@media (width < 64rem) and (prefers-reduced-motion: no-preference) {
+  .drawer-scrim + #tools-panel { animation: open-tools 160ms ease-out; }
+}
 @media (width < 64rem) {
   #tools-panel button,
   #tools-panel input[type="range"] {
