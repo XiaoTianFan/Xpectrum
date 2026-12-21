@@ -6,59 +6,7 @@ type Runtime = typeof import('./runtime');
 let loading: Promise<Runtime>;
 const load = () => (loading ??= import('./runtime'));
 
-type Setup = { assets?: number; bytes?: number; completed?: number; build?: string };
-async function offlineReady(build: string, progress: (state: Setup) => void) {
-  if (!window.isSecureContext || !navigator.serviceWorker)
-    throw Error('The offline workspace needs HTTPS or localhost and service workers.');
-  const workers = navigator.serviceWorker;
-  // Module workers are separate clients under /assets. A service worker
-  // scoped only to /agent/ cannot start them offline.
-  if (!workers.controller?.scriptURL.endsWith('xpectrum-offline-' + build + '.js'))
-    await workers.register('/xpectrum-offline-' + build + '.js', { scope: '/', updateViaCache: 'all' });
-  if (!workers.controller?.scriptURL.endsWith(build + '.js')) {
-    await new Promise<void>((resolve, reject) => {
-      const done = () => {
-        if (!workers.controller?.scriptURL.endsWith(build + '.js')) return;
-        close();
-        resolve();
-      };
-      const close = () => {
-        workers.removeEventListener('controllerchange', done);
-        clearTimeout(timeout);
-      };
-      const timeout = setTimeout(() => {
-        close();
-        reject(Error('Offline worker did not take control. Reload this page.'));
-      }, 120000);
-      workers.addEventListener('controllerchange', done);
-      done();
-    });
-  }
-  const channel = new MessageChannel();
-  return new Promise<{ offline: boolean; assets: number; bytes: number }>((resolve, reject) => {
-    // A slow connection can make the first fetch take several minutes.
-    // Time out on inactivity only, and expose progress without polling the server.
-    const deadline = () =>
-      setTimeout(() => {
-        channel.port1.close();
-        reject(Error('Offline cache timed out.'));
-      }, 120000);
-    let timer = deadline();
-    channel.port1.onmessage = ({ data }) => {
-      clearTimeout(timer);
-      if (data.build === build && typeof data.completed === 'number') {
-        progress(data);
-        timer = deadline();
-        return;
-      }
-      channel.port1.close();
-      if (data.build !== build || !data.offline) reject(Error(data.message ?? 'The offline cache is incomplete.'));
-      else resolve(data);
-    };
-    workers.controller.postMessage({ type: 'xpectrum-offline' }, [channel.port2]);
-  });
-}
-
+export type Setup = { assets?: number; bytes?: number; completed?: number; build?: string };
 function install() {
   const build = document.querySelector<HTMLMetaElement>('meta[name=xpectrum-build]')?.content;
   const offline = document.querySelector('meta[name=xpectrum-offline]') !== null;
@@ -76,7 +24,9 @@ function install() {
       status = { build, phase: 'preparing' };
       try {
         const result = build
-          ? await offlineReady(build, (s) => {
+          ? await (
+              await load()
+            ).offlineReady(build, (s) => {
               status = { ...s, phase: 'preparing' };
             })
           : { offline: false };

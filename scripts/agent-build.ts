@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { cacheName } from '../src/agent/offline';
 import type { Plugin } from 'vite';
 import { openapi, policy, version } from '../src/agent/spec';
 
@@ -36,7 +37,7 @@ export function agentBuild(): Plugin {
         for (const [fileName, source] of Object.entries(documents)) this.emitFile({ type: 'asset', fileName, source });
         const index = bundle['index.html'];
         if (index?.type !== 'asset') this.error('Missing editor entry point');
-        const worker = readFileSync(new URL('./offline-worker.js', import.meta.url), 'utf8');
+        const script = readFileSync(new URL('./offline-worker.js', import.meta.url), 'utf8');
         const assets = Object.keys(bundle)
           .filter((key) => key.startsWith('assets/'))
           .sort();
@@ -46,6 +47,9 @@ export function agentBuild(): Plugin {
         }, 0);
         const extra = ['xpectrum.svg', 'xpectrum-audio-worklet.js', 'llms.txt'];
         const files = extra.map((name) => readFileSync(new URL('../public/' + name, import.meta.url)));
+        const fixed = [...extra, ...Object.keys(documents)].map((name) => '/' + name);
+        const worker = 'self.xpectrumStatic=' + JSON.stringify({ cacheName, fixed }) + ';\n' + script;
+        const workerId = createHash('sha256').update(worker).digest('hex').slice(0, 16);
         const build = createHash('sha256')
           .update(assets.join('\n'))
           .update(worker)
@@ -60,26 +64,21 @@ export function agentBuild(): Plugin {
           Object.values(documents).reduce((total, text) => total + Buffer.byteLength(text), 0);
         index.source = String(index.source).replace(
           '<head>',
-          '<head>\n    <meta name="xpectrum-build" content="' + build + '" />',
+          '<head>\n    <meta name="xpectrum-build" content="' +
+            build +
+            '" />\n    <meta name="xpectrum-worker" content="' +
+            workerId +
+            '" />',
         );
         const html = String(index.source)
           .replace(/^.*<link [^>]*fonts\.g[^>]+>\s*$/gm, '')
           .replace('<head>', '<head>\n    <meta name="xpectrum-offline" content="' + build + '" />');
         this.emitFile({ type: 'asset', fileName: 'agent/index.html', source: html });
-        assets.push(...extra, ...Object.keys(documents));
+        this.emitFile({ type: 'asset', fileName: 'xpectrum-offline-' + workerId + '.js', source: worker });
         this.emitFile({
           type: 'asset',
-          fileName: 'xpectrum-offline-' + build + '.js',
-          source:
-            'self.xpectrumBuild=' +
-            JSON.stringify({
-              build,
-              bytes,
-              html,
-              assets: assets.map((path) => '/' + path),
-            }) +
-            ';\n' +
-            worker,
+          fileName: 'assets/xpectrum-workspace-' + build + '.json',
+          source: JSON.stringify({ build, bytes, html, assets: [...assets.map((path) => '/' + path), ...fixed] }),
         });
       },
     },

@@ -233,8 +233,8 @@ async function distribution(t) {
     if (
       rollout &&
       file &&
-      /text\/(javascript|html)/.test(file.contentType) &&
-      (path === '/agent/' || path.startsWith('/xpectrum-offline-'))
+      /application\/json|text\/html/.test(file.contentType) &&
+      (path === '/agent/' || path.startsWith('/assets/xpectrum-workspace-'))
     ) {
       file.body = Buffer.from(file.body.toString().replaceAll(rollout.from, rollout.to));
     }
@@ -464,6 +464,7 @@ test('a fresh deployment reuses the cached model shards and opens the new shell 
   const initial = await page.evaluate(() => window.xpectrum.ready);
   assert.equal(initial.offline, true);
   assert.ok(requests.some((r) => r.endsWith('.bin')));
+  const worker = await page.evaluate(() => navigator.serviceWorker.controller.scriptURL);
   const second = 'ab114422cc779911';
   deploy(initial.build, second);
   requests.length = 0;
@@ -471,6 +472,7 @@ test('a fresh deployment reuses the cached model shards and opens the new shell 
   const updated = await page.evaluate(() => window.xpectrum.ready);
   assert.equal(updated.offline, true);
   assert.equal(updated.build, second);
+  assert.equal(await page.evaluate(() => navigator.serviceWorker.controller.scriptURL), worker);
   assert.ok(!requests.some((r) => r.endsWith('.bin')), 'downloaded unchanged model data');
   await context.setOffline(true);
   await page.reload();
