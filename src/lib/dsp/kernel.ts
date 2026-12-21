@@ -45,6 +45,7 @@ export interface Kernel {
   };
   peakSurvey?(length: number, capacity: number): number;
   peakProjection?(lags: number, floor: number): void;
+  breathLayer?(frames: number, dilation: number): void;
   roomCovariance?(length: number, lag: number, stride: number, taps: number): void;
   readBand(frames: number, width: number): void;
   inverseBand(frames: number, width: number): void;
@@ -62,6 +63,7 @@ interface Exports extends WebAssembly.Exports {
   peak_pair: NonNullable<Kernel['peakPair']>['fit'] | undefined;
   peak_survey: Kernel['peakSurvey'];
   peak_projection: Kernel['peakProjection'];
+  breath_layer: Kernel['breathLayer'];
   room_covariance: Kernel['roomCovariance'];
   levels(): number;
   peaks(): number;
@@ -94,6 +96,7 @@ export function wasmKernel(instance: WebAssembly.Instance): Kernel {
     },
     peakSurvey: api.peak_survey,
     peakProjection: api.peak_projection,
+    breathLayer: api.breath_layer,
     roomCovariance: api.room_covariance,
     readBand: api.read_band,
     inverseBand: api.inverse_band,

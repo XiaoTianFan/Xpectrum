@@ -1,3 +1,4 @@
+import type { Debreath } from './debreath';
 import type { ColorLayer } from './colorMix';
 import { defaultColoration, type Coloration } from './coloration';
 import { defaultDereverb, type Dereverb } from './envelope';
@@ -30,6 +31,7 @@ export type Effect =
   | Pitch
   | Stretch
   | Mixing
+  | Debreath
   | Deplosive
   | Dereverb
   | Dewind
@@ -50,6 +52,7 @@ export const toolsFor = (rate: number): Tools => ({
   gate: defaultGate,
   mixing: defaultMixing,
   deplosive: defaultDeplosive,
+  debreath: { kind: 'debreath', sensitivity: 50, mode: 'attenuate', reduction: 12, fade: 18 },
   dereverb: defaultDereverb,
   dewind: defaultDewind,
   coloration: defaultColoration(rate),

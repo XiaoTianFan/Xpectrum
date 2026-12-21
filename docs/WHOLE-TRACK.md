@@ -1,6 +1,6 @@
 # Whole-track processing
 
-Xpectrum has 22 editor tools including EQ. This note covers their signal paths,
+Xpectrum has 23 editor tools including EQ. This note covers their signal paths,
 quality checks and trade-offs. [Browser performance](PERFORMANCE.md) covers
 spectrogram tiles and local spectral edits. [Stem separation](STEM-SEPARATION.md)
 covers the models and their distribution.
@@ -91,6 +91,7 @@ recover information uniquely once it has been clipped or overwritten.
 | De-clip | Locates plateaus and tolerates small dither. Only detected samples are eligible. See the reconstruction details below. | Soft limiting or codec distortion may leave no flat top. A peak that reaches a file edge can lack enough context. |
 | De-ess | Uses a zero-phase bandpass, local RMS and persistence across adjacent windows to distinguish sustained sibilance from a brief attack. | Cymbals and breath noise can occupy the same band. |
 | De-plosive | Measures short low-frequency bursts in a decimated detector, checks for repeating hits, then processes the affected windows. | A single kick drum may resemble a mic bump. |
+| De-breath | A [local temporal classifier](../dsp/breath/README.md) identifies likely breaths in context. A cached analysis drives linked fades and edits only inside accepted events. | Quiet singing and fricatives can trigger false detections. Monitor the removed signal before gating. |
 | De-wind | Separates infrasonic pressure from broader gusts. Local periodicity and phase coherence protect steady notes while a time-varying low-frequency gain suppresses the rumble. | Wind can overload the microphone. Removing rumble cannot undo the resulting nonlinear distortion. |
 | De-reverb | Checks a candidate discrete reflection across eight passages and the available channels before attempting a bounded inverse. A regularized delayed complex predictor and linked spectral tail suppression handle the diffuse field. | This works best with a consistent room. A changing space or dense sustained chord can defeat the prediction. |
 | Spectral Repair | Uses local time bounds, the selected spectral mask and directional context. A short full-band gap can use two-sided prediction. Longer gaps can use nearby cycles, waveform matches or spectral continuation. | Long, unique transients have no reliable substitute. Compare the directions before committing. |

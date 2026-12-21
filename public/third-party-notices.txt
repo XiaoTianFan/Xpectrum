@@ -1,3 +1,52 @@
+De-breath training and evaluation data
+
+Xpectrum trained a small temporal classifier using the sources below.
+Recordings were resampled, augmented and converted to acoustic features.
+Annotations were converted to frame labels. The app includes the learned
+weights. It does not distribute the recordings or labels.
+
+The following three works are licensed under Creative Commons Attribution 4.0
+International, https://creativecommons.org/licenses/by/4.0/
+
+LibriTTS-R, A Restored Multi-Speaker Text-to-Speech Corpus (2023)
+Yuma Koizumi, Heiga Zen, Shigeki Karita, Yifan Ding, Kohei Yatabe, Nobuyuki
+Morioka, Michiel Bacchiani, Yu Zhang, Wei Han and Ankur Bapna
+https://www.openslr.org/141/
+
+VocalSet, A Singing Voice Dataset (2018)
+Julia Wilkins, Prem Seetharaman, Alison Wahl and Bryan Pardo
+https://doi.org/10.5281/zenodo.1442513
+
+Vocalset-Breath, breath event annotations for VocalSet (2026)
+Festus Ewakaa Kahunla
+https://huggingface.co/datasets/Ewakaa/Vocalset-Breath
+
+Respiro-en breath annotations
+https://github.com/ydqmkkx/Respiro-en
+
+MIT License
+
+Copyright (c) 2024 DongYANG
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+
 Mediabunny 1.66.8
 Copyright (c) 2026-present, Vanilagy and contributors
 

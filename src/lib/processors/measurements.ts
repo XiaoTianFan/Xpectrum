@@ -30,7 +30,7 @@ export class Measurements {
 
   // One measurement per channel. All inputs except the immutable PCM
   // itself are numeric parameters and participate in exact invalidation.
-  read<I extends Float32Array | Float32Array[], P extends number[], T extends Result>(
+  read<I, P extends number[], T extends Result>(
     channel: number,
     compute: (input: I, ...settings: P) => T,
     input: I,
@@ -39,7 +39,7 @@ export class Measurements {
     return this.readCompact(channel, compute, undefined, input, ...settings);
   }
 
-  readCompact<I extends Float32Array | Float32Array[], P extends number[], T extends Result>(
+  readCompact<I, P extends number[], T extends Result>(
     channel: number,
     compute: (input: I, ...settings: P) => T,
     compact: ((data: T) => T) | undefined,

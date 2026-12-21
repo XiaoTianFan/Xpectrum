@@ -18,6 +18,7 @@ import * as patches from '../src/lib/processors/repair.ts';
 import { denoise, dehum, declick } from '../src/lib/processors/restore.ts';
 import { dewind } from '../src/lib/processors/dewind.ts';
 import { deplosive } from '../src/lib/processors/deplosive.ts';
+import { debreath } from '../src/lib/processors/debreath.ts';
 import { dereverb } from '../src/lib/processors/envelope.ts';
 import { retime } from '../src/lib/processors/retime.ts';
 import { colorBands, colorize } from '../src/lib/processors/coloration.ts';
@@ -143,6 +144,7 @@ const cases = {
   'De-click': (x) => x.map((a) => declick(a, rate, d.declick)),
   'De-clip': (x) => declip(x, rate, d.declip, noop, undefined, fft),
   'De-ess': (x) => deess(x, rate, d.deess),
+  'De-breath': (x) => debreath(x, rate, d.debreath, noop, fft),
   'De-plosive': (x) => deplosive(x, rate, d.deplosive, noop),
   'De-wind': (x) => dewind(x, rate, d.dewind, noop),
   'De-reverb': (x) => dereverb(x, rate, d.dereverb, noop, fft),

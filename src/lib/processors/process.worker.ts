@@ -1,3 +1,4 @@
+import { debreath } from './debreath';
 import { Measurements } from './measurements';
 import { PeakCache } from './peakCache';
 import { trackChanges } from './changes';
@@ -73,6 +74,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
       effect.kind === 'declick' ||
       effect.kind === 'declip' ||
       effect.kind === 'deess' ||
+      effect.kind === 'debreath' ||
       effect.kind === 'dewind' ||
       effect.kind === 'deplosive' ||
       (effect.kind === 'gate' && !effect.trim);
@@ -112,6 +114,9 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       case 'deplosive':
         ({ trace, note } = deplosive(planes, rate, effect, progress, changes?.mark, cache));
+        break;
+      case 'debreath':
+        ({ trace, note } = debreath(planes, rate, effect, progress, await fftWorkspace(data.kernel), changes.mark, cache));
         break;
       case 'deess':
         trace = deess(planes, rate, effect, changes?.mark, cache);

@@ -597,6 +597,42 @@ pub fn inverse_band(frames: usize, width: usize) {
     KERNEL.with_borrow_mut(|k| k.inverse_band(frames, width));
 }
 
+// One dilated temporal convolution in the shared scratch area. The
+// 20-component frames are followed by 20 biases and three 20×20 matrices.
+// Keep an output frame in five SIMD accumulators through all three taps.
+#[no_mangle]
+pub fn breath_layer(frames: usize, dilation: usize) {
+    const D: usize = 20;
+    assert!(frames <= (SAMPLES - D - 3 * D * D) / D && dilation <= 512);
+    KERNEL.with_borrow_mut(|k| {
+        let (input, parameters) = k.input.split_at(frames * D);
+        let (bias, weights) = parameters.split_at(D);
+        let init: [v128; 5] = std::array::from_fn(|i| read4(&bias[i * 4..]));
+        let slope = f32x4_splat(0.1);
+        for f in 0..frames {
+            let mut sums = init;
+            for tap in 0..3 {
+                let pos = f + tap * dilation;
+                if pos < dilation || pos - dilation >= frames {
+                    continue;
+                }
+                let start = (pos - dilation) * D;
+                let rows = weights[tap * D * D..(tap + 1) * D * D].chunks_exact(D);
+                for (&v, row) in input[start..start + D].iter().zip(rows) {
+                    let x = f32x4_splat(v);
+                    for (i, y) in sums.iter_mut().enumerate() {
+                        *y = f32x4_add(*y, f32x4_mul(x, read4(&row[i * 4..])));
+                    }
+                }
+            }
+            let out = &mut k.output[f * D..(f + 1) * D];
+            for (i, y) in sums.into_iter().enumerate() {
+                write4(&mut out[i * 4..], f32x4_pmax(y, f32x4_mul(y, slope)));
+            }
+        }
+    });
+}
+
 // For four overlapping frames, evaluate the gradient and the first
 // lags of the normal equations of the weighted spectral fit. Layout:
 // overlap-added gradient followed by four independent correlation rows.

@@ -27,6 +27,7 @@ import { TimeTools } from './TimeTools';
 import {
   Scaling, Orbit, Layers, SlidersVertical, Mic, Blend, RadioTower, ListFilter,
   Bandage,
+  Speech,
   Wind,
   Activity,
   Waves,
@@ -60,6 +61,7 @@ const toolGroups = [
       ['declick', Activity],
       ['declip', ScissorsLineDashed],
       ['deess', AudioWaveform],
+      ['debreath', Speech],
       ['deplosive', Mic],
       ['dewind', Wind],
       ['dereverb', RadioTower],
@@ -229,7 +231,7 @@ export function TrackTools({ close }: { close: () => void }) {
   const actions = (
     <div className="fx-actions">
       {prepared?.note && <p className="fx-listening">{prepared.note}</p>}
-      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'deplosive', 'dewind', 'dereverb', 'clipper', 'declip'].includes(page) && (
+      {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'debreath', 'deplosive', 'dewind', 'dereverb', 'clipper', 'declip'].includes(page) && (
         <Removed audio={audio} prepared={prepared} />
       )}
       {report && <Report report={report} target={loudness} />}
@@ -249,7 +251,7 @@ export function TrackTools({ close }: { close: () => void }) {
           <button disabled={disabled} aria-pressed={listening} onClick={preview} aria-label={'Preview ' + title}>
             <Headphones size={15} /> Preview
           </button>
-          <button className="fx-apply" disabled={disabled} onClick={apply}>
+          <button className="fx-apply" disabled={disabled || (page === 'debreath' && prepared?.changed?.length === 0)} onClick={apply}>
             Apply {action}
           </button>
         </div>
@@ -298,7 +300,7 @@ export function TrackTools({ close }: { close: () => void }) {
                 <LevelPhase effect={effect} channels={sourceChannels(audio)?audio.sourcePeaks.channels:audio.numberOfChannels} angles={prepared?.angles}/>
               ) : effect.kind === 'coloration' ? (
                 <ColorationControls value={effect} rate={rate} />
-              ) : effect.kind === 'dewind' || effect.kind === 'dereverb' ? (
+              ) : effect.kind === 'dewind' || effect.kind === 'dereverb' || effect.kind === 'debreath' ? (
                 <Cleanup value={effect} />
               ) : effect.kind === 'mixing' ? (
                 <Mixing value={effect} rate={rate} mono={audio.numberOfChannels === 1} />
