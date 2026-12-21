@@ -23,6 +23,10 @@ import { takeProcessor, releaseProcessor } from './workerLease';
 import type { Effect, Rendered } from './model';
 
 // Auto-learning depends only on the immutable source revision.
+const balances = new WeakMap<PcmAudio, number>();
+export function learnedBalance(audio: PcmAudio) {
+  return balances.get(audio);
+}
 const peaks = new WeakMap<PcmAudio, { sample?: number; truePeak?: number }>();
 // Identify an immutable PCM revision without retaining the audio or
 // relying on the filename (which survives edits, undo and A/B changes).
@@ -165,6 +169,11 @@ async function runEffect(
         try {
           if (data.progress !== undefined) return progress(decode ? 0.2 + 0.8 * data.progress : data.progress);
           if (data.error) return reject(new Error(data.error));
+          if (data.balance !== undefined) {
+            balances.set(audio, data.balance);
+            observers.forEach((fn) => fn());
+            return;
+          }
           if (data.room && effect.kind === 'dereverb') {
             const scope = effect.scope;
             rooms.set(audio, {
@@ -228,6 +237,7 @@ async function runEffect(
           kernel,
           rate: audio.sampleRate,
           sourceId: revision(audio),
+          balance: effect.kind === 'mixing' ? balances.get(audio) : undefined,
           room: effect.kind === 'dereverb' ? learnedRoom(audio, effect.scope) : undefined,
           effect: settings,
           measured: peaks.get(audio)?.[mode] ?? (mode === 'sample' ? cachedLevels(audio)?.peak : undefined),

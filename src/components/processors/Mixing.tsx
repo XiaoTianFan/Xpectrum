@@ -1,5 +1,7 @@
 import { useAppStore } from '../../store';
-import type { Mixing as Mix } from '../../lib/processors/mixing';
+import { useSyncExternalStore } from 'react';
+import { learnedBalance, onProfile } from '../../lib/processors/render';
+import { matchedGain, type Mixing as Mix } from '../../lib/processors/mixing';
 import { parameterReset } from '../parameterReset';
 import { Slider } from './Controls';
 
@@ -8,18 +10,29 @@ export function Mixing({ value: v, rate, mono }: { value: Mix; rate: number; mon
   const max = Math.floor(rate / 10);
   const delay = (n: number) => update({ delay: Math.max(-max, Math.min(max, Math.round(n))) });
   const ms = Number(((1000 * v.delay) / rate).toFixed(3));
-  const trim = (key: 'left' | 'right' | 'mid' | 'side', name: string) => (
-    <Slider
-      name={name}
-      unit="dB"
-      min={-60}
-      max={18}
-      step={0.1}
-      value={v[key]}
-      neutral={0}
-      change={(n) => update({ [key]: n })}
-    />
-  );
+  const track = !mono && v.match === 'track';
+  const audio = useAppStore((s) => s.audioHistory[s.currentHistoryIndex]?.audioBuffer);
+  const balance = useSyncExternalStore(onProfile, () => (track ? learnedBalance(audio) : 0));
+  const trim = (key: 'left' | 'right' | 'mid' | 'side', name: string) => {
+    const channel = key === 'left' || key === 'right';
+    // Keep full precision in the renderer. A typed value is a total, so
+    // subtract the displayed correction exactly once to recover the trim.
+    const offset = channel ? Number(matchedGain(balance ?? 0, key).toFixed(2)) : 0;
+    const total = Number((v[key] + offset).toFixed(2));
+    return (
+      <Slider
+        name={name}
+        unit="dB"
+        min={Math.min(-60, total)}
+        max={Number((18 + offset).toFixed(2))}
+        step={channel ? 0.01 : 0.1}
+        value={total}
+        disabled={channel && balance === undefined}
+        neutral={offset}
+        change={(n) => update({ [key]: Number((n - offset).toFixed(2)) })}
+      />
+    );
+  };
   return (
     <>
       {mono ? (
@@ -41,8 +54,11 @@ export function Mixing({ value: v, rate, mono }: { value: Mix; rate: number; mon
           </div>
           {v.match !== 'off' && (
             <p>
-              {v.match === 'track' ? 'Matches RMS across the recording.' : 'Follows changes in RMS over one second.'}{' '}
-              Reduces the louder channel by up to 18 dB before trims.
+              {v.match === 'track'
+                ? balance === undefined
+                  ? 'Measuring channel levels…'
+                  : 'Gains include the track match. Double-tap a gain to restore its matched value.'
+                : 'Follows changes in RMS over one second. Reduces the louder channel by up to 18 dB before trims.'}
             </p>
           )}
         </>
@@ -63,6 +79,13 @@ export function Mixing({ value: v, rate, mono }: { value: Mix; rate: number; mon
           </button>
         ))}
       </div>
+      {!mono && (
+        <>
+          <div className="fx-label">Mid / Side</div>
+          {trim('mid', 'Mid gain')}
+          {trim('side', 'Side gain')}
+        </>
+      )}
       <div className="fx-label">Channel delay</div>
       <div className="delay-fields">
         <Slider numberOnly name="Samples" min={-max} max={max} value={v.delay} neutral={0} change={delay} />
@@ -95,15 +118,9 @@ export function Mixing({ value: v, rate, mono }: { value: Mix; rate: number; mon
       </div>
       {v.delay !== 0 && (
         <p>
-          {v.delay < 0 ? 'Left' : 'Right'} delayed by {Math.abs(v.delay)} samples. The track extends by {Math.abs(ms)} ms to keep the full tail.
+          {v.delay < 0 ? 'Left' : 'Right'} delayed by {Math.abs(v.delay)} samples. The track extends by {Math.abs(ms)}{' '}
+          ms to keep the full tail.
         </p>
-      )}
-      {!mono && (
-        <>
-          <div className="fx-label">Mid / Side</div>
-          {trim('mid', 'Mid gain')}
-          {trim('side', 'Side gain')}
-        </>
       )}
     </>
   );

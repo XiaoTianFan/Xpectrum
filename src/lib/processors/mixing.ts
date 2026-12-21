@@ -48,9 +48,20 @@ const gain = (db: number) => 10 ** (db / 20);
 
 // Measure both inputs before user trims. Lower the louder side without
 // amplifying noise or silencing the surviving channel of a one-sided take.
-function correction(l: number, r: number, frames: number) {
-  if (Math.min(l, r) <= frames * 1e-10) return 0;
+export function trackCorrection([left, right]: Float32Array[]) {
+  if (!right) return 0;
+  let l = 0,
+    r = 0;
+  for (let j = 0; j < left.length; j++) {
+    l += left[j] * left[j];
+    r += right[j] * right[j];
+  }
+  if (Math.min(l, r) <= left.length * 1e-10) return 0;
   return Math.max(-18, Math.min(18, 10 * Math.log10(r / l)));
+}
+
+export function matchedGain(delta: number, channel: 'left' | 'right') {
+  return Math.min(0, channel === 'left' ? delta : -delta);
 }
 
 // These windows contain at most 40 measurements.
@@ -329,7 +340,13 @@ function applyMatch(
   }
 }
 
-export function mixChannels(planes: Float32Array[], rate: number, opt: Mixing, cache?: Measurements) {
+export function mixChannels(
+  planes: Float32Array[],
+  rate: number,
+  opt: Mixing,
+  cache?: Measurements,
+  correction?: number,
+) {
   const stereo = planes.length === 2;
   const delay = Math.round(Math.abs(opt.delay));
   let note: string | undefined;
@@ -338,19 +355,10 @@ export function mixChannels(planes: Float32Array[], rate: number, opt: Mixing, c
   const gm = stereo ? gain(opt.mid) / 2 : 0.5,
     gs = stereo ? gain(opt.side) / 2 : 0.5;
   if (stereo && opt.match === 'track') {
-    const [left, right] = planes;
-    let p = 0,
-      q = 0;
-    for (let j = 0; j < left.length; j++) {
-      p += left[j] * left[j];
-      q += right[j] * right[j];
-    }
-    const db = correction(p, q, left.length);
-    gl *= gain(Math.min(0, db));
-    gr *= gain(Math.min(0, -db));
-    note = db
-      ? (db < 0 ? 'Left' : 'Right') + ' correction −' + Math.abs(db).toFixed(2) + ' dB'
-      : 'No level correction needed or one channel is silent.';
+    const db = correction ?? trackCorrection(planes);
+    gl *= gain(matchedGain(db, 'left'));
+    gr *= gain(matchedGain(db, 'right'));
+    if (!db) note = 'No level correction needed or one channel is silent.';
   }
   if (stereo && opt.match === 'adaptive') {
     const envelope = cache ? cache.read(0, adaptiveMatch, planes, rate) : adaptiveMatch(planes, rate);

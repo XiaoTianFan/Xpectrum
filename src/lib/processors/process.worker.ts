@@ -9,7 +9,7 @@ import { learnRoom } from './roomProfile';
 import type { RoomProfile, RoomEvidence } from './roomCurve';
 import { dereverb } from './envelope';
 import { dewind } from './dewind';
-import { mixChannels } from './mixing';
+import { mixChannels, trackCorrection } from './mixing';
 import { deplosive } from './deplosive';
 import { normalize, rotate } from './levelPhase';
 import type { NoiseReading } from './noiseCurve';
@@ -38,6 +38,7 @@ type Job = {
   span: SampleSpan;
   plan?: LocalEdit;
   measured?: number;
+  balance?: number;
   room?: RoomProfile;
   kernel?: WebAssembly.Module | null;
 };
@@ -95,9 +96,15 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         if (effect.trim) ({ planes, map, note } = trimGate(planes, rate, envelope, effect));
         break;
       }
-      case 'mixing':
-        ({ planes, note } = mixChannels(planes, rate, effect, cache));
+      case 'mixing': {
+        let delta = data.balance;
+        if (effect.match === 'track' && delta === undefined) {
+          delta = trackCorrection(planes);
+          self.postMessage({ balance: delta });
+        }
+        ({ planes, note } = mixChannels(planes, rate, effect, cache, delta));
         break;
+      }
       case 'coloration':
         planes = colorize(
           planes,

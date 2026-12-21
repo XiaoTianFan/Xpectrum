@@ -2,7 +2,14 @@ import { useAppStore, type AudioHistoryState } from '../../store';
 import { PcmAudio } from './pcm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mixChannels, defaultMixing, editorDuration, mixTimeScale } from '../processors/mixing';
+import {
+  matchedGain,
+  trackCorrection,
+  mixChannels,
+  defaultMixing,
+  editorDuration,
+  mixTimeScale,
+} from '../processors/mixing';
 import { defaultDeplosive, deplosive } from '../processors/deplosive';
 
 const rate = 48000;
@@ -48,6 +55,26 @@ test('track RMS matching precedes manual trim and leaves a silent channel alone'
   for (const match of ['track', 'adaptive'] as const) {
     const zero = new Float32Array(rate);
     assert.deepEqual(mixChannels([x.slice(), zero], rate, { ...opt, match }).planes, [x, zero]);
+  }
+});
+
+test('track slider offsets equal the rendered correction and never accumulate across trims', () => {
+  for (const ratio of [0, 0.0001, 0.25, 1, 1.75, 100]) {
+    const input = [Float32Array.of(0.2, -0.2), Float32Array.of(0.2 * ratio, -0.2 * ratio)];
+    const delta = trackCorrection(input);
+    assert.ok(Math.abs(delta) <= 18);
+    const opt = { ...defaultMixing, match: 'track' as const, left: -2, right: 1 };
+    const { planes } = mixChannels(
+      input.map((x) => x.slice()),
+      rate,
+      opt,
+      undefined,
+      delta,
+    );
+    for (const [i, c] of (['left', 'right'] as const).entries()) {
+      const shown = matchedGain(delta, c) + opt[c];
+      close(planes[i][0], input[i][0] * 10 ** (shown / 20));
+    }
   }
 });
 
