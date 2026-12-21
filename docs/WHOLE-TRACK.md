@@ -1,6 +1,6 @@
 # Whole-track processing
 
-Xpectrum has 24 editor tools including EQ. This note covers their signal paths,
+Xpectrum has 27 editor tools including EQ. This note covers their signal paths,
 quality checks and trade-offs. [Browser performance](PERFORMANCE.md) covers
 spectrogram tiles and local spectral edits. [Stem separation](STEM-SEPARATION.md)
 covers the models and their distribution.
@@ -70,7 +70,9 @@ same boundaries. A quick retrigger keeps the more open of the two ramps.
 the selection uses the time complement. A short fade does not require
 transferring an entire recording.
 
-**Mixing** estimates a slow level imbalance from robust local RMS trends.
+**Mixing** in Track mode computes one channel correction per audio revision.
+The Left and Right sliders show that correction plus the current trims.
+Adaptive mode estimates a slow level imbalance from robust local RMS trends.
 It updates every 25 ms, rejects isolated one-sided hits and interpolates gain
 smoothly. A sustained one-sided input does not cause runaway compensation.
 Channel trims, polarity and mid/side controls share a pass. Delay appends the
@@ -316,6 +318,16 @@ uses batched transforms. Common checks keep hard pans and silence intact.
 The residual stem completes the mixture. Rebalancing accumulates in double
 precision and rounds once to float PCM. The [model notes](STEM-SEPARATION.md)
 cover limitations, downloads and resources.
+
+## Listening and emulation
+
+**Streaming Preview** runs a continuous codec round trip in a worker,
+then applies the selected playback policy to the decoded audio. The
+encoding can be reused when adjusting the loudness controls. **Sound Systems**
+and **Mic Emulator** share a second, on-demand worker path for causal
+filters, device response, optional nonlinear behavior and loudness matching.
+The [listening guide](LISTENING.md) includes the models, implementation,
+presets, sources and limits.
 
 ## Checking accuracy and preservation
 

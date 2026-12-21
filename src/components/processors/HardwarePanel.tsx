@@ -54,7 +54,17 @@ export function ResponsePanel({
   }
   if (sourceName) curves.unshift({ name: sourceName, ink: ochre, values: frequencies.map(path.source), dash: true });
   const min = Math.min(...curves.flatMap((c) => c.values));
-  const ticks = min < -25 ? [16, 0, -16, -32, -48, -64] : min < -13 ? [16, 8, 0, -8, -16, -24] : [16, 8, 0, -8, -16];
+  const max = Math.max(...curves.flatMap((c) => c.values));
+  const ticks =
+    min < -64
+      ? [20, 0, -20, -40, -60, -80, -100]
+      : max > 16
+        ? [24, 12, 0, -12, -24, -36, -48, -60, -72]
+        : min < -25
+          ? [16, 0, -16, -32, -48, -64]
+          : min < -13
+            ? [16, 8, 0, -8, -16, -24]
+            : [16, 8, 0, -8, -16];
   return (
     <>
       <ListeningPlot
@@ -62,7 +72,7 @@ export function ResponsePanel({
         hz={frequencies}
         curves={curves}
         ticks={ticks}
-        footer="Tone · dB before space and output gain"
+        footer={path.stage ? 'Tone · dB before space and output gain' : 'Tone · dB before color and output gain'}
       />
       <div className="listen-stats" role="group" aria-label="Emulation levels">
         <span>
@@ -100,7 +110,7 @@ export function ResponsePanel({
   );
 }
 
-function LevelCurve({ v, d }: { v: Output; d: Dynamics }) {
+function LevelCurve({ v, d, name }: { v: Output; d: Dynamics; name?: string }) {
   const amount = (v.amount * v.character) / 1e4;
   const { run } = harmonicCurve(d, v.drive, amount);
   const points = Array.from({ length: 101 }, (_, k) => {
@@ -130,7 +140,14 @@ function LevelCurve({ v, d }: { v: Output; d: Dynamics }) {
       </svg>
       <div>
         <strong>
-          {d.shape === 'diode' ? 'Asymmetric' : d.shape === 'soft' ? 'Soft knee' : d.shape === 'tape' ? 'Tape' : 'Tube'}
+          {name ??
+            (d.shape === 'diode'
+              ? 'Asymmetric'
+              : d.shape === 'soft'
+                ? 'Soft knee'
+                : d.shape === 'tape'
+                  ? 'Tape'
+                  : 'Tube')}
         </strong>
         <span>
           {!amount
@@ -145,12 +162,12 @@ function LevelCurve({ v, d }: { v: Output; d: Dynamics }) {
   );
 }
 
-export function CharacterControls({ v, update, path }: Controls & { path: AcousticPath }) {
+export function CharacterControls({ v, update, path, name }: Controls & { path: AcousticPath; name?: string }) {
   const d = path.nonlinear;
   return d ? (
     <>
       <div className="fx-label">Dynamics & color</div>
-      <LevelCurve d={d} v={v} />
+      <LevelCurve d={d} v={v} name={name} />
       <Slider
         name="Character"
         value={v.character}

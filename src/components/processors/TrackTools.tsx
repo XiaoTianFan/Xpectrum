@@ -28,7 +28,7 @@ import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
   Scaling, Orbit, Layers, SlidersVertical, Mic, Blend, RadioTower, ListFilter,
-  Trees, Cloud, Speaker,
+  Trees, Cloud, Speaker, MicVocal,
   Bandage,
   Speech,
   Wind,
@@ -45,6 +45,7 @@ import {
 import './tools.css';
 
 const SystemControls=lazy(()=>import('./Systems'));
+const MicControls=lazy(()=>import('./Microphones'));
 const StreamingControls=lazy(()=>import('./Streaming'));
 
 const toolGroups = [
@@ -91,7 +92,7 @@ const toolGroups = [
       ['stems', Layers],
     ],
   },
-  {label:'Listening and emulation',tools:[['streaming',Cloud],['systems',Speaker]]},
+  {label:'Listening and emulation',tools:[['streaming',Cloud],['systems',Speaker],['microphone',MicVocal]]},
 ] as const;
 
 function TargetControls({ value }: { value: Target }) {
@@ -314,6 +315,10 @@ export function TrackTools({ close }: { close: () => void }) {
                 <ColorationControls value={effect} rate={rate} />
               ) : effect.kind === 'dewind' || effect.kind === 'dereverb' || effect.kind === 'debreath' ? (
                 <Cleanup value={effect} learning={listening && !auto.error} />
+              ) : effect.kind==='microphone'? (
+                <Suspense fallback={<p>Loading microphone profiles…</p>}>
+                  <MicControls value={effect} rate={rate} report={prepared?.hardware}/>
+                </Suspense>
               ) : effect.kind==='systems'? (
                 <Suspense fallback={<p>Loading sound systems…</p>}>
                   <SystemControls value={effect} rate={rate} mono={audio.numberOfChannels===1} report={prepared?.hardware}/>

@@ -179,3 +179,123 @@ Rebuild the two measured data tables with Python 3 by running
 `python dsp/listening/headphones.py` and `python dsp/listening/spatial.py`
 from the repository root. The production app uses the bundled data offline.
 See [attributions](../public/third-party-notices.txt).
+
+## Mic Emulator
+
+For a known source, choose **Source mic** and set its original distance
+and angle if known. Otherwise use **Unknown / flat**. Choose a target
+family and microphone. Try **Neutral** to hear the recording with only
+the estimated source correction. Switch off **Character** to isolate the
+linear tone transfer, or raise **Drive** to emphasize the electronics.
+**Match input loudness** uses gated integrated measurements to compensate
+the result by up to 12 dB. The output trim follows it.
+
+The orange line in each polar plot indicates the direction of the sound
+relative to the front of the microphone. The two contours show estimated
+pickup at 1 kHz and 8 kHz, in 6 dB steps out to the 0 dB rim. The adjacent
+100 Hz figure shows the estimated change due to the placement controls.
+The main plot compares the source, target and applied correction. Matching
+curves can coincide. Select individual traces in the legend for a closer
+look. Green marks on the timeline indicate actual dynamic gain reduction.
+
+### Model and limits
+
+* Each [profile](../src/lib/listening/micProfiles.ts) approximates the
+  shape of the nominal on-axis curve relative to 1 kHz. Broad points come
+  from the published curves or stated response behavior below. The outer
+  bands beyond a plotted range are extrapolations. Nord 4011 and the
+  miniature lavaliers use the published descriptions. Grid options,
+  directional settings and bass switches are fixed per profile.
+* The [placement model](../src/lib/listening/microphones.ts) approximates a
+  point source in a free field. For pressure-gradient fraction `b`, the
+  first-order polar amplitude is `1 − b + b cos θ`. The extra quadrature
+  component scales as `b cos θ / (kr)` with distance `r` and wavenumber
+  `k = 2πf / 343`. The model subtracts the on-axis result at the profile's
+  nominal distance and softens the strongest proximity lifts. The charts
+  use their indicated measurement distances where available. Otherwise
+  1 m is a working reference. No inverse-distance fader is added. Omnis
+  omit proximity, and the variable-port broadcast profile weakens it.
+  See [DPA on proximity](https://www.dpamicrophones.com/mic-university/background-knowledge/proximity-effect-in-microphones-explained)
+  and [polar response](https://www.dpamicrophones.com/mic-university/technology/listen-to-your-polar-pattern/).
+* Off-axis highs follow a finite circular aperture model with a diffuse
+  floor. The shotgun also uses a line of inlets with angle-dependent path
+  length and third-octave smoothing. These are effective dimensions and
+  approximate directivity. See [diaphragm size](https://www.dpamicrophones.com/mic-university/technology/large-vs-small-diaphragms-in-omnidirectional-microphones/)
+  and [interference tubes](https://www.dpamicrophones.com/mic-university/technology/the-interference-tube-and-its-use-in-microphones/).
+* Both placement corrections enter the bounded target-minus-source
+  transfer. **Restore limit** prevents large boosts into deep holes in the
+  source. The same minimum-phase convolution as Sound Systems runs before
+  the optional nonlinear stage. A shared detector keeps stereo gain
+  changes linked. The electronics are creative models of clean, solid
+  state, transformer, tube or asymmetric coloration. Their operating
+  levels are in file dBFS. An audio file alone does not establish the SPL
+  at the capsule or the gain of the original preamp.
+* Identical source and target with matching placement give an exact
+  bypass at zero output trim. With the same model and different positions
+  only the placement changes. Existing distortion, noise, room reflections,
+  directionality of individual sounds and lost frequencies cannot be
+  undone by this tool. Tests check the **digital transfer**, including
+  impulse response, proximity, aliasing, nulls and silence. They do not
+  establish perceptual identity with a physical microphone.
+
+### Microphone references
+
+These are technical attributions for the listening names. The simulations
+are independent of the manufacturers. For multipattern microphones the
+pattern appears in the tool. Distinct regional variants, production
+tolerances and vintage capsule conditions will give different results.
+
+| Listening name | Reference and source |
+| --- | --- |
+| Berlin 87 | [Neumann U 87 Ai](https://www.neumann.com/en-us/products/microphones/u-87-ai) |
+| Berlin 103 | [Neumann TLM 103](https://www.neumann.com/en-us/products/microphones/tlm-103) |
+| Berlin 102 | [Neumann TLM 102](https://www.neumann.com/en-us/products/microphones/tlm-102) |
+| Berlin 47 F | [Neumann U 47 fet i](https://www.neumann.com/en-us/products/microphones/u-47-fet-i) |
+| Berlin 49 S | [Neumann TLM 49](https://www.neumann.com/en-us/products/microphones/tlm-49-set) |
+| Berlin 67 S | [Neumann TLM 67](https://www.neumann.com/en-us/products/microphones/tlm-67) |
+| Vienna 414 S | [AKG C414 XLS p. 31](https://recordinghacks.com/pdf/akg/C414-XLS-manual.pdf) |
+| Vienna 414 L | [AKG C414 XLII p. 31](https://recordinghacks.com/pdf/akg/C414-XLS-manual.pdf) |
+| Sydney 1 V | [RØDE NT1 fifth generation](https://edge.rode.com/pdf/page/2125/modules/7410/NT1_5TH_GEN_ds_V08.pdf) |
+| Vienna Pure 440 | [LEWITT LCT 440 Pure p. 10](https://www.lewitt-audio.com/sites/default/files/2018-05/l-manual-lct-440-pure-en-web.pdf) |
+| Berlin 67 V | [Neumann U 67](https://www.neumann.com/en-us/products/microphones/u-67-set) |
+| Berlin 49 V | [Neumann M 49 V](https://www.neumann.com/en-us/products/microphones/m-49-v-set) |
+| Berlin 147 | [Neumann M 147 Tube](https://www.neumann.com/en-us/products/microphones/m-147-tube/) |
+| Berlin 149 | [Neumann M 149 Tube](https://www.neumann.com/en-us/products/microphones/m-149-v-set) |
+| Diamond 47 | [TELEFUNKEN U47](https://www.telefunken-elektroakustik.com/product/u47/) |
+| Diamond 251 | [TELEFUNKEN ELA M 251E](https://www.telefunken-elektroakustik.com/product/ela-m-251e/) |
+| Diamond 12 | [TELEFUNKEN C12](https://www.telefunken-elektroakustik.com/product/c12/) |
+| Tokyo 800 G | [Sony C-800G](https://recordinghacks.com/pdf/sony/c800g_specsheet_6-07.pdf) |
+| Stage 57 | [Shure SM57 p. 5](https://pubs.shure.com/view/guide/SM57/en-US.pdf) |
+| Stage 58 | [Shure SM58 p. 6](https://pubs.shure.com/view/guide/SM58/en-US.pdf) |
+| Stage 57 B | [Shure BETA 57A p. 6](https://pubs.shure.com/view/guide/BETA57A/en-US.pdf) |
+| Stage 58 B | [Shure BETA 58A p. 2](https://pubs.shure.com/view/guide/BETA58A/en-US.pdf) |
+| Stage 87 B | [Shure BETA 87A p. 7](https://pubs.shure.com/view/guide/BETA87A/en-US.pdf) |
+| Rhine 421 | [Sennheiser MD 421 II](https://recordinghacks.com/pdf/sennheiser/MD_421_II_GB.pdf) |
+| Rhine 441 | [Sennheiser MD 441 U](https://recordinghacks.com/pdf/sennheiser/MD441_ProductSheet.pdf) |
+| Rhine 835 | [Sennheiser e 835](https://assets.sennheiser.com/download/assets/SP_1209_v1.0_e_835_e_835-S_Product_Specification_EN.pdf/75ad675ee7ba11f09ec3beb43c66122a) |
+| Vienna Kick 112 | [AKG D112](https://recordinghacks.com/pdf/akg/d112-datasheet.pdf) |
+| Stage Kick 52 | [Shure BETA 52A p. 6](https://pubs.shure.com/view/guide/BETA52A/en-US.pdf) |
+| Broadcast 7 | [Shure SM7B p. 10](https://pubs.shure.com/view/guide/SM7B/en-US.pdf) |
+| Variable 20 | [Electro-Voice RE20](https://recordinghacks.com/pdf/ev/RE20-EDS.pdf) |
+| Podcast 7 | [Shure MV7 p. 14](https://pubs.shure.com/view/guide/MV7/en-US.pdf) |
+| Sydney Pod | [RØDE PodMic](https://edge.rode.com/pdf/products/108/PodMic_Datasheet_07_FA.pdf) |
+| Chrome 55 | [Shure 55SH Series II p. 1](https://pubs.shure.com/view/guide/55SH-II/en-US.pdf) |
+| Reporter 63 | [Shure SM63 p. 2](https://pubs.shure.com/view/guide/SM63/en-US.pdf) |
+| Berlin 184 | [Neumann KM 184](https://www.neumann.com/en-us/products/microphones/km-184-series-180) |
+| Berlin 183 | [Neumann KM 183](https://www.neumann.com/en-us/products/microphones/km-183-series-180) |
+| Vienna 451 | [AKG C451 B p. 21](https://recordinghacks.com/pdf/akg/C451B-manual.pdf) |
+| Stage 81 | [Shure SM81 p. 6](https://pubs.shure.com/view/guide/SM81/en-US.pdf) |
+| Nord 4006 | [DPA 4006A p. 2](https://recordinghacks.com/pdf/dpa/DPA_4006A.pdf) |
+| Nord 4011 | [DPA 4011](https://www.dpamicrophones.com/microphones/pencil/4011/) |
+| Tokyo 2020 | [Audio-Technica AT2020](https://docs.audio-technica.com/us/at2020_english.pdf) |
+| Velvet 121 | [Royer R-121](https://royerlabs.com/hubfs/royer-library/R-121cutsheet.pdf) |
+| Twin 160 | [Beyerdynamic M 160](https://api.beyerdynamic.de/amfile/file/download/file/1726/) |
+| Abbey 38 | [Coles 4038-A p. 3](https://recordinghacks.com/pdf/coles/4038.pdf) |
+| Heritage 44 | [AEA R44 p. 13](https://aearibbonmics.com/wp-content/uploads/2022/11/AEA_R44_OwnersManual_2024V1-web.pdf) |
+| Heritage 84 | [AEA R84 p. 10](https://aearibbonmics.com/wp-content/uploads/2022/11/R84-manual-2024V2-web.pdf) |
+| Location 416 | [Sennheiser MKH 416](https://assets.sennheiser.com/download/assets/SP_1303_v1.0_MKH_416_Product_Specification_EN.pdf/0290698ce7bb11f0a866ce3d75c40f07) |
+| Nord Lav 60 | [DPA 4060 with Soft Boost Grid](https://www.dpamicrophones.com/microphones/lavalier/4060?variant=32) |
+| Nord Lav 60 H | [DPA 4060 with High Boost Grid](https://www.dpamicrophones.com/microphones/lavalier/4060?variant=32) |
+| Sphere 50 | [Neumann M 50 V](https://www.neumann.com/en-us/products/microphones/m-50-v) |
+| Boundary 91 | [Shure BETA 91A p. 8](https://pubs.shure.com/view/guide/BETA91A/en-US.pdf) |
+| Emerald 520 | [Shure 520DX](https://pubs.shure.com/view/guide/520DX/en-US.pdf) |

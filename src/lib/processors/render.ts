@@ -159,7 +159,7 @@ async function runEffect(
       : undefined;
   const planes = await copyForWorker(source, signal, plan);
   signal.throwIfAborted();
-  const hardware = effect.kind === 'systems';
+  const hardware = effect.kind === 'systems' || effect.kind === 'microphone';
   const worker = takeProcessor(hardware);
   let reusable = false;
   let abort: () => void;

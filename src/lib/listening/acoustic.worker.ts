@@ -2,21 +2,22 @@ import { loadConvolution } from '../processors/convolution';
 import { loadOversampler } from '../processors/oversample';
 import { Measurements, renderedPeaks } from '../processors/measurements';
 import { systemPath } from './systems';
-import type { Systems } from './hardware';
+import { micPath } from './microphones';
+import type { Hardware } from './hardware';
 import { emulate } from './acoustics';
 import { engine } from './codec';
 
-type Job = { sourceId: number; rate: number; effect: Systems; planes: Float32Array[] };
+type Job = { sourceId: number; rate: number; effect: Hardware; planes: Float32Array[] };
 let convolution: ReturnType<typeof loadConvolution>;
 let sampler: ReturnType<typeof loadOversampler>;
 const measured = new Measurements();
 self.onmessage = async ({ data }: MessageEvent<Job>) => {
   try {
     const { planes, rate, effect } = data;
-    const path = systemPath(effect);
+    const path = effect.kind === 'microphone' ? micPath(effect) : systemPath(effect);
     const [filters, oversampler, converter] = await Promise.all([
       (convolution ??= loadConvolution()),
-      path.nonlinear && effect.character ? (sampler ??= loadOversampler()) : undefined,
+      path.nonlinear && !path.bypass && effect.character ? (sampler ??= loadOversampler()) : undefined,
       path.phone && rate !== 8000 ? engine('converter') : undefined,
     ]);
     const cache = measured.forSource(data.sourceId, effect.kind);

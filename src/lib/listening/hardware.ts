@@ -25,7 +25,9 @@ export type Microphone = Output & {
   kind: 'microphone';
   source: string;
   model: string;
-  proximity: number;
+  distance: number;
+  sourceDistance: number;
+  sourceAngle: number;
   angle: number;
 };
 export type Hardware = Systems | Microphone;
@@ -86,6 +88,8 @@ export const defaultMic: Microphone = {
   kind: 'microphone',
   model: 'Berlin 87',
   source: neutral,
-  proximity: 0,
+  distance: 100,
+  sourceDistance: 100,
+  sourceAngle: 0,
   angle: 0,
 };

@@ -158,7 +158,7 @@ Use **Open** to select multiple files at once. Choose **Open another** to add an
 
 ## Whole-track processing
 
-Read [the processing guide](docs/WHOLE-TRACK.md) for all 24 tools, signal-flow details, quality tests, trade-offs and repeatable performance measurements.
+Read [the processing guide](docs/WHOLE-TRACK.md) for all 27 tools, signal-flow details, quality tests, trade-offs and repeatable performance measurements.
 
 Drag either dashed purple line or its value tag on the waveform or spectrogram to change the level. Both polarities, every channel and the tool slider move together. Double-click or double-tap to reset. Adding a second finger switches to zoom and cancels the level change. They use the waveform amplitude scale even when the spectrogram is visible. The lines are symmetric around zero and merge when they are less than two pixels apart. De-clip and Noise gate show the detection threshold. De-ess shows the RMS threshold of the selected band. Normalize, Clipper and Loudness show the target or ceiling in dBFS or dBTP. True peak can occur between samples. De-noise has a separate threshold curve in the noise profile because its threshold varies with frequency.
 
@@ -276,6 +276,16 @@ The existing local audio worker renders previews, reports progress and reuses th
 - De-reverb checks for a fixed early echo across multiple passages, then uses delayed linear prediction and linked spectral tail suppression. The analysis window adapts to the sample rate. See [NARA-WPE](https://github.com/fgnt/nara_wpe) for the underlying prediction approach.
 - De-wind combines low-frequency dominance, level, periodicity and phase coherence. It distinguishes near-DC pressure from broader gusts and protects sustained notes. The detector runs on a low-passed, decimated signal. [Wind Noise Management in Hearing Aids](https://pmc.ncbi.nlm.nih.gov/articles/PMC8463128/) discusses the cues and the limitations of microphone correlation.
 - Saturation uses complementary zero-phase crossovers. Nonlinear stages oversample at 4× to 64× depending on the curve and drive. The processor filters the generated difference before mixing it back into the dry signal. Hard distortion can still alias at extreme drive. The exciter uses a filtered parallel path, a design also explored in [FFmpeg’s audio exciter](https://github.com/FFmpeg/FFmpeg/blob/master/libavfilter/af_aexciter.c). Formant warps a smoothed [spectral envelope](https://www.dsprelated.com/freebooks/sasp/Spectral_Envelope_Extraction.html) while keeping the original bin phases. It limits boosts in spectral gaps and compensates for changes in frame energy.
+
+## Listening and emulation
+
+The last group in **Whole track** offers three ways to audition a recording or print a creative effect. Each runs locally, follows the editor preview switch and supports undo.
+
+- **Streaming Preview** combines a service tier or custom codec with playback loudness settings. Compare the original and decoded spectra, listen to the difference or apply the simulated playback. Apply always writes the processed mix.
+- **Sound Systems** ranges from earbuds and headphones to cars, speakers, rooms, radios and tape. If you use headphone compensation for checking a mix, return **Listening through** to **Flat reference** before printing for others.
+- **Mic Emulator** uses a source mic or **Unknown / flat**, a target profile, distance and angle. Set **Character** to zero to check only the tonal difference.
+
+See [listening models, controls and sources](docs/LISTENING.md) for the service evidence, device references and limits.
 
 ## Matching time
 

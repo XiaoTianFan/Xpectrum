@@ -197,6 +197,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
   if (!result) return null;
   const label = {
     systems: 'Speaker gain reduction',
+    microphone: 'Microphone gain reduction',
     deess: 'Sibilance reduction',
     debreath: 'Breath reduction',
     deplosive: 'Plosive reduction',

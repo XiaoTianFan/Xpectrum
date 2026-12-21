@@ -47,11 +47,17 @@ export function emulate(
     // Fold mono before the nonlinear stage so the two copies cannot
     // distort independently or leave stereo residue on hard-panned audio.
     const dry = planes.length === 2 && path.stage?.width === 0 ? [planes[0]] : planes;
+    // A mic's placement and capsule feed its electronics. Speaker
+    // electronics drive the transducers and the listening space.
+    if (v.kind === 'microphone') {
+      toneStage(dry, rate, path.tone, engines.convolution);
+      progress(0.33);
+    }
     if (path.phone) telephone(dry, rate, v.amount / 100, engines.converter);
     ({ trace, reduction } = character(dry, rate, path.nonlinear, v, engines.oversampler));
     progress(0.45);
     if (path.wow) flutter(dry, rate, path.wow);
-    toneStage(dry, rate, path.tone, engines.convolution, path.stage);
+    if (v.kind === 'systems') toneStage(dry, rate, path.tone, engines.convolution, path.stage);
     if (planes.length !== dry.length) planes[1].set(planes[0]);
     progress(0.7);
     if (path.cabinet) roomField(planes, rate, path.cabinet, (f) => progress(0.7 + f * 0.18));

@@ -14,6 +14,7 @@ export const titles: Record<Panel, string> = {
   mixing: 'Mixing',
   streaming: 'Streaming Preview',
   systems: 'Sound Systems',
+  microphone: 'Mic Emulator',
   deplosive: 'De-plosive',
   debreath: 'De-breath',
   dereverb: 'De-reverb',

@@ -97,6 +97,7 @@ export function usePreviewGraph(audio: AudioHistoryState) {
       edit?.kind === 'phase' ||
       edit?.kind === 'mixing' ||
       edit?.kind === 'systems' ||
+      edit?.kind === 'microphone' ||
       edit?.kind === 'streaming' ||
       edit?.kind === 'coloration' ||
       edit?.kind === 'fade' ||
