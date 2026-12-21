@@ -1,7 +1,7 @@
 import { useAppStore } from '../../store';
 import { useSyncExternalStore } from 'react';
 import { learnedBalance, onProfile } from '../../lib/processors/render';
-import { matchedGain, type Mixing as Mix } from '../../lib/processors/mixing';
+import { channelLevel, channelMax, matchedGain, type Mixing as Mix } from '../../lib/processors/mixing';
 import { parameterReset } from '../parameterReset';
 import { Slider } from './Controls';
 
@@ -13,18 +13,23 @@ export function Mixing({ value: v, rate, mono }: { value: Mix; rate: number; mon
   const track = !mono && v.match === 'track';
   const audio = useAppStore((s) => s.audioHistory[s.currentHistoryIndex]?.audioBuffer);
   const balance = useSyncExternalStore(onProfile, () => (track ? learnedBalance(audio) : 0));
+  const offsets = {
+    left: Number(matchedGain(balance ?? 0, 'left').toFixed(2)),
+    right: Number(matchedGain(balance ?? 0, 'right').toFixed(2)),
+  };
+  const minimum = Number(Math.min(-60, v.left + offsets.left, v.right + offsets.right).toFixed(2));
   const trim = (key: 'left' | 'right' | 'mid' | 'side', name: string) => {
     const channel = key === 'left' || key === 'right';
     // Keep full precision in the renderer. A typed value is a total, so
     // subtract the displayed correction exactly once to recover the trim.
-    const offset = channel ? Number(matchedGain(balance ?? 0, key).toFixed(2)) : 0;
-    const total = Number((v[key] + offset).toFixed(2));
+    const offset = channel ? offsets[key] : 0;
+    const total = Number(channelLevel(v[key], offset).toFixed(2));
     return (
       <Slider
         name={name}
         unit="dB"
-        min={Math.min(-60, total)}
-        max={Number((18 + offset).toFixed(2))}
+        min={channel ? minimum : -60}
+        max={channelMax}
         step={channel ? 0.01 : 0.1}
         value={total}
         disabled={channel && balance === undefined}

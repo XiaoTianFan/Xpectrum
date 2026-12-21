@@ -64,6 +64,12 @@ export function matchedGain(delta: number, channel: 'left' | 'right') {
   return Math.min(0, channel === 'left' ? delta : -delta);
 }
 
+// Both faders use the same absolute scale. A manual trim can be
+// larger than the apparent gain while a correction is active. Keep
+// the effective gain bounded after changing the mode or the source.
+export const channelMax = 18;
+export const channelLevel = (trim: number, offset: number) => Math.min(channelMax, trim + offset);
+
 // These windows contain at most 40 measurements.
 function insert(values: Float64Array, size: number, x: number) {
   let j = size;
@@ -350,16 +356,13 @@ export function mixChannels(
   const stereo = planes.length === 2;
   const delay = Math.round(Math.abs(opt.delay));
   let note: string | undefined;
-  let gl = gain(opt.left) * (opt.invertLeft ? -1 : 1);
-  let gr = gain(opt.right) * (opt.invertRight ? -1 : 1);
+  const track = stereo && opt.match === 'track';
+  const db = track ? (correction ?? trackCorrection(planes)) : 0;
+  let gl = gain(channelLevel(opt.left, matchedGain(db, 'left'))) * (opt.invertLeft ? -1 : 1);
+  let gr = gain(channelLevel(opt.right, matchedGain(db, 'right'))) * (opt.invertRight ? -1 : 1);
   const gm = stereo ? gain(opt.mid) / 2 : 0.5,
     gs = stereo ? gain(opt.side) / 2 : 0.5;
-  if (stereo && opt.match === 'track') {
-    const db = correction ?? trackCorrection(planes);
-    gl *= gain(matchedGain(db, 'left'));
-    gr *= gain(matchedGain(db, 'right'));
-    if (!db) note = 'No level correction needed or one channel is silent.';
-  }
+  if (track && !db) note = 'No level correction needed or one channel is silent.';
   if (stereo && opt.match === 'adaptive') {
     const envelope = cache ? cache.read(0, adaptiveMatch, planes, rate) : adaptiveMatch(planes, rate);
     if (envelope) {

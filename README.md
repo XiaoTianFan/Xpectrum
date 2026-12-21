@@ -199,7 +199,7 @@ The processor uses the same gated BS.1770 loudness measurement as Analysis. It f
 
 ### Mixing
 
-With **Track** enabled, Left gain and Right gain show the matched levels plus your trims. Double-click or double-tap either gain to restore its matched value. Switching to Off restores the manual trims alone.
+With **Track** enabled, Left gain and Right gain show the matched levels plus your trims. Double-click or double-tap either gain to restore its matched value. Switching to Off restores the manual trims alone. Both sliders use the same scale and limit the total boost to 18 dB in every mode.
 
 Use **Mixing** in the first group for left and right gain, independent polarity inversion and channel delay. Positive delay shifts the right channel later, negative delay shifts the left. Enter either samples or milliseconds (up to 100 ms). The two fields follow one another at the nearest whole sample. The undelayed channel starts at sample zero. The other channel starts after the delay, and the track extends by that amount to keep its full tail. Mixing a mono recording creates two copies for left and right processing.
 

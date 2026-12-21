@@ -214,7 +214,7 @@ test('De-plosive recognizes a changing kick pitch from the repeated upper attack
       music[start + i] = 0.42 * body * Math.exp(-26 * t) + 0.21 * attack * Math.exp(-160 * t);
     }
   }
-  const bump = music.map((_, i) => 0.49 * Math.sin(182 * i / rate) * Math.exp(-(((i / rate - 3.31) / 0.029) ** 2)));
+  const bump = music.map((_, i) => 0.49 * Math.sin((182 * i) / rate) * Math.exp(-(((i / rate - 3.31) / 0.029) ** 2)));
   const dry = music.slice();
   const wet = music.map((v, i) => v + bump[i]);
   const { trace } = deplosive([dry, wet], rate, defaultDeplosive, noop);
@@ -264,4 +264,16 @@ test('adaptive gain and trims precede the sample delay and the mid/side matrix',
     const actual = mixChannels([x.slice(), y.slice()], rate, { ...opts, match: 'adaptive' }).planes;
     for (const [c, channel] of expected.entries()) channel.forEach((v, j) => close(actual[c][j], v));
   }
+});
+
+test('both faders can reach +18 dB without exposing a larger trim on bypass or a new source', () => {
+  const settings = { ...defaultMixing, left: 30, right: 18 };
+  const source = () => [Float32Array.of(0.012), Float32Array.of(0.003)];
+  for (const delta of [-12, 0, 8]) {
+    const { planes } = mixChannels(source(), rate, { ...settings, match: 'track' }, undefined, delta);
+    close(planes[0][0], 0.012 * 10 ** 0.9);
+    close(planes[1][0], 0.003 * 10 ** ((18 - Math.max(0, delta)) / 20));
+  }
+  const { planes } = mixChannels(source(), rate, settings);
+  close(planes[0][0], 0.012 * 10 ** 0.9);
 });
