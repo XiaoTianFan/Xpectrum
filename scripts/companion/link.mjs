@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual, randomUUID } from 'node:crypto';
 import { createServer } from 'node:http';
+import { createServer as createSecureServer } from 'node:https';
 
 export const secret = (length = 32) => randomBytes(length).toString('base64url');
 export function check(value, message, code = 'INVALID_ARGUMENT', status = 400) {
@@ -37,7 +38,7 @@ export async function readJson(req, limit = 40 * 1024 * 1024) {
 // This endpoint offers no caller API: only the stdio client (or explicitly
 // enabled local HTTP client) supplies commands.
 export function makeLink({ origin, notify }) {
-  let port,
+  let address,
     code,
     expires = 0,
     session,
@@ -74,7 +75,7 @@ export function makeLink({ origin, notify }) {
     if (code)
       return {
         connected: false,
-        pairingCode: 'XPT-' + port + '-' + code,
+        pairingCode: 'XPT-' + address + '-' + code,
         expiresAt: new Date(expires).toISOString(),
         instructions:
           'Give this single-use code to the user. In their existing Xpectrum tab choose Agent, paste it and connect. Do not reload the tab.',
@@ -82,8 +83,8 @@ export function makeLink({ origin, notify }) {
     return { connected: false };
   };
   return {
-    start(p) {
-      port = p;
+    start(port, secure) {
+      address = (secure ? 'S-' : '') + port;
     },
     pair(action = 'connect') {
       check(['connect', 'status', 'disconnect'].includes(action), 'Choose connect, status or disconnect.');
@@ -212,10 +213,11 @@ export function makeLink({ origin, notify }) {
 
 // Browser pairing and the optional non-browser REST API have distinct
 // credentials, routes and origin checks. No wildcard CORS, cookies or bind host.
-export async function loopback(link, api) {
+export async function loopback(link, api, tls) {
   const token = api ? secret() : null;
   let host;
-  const server = createServer(async (req, res) => {
+  const scheme = tls ? 'https://' : 'http://';
+  async function handle(req, res) {
     res.setHeader('Cache-Control', 'no-store');
     res.setHeader('X-Content-Type-Options', 'nosniff');
     try {
@@ -230,7 +232,7 @@ export async function loopback(link, api) {
         'FORBIDDEN',
         403,
       );
-      await api(req, res, 'http://' + host);
+      await api(req, res, scheme + host);
     } catch (error) {
       if (res.headersSent) {
         res.destroy();
@@ -238,16 +240,17 @@ export async function loopback(link, api) {
       }
       json(res, { error: { code: error.code ?? 'PROCESSING_FAILED', message: error.message } }, error.status ?? 400);
     }
-  });
+  }
+  const server = tls ? createSecureServer(tls, handle) : createServer(handle);
   await new Promise((resolve, reject) => {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', resolve);
   });
   const port = server.address().port;
   host = '127.0.0.1:' + port;
-  link?.start(port);
+  link?.start(port, !!tls);
   return {
-    url: 'http://' + host,
+    url: scheme + host,
     token,
     close() {
       link?.close();

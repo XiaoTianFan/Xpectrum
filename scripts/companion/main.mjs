@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline';
-import { realpath, stat } from 'node:fs/promises';
+import { X509Certificate } from 'node:crypto';
+import { readFile, realpath, stat } from 'node:fs/promises';
 import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import { startBrowser } from './headless.mjs';
@@ -17,6 +18,8 @@ to select the executable. A new session uses the deployed site and a fresh profi
 Repeat --input for multiple files. No filesystem tools beyond the paths granted.
 --pair uses a single-use code. Ask the MCP client to call xpectrum_pair, or start
 --pair --serve to print the connection information. Never share bearer tokens.
+For desktops requiring local HTTPS add --tls-cert CERT.pem --tls-key KEY.pem to
+--pair. The browser must trust the certificate for the IP address 127.0.0.1.
 Batch example: [{"tool":"measure"},{"tool":"graph","save":"review.png"}]`;
 const write = (value) => {
   if (value !== undefined) process.stdout.write(JSON.stringify(value) + '\n');
@@ -77,6 +80,8 @@ async function main() {
       input: { type: 'string', multiple: true, default: [] },
       'output-dir': { type: 'string' },
       pair: { type: 'boolean' },
+      'tls-cert': { type: 'string' },
+      'tls-key': { type: 'string' },
       serve: { type: 'boolean' },
       batch: { type: 'boolean' },
     },
@@ -88,6 +93,18 @@ async function main() {
   check(Number(process.versions.node.split('.')[0]) >= 22, 'Use Node 22 or newer.');
   check(!(options.batch && (options.pair || options.serve)), 'Use --batch by itself with headless inputs.');
   check(!(options.pair && options.input.length), 'In --pair mode the user opens files in the existing editor.');
+  let tls;
+  if (options['tls-cert'] !== undefined || options['tls-key'] !== undefined) {
+    check(options.pair && options['tls-cert'] && options['tls-key'], 'Use --pair with both --tls-cert and --tls-key.');
+    const cert = await readFile(options['tls-cert']);
+    const identity = new X509Certificate(cert);
+    check(identity.checkIP('127.0.0.1'), 'The loopback certificate must include 127.0.0.1 as an IP address.');
+    check(
+      Date.parse(identity.validFrom) <= Date.now() && Date.now() < Date.parse(identity.validTo),
+      'The loopback certificate is outside its validity period.',
+    );
+    tls = { cert, key: await readFile(options['tls-key']) };
+  }
   const dir = options['output-dir'] && (await realpath(options['output-dir']));
   if (dir) check((await stat(dir)).isDirectory(), 'Choose an existing output directory.');
   const origin = process.env.XPECTRUM_DEV_ORIGIN || 'https://xpectrum.xiaotianfanx.com';
@@ -136,7 +153,7 @@ async function main() {
   let server;
   try {
     if (options.serve && !link) await start();
-    if (link || options.serve) server = await loopback(link, options.serve ? client.http : null);
+    if (link || options.serve) server = await loopback(link, options.serve ? client.http : null, tls);
     if (link) signal.addEventListener('abort', () => link.close(), { once: true });
     if (options.serve) {
       const { url, token } = server;

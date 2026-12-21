@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { get as getSecure } from 'node:https';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -331,3 +332,53 @@ test(
     assert.equal(await exit, 0);
   },
 );
+
+test('optional HTTPS uses a trusted IP certificate and has a distinct pairing code', { timeout: 30000 }, async (t) => {
+  const { cwd, start } = await fixture(t, false);
+  // Ephemeral credentials scoped to this test. No changes to system trust.
+  const setup = spawnSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-nodes',
+      '-days',
+      '1',
+      '-subj',
+      '/CN=localhost',
+      '-addext',
+      'subjectAltName=IP:127.0.0.1',
+      '-keyout',
+      'key.pem',
+      '-out',
+      'cert.pem',
+    ],
+    { cwd },
+  );
+  if (setup.error?.code === 'ENOENT' || setup.stderr?.toString().match(/unknown option|unrecognized flag/i))
+    return t.skip('Requires OpenSSL with -addext for a temporary test certificate');
+  assert.equal(setup.status, 0);
+  const bad = start('--pair', '--tls-cert', 'cert.pem');
+  assert.equal(await bad.exit, 1);
+  assert.match(bad.error(), /both --tls-cert and --tls-key/);
+  const { read } = start('--pair', '--serve', '--tls-cert', 'cert.pem', '--tls-key', 'key.pem');
+  const { url, token, pairingCode } = await read();
+  assert.match(url, /^https:\/\/127\.0\.0\.1:\d+$/);
+  assert.ok(pairingCode.startsWith('XPT-S-' + new URL(url).port + '-'));
+  const ca = await readFile(join(cwd, 'cert.pem'));
+  const doc = await new Promise((resolve, reject) => {
+    getSecure(url + '/openapi.json', { ca, headers: { Authorization: 'Bearer ' + token } }, async (res) => {
+      try {
+        assert.ok(res.socket.authorized);
+        const parts = [];
+        for await (const chunk of res) parts.push(chunk);
+        resolve(JSON.parse(Buffer.concat(parts).toString()));
+      } catch (e) {
+        reject(e);
+      }
+    }).on('error', reject);
+  });
+  assert.equal(doc.servers[0].url, url);
+});

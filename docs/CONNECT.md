@@ -37,6 +37,16 @@ Access covers **all open tracks in this tab**, including tracks you open later. 
 
 A pairing code expires in five minutes and works once. The helper accepts a single tab. After 30 minutes of inactivity or loss of the connection, request another code. A second agent needs its own helper and approval. A cloud process on another machine cannot pair with your desktop by using your URL. Use a local MCP client as the connection to the tab. Never expose the helper, ports or credentials on the internet.
 
+### Desktops that require HTTPS on loopback
+
+Chromium and Firefox can pair through the default local helper. Some browsers, including WebKit configurations, block requests from an HTTPS page to a plain HTTP loopback address. If you have an existing, locally trusted TLS certificate for the **IP address** `127.0.0.1` and its PEM key, add both paths to the helper launch arguments.
+
+```sh
+node xpectrum.mjs --pair --tls-cert /path/loopback.pem --tls-key /path/loopback-key.pem
+```
+
+HTTPS pairing codes begin with `XPT-S-`. The browser must trust the certificate. If you also use `--serve`, the local HTTP client must trust it too and use the returned HTTPS URL. The certificate and key stay with the local helper. Never paste a private key into a chat, grant a client access to a production service key or turn off certificate verification. Without a trusted certificate, use a desktop browser that permits ordinary loopback connections. Export unsaved audio before switching browsers.
+
 ### MCP client examples
 
 For a desktop client with local MCP support, use its stdio settings. In Claude Desktop, merge the following server into the existing configuration under Settings → Developer → Edit Config. In ChatGPT clients that offer local MCP servers, use the equivalent command and arguments in their STDIO settings. A remote MCP URL field cannot launch this program.

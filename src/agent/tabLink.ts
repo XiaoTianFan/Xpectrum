@@ -10,7 +10,10 @@ interface Packet {
   error?: { message: string };
 }
 let active: { stop: () => void } | undefined;
-const networkError = 'Cannot reach the helper. Run it on this computer, allow local network access and check the code.';
+const networkError =
+  'Cannot reach the helper. Check the code and allow local network access. If your browser requires HTTPS, see the setup guide.';
+const tlsError =
+  'Cannot reach the HTTPS helper. Check the code and confirm this browser trusts the certificate for 127.0.0.1.';
 
 export function disconnect() {
   active?.stop();
@@ -21,8 +24,8 @@ export function disconnect() {
 // are no tokens in URLs, history, browser storage or requests to the host.
 export function connect(input: string, grant: Grant) {
   if (active) return;
-  const parts = /^XPT-(\d{4,5})-([\w-]{22})$/.exec(input.trim());
-  if (!parts || +parts[1] < 1024 || +parts[1] > 65535) {
+  const parts = /^XPT-(S-)?(\d{4,5})-([\w-]{22})$/.exec(input.trim());
+  if (!parts || +parts[2] < 1024 || +parts[2] > 65535) {
     update({ error: 'Paste the entire pairing code, starting with XPT-.' });
     return;
   }
@@ -30,7 +33,8 @@ export function connect(input: string, grant: Grant) {
     update({ error: 'Pairing requires a top-level Xpectrum tab.' });
     return;
   }
-  const url = 'http://127.0.0.1:' + Number(parts[1]) + '/bridge/';
+  const secure = !!parts[1];
+  const url = (secure ? 'https://' : 'http://') + '127.0.0.1:' + Number(parts[2]) + '/bridge/';
   const controller = new AbortController();
   const { signal } = controller;
   let key: string | undefined;
@@ -61,7 +65,8 @@ export function connect(input: string, grant: Grant) {
     update({ phase: 'idle', task: undefined, grant: undefined, error });
   }
   const leave = () => stop();
-  const fail = (e: unknown) => stop(e instanceof Error && !(e instanceof TypeError) ? e.message : networkError);
+  const fail = (e: unknown) =>
+    stop(e instanceof Error && !(e instanceof TypeError) ? e.message : secure ? tlsError : networkError);
   active = { stop: leave };
   window.addEventListener('pagehide', leave);
   update({ grant, phase: 'connecting', error: undefined, activity: [] });
@@ -103,5 +108,5 @@ export function connect(input: string, grant: Grant) {
       if (packet.uid && packet.message) void process(packet.uid, packet.message).catch(fail);
     }
   }
-  void start(parts[2]).catch(fail);
+  void start(parts[3]).catch(fail);
 }

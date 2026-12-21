@@ -44,6 +44,8 @@ export function agentBuild(): Plugin {
       headless: 'node xpectrum.mjs --input <local-file>',
       collaboration: 'node xpectrum.mjs --pair',
       pairingTool: 'xpectrum_pair',
+      localHttps:
+        'Optional with --pair --tls-cert <certificate.pem> --tls-key <private-key.pem>. Requires a browser-trusted certificate for 127.0.0.1.',
       http: 'Use --serve for a private bearer-authenticated API on loopback only.',
     },
     transports: [

@@ -75,6 +75,12 @@ function CopyText({ command, label }: { command: string; label?: string }) {
 
 function Setup({ headless }: { headless: boolean }) {
   const [rest, setRest] = useState(false);
+  // Bypass a previous release's service-worker snapshot when the user
+  // downloads the new client before initializing tools in this tab.
+  const status = window.xpectrum?.status;
+  const helper =
+    '/agent/xpectrum.mjs' +
+    (status?.build && status.phase !== 'ready' && navigator.onLine ? '?xpectrum-build=' + status.build : '');
   const command = [
     'node xpectrum.mjs',
     headless ? '' : '--pair',
@@ -86,7 +92,7 @@ function Setup({ headless }: { headless: boolean }) {
   return (
     <div className="agent-setup">
       <div className="agent-line">
-        <a href="/agent/xpectrum.mjs" download="xpectrum.mjs">
+        <a href={helper} download="xpectrum.mjs">
           <Download size={15} />
           Download helper
         </a>
