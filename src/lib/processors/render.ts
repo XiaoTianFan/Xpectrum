@@ -159,7 +159,8 @@ async function runEffect(
       : undefined;
   const planes = await copyForWorker(source, signal, plan);
   signal.throwIfAborted();
-  const worker = takeProcessor();
+  const hardware = effect.kind === 'systems';
+  const worker = takeProcessor(hardware);
   let reusable = false;
   let abort: () => void;
   try {
@@ -217,6 +218,7 @@ async function runEffect(
             angles: data.angles,
             report: data.report,
             playback: data.playback,
+            hardware: data.hardware,
             delivery,
             map: data.map,
             note: data.note,
@@ -263,7 +265,7 @@ async function runEffect(
     return rendered;
   } finally {
     signal.removeEventListener('abort', abort);
-    releaseProcessor(worker, reusable && !signal.aborted);
+    releaseProcessor(worker, reusable && !signal.aborted, hardware);
   }
 }
 

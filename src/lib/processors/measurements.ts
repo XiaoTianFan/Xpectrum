@@ -71,3 +71,17 @@ export class Measurements {
     return data;
   }
 }
+
+export function renderedPeaks(planes: Float32Array[]) {
+  let peak = 0,
+    overs = 0;
+  for (const plane of planes) {
+    for (let i = 0; i < plane.length; i++) {
+      const value = Math.abs(plane[i]);
+      peak = Math.max(peak, value);
+      if (value > 1) overs++;
+    }
+  }
+  if (!Number.isFinite(peak)) throw Error('Invalid audio output. Reduce the gain or check the source.');
+  return {peak, overs};
+}

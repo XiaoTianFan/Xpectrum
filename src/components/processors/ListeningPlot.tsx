@@ -50,7 +50,7 @@ export function ListeningPlot({
   const x = (v: number) => 29 + (224 * Math.log(v / low)) / Math.log(high / low);
   const y = (v: number) => 10 + 90 * Math.min(1, Math.max(0, (ticks[0] - v) / (ticks[0] - ticks.at(-1))));
   const at = point !== null ? Math.min(point, hz.length - 1) : null;
-  const labels = [low, 100, 1000, 10000, high].filter((v, i) => i === 0 || i === 4 || (v > low * 2 && v < high * 0.56));
+  const labels = [low, 100, 1000, 5000, high].filter((v, i) => i === 0 || i === 4 || (v > low * 2 && v < high * 0.56));
   const locate = (px: number) => {
     const f = low * (high / low) ** Math.max(0, Math.min(1, (px - 29) / 224));
     const i = hz.findIndex((a) => a >= f);

@@ -205,3 +205,26 @@ test('Zero, constant and absent front channels survive the linked source-channel
   const dc = zero.map(() => 0.33);
   assert.deepEqual(rotate([dc.slice(), zero.slice()], rate, options, () => {}, plan).planes, [dc, zero]);
 });
+
+test('causal plans retain non-symmetric phase on both channels and can be interleaved with EQ plans', () => {
+  for(const n of [4,8,2048,16384,64]){
+    for(const mode of ['causal', false, true, 'causal'] as const){
+      const ir=Float64Array.from({length:n},(_,j)=>Math.exp(-j/10)*Math.cos(j*.5));
+      const simd=plan(ir,mode);
+      const slow=portableConvolution(ir.slice(),mode);
+      for(const {re,im,run} of [simd,slow]){
+        re.fill(0);
+        im.fill(0);
+        re[0]=1;
+        im[3]=-.3;
+        run();
+      }
+      assert.ok(simd.re.every((x,j)=>Math.abs(x-slow.re[j])<1e-12));
+      assert.ok(simd.im.every((x,j)=>Math.abs(x-slow.im[j])<1e-12));
+      if(mode==='causal'){
+        assert.ok(simd.re.every((x,j)=>Math.abs(x-ir[j])<1e-12));
+        assert.ok(simd.im.every((x,j)=>Math.abs(x+.3*ir[(n+j-3)%n])<1e-12));
+      }
+    }
+  }
+});

@@ -1,7 +1,7 @@
 import { applyPlayback, type PlaybackReport } from '../listening/streamLevels';
 import type { Levels } from './target';
 import { debreath, type BreathCut } from './debreath';
-import { Measurements } from './measurements';
+import { Measurements, renderedPeaks } from './measurements';
 import { PeakCache } from './peakCache';
 import { trackChanges } from './changes';
 import { fadeSpans, localSpans, type LocalEdit } from './localEdit';
@@ -35,7 +35,7 @@ type Job = {
   sourceId?: number;
   planes: Float32Array[];
   rate: number;
-  effect: Exclude<Effect, { kind: 'stems' | 'ambience' }>;
+  effect: Exclude<Effect, { kind: 'stems' | 'ambience' | 'systems' }>;
   region: Region;
   span: SampleSpan;
   plan?: LocalEdit;
@@ -259,16 +259,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         break;
       }
     }
-    let peak = 0,
-      overs = 0;
-    for (const plane of planes) {
-      for (let i = 0; i < plane.length; i++) {
-        const value = Math.abs(plane[i]);
-        peak = Math.max(peak, value);
-        if (value > 1) overs++;
-      }
-    }
-    if (!Number.isFinite(peak)) throw Error('Invalid audio output. Reduce the gain or check the source.');
+    const {peak,overs}=renderedPeaks(planes);
     const result = changes?.pack(planes) ?? { planes };
     const transfer = result.planes.map((x) => x.buffer);
     if (wet && wet !== planes) transfer.push(...wet.map((x) => x.buffer));

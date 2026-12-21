@@ -65,3 +65,22 @@ test('choosing one option and reopening the choice is not a double tap', async (
   await tick(5);
   assert.equal(menu.calls(), 0);
 });
+
+test('a synthesized touch dblclick after a popup closes cannot reset the control underneath', async () => {
+  const menu = gesture(), below = gesture();
+  const double = { currentTarget: below.control, preventDefault() {} } as unknown as Parameters<typeof below.handlers.onDoubleClick>[0];
+  menu.tap(0);
+  below.tap(100);
+  below.handlers.onDoubleClick(double);
+  await tick(5);
+  assert.equal(below.calls(), 0);
+  below.tap(240);
+  below.handlers.onDoubleClick(double);
+  await tick(5);
+  assert.equal(below.calls(), 1);
+  const mouse = below.event(450);
+  Object.assign(mouse, { pointerType: 'mouse' });
+  below.handlers.onPointerDownCapture(mouse);
+  below.handlers.onDoubleClick(double);
+  assert.equal(below.calls(), 2);
+});

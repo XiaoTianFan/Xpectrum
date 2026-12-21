@@ -201,6 +201,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
           (result.changed ||
             timed ||
             effect.kind === 'coloration' ||
+            effect.kind === 'systems' ||
             effect.kind === 'streaming' ||
             effect.kind === 'stems' ||
             (effect.kind === 'mixing' && effect.delay)) &&

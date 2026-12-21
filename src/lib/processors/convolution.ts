@@ -1,11 +1,11 @@
 import { fft, inverseFft } from '../fft';
 
-// A centered, real even (EQ) or odd (Hilbert) impulse can filter two
+// Real even (EQ), odd (Hilbert), and causal impulses can filter two
 // independent streams in a single complex transform. A plan is consumed
 // synchronously before another plan reuses the worker's scratch memory.
 export type Convolution = ((
   impulse: Float64Array,
-  odd?: boolean,
+  odd?: boolean | 'causal',
 ) => {
   re: Float64Array;
   im: Float64Array;
@@ -32,7 +32,13 @@ export const portableConvolution: Convolution = (impulse, odd = false) => {
     im,
     run() {
       fft(re, im);
-      if (odd) {
+      if (odd === 'causal') {
+        for (let j = 0; j < n; j++) {
+          const x = re[j], y = im[j];
+          re[j] = x * impulse[j] - y * imag[j];
+          im[j] = y * impulse[j] + x * imag[j];
+        }
+      } else if (odd) {
         for (let j = 0; j < n; j++) {
           const x = re[j];
           re[j] = -im[j] * w[j];
@@ -50,7 +56,7 @@ export const portableConvolution: Convolution = (impulse, odd = false) => {
 
 type Exports = {
   memory: WebAssembly.Memory;
-  allocate(n: number): number;
+  allocate(n: number, complex: number): number;
   prepare(odd: number): void;
   run(odd: number): void;
   source(): number;
@@ -64,12 +70,13 @@ export function simdConvolution(instance: WebAssembly.Instance): Convolution {
   const plan: Convolution = (impulse, odd = false) => {
     const n = impulse.length;
     if (n > 262144) return portableConvolution(impulse, odd);
-    const offset = api.allocate(n);
+    const mode = odd === 'causal' ? 2 : Number(odd);
+    const offset = api.allocate(n, Number(mode === 2));
     const re = new Float64Array(api.memory.buffer, offset, n);
     const im = new Float64Array(api.memory.buffer, offset + n * 8, n);
     re.set(impulse);
-    api.prepare(+odd);
-    return { re, im, run: () => api.run(+odd) };
+    api.prepare(mode);
+    return { re, im, run: () => api.run(mode) };
   };
   plan.split = (d, w) => {
     const max = 32768 / d;

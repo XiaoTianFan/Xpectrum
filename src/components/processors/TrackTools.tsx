@@ -28,7 +28,7 @@ import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
   Scaling, Orbit, Layers, SlidersVertical, Mic, Blend, RadioTower, ListFilter,
-  Trees, Cloud,
+  Trees, Cloud, Speaker,
   Bandage,
   Speech,
   Wind,
@@ -44,6 +44,7 @@ import {
 } from 'lucide-react';
 import './tools.css';
 
+const SystemControls=lazy(()=>import('./Systems'));
 const StreamingControls=lazy(()=>import('./Streaming'));
 
 const toolGroups = [
@@ -90,7 +91,7 @@ const toolGroups = [
       ['stems', Layers],
     ],
   },
-  {label:'Listening and emulation',tools:[['streaming',Cloud]]},
+  {label:'Listening and emulation',tools:[['streaming',Cloud],['systems',Speaker]]},
 ] as const;
 
 function TargetControls({ value }: { value: Target }) {
@@ -313,6 +314,10 @@ export function TrackTools({ close }: { close: () => void }) {
                 <ColorationControls value={effect} rate={rate} />
               ) : effect.kind === 'dewind' || effect.kind === 'dereverb' || effect.kind === 'debreath' ? (
                 <Cleanup value={effect} learning={listening && !auto.error} />
+              ) : effect.kind==='systems'? (
+                <Suspense fallback={<p>Loading sound systems…</p>}>
+                  <SystemControls value={effect} rate={rate} mono={audio.numberOfChannels===1} report={prepared?.hardware}/>
+                </Suspense>
               ) : effect.kind==='streaming'? (
                 <Suspense fallback={<p>Loading streaming presets…</p>}>
                   <StreamingControls value={effect} rate={rate} preview={prepared} pending={auto.pending} percent={auto.percent}/>

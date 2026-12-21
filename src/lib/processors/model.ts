@@ -1,4 +1,5 @@
 import { defaultStreaming, type Streaming } from '../listening/stream';
+import {defaultSystems,type HardwareReadings,type Systems} from '../listening/hardware';
 import type { Delivery } from '../listening/delivery';
 import type { PlaybackReport } from '../listening/streamLevels';
 import { defaultMatch, type AmbienceMatch } from './ambienceMatch';
@@ -37,6 +38,7 @@ export type Effect =
   | Stretch
   | Mixing
   | Streaming
+  | Systems
   | Debreath
   | AmbienceMatch
   | Deplosive
@@ -59,6 +61,7 @@ export const toolsFor = (rate: number): Tools => ({
   gate: defaultGate,
   mixing: defaultMixing,
   streaming: defaultStreaming,
+  systems: defaultSystems,
   ambience: defaultMatch,
   deplosive: defaultDeplosive,
   debreath: { kind: 'debreath', sensitivity: 50, mode: 'attenuate', reduction: 12, fade: 18 },
@@ -95,6 +98,7 @@ export type Rendered = {
   report?: TargetReport;
   delivery?: Delivery;
   playback?: PlaybackReport;
+  hardware?: HardwareReadings;
   peak: number;
   overs?: number;
   trace?: Trace;

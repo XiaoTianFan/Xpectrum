@@ -13,6 +13,7 @@ export const titles: Record<Panel, string> = {
   stems: 'Stem separation',
   mixing: 'Mixing',
   streaming: 'Streaming Preview',
+  systems: 'Sound Systems',
   deplosive: 'De-plosive',
   debreath: 'De-breath',
   dereverb: 'De-reverb',

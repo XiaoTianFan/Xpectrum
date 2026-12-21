@@ -6,15 +6,16 @@ use std::arch::wasm32::*;
 use std::f64::consts::PI;
 
 thread_local! {
-    // Real, imaginary, coefficient, cosine, sine.
-    static PLAN: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+    // Real, imaginary, real coefficient, cosine, sine, optional imaginary coefficient.
+    static PLAN: std::cell::RefCell<(usize, Vec<f64>)> = const { std::cell::RefCell::new((0, Vec::new())) };
 }
 
 #[no_mangle]
-pub fn allocate(n: usize) -> *mut f64 {
+pub fn allocate(n: usize, complex: bool) -> *mut f64 {
     assert!(n >= 4 && n <= 1 << 18 && n.is_power_of_two());
-    PLAN.with_borrow_mut(|v| {
-        v.resize(5 * n, 0.);
+    PLAN.with_borrow_mut(|(size, v)| {
+        *size = n;
+        v.resize(if complex { 6 * n } else { 5 * n }, 0.);
         v[..2 * n].fill(0.);
         v.as_mut_ptr()
     })
@@ -29,7 +30,7 @@ unsafe fn put(x: *mut f64, j: usize, value: v128) {
     v128_store(x.add(j).cast(), value);
 }
 
-// The single plan owns all five planes. Every stage h is a power of
+// The single plan owns all transform planes. Every stage h is a power of
 // two >= 2, so a full vector at b + j + h is always within the block.
 unsafe fn transform<const REVERSE: bool>(p: *mut f64, n: usize) {
     let i = p.add(n);
@@ -75,10 +76,10 @@ unsafe fn transform<const REVERSE: bool>(p: *mut f64, n: usize) {
 }
 
 #[no_mangle]
-pub fn prepare(odd: bool) {
-    PLAN.with_borrow_mut(|v| {
-        let n = v.len() / 5;
-        assert!(n >= 4);
+pub fn prepare(mode: u32) {
+    PLAN.with_borrow_mut(|(size, v)| {
+        let n = *size;
+        assert!(n >= 4 && (mode < 2 || v.len() == 6 * n));
         let mut h = 2;
         while h < n {
             for j in 0..h {
@@ -89,9 +90,12 @@ pub fn prepare(odd: bool) {
             h *= 2;
         }
         unsafe { transform::<false>(v.as_mut_ptr(), n) };
-        let base = if odd { n } else { 0 };
+        let base = if mode == 1 { n } else { 0 };
         for j in 0..n {
             v[2 * n + j] = v[base + j] * (2. / n as f64);
+            if mode == 2 {
+                v[5 * n + j] = v[n + j] * (2. / n as f64);
+            }
         }
     })
 }
@@ -107,10 +111,10 @@ fn combine(a: v128, w: v128) -> v128 {
 }
 
 #[no_mangle]
-pub fn run(odd: bool) {
-    PLAN.with_borrow_mut(|v| unsafe {
-        let n = v.len() / 5;
-        assert!(n >= 4);
+pub fn run(mode: u32) {
+    PLAN.with_borrow_mut(|(size, v)| unsafe {
+        let n = *size;
+        assert!(n >= 4 && (mode < 2 || v.len() == 6 * n));
         let r = v.as_mut_ptr();
         let i = r.add(n);
         let coeff = i.add(n);
@@ -119,7 +123,15 @@ pub fn run(odd: bool) {
             let w = get(coeff, j);
             let x = combine(get(r, j), w);
             let y = combine(get(i, j), w);
-            if odd {
+            if mode == 2 {
+                // A causal response needs both quadratures. Convolving
+                // (L + iR) with a real impulse still keeps L/R independent.
+                let q = get(r.add(5 * n), j);
+                let u = combine(get(r, j), q);
+                let z = combine(get(i, j), q);
+                put(r, j, f64x2_sub(x, z));
+                put(i, j, f64x2_add(y, u));
+            } else if mode == 1 {
                 put(r, j, f64x2_neg(y));
                 put(i, j, x);
             } else {

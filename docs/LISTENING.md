@@ -109,3 +109,73 @@ to an existing source.
 * Apply writes decoded PCM plus simulated playback gain. Export a
   32-bit float WAV to keep it without another lossy generation. Exporting
   a lossy format afterwards deliberately adds a second encode.
+
+## Sound Systems
+
+Pick a family and a system. **Listening through** is optional compensation for
+the headphones on your ears. Use **Flat reference** to audition on neutral
+monitors or print the effect for other people. **Apply edit** includes any
+monitor correction you select. Enable binaural speakers for headphones and
+turn them off when listening over actual speakers. For a level-controlled
+comparison use **Match input loudness**, then adjust the final trim if needed.
+The output can exceed digital full scale and remains floating point.
+
+### What is measured
+
+* 36 headphone profiles use [AutoEq](https://github.com/jaakkopasanen/AutoEq/tree/7ae0f56d53074872b028649617a22bbb4232feb7/results)
+  measurement-minus-target data. The sign matters. A positive deviation
+  adds that coloration. Each profile is centered across 400–1,400 Hz,
+  smoothed on a log scale and tapered above 10 kHz where placement
+  uncertainty is large. The [profile manifest and generator](../dsp/listening/headphones.py)
+  gives the reference behind each listening name, including the original
+  lab and fixture. Different fixtures, ear shapes, seals, adaptive DSP and
+  wireless modes limit the accuracy of a comparison.
+* [Bill Gardner and Keith Martin's KEMAR measurements](https://sound.media.mit.edu/resources/KEMAR.html)
+  from the MIT Media Lab provide interaural timing and level differences
+  for the horizontal plane from 5° to 60°. The
+  [generator](../dsp/listening/spatial.py) reads the diffuse-field responses.
+  Only the differences between ears contribute to the model. A symmetric
+  two-speaker matrix, a fractional delay and frequency-dependent head
+  shadow give crossfeed on stereo material. The matrix diagonalizes in
+  mid/side, so it takes two convolutions. This is one listener geometry.
+* Pocket stereo, Orbit Ultra and Prism P use broad tonal landmarks from
+  the [DXOMARK phone playback comparison](https://www.dxomark.com/apple-iphone-15-pro-max-audio-test/).
+  Nordic 3 and 5 use the low-frequency limits in the
+  [8010A](https://www.genelec.com/8010a) and
+  [8030C](https://www.genelec.com/8030c) specifications.
+  The [NS-10 measurements](https://www.soundonsound.com/reviews/yamaha-ns10-story)
+  informed the sealed two-way response. The rest of these curves, their
+  dynamics, cars, toy and other enclosures are design approximations.
+
+### What is synthesized
+
+* The tone graph shows the filter in dB, before room reflections, speaker
+  geometry and output trim. A smooth bounded inverse corrects for the
+  listening headphones, and **Restore limit** restricts boosts where
+  they have little response. Identical source and target curves cancel.
+  Log-frequency shape-preserving interpolation and a minimum-phase FIR
+  implement the correction at the file's sample rate. A causal
+  overlap-add convolution avoids symmetric pre-ringing.
+* Pressure on small drivers is modeled with linked level detection and
+  extra weight on bass excursion. The character stage processes the
+  nonlinear residual with oversampling. The direct path retains its
+  original bandwidth. The level plot shows a steady-state approximation.
+  The green timeline trace shows the actual dynamic gain reduction.
+* Reflections start with discrete early paths, followed by an eight-line
+  orthogonal [feedback delay network](https://www.dsprelated.com/freebooks/pasp/Feedback_Delay_Networks_FDN.html).
+  Its damping shortens high-frequency decay. RT60 describes mid-band
+  decay. Presets from cabins to the hall are synthetic spaces. The track
+  keeps its original channel count and length, including at the end of
+  a reverb tail.
+* Wired telephone applies an 8 kHz [G.711 μ-law](https://www.itu.int/rec/T-REC-G.711/en)
+  round trip and a [narrow speech band](https://www.itu.int/rec/T-REC-P.310).
+  FM uses the audio-band limit in [BS.450](https://www.itu.int/rec/R-REC-BS.450).
+  The [tape effects](https://www.soundonsound.com/techniques/analogue-warmth)
+  combine a head bump, saturation and a shared, repeatable capstan time
+  variation rendered with a band-limited interpolator. Radio and tape
+  models are creative simulations.
+
+Rebuild the two measured data tables with Python 3 by running
+`python dsp/listening/headphones.py` and `python dsp/listening/spatial.py`
+from the repository root. The production app uses the bundled data offline.
+See [attributions](../public/third-party-notices.txt).

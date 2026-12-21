@@ -1,6 +1,10 @@
 import type { MouseEvent, PointerEvent } from 'react';
 
 type Tap = { x: number; y: number; time: number; pointer: number };
+// Chromium can synthesize a double-click on a different control that
+// appeared under the finger after the first tap closed a popup. Touch
+// and pen already have a same-element recognizer below.
+const contact = new WeakSet<Element>();
 const touches = new WeakMap<Element, { start?: Tap; last?: Tap }>();
 
 // Selecting an item separates two taps on the same picker trigger.
@@ -19,9 +23,11 @@ export function parameterReset(reset: () => void, disabled = false) {
     onDoubleClick(e: MouseEvent) {
       if (disabled || e.currentTarget.closest('fieldset:disabled')) return;
       e.preventDefault();
-      reset();
+      if (!contact.has(e.currentTarget)) reset();
     },
     onPointerDownCapture(e: PointerEvent) {
+      if (e.pointerType === 'mouse') contact.delete(e.currentTarget);
+      else contact.add(e.currentTarget);
       if (disabled || !e.isPrimary || e.button !== 0 || e.pointerType === 'mouse' ||
           e.currentTarget.closest('fieldset:disabled')) return cancel(e);
       const start = { x: e.clientX, y: e.clientY, time: e.timeStamp, pointer: e.pointerId };

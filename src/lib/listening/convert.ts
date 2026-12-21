@@ -19,6 +19,7 @@ export function convertDelivery(
   codec: WebAssembly.Module | undefined,
   kernel: WebAssembly.Module | undefined,
   write: (page: Pcm, from: number) => void,
+  pcmCode?: (sample: number) => number,
 ) {
   const source = planes[0].length;
   const dst = v.rate || rate;
@@ -48,7 +49,8 @@ export function convertDelivery(
           const packet = encoder.push(input, i, Math.min(encoder.frame, count - i));
           if (packet[0].length) yield packet;
         }
-      } else if (v.depth === 32) yield input;
+      } else if (pcmCode) yield input.map((x) => x.map(pcmCode));
+      else if (v.depth === 32) yield input;
       else {
         // Integer FLAC and ALAC decode to exactly these PCM codes. Avoid
         // dither so representable input remains bit-transparent.
