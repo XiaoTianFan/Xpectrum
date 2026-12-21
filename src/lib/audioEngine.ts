@@ -2,7 +2,8 @@ import type { AudioHistoryState } from '../store';
 import { BINS, BLOCK, frameCount, HOP_SIZE, WINDOW_SIZE } from './dsp/kernel';
 import { editSpans, FrameSpan } from './dsp/mask';
 import { bandRadius, checkBand, type BandCut } from './dsp/bandCut';
-import { PcmAudio } from './dsp/pcm';
+import { PAGE_SIZE, PcmAudio } from './dsp/pcm';
+import type { Wave } from './dsp/wave';
 import { runJobs, JobProgress } from './dsp/pool';
 import { BlockResult, Gain, inputSpan, JobFactory } from './dsp/process';
 
@@ -78,6 +79,35 @@ function spectrumFromBlocks(buffer: PcmAudio, blocks: BlockResult[], previous?: 
   }
   const peakPower = tiles.reduce((peak, tile) => Math.max(peak, tile.peakPower), 0);
   return { tiles, peakPower, frames: frameCount(buffer.length), channels: buffer.numberOfChannels };
+}
+
+// Read only when a worker has capacity, even on very long recordings.
+// A tile owns a whole number of PCM pages. The last one also owns the
+// partial hop past the final full analysis window.
+export async function analyzeWave(wave: Wave, read: (offset: number, bytes: number) => Promise<DataView>, progress: JobProgress) {
+  const { channels, rate: sampleRate, length: sampleCount, stride, offset } = wave;
+  const frames = frameCount(sampleCount);
+  const jobs: JobFactory[] = [];
+  for (let start = 0; start < frames; start += BLOCK) {
+    const end = Math.min(start + BLOCK, frames);
+    const input = inputSpan({ start, end }, frames, false);
+    const count = end === frames ? sampleCount - input.start : input.length;
+    jobs.push(async () => ({
+      start, end, frames, sampleRate, sampleCount, samples: [],
+      wave: { format: wave, bytes: await read(offset + input.start * stride, count * stride) },
+    }));
+  }
+  const blocks = await runJobs(jobs, progress);
+  const planes = Array.from({ length: channels }, () => [] as Float32Array[]);
+  for (const block of blocks) {
+    const count = block.start + BLOCK >= frames ? sampleCount - block.start * HOP_SIZE : BLOCK * HOP_SIZE;
+    block.decoded.forEach((samples, c) => {
+      for (let i = 0; i < count; i += PAGE_SIZE) planes[c].push(samples.subarray(i, Math.min(i + PAGE_SIZE, count)));
+    });
+  }
+  const audioBuffer = PcmAudio.fromPages(planes, sampleRate, sampleCount);
+  return { audioBuffer, spectrogram: spectrumFromBlocks(audioBuffer, blocks), frames,
+    bins: BINS, duration: audioBuffer.duration, sampleRate, channels };
 }
 
 export async function processAudioToSpectrogram(source: AudioBuffer | PcmAudio, progress?: JobProgress) {

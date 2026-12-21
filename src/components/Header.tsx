@@ -2,11 +2,10 @@ import { editorDuration } from '../lib/processors/mixing';
 import { ChangeEvent, type RefObject, useEffect, useRef, useState } from 'react';
 import { Activity, AudioLines, SlidersVertical, FolderOpen, Video, X, ArrowUpRight } from 'lucide-react';
 import { useAppStore } from '../store';
-import { processAudioToSpectrogram, warmUpDsp } from '../lib/audioEngine';
 import { stopLiveInput } from '../lib/audioSession';
 import type { ImportedRecording } from '../lib/recordings';
 import { RecordingBar } from './RecordingBar';
-import { AudioImportError, decodeMediaFile } from '../lib/importAudio';
+import { AudioImportError, openMedia } from '../lib/importAudio';
 import { formatTime } from '../lib/spectrogramView';
 
 export type View = 'spectrogram' | 'metering';
@@ -52,7 +51,6 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
     // waiting for the live controls to unmount. Cancelling the picker keeps it.
     stopLiveInput();
     onOpen();
-    warmUpDsp();
     const controller = new AbortController();
     importRef.current = controller;
     const { signal } = controller;
@@ -71,8 +69,7 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
           return { signal, update: (part: number) => setProgress(step + ' · ' + Math.round(part * 100) + '%') };
         };
         try {
-          const { pcm, sourceDepth, tracks: next, video: picture } = await decodeMediaFile(file, phase('Reading audio'), track);
-          const analysis = await processAudioToSpectrogram(pcm, phase('Analyzing audio'));
+          const { analysis, sourceDepth, tracks: next, video: picture } = await openMedia(file, phase, track);
           if (signal.aborted) return;
           const sourceFileName = next && next.labels.length > 1
             ? file.name.replace(/(\.[^.]*)?$/, ' - track ' + (next.selected + 1) + '$1')
@@ -126,10 +123,7 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
               Validate the selected bytes instead of relying on the provider's MIME tag. */}
           <input type="file" multiple aria-label="Open local audio or video files"
             ref={fileInputRef} onChange={handleFileChange} hidden />
-          <button className="utility-button open-button" title="Open audio or video files locally in this browser" disabled={isProcessing} onClick={() => {
-            fileInputRef.current?.click();
-            warmUpDsp();
-          }}>
+          <button className="utility-button open-button" title="Open audio or video files locally in this browser" disabled={isProcessing} onClick={() => fileInputRef.current?.click()}>
             <FolderOpen size={18} aria-hidden="true" /><span>{hasFiles ? 'Open another' : 'Open'}</span>
           </button>
         </div>

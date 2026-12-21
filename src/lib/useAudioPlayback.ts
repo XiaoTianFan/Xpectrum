@@ -1,3 +1,4 @@
+import { registerPlaybackModule } from './playbackModule';
 import { editorDuration, extendedMix, mixTimeScale } from './processors/mixing';
 import { activeAlignment, alignedAudio, playbackMap as previewWarp } from './processors/alignedPlayback';
 import { offsetBetween } from './processors/alignment';
@@ -392,7 +393,7 @@ async function ensurePlaybackGraph(buffer: PcmAudio, stream: boolean) {
   if (!workletNode) {
     // Cache the module per context. Pausing during download must not connect
     // the output until the next Play, or register the processor twice.
-    playbackModule ??= context.audioWorklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=9`);
+    playbackModule ??= registerPlaybackModule(context.audioWorklet);
     try {
       await playbackModule;
     } catch (error) {

@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { AudioSample, AudioSampleSource, BufferTarget, MovOutputFormat, Output } from 'mediabunny';
-import { decodeAudioFile, decodeMediaFile, sourceChannels } from './importAudio';
+import { processAudioToSpectrogram } from './audioEngine';
+import { BLOCK, HOP_SIZE, WINDOW_SIZE } from './dsp/kernel';
+import { openMedia, decodeAudioFile, decodeMediaFile, sourceChannels } from './importAudio';
 import { trackBounds } from './trackTiming';
 import { PAGE_SIZE } from './dsp/pcm';
 
@@ -67,6 +69,70 @@ test('WAV decoding ignores the MIME tag and supports PCM, float, WAVE_EXTENSIBLE
       }
     }
   }
+});
+
+test('overlapped WAV tiles match the standalone decoder and the full spectrum, including the last hop', async () => {
+  const tile = BLOCK * HOP_SIZE;
+  assert.equal(tile % PAGE_SIZE, 0);
+  for (const [bits, float, length, channels] of [
+    [8, false, 1, 1], [16, false, WINDOW_SIZE - 1, 2], [24, false, tile + WINDOW_SIZE - 1, 2],
+    [24, false, tile + WINDOW_SIZE, 1], [32, false, tile * 2, 2], [32, true, 4 * tile + 13, 2],
+    [64, true, tile * 3 + WINDOW_SIZE + 11, 2], [24, false, PAGE_SIZE + 3, 6],
+  ] as const) {
+    const raw = makeWave(bits, float, true, length, channels);
+    if (float) {
+      const view = new DataView(raw);
+      for (const [i, value] of [NaN, Infinity, -Infinity, 2.25, -1.5].entries()) {
+        if (bits === 32) view.setFloat32(80 + i * 4, value, true);
+        else view.setFloat64(80 + i * 8, value, true);
+      }
+    }
+    const file = new File([raw], 'raw');
+    const reference = await processAudioToSpectrogram(await decodeAudioFile(file));
+    const signal = new AbortController().signal;
+    const progress: number[] = [];
+    const { analysis, pcm, sourceDepth } = await openMedia(file, () => ({
+      signal, update(value) { progress.push(value); },
+    }));
+    assert.equal(analysis.audioBuffer, pcm);
+    assert.equal(pcm.length, length);
+    assert.equal(pcm.sampleRate, 44100);
+    assert.equal(sourceDepth, bits);
+    assert.equal(analysis.channels, Math.min(channels, 2));
+    assert.deepEqual(pcm.planes, reference.audioBuffer.planes);
+    assert.deepEqual(analysis.spectrogram, reference.spectrogram);
+    assert.equal(progress.at(-1), 1);
+    if (channels <= 2) assert.deepEqual(progress, progress.slice().sort((a, b) => a - b));
+    if (channels > 2) assert.equal((await sourceChannels(pcm)({signal, update() {}})).numberOfChannels, channels);
+  }
+});
+
+test('cancelled or unreadable WAV imports stop scheduling and release the worker queue', async () => {
+  const raw = makeWave(16, false, false, 15 * BLOCK * HOP_SIZE);
+  const file = new File([raw], 'recording.wav');
+  const controller = new AbortController();
+  const slice = file.slice.bind(file);
+  let reads = 0;
+  file.slice = (start, end) => {
+    assert.ok(end - start < 550000);
+    reads++;
+    return slice(start, end);
+  };
+  await assert.rejects(openMedia(file, () => ({
+    signal: controller.signal, update() { controller.abort(); },
+  })), { name: 'AbortError' });
+  assert.ok(reads <= 9);
+  const job = () => ({ signal: new AbortController().signal, update() {} });
+  reads = 0;
+  file.slice = (start, end) => {
+    reads++;
+    if (start) throw new Error('file unavailable');
+    return slice(start, end);
+  };
+  await assert.rejects(openMedia(file, job), /could not be read/);
+  assert.ok(reads <= 9);
+  const next = new File([makeWave(24, false, false, 711)], 'next.wav');
+  assert.equal((await openMedia(next, job)).analysis.audioBuffer.length, 711);
 });
 
 test('imports are paged, bounded and cancellable', async () => {

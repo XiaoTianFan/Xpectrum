@@ -1,3 +1,5 @@
+import { type Wave, waveChannel } from './dsp/wave';
+import { analyzeWave, processAudioToSpectrogram } from './audioEngine';
 import { PAGE_SIZE, PcmAudio } from './dsp/pcm';
 import { foldChannel, mixDecoded, SourcePeaks } from './dsp/surround';
 import type { JobProgress } from './dsp/pool';
@@ -23,16 +25,6 @@ async function read(file: Blob, start: number, length: number, progress?: JobPro
   if (bytes.byteLength !== length) throw new AudioImportError(truncated);
   return new DataView(bytes);
 }
-
-type Wave = {
-  channels: number;
-  rate: number;
-  bits: number;
-  float: boolean;
-  stride: number;
-  offset: number;
-  length: number;
-};
 
 // Identify the container by its bytes. Files providers can supply an empty MIME
 // type, application/octet-stream, or a filename without an extension.
@@ -93,24 +85,10 @@ function waveFormat(format: DataView, offset: number, bytes: number): Wave | nul
   return { channels, rate, bits, float, stride, offset, length: bytes / stride };
 }
 
-function sampleReader(wave: Wave) {
-  if (wave.float) return wave.bits === 32
-    ? (data: DataView, i: number) => data.getFloat32(i, true)
-    : (data: DataView, i: number) => data.getFloat64(i, true);
-  switch (wave.bits) {
-    case 8: return (data: DataView, i: number) => (data.getUint8(i) - 128) / 128;
-    case 16: return (data: DataView, i: number) => data.getInt16(i, true) / 32768;
-    case 24: return (data: DataView, i: number) =>
-      (data.getUint16(i, true) + data.getInt8(i + 2) * 65536) / 8388608;
-    default: return (data: DataView, i: number) => data.getInt32(i, true) / 2147483648;
-  }
-}
-
 async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress, discrete=false) {
   const { channels, rate, length, offset, stride } = wave;
   const peaks = !discrete && channels > 2 ? new SourcePeaks(channels) : undefined;
   const planes = Array.from({ length: discrete ? channels : Math.min(2, channels) }, () => [] as Float32Array[]);
-  const sample = sampleReader(wave);
   // Cap encoded scratch at 1 MiB, independent of duration. Write directly into
   // history pages so a full-size interleaved buffer is never needed.
   const block = Math.floor(1048576 / stride / PAGE_SIZE) * PAGE_SIZE;
@@ -118,13 +96,9 @@ async function decodeWave(file: Blob, wave: Wave, progress?: JobProgress, discre
     const count = Math.min(block, length - start);
     const bytes = await read(file, offset + start * stride, count * stride, progress);
     for (let channel = 0; channel < channels; channel++) {
-      let i = channel * (wave.bits / 8);
+      const samples = waveChannel(wave, bytes, channel);
       for (let page = 0; page < count; page += PAGE_SIZE) {
-        const pcm = new Float32Array(Math.min(PAGE_SIZE, count - page));
-        for (let j = 0; j < pcm.length; j++, i += stride) {
-          const value = sample(bytes, i);
-          pcm[j] = Number.isFinite(value) && Math.abs(value) <= 3.402823466e38 ? value : 0;
-        }
+        const pcm = samples.subarray(page, page + PAGE_SIZE);
         peaks?.capture(channel, pcm, start + page);
         if (channel < planes.length) planes[channel].push(pcm);
         else {
@@ -173,8 +147,20 @@ function mayContainVideo(file: File, head: DataView) {
 const originals=new WeakMap<PcmAudio,(job:JobProgress)=>Promise<PcmAudio>>();
 export const sourceChannels=(audio:PcmAudio)=>originals.get(audio);
 
-export async function decodeMediaFile(file: File, progress?: JobProgress, track?: number): Promise<DecodedMedia> {
-  const result=await decode(file,progress,track,false);
+type Analysis = Awaited<ReturnType<typeof processAudioToSpectrogram>>;
+type Phase = (label: string) => JobProgress;
+
+// The editor needs both immutable PCM and a spectrum. The common WAV
+// path can produce both in one pass, preserving the standalone decoder
+// for file conversion, original multichannel exports and video containers.
+export async function openMedia(file: File, phase: Phase, track?: number) {
+  const media = await decodeMediaFile(file, phase('Reading audio'), track, phase);
+  const analysis = media.analysis ?? await processAudioToSpectrogram(media.pcm, phase('Analyzing audio'));
+  return { ...media, analysis };
+}
+
+export async function decodeMediaFile(file: File, progress?: JobProgress, track?: number, phase?: Phase) {
+  const result = await decode(file, progress, track, false, phase);
   if(result.pcm.sourcePeaks){
     const selected=result.tracks?.selected??track;
     originals.set(result.pcm,async job=>(await decode(file,job,selected,true)).pcm);
@@ -182,10 +168,16 @@ export async function decodeMediaFile(file: File, progress?: JobProgress, track?
   return result;
 }
 
-async function decode(file:File,progress:JobProgress|undefined,track:number|undefined,discrete:boolean):Promise<DecodedMedia>{
+async function decode(file: File, progress: JobProgress | undefined, track: number | undefined,
+  discrete: boolean, phase?: Phase): Promise<DecodedMedia & { analysis?: Analysis }> {
   if (!file.size) throw new AudioImportError('The file is empty. Download a local copy in Files and try again.');
   const head = await read(file, 0, Math.min(65536, file.size), progress);
   const wave = await waveHeader(file, head, progress);
+  if (phase && wave && wave.channels <= 2) {
+    const job = phase('Reading and analyzing audio');
+    const analysis = await analyzeWave(wave, (offset, length) => read(file, offset, length, job), job);
+    return { pcm: analysis.audioBuffer, sourceDepth: wave.bits, analysis };
+  }
   if (wave) return { pcm: await decodeWave(file, wave, progress, discrete), sourceDepth: wave.bits };
 
   let source: Blob = file;

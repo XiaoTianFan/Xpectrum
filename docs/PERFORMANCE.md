@@ -9,6 +9,51 @@ every edit. The new command analyzes the affected windows, applies the
 spectral change, and replaces only overlapping PCM pages and display tiles.
 A full-track frequency selection can reuse a single column of gain weights.
 
+## First open and Play
+
+On page load, the app starts the bounded spectrogram worker pool and compiles
+one shared WebAssembly module. The small playback processor is included with
+the app. The browser registers it on the output context created by **Play**.
+A same-origin script is available if the browser blocks blob modules. Neither
+startup nor file import acquires a microphone or opens the output device.
+The video and M4A readers load during idle time. Stem models and export codecs
+stay on demand.
+
+For mono and stereo PCM or floating-point WAV, the pool now decodes each tile
+and calculates its spectrum in one pass. Reads start only when a worker has
+capacity, with at most two jobs per worker. A tile reads three extra hops for
+the analysis windows. Only its own audio enters history, including the final
+partial hop at the end of the file. Multichannel originals still have their
+own downmix, channel peak index and optional discrete export.
+
+These are cold-page medians in milliseconds from five fresh browser contexts
+per file, before and after the startup change. The baseline is `42526b6`.
+The phones were simulated with a 393 × 768 touch viewport on Linux, using
+WebKit 26.5 and Chromium 156. Each same-origin server request waited 150 ms.
+The page had 780 ms after first rendering to prepare, with external fonts
+disabled. The test set the file input directly, with no extra time spent in
+a file picker. **Open** runs from the change event to the enabled Play button.
+**Play** runs from the click to posting the play command to the worklet.
+It excludes downstream audio hardware latency.
+
+| Browser | Stereo file | Open before | Open after | Play before | Play after |
+| --- | --- | ---: | ---: | ---: | ---: |
+| WebKit | 6 s WAV, 16-bit | 230 | 88 | 191 | 46 |
+| WebKit | 185 s WAV, 24-bit | 513 | 427 | 196 | 44 |
+| WebKit | 6 s MP3 | 217 | 110 | 184 | 34 |
+| WebKit | 6 s MOV, AAC | 435 | 277 | 174 | 49 |
+| Chromium | 6 s WAV, 16-bit | 206 | 58 | 180 | 25 |
+| Chromium | 185 s WAV, 24-bit | 465 | 271 | 174 | 24 |
+| Chromium | 6 s MP3 | 203 | 73 | 175 | 25 |
+| Chromium | 6 s MOV, AAC | 263 | 89 | 182 | 35 |
+
+After warm-up, these files needed no further app downloads on Open or Play.
+A user who opens a file immediately may still wait for an in-flight request.
+Cloud file providers, device wake-up and actual iOS audio routing can add
+latency. The older release `aa664a3` also fetched the processor on the first
+Play. The measurements isolate avoidable waits, without establishing that
+one specific earlier release caused a slowdown.
+
 ## Measurements
 
 The reference is [the merge of PR #1](https://github.com/XiaoTianFan/Xpectrum/commit/230342cc3154cb146d4b653966ea958a37b94c20).

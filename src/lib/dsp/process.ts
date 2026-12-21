@@ -1,3 +1,4 @@
+import { waveChannel, type Wave } from './wave';
 import type { ChannelStrategy, SelectionArea } from '../../store';
 import { BINS, normalization, HOP_SIZE, Kernel, OVERLAP, WINDOW_SIZE } from './kernel';
 import { extendMask, fillMask, FrameSpan, melMap } from './mask';
@@ -19,16 +20,18 @@ export interface Job extends FrameSpan {
   sampleRate: number;
   sampleCount: number;
   samples: Float32Array[];
+  wave?: { format: Wave; bytes: DataView };
   gain?: Gain;
   band?: BandCut;
 }
 
-export type JobFactory = (recycled?: Float32Array[]) => Job;
+export type JobFactory = (recycled?: Float32Array[]) => Job | Promise<Job>;
 
 export interface BlockResult {
   start: number;
   levels: Uint16Array;
   peaks: Float32Array;
+  decoded?: Float32Array[];
   patch?: AudioPatch;
   dirty?: ReturnType<typeof fillMask>;
   clippedSamples: number;
@@ -59,12 +62,17 @@ export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame:
 
 export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   const { start, end, frames, sampleRate, gain, band } = job;
-  const height = BINS / job.samples.length;
+  const decoded = job.wave && Array.from({ length: job.wave.format.channels }, (_, c) =>
+    waveChannel(job.wave.format, job.wave.bytes, c));
+  const input = decoded ?? job.samples;
+  const height = BINS / input.length;
   const count = end - start;
   const map = melMap(sampleRate, height);
   kernel.rowBins.set(map.bins);
   const peaks = new Float32Array(count);
   const result: BlockResult = { start, peaks, levels: kernel.levels, clippedSamples: 0 };
+
+  if (decoded) result.decoded = decoded;
 
   // Include the gain frames that contribute to the audio under this block's
   // analysis windows. Adjacent jobs read overlapping input but own disjoint PCM.
@@ -83,8 +91,8 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   // Include any trailing samples after the last full STFT window.
   const length = (band || gain) && end === frames ? remaining : Math.min(remaining, (count + OVERLAP) * HOP_SIZE);
   const owned = end === frames ? length : count * HOP_SIZE;
-  const samples = band ? filterBand(job.samples, Math.min(start * HOP_SIZE, bandRadius(sampleRate)),
-    length, band, sampleRate) : job.samples;
+  const samples = band ? filterBand(input, Math.min(start * HOP_SIZE, bandRadius(sampleRate)),
+    length, band, sampleRate) : input;
   if (band) result.patch = { start: start * HOP_SIZE, samples: [] };
   // One frequency selection is constant along the entire time axis.
   const repeated = gain?.selections.length === 1 && gain.selections[0].type === 'frequency';

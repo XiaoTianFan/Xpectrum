@@ -44,12 +44,15 @@ class Lane {
     await this.ready;
     const worker = this.worker;
     if (worker) {
-      const job = makeJob(this.recycled);
-      if (!job.gain) this.recycled = undefined;
+      const request = makeJob(this.recycled);
+      this.recycled = undefined;
+      const job = request instanceof Promise ? await request : request;
+      // Another outstanding job can retire this worker during a file read.
+      if (this.worker !== worker) return processBlock(await (fallback ??= loadKernel()), job);
       try {
         const reply = await new Promise<WorkerReply | undefined>(resolve => {
           this.waiting.set(id, resolve);
-          worker.postMessage({ id, ...job }, job.samples.map(s => s.buffer));
+          worker.postMessage({ id, ...job }, job.wave ? [job.wave.bytes.buffer] : job.samples.map(s => s.buffer));
         });
         if (reply && !('error' in reply)) {
           if (reply.recycled) this.recycled = reply.recycled;
@@ -63,7 +66,7 @@ class Lane {
     // without retiring a worker that still handles other jobs.
     fallback ??= loadKernel();
     await new Promise(resolve => setTimeout(resolve, 0));
-    return processBlock(await fallback, makeJob());
+    return processBlock(await fallback, await makeJob());
   }
 }
 
@@ -89,16 +92,24 @@ export function runJobs(jobs: JobFactory[], progress?: JobProgress) {
   let completed = 0;
   const work = pending.then(async () => {
     const active = jobs.length >= lanes.length * 2 ? lanes.concat(lanes) : lanes.slice(0, jobs.length);
+    let failed = false;
     const tasks = active.map(async lane => {
-      while (next < jobs.length) {
+      while (!failed && next < jobs.length) {
         if (progress?.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
         const i = next++;
-        results[i] = await lane.run(i, jobs[i]);
-        progress?.update(++completed / jobs.length);
+        try {
+          results[i] = await lane.run(i, jobs[i]);
+        } catch (error) {
+          failed = true;
+          throw error;
+        }
+        if (progress?.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
+        if (!failed) progress?.update(++completed / jobs.length);
       }
     });
     const done = await Promise.allSettled(tasks);
     for (const result of done) if (result.status === 'rejected') throw result.reason;
+    if (progress?.signal.aborted) throw new DOMException('Cancelled', 'AbortError');
     return results.filter((r): r is BlockResult => !!r);
   });
   pending = work.then(() => {}, () => {});
