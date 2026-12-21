@@ -6,7 +6,7 @@ import type { SampleSpan } from '../dsp/audition';
 import type { Point } from './warp';
 import type { NoiseGate, GateTrace } from './gate';
 
-export type DeEss = { kind: 'deess'; frequency: number; threshold: number; reduction: number; release: number };
+export type DeEss = { kind: 'deess'; frequency: number; threshold: number; reduction: number; attack: number; release: number };
 export { declip, type DeClip } from './peakRepair';
 export { peakTrace };
 export type Fade = {
@@ -217,7 +217,17 @@ export function deess(planes: Float32Array[], rate: number, opt: DeEss, mark?: M
       values[j] = Math.max(values[j], Math.min(opt.reduction, excess) * prominence);
     }
   }
-  for (let i = 1; i < values.length; i++) values[i] = Math.max(values[i], values[i - 1] * release);
+  // Follow the linked *target* in dB. A short burst can release only the
+  // amount it reached. Smoothing an already extended release instead would
+  // let reduction keep rising into the vowel that follows the sibilant.
+  // Zero keeps the original instantaneous response and short look-ahead.
+  const attack = opt.attack > 0 ? Math.exp((-1000 * step) / (rate * opt.attack)) : 0;
+  let prior = 0;
+  for (let i = 0; i < values.length; i++) {
+    const target = values[i];
+    values[i] = target > prior ? target + (prior - target) * attack : Math.max(target, prior * release);
+    prior = values[i];
+  }
   for (let i = values.length - 2; i >= 0; i--) values[i] = Math.max(values[i], values[i + 1] * 0.6);
   const { read, samples, offsets } = blockSamples(profiles, planes, rate, opt.frequency, step);
   let until = profiles.every((profile) => profile.band.length) ? n : 0;

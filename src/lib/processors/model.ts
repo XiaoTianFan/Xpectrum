@@ -60,7 +60,7 @@ export const toolsFor = (rate: number): Tools => ({
   dereverb: defaultDereverb,
   dewind: defaultDewind,
   coloration: defaultColoration(rate),
-  deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, release: 65 },
+  deess: { kind: 'deess', frequency: 6500, threshold: -30, reduction: 9, attack: 0, release: 65 },
   clipper: { kind: 'clipper', ceiling: -1, truePeak: false, soft: false, knee: 3, oversample: true },
   declip: { kind: 'declip', threshold: -0.3, strength: 100, maxMs: 4 },
   normalize: {kind:'normalize', target:-1, truePeak:false},

@@ -202,3 +202,39 @@ test('De-ess follows RMS excess, keeps center gain calibrated and preserves rela
     assert.ok(Math.abs(10 * Math.log10(power(left.subarray(sr / 10, sr * 0.9))) + 26) < 0.5);
   }
 });
+
+test('De-ess attack preserves the front of a consonant and releases only the reduction it reached', () => {
+  for (const sr of [8000, 16000, 44100, 48000, 96000, 192000]) {
+    const step = Math.round(sr / 1000);
+    const f = Math.min(6500, sr * 0.45);
+    const source = (ms: number) => Float32Array.from({ length: step * 520 + 7 }, (_, i) =>
+      i >= step * 60 && i < step * (60 + ms) ? 0.4 * Math.sin(2 * Math.PI * f * i / sr) : 0,
+    );
+    const dry = source(350);
+    let previous = 10;
+    for (const attack of [0, 5, 10, 25, 50]) {
+      const opt = { ...tools.deess, attack, frequency: f };
+      const x = dry.slice();
+      const right = x.map((v) => -v / 4);
+      const trace = deess([x, right], sr, opt);
+      const diff = (a: number, b: number) => 10 * Math.log10(
+        power(dry.subarray(a * step, b * step)) / power(x.subarray(a * step, b * step)),
+      );
+      const first = diff(60, 65);
+      assert.ok(first < previous - 0.3 && first > 0, sr + ' Hz ' + attack + ' ms ' + first + ' dB');
+      previous = first;
+      assert.ok(Math.abs(diff(300, 310) - opt.reduction) < 0.15);
+      assert.ok(x.every((v, i) => Math.abs(v + 4 * right[i]) < 1e-6));
+      assert.ok(trace.values.every((v) => v >= 0 && v <= opt.reduction));
+      if (attack === 0) assert.ok(first > 8.5);
+      if (attack >= 25) {
+        const short = source(11);
+        for (let i = 71 * step; i < 170 * step; i++) short[i] = 0.12 * Math.sin(2 * Math.PI * 180 * i / sr);
+        const a = deess([short], sr, { ...opt, release: 300 }).values;
+        assert.ok(Math.max(...a) < 4.8);
+        assert.ok(a.indexOf(Math.max(...a)) <= 74);
+      }
+    }
+    assert.ok(previous < 1.05);
+  }
+});

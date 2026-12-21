@@ -103,6 +103,16 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
           change={(reduction) => set({ ...v, reduction })}
         />
         <Slider
+          name="Attack"
+          unit="ms"
+          min={0}
+          max={50}
+          step={0.5}
+          value={v.attack}
+          neutral={d.attack}
+          change={(attack) => set({ ...v, attack })}
+        />
+        <Slider
           name="Release"
           unit="ms"
           min={5}
@@ -111,7 +121,7 @@ export function Additional({ effect: v, rate, mono }: { effect: Extra; rate: num
           neutral={d.release}
           change={(release) => set({ ...v, release })}
         />
-        <p>Drag either dashed line to set the band RMS threshold. Teal shading shows sibilance reduction.</p>
+        <p>A longer attack preserves more of the initial consonant. Drag a dashed line to set the band RMS threshold.</p>
       </>
     );
   }

@@ -94,8 +94,10 @@ test('De-ess can reconstruct single 64 ms blocks from both filter states without
   const memo = new Measurements(90000);
   for (const rate of [8000, 44100, 96000]) {
     const input = dry(rate, 73);
-    for (const [frequency, threshold] of [
+    for (const [frequency, threshold, attack = 0] of [
       [6500, -25],
+      [6500, -25, 15.5],
+      [6500, -25, 50],
       [6500, -14],
       [6500, -65],
       [2800, -12],
@@ -106,7 +108,7 @@ test('De-ess can reconstruct single 64 ms blocks from both filter states without
         const trace = deess(
           x,
           rate,
-          { kind: 'deess', frequency, threshold, release: 10, reduction: 11 },
+          { kind: 'deess', frequency, threshold, attack, release: 10, reduction: 11 },
           (a, b) => marks.push(a, b),
           c,
         );
