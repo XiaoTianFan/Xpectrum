@@ -70,6 +70,13 @@
     env(safe-area-inset-bottom) env(safe-area-inset-left);
 }
 
+/* Put a non-overlay scrollbar in the outer panel padding. The content
+   still shares the tab and footer edges, even when a scrollbar disappears. */
+@supports (width: 100cqi) {
+  #tools-panel { container-type: inline-size; }
+  #tools-panel > .panel-scroll { margin-inline-end: -10px; }
+  #tools-panel > .panel-scroll > * { max-inline-size: min(100%, 100cqi); }
+}
 @keyframes open-tools {
   from { transform: translateX(-100%); }
 }

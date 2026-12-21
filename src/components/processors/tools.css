@@ -229,7 +229,6 @@
     border-top:1px solid var(--color-surface-border); gap:8px;
   }
   .processor-dock .panel-heading, .processor-dock .editor-tabs { display:none; }
-  .processor-dock .edit-tools { padding:0; }
   .processor-dock .fx-tools > header {
     position:sticky; z-index:4; top:0; background:var(--color-surface-panel);
     border-bottom:1px solid var(--color-surface-border);
@@ -408,5 +407,3 @@ body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
 .room-bands { display:flex; font-size:10px; color:#635f59; text-align:center; border-top:1px solid #dedbd4; padding-top:4px; }
 .room-bands span { flex:1; }
 .room-bands b { display:block; color:#08766a; font-size:12px; }
-.fx-tools .listen-main {margin-top:5px;}
-.fx-tools .listen-main > button:first-child {grid-column:1/-1;}

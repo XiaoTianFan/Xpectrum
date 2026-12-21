@@ -11,13 +11,13 @@ export function AnalysisPanel({ audio }: { audio?: AudioHistoryState }) {
   const session = useAnalysis(audio?.audioBuffer, s => s);
   const { options, result, error, progress, start, cancel, change } = session;
   const [open, setOpen] = useState(false);
-  if (!audio) return <div className="mir-panel">
+  if (!audio) return <div className="panel-scroll mir-panel">
     <p>Open a recording to trace pitch, rhythm, dynamics, spectrum and timbre on the timeline.</p>
   </div>;
   const working = progress !== null;
   const expanded = !result || open;
   const changed = result && JSON.stringify(result.options) !== JSON.stringify(options);
-  return <section className="mir-panel" aria-label="Music analysis">
+  return <section className="panel-scroll mir-panel" aria-label="Music analysis">
     {result && <div className="mir-overview">
       <button className="mir-settings" aria-expanded={expanded} onClick={() => setOpen(!open)}>
         <SlidersHorizontal size={14}/>Setup

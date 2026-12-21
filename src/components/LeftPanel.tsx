@@ -90,7 +90,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
       "lg:flex lg:relative lg:w-[clamp(280px,25vw,360px)] lg:pt-6 lg:px-4 lg:gap-4",
       open ? "flex" : "hidden",
     )}>
-      <div className="panel-heading flex items-center gap-1 px-2">
+      <div className="panel-heading flex items-center gap-1">
         <div className="mr-auto text-brand-blue font-black text-xs uppercase tracking-widest">Tools</div>
         <HistoryButtons />
         <button aria-label="Close panel" className="grid w-11 place-items-center lg:hidden" onClick={onClose}><X size={20} /></button>
@@ -126,7 +126,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
       {activeTab === 'analysis' && <AnalysisPanel audio={audioHistory[currentHistoryIndex]} />}
       {/* Edit Tab Content */}
       {activeTab === 'edit' && (
-        <div className="edit-tools flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto px-2 pl-[8px] pr-1 mt-[0px]">
+        <div className="panel-scroll edit-tools flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-5 lg:overflow-y-auto">
           {searching ? <FindSimilar close={onClose}/> : <TrackTools close={onClose} />}
           {!processor && !searching && <>
           <div className="hidden lg:flex flex-col gap-2">
@@ -279,7 +279,7 @@ export function LeftPanel({ open, onClose }: { open: boolean; onClose: () => voi
 
       {/* Fingerprint Tab Content */}
       {activeTab === 'fingerprint' && (
-        <div className="flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-4 lg:overflow-y-auto px-2 pr-1 mt-0">
+        <div className="panel-scroll flex shrink-0 lg:min-h-0 lg:flex-1 flex-col gap-4 lg:overflow-y-auto">
           <div className="flex flex-col gap-3">
             <div className="text-[10px] font-bold tracking-widest text-stone-500 uppercase">Embedded ID</div>
             <input

@@ -92,7 +92,14 @@ const toolGroups = [
       ['stems', Layers],
     ],
   },
-  {label:'Listening and emulation',tools:[['streaming',Cloud],['systems',Speaker],['microphone',MicVocal]]},
+  {
+    label: 'Listening and emulation',
+    tools: [
+      ['systems', Speaker],
+      ['microphone', MicVocal],
+      ['streaming', Cloud],
+    ],
+  },
 ] as const;
 
 function TargetControls({ value }: { value: Target }) {
@@ -381,7 +388,7 @@ export function TrackTools({ close }: { close: () => void }) {
       </div>
       {!modal && (hasEQ || listening || error) && actions}
       {toolGroups.map((group) => (
-        <div key={group.label} role="group" aria-label={group.label} className={'fx-buttons fx-grid'+(group.label==='Listening and emulation'?' listen-main':'')}>
+        <div key={group.label} role="group" aria-label={group.label} className="fx-buttons fx-grid">
           {group.tools.map(([kind, Icon]) => (
             <button key={kind} disabled={unavailable} onClick={() => setProcessorPanel(kind)}>
               <Icon size={15} />
