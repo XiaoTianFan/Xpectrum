@@ -64,8 +64,8 @@ test('progressively published samples include trim and agree with the final rend
     systemPreset('Concert hall'),
     systemPreset('Plastic mini'),
     systemPreset('Worn cassette'),
-    micPreset('Diamond 47'),
-    micPreset('Berlin 103'),
+    micPreset('Tele U-47'),
+    micPreset('Neu TLM-103'),
   ];
   for (const item of models) {
     const v = { ...item, trim: -2.3, drive: 8 };

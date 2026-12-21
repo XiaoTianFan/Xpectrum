@@ -143,9 +143,9 @@ The output can exceed digital full scale and remains floating point.
   two-speaker matrix, a fractional delay and frequency-dependent head
   shadow give crossfeed on stereo material. The matrix diagonalizes in
   mid/side, so it takes two convolutions. This is one listener geometry.
-* Pocket stereo, Orbit Ultra and Prism P use broad tonal landmarks from
+* i-Fone 15 Pro Max, Galax S-23 Ultra and Hua P-60 Pro use broad tonal landmarks from
   the [DXOMARK phone playback comparison](https://www.dxomark.com/apple-iphone-15-pro-max-audio-test/).
-  Nordic 3 and 5 use the low-frequency limits in the
+  Gene 8010-A and Gene 8030-C use the low-frequency limits in the
   [8010A](https://www.genelec.com/8010a) and
   [8030C](https://www.genelec.com/8030c) specifications.
   The [NS-10 measurements](https://www.soundonsound.com/reviews/yamaha-ns10-story)
@@ -208,7 +208,7 @@ look. Green marks on the timeline indicate actual dynamic gain reduction.
 * Each [profile](../src/lib/listening/micProfiles.ts) approximates the
   shape of the nominal on-axis curve relative to 1 kHz. Broad points come
   from the published curves or stated response behavior below. The outer
-  bands beyond a plotted range are extrapolations. Nord 4011 and the
+  bands beyond a plotted range are extrapolations. D-P 4011 Cardioid and the
   miniature lavaliers use the published descriptions. Grid options,
   directional settings and bass switches are fixed per profile.
 * The [placement model](../src/lib/listening/microphones.ts) approximates a
@@ -252,58 +252,58 @@ tolerances and vintage capsule conditions will give different results.
 
 | Listening name | Reference and source |
 | --- | --- |
-| Berlin 87 | [Neumann U 87 Ai](https://www.neumann.com/en-us/products/microphones/u-87-ai) |
-| Berlin 103 | [Neumann TLM 103](https://www.neumann.com/en-us/products/microphones/tlm-103) |
-| Berlin 102 | [Neumann TLM 102](https://www.neumann.com/en-us/products/microphones/tlm-102) |
-| Berlin 47 F | [Neumann U 47 fet i](https://www.neumann.com/en-us/products/microphones/u-47-fet-i) |
-| Berlin 49 S | [Neumann TLM 49](https://www.neumann.com/en-us/products/microphones/tlm-49-set) |
-| Berlin 67 S | [Neumann TLM 67](https://www.neumann.com/en-us/products/microphones/tlm-67) |
-| Vienna 414 S | [AKG C414 XLS p. 31](https://recordinghacks.com/pdf/akg/C414-XLS-manual.pdf) |
-| Vienna 414 L | [AKG C414 XLII p. 31](https://recordinghacks.com/pdf/akg/C414-XLS-manual.pdf) |
-| Sydney 1 V | [RØDE NT1 fifth generation](https://edge.rode.com/pdf/page/2125/modules/7410/NT1_5TH_GEN_ds_V08.pdf) |
-| Vienna Pure 440 | [LEWITT LCT 440 Pure p. 10](https://www.lewitt-audio.com/sites/default/files/2018-05/l-manual-lct-440-pure-en-web.pdf) |
-| Berlin 67 V | [Neumann U 67](https://www.neumann.com/en-us/products/microphones/u-67-set) |
-| Berlin 49 V | [Neumann M 49 V](https://www.neumann.com/en-us/products/microphones/m-49-v-set) |
-| Berlin 147 | [Neumann M 147 Tube](https://www.neumann.com/en-us/products/microphones/m-147-tube/) |
-| Berlin 149 | [Neumann M 149 Tube](https://www.neumann.com/en-us/products/microphones/m-149-v-set) |
-| Diamond 47 | [TELEFUNKEN U47](https://www.telefunken-elektroakustik.com/product/u47/) |
-| Diamond 251 | [TELEFUNKEN ELA M 251E](https://www.telefunken-elektroakustik.com/product/ela-m-251e/) |
-| Diamond 12 | [TELEFUNKEN C12](https://www.telefunken-elektroakustik.com/product/c12/) |
-| Tokyo 800 G | [Sony C-800G](https://recordinghacks.com/pdf/sony/c800g_specsheet_6-07.pdf) |
-| Stage 57 | [Shure SM57 p. 5](https://pubs.shure.com/view/guide/SM57/en-US.pdf) |
-| Stage 58 | [Shure SM58 p. 6](https://pubs.shure.com/view/guide/SM58/en-US.pdf) |
-| Stage 57 B | [Shure BETA 57A p. 6](https://pubs.shure.com/view/guide/BETA57A/en-US.pdf) |
-| Stage 58 B | [Shure BETA 58A p. 2](https://pubs.shure.com/view/guide/BETA58A/en-US.pdf) |
-| Stage 87 B | [Shure BETA 87A p. 7](https://pubs.shure.com/view/guide/BETA87A/en-US.pdf) |
-| Rhine 421 | [Sennheiser MD 421 II](https://recordinghacks.com/pdf/sennheiser/MD_421_II_GB.pdf) |
-| Rhine 441 | [Sennheiser MD 441 U](https://recordinghacks.com/pdf/sennheiser/MD441_ProductSheet.pdf) |
-| Rhine 835 | [Sennheiser e 835](https://assets.sennheiser.com/download/assets/SP_1209_v1.0_e_835_e_835-S_Product_Specification_EN.pdf/75ad675ee7ba11f09ec3beb43c66122a) |
-| Vienna Kick 112 | [AKG D112](https://recordinghacks.com/pdf/akg/d112-datasheet.pdf) |
-| Stage Kick 52 | [Shure BETA 52A p. 6](https://pubs.shure.com/view/guide/BETA52A/en-US.pdf) |
-| Broadcast 7 | [Shure SM7B p. 10](https://pubs.shure.com/view/guide/SM7B/en-US.pdf) |
-| Variable 20 | [Electro-Voice RE20](https://recordinghacks.com/pdf/ev/RE20-EDS.pdf) |
-| Podcast 7 | [Shure MV7 p. 14](https://pubs.shure.com/view/guide/MV7/en-US.pdf) |
-| Sydney Pod | [RØDE PodMic](https://edge.rode.com/pdf/products/108/PodMic_Datasheet_07_FA.pdf) |
-| Chrome 55 | [Shure 55SH Series II p. 1](https://pubs.shure.com/view/guide/55SH-II/en-US.pdf) |
-| Reporter 63 | [Shure SM63 p. 2](https://pubs.shure.com/view/guide/SM63/en-US.pdf) |
-| Berlin 184 | [Neumann KM 184](https://www.neumann.com/en-us/products/microphones/km-184-series-180) |
-| Berlin 183 | [Neumann KM 183](https://www.neumann.com/en-us/products/microphones/km-183-series-180) |
-| Vienna 451 | [AKG C451 B p. 21](https://recordinghacks.com/pdf/akg/C451B-manual.pdf) |
-| Stage 81 | [Shure SM81 p. 6](https://pubs.shure.com/view/guide/SM81/en-US.pdf) |
-| Nord 4006 | [DPA 4006A p. 2](https://recordinghacks.com/pdf/dpa/DPA_4006A.pdf) |
-| Nord 4011 | [DPA 4011](https://www.dpamicrophones.com/microphones/pencil/4011/) |
-| Tokyo 2020 | [Audio-Technica AT2020](https://docs.audio-technica.com/us/at2020_english.pdf) |
-| Velvet 121 | [Royer R-121](https://royerlabs.com/hubfs/royer-library/R-121cutsheet.pdf) |
-| Twin 160 | [Beyerdynamic M 160](https://api.beyerdynamic.de/amfile/file/download/file/1726/) |
-| Abbey 38 | [Coles 4038-A p. 3](https://recordinghacks.com/pdf/coles/4038.pdf) |
-| Heritage 44 | [AEA R44 p. 13](https://aearibbonmics.com/wp-content/uploads/2022/11/AEA_R44_OwnersManual_2024V1-web.pdf) |
-| Heritage 84 | [AEA R84 p. 10](https://aearibbonmics.com/wp-content/uploads/2022/11/R84-manual-2024V2-web.pdf) |
-| Location 416 | [Sennheiser MKH 416](https://assets.sennheiser.com/download/assets/SP_1303_v1.0_MKH_416_Product_Specification_EN.pdf/0290698ce7bb11f0a866ce3d75c40f07) |
-| Nord Lav 60 | [DPA 4060 with Soft Boost Grid](https://www.dpamicrophones.com/microphones/lavalier/4060?variant=32) |
-| Nord Lav 60 H | [DPA 4060 with High Boost Grid](https://www.dpamicrophones.com/microphones/lavalier/4060?variant=32) |
-| Sphere 50 | [Neumann M 50 V](https://www.neumann.com/en-us/products/microphones/m-50-v) |
-| Boundary 91 | [Shure BETA 91A p. 8](https://pubs.shure.com/view/guide/BETA91A/en-US.pdf) |
-| Emerald 520 | [Shure 520DX](https://pubs.shure.com/view/guide/520DX/en-US.pdf) |
+| Neu U-87 Ai | [Neumann U 87 Ai](https://www.neumann.com/en-us/products/microphones/u-87-ai) |
+| Neu TLM-103 | [Neumann TLM 103](https://www.neumann.com/en-us/products/microphones/tlm-103) |
+| Neu TLM-102 | [Neumann TLM 102](https://www.neumann.com/en-us/products/microphones/tlm-102) |
+| Neu U-47 FET | [Neumann U 47 fet i](https://www.neumann.com/en-us/products/microphones/u-47-fet-i) |
+| Neu TLM-49 | [Neumann TLM 49](https://www.neumann.com/en-us/products/microphones/tlm-49-set) |
+| Neu TLM-67 | [Neumann TLM 67](https://www.neumann.com/en-us/products/microphones/tlm-67) |
+| A-K C-414 XLS | [AKG C414 XLS p. 31](https://recordinghacks.com/pdf/akg/C414-XLS-manual.pdf) |
+| A-K C-414 XL II | [AKG C414 XLII p. 31](https://recordinghacks.com/pdf/akg/C414-XLS-manual.pdf) |
+| Rod NT-1 Gen 5 | [RØDE NT1 fifth generation](https://edge.rode.com/pdf/page/2125/modules/7410/NT1_5TH_GEN_ds_V08.pdf) |
+| Lew LCT-440 Pure | [LEWITT LCT 440 Pure p. 10](https://www.lewitt-audio.com/sites/default/files/2018-05/l-manual-lct-440-pure-en-web.pdf) |
+| Neu U-67 | [Neumann U 67](https://www.neumann.com/en-us/products/microphones/u-67-set) |
+| Neu M-49 V | [Neumann M 49 V](https://www.neumann.com/en-us/products/microphones/m-49-v-set) |
+| Neu M-147 Tube | [Neumann M 147 Tube](https://www.neumann.com/en-us/products/microphones/m-147-tube/) |
+| Neu M-149 Tube | [Neumann M 149 Tube](https://www.neumann.com/en-us/products/microphones/m-149-v-set) |
+| Tele U-47 | [TELEFUNKEN U47](https://www.telefunken-elektroakustik.com/product/u47/) |
+| Tele ELA-M 251 E | [TELEFUNKEN ELA M 251E](https://www.telefunken-elektroakustik.com/product/ela-m-251e/) |
+| Tele C-12 | [TELEFUNKEN C12](https://www.telefunken-elektroakustik.com/product/c12/) |
+| Sonik C-800 G | [Sony C-800G](https://recordinghacks.com/pdf/sony/c800g_specsheet_6-07.pdf) |
+| Shur SM-57 | [Shure SM57 p. 5](https://pubs.shure.com/view/guide/SM57/en-US.pdf) |
+| Shur SM-58 | [Shure SM58 p. 6](https://pubs.shure.com/view/guide/SM58/en-US.pdf) |
+| Shur Beta-57 A | [Shure BETA 57A p. 6](https://pubs.shure.com/view/guide/BETA57A/en-US.pdf) |
+| Shur Beta-58 A | [Shure BETA 58A p. 2](https://pubs.shure.com/view/guide/BETA58A/en-US.pdf) |
+| Shur Beta-87 A | [Shure BETA 87A p. 7](https://pubs.shure.com/view/guide/BETA87A/en-US.pdf) |
+| Senn MD-421 II | [Sennheiser MD 421 II](https://recordinghacks.com/pdf/sennheiser/MD_421_II_GB.pdf) |
+| Senn MD-441 U | [Sennheiser MD 441 U](https://recordinghacks.com/pdf/sennheiser/MD441_ProductSheet.pdf) |
+| Senn E-835 | [Sennheiser e 835](https://assets.sennheiser.com/download/assets/SP_1209_v1.0_e_835_e_835-S_Product_Specification_EN.pdf/75ad675ee7ba11f09ec3beb43c66122a) |
+| A-K D-112 | [AKG D112](https://recordinghacks.com/pdf/akg/d112-datasheet.pdf) |
+| Shur Beta-52 A | [Shure BETA 52A p. 6](https://pubs.shure.com/view/guide/BETA52A/en-US.pdf) |
+| Shur SM-7B | [Shure SM7B p. 10](https://pubs.shure.com/view/guide/SM7B/en-US.pdf) |
+| E-Voice RE-20 | [Electro-Voice RE20](https://recordinghacks.com/pdf/ev/RE20-EDS.pdf) |
+| Shur MV-7 | [Shure MV7 p. 14](https://pubs.shure.com/view/guide/MV7/en-US.pdf) |
+| Rod Pod Mic | [RØDE PodMic](https://edge.rode.com/pdf/products/108/PodMic_Datasheet_07_FA.pdf) |
+| Shur 55-SH II | [Shure 55SH Series II p. 1](https://pubs.shure.com/view/guide/55SH-II/en-US.pdf) |
+| Shur SM-63 | [Shure SM63 p. 2](https://pubs.shure.com/view/guide/SM63/en-US.pdf) |
+| Neu KM-184 | [Neumann KM 184](https://www.neumann.com/en-us/products/microphones/km-184-series-180) |
+| Neu KM-183 | [Neumann KM 183](https://www.neumann.com/en-us/products/microphones/km-183-series-180) |
+| A-K C-451 B | [AKG C451 B p. 21](https://recordinghacks.com/pdf/akg/C451B-manual.pdf) |
+| Shur SM-81 | [Shure SM81 p. 6](https://pubs.shure.com/view/guide/SM81/en-US.pdf) |
+| D-P 4006-A | [DPA 4006A p. 2](https://recordinghacks.com/pdf/dpa/DPA_4006A.pdf) |
+| D-P 4011 Cardioid | [DPA 4011](https://www.dpamicrophones.com/microphones/pencil/4011/) |
+| A-Tech AT-2020 | [Audio-Technica AT2020](https://docs.audio-technica.com/us/at2020_english.pdf) |
+| Roy R-121 | [Royer R-121](https://royerlabs.com/hubfs/royer-library/R-121cutsheet.pdf) |
+| Beyer M-160 | [Beyerdynamic M 160](https://api.beyerdynamic.de/amfile/file/download/file/1726/) |
+| Cole 4038-A | [Coles 4038-A p. 3](https://recordinghacks.com/pdf/coles/4038.pdf) |
+| A-E R-44 | [AEA R44 p. 13](https://aearibbonmics.com/wp-content/uploads/2022/11/AEA_R44_OwnersManual_2024V1-web.pdf) |
+| A-E R-84 | [AEA R84 p. 10](https://aearibbonmics.com/wp-content/uploads/2022/11/R84-manual-2024V2-web.pdf) |
+| Senn MKH-416 | [Sennheiser MKH 416](https://assets.sennheiser.com/download/assets/SP_1303_v1.0_MKH_416_Product_Specification_EN.pdf/0290698ce7bb11f0a866ce3d75c40f07) |
+| D-P 4060 Soft | [DPA 4060 with Soft Boost Grid](https://www.dpamicrophones.com/microphones/lavalier/4060?variant=32) |
+| D-P 4060 High | [DPA 4060 with High Boost Grid](https://www.dpamicrophones.com/microphones/lavalier/4060?variant=32) |
+| Neu M-50 V | [Neumann M 50 V](https://www.neumann.com/en-us/products/microphones/m-50-v) |
+| Shur Beta-91 A | [Shure BETA 91A p. 8](https://pubs.shure.com/view/guide/BETA91A/en-US.pdf) |
+| Shur 520-DX | [Shure 520DX](https://pubs.shure.com/view/guide/520DX/en-US.pdf) |
 
 ## Preview and render cost
 
@@ -328,11 +328,11 @@ on one Linux host using Node 24.22.3, excluding startup and compilation.
 | YouTube Opus | 391 ms |
 | QQ Music MP3 | 981 ms |
 | Qobuz FLAC precision | 318 ms |
-| Pocket stereo | 347 ms |
-| Rhine 600 | 59 ms |
+| i-Fone 15 Pro Max | 347 ms |
+| Senn HD-600 | 59 ms |
 | Concert hall | 158 ms |
 | Worn cassette | 332 ms |
-| Stage 58 to Berlin 49 V | 198 ms |
+| Shur SM-58 to Neu M-49 V | 198 ms |
 
 In a separate Chromium run on a 185-second stereo recording, the first
 playable window appeared in 0.28–1.08 seconds across five device and mic

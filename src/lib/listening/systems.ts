@@ -113,7 +113,7 @@ const phones: SystemProfile[] = [
   // DXOMARK's phone comparison. The sub-bass slope is extrapolated.
   {
     family: 'portable',
-    name: 'Pocket stereo',
+    name: 'i-Fone 15 Pro Max',
     detail: 'Wide phone · forward vocals, steep treble roll-off',
     angle: 10,
     width: 65,
@@ -126,7 +126,7 @@ const phones: SystemProfile[] = [
   },
   {
     family: 'portable',
-    name: 'Orbit Ultra',
+    name: 'Galax S-23 Ultra',
     detail: 'Stereo phone · extended highs, lean bass',
     angle: 10,
     width: 60,
@@ -139,7 +139,7 @@ const phones: SystemProfile[] = [
   },
   {
     family: 'portable',
-    name: 'Prism P',
+    name: 'Hua P-60 Pro',
     detail: 'Stereo phone · warm low mids, two presence peaks',
     angle: 10,
     width: 55,
@@ -215,7 +215,7 @@ const phones: SystemProfile[] = [
 const speakers: SystemProfile[] = [
   {
     family: 'monitor',
-    name: 'Nordic 3',
+    name: 'Gene 8010-A',
     detail: 'Compact nearfields · −6 dB around 67 Hz',
     angle: 30,
     room: studio,
@@ -223,7 +223,7 @@ const speakers: SystemProfile[] = [
   },
   {
     family: 'monitor',
-    name: 'Nordic 5',
+    name: 'Gene 8030-C',
     detail: 'Five-inch nearfields · −6 dB around 47 Hz',
     angle: 30,
     room: studio,
@@ -231,7 +231,7 @@ const speakers: SystemProfile[] = [
   },
   {
     family: 'monitor',
-    name: 'White cone 10',
+    name: 'Yama NS-10M',
     detail: 'Sealed two-way · limited bass, prominent upper mids',
     angle: 30,
     room: studio,
@@ -397,14 +397,14 @@ const speakers: SystemProfile[] = [
 ];
 
 const poweredBuds = new Set([
-  'Pearl Buds I',
-  'Pearl Buds II',
-  'Pearl Buds III',
-  'Pearl Buds IV',
-  'Pearl Pro',
-  'Pearl Pro II',
-  'Metro Buds IV',
-  'Orbit Buds II',
+  'AeroPods 1',
+  'AeroPods 2',
+  'AeroPods 3',
+  'AeroPods 4',
+  'AeroPods Pro 1',
+  'AeroPods Pro 2',
+  'Sonik WF 1000-XM4',
+  'Galax Buds 2 Pro',
 ]);
 export const headsets: SystemProfile[] = headphones.map(({ name, family, db }) => ({
   name,

@@ -50,7 +50,7 @@ test('the mic library supplies usable curves for every family and each can act a
   }
 });
 test('gradient model follows the measured 20 cm bass change and rejects proximity on omnis', () => {
-  const m = micFor('Berlin 49 V');
+  const m = micFor('Neu M-49 V');
   const near = placement(m, 20, 0);
   assert.ok(near(100) > 3.9 && near(100) < 4.6);
   assert.ok(near(80) > near(100) && near(100) > near(250) && near(1000) < 0.15);
@@ -62,9 +62,9 @@ test('gradient model follows the measured 20 cm bass change and rejects proximit
         assert.equal(placement(m, 4, angle)(f), placement(m, 150, angle)(f));
       }
   }
-  const broadcast = placement(micFor('Variable 20'), 10, 0);
+  const broadcast = placement(micFor('E-Voice RE-20'), 10, 0);
   assert.ok(broadcast(100) < 0.6);
-  assert.ok(placement(micFor('Velvet 121'), 12, 0)(100) > placement(m, 12, 0)(100));
+  assert.ok(placement(micFor('Roy R-121'), 12, 0)(100) > placement(m, 12, 0)(100));
 });
 test('off-axis pickup follows polar nulls, capsule aperture and shotgun interference', () => {
   for (const m of microphones) {
@@ -72,24 +72,24 @@ test('off-axis pickup follows polar nulls, capsule aperture and shotgun interfer
       assert.deepEqual(polarPower(m, 0, f), { axis: 1, loss: 1 });
     }
   }
-  const cardioid = micFor('Berlin 87'),
-    ribbon = micFor('Velvet 121');
+  const cardioid = micFor('Neu U-87 Ai'),
+    ribbon = micFor('Roy R-121');
   assert.ok(placement(cardioid, 100, 90)(1000) < -5.9);
   assert.ok(placement(cardioid, 100, 65)(11000) < placement(cardioid, 100, 65)(1000) - 3);
   assert.ok(placement(ribbon, 100, 90)(1000) < -32);
-  assert.ok(placement(micFor('Location 416'), 100, 60)(8000) < -14);
+  assert.ok(placement(micFor('Senn MKH-416'), 100, 60)(8000) < -14);
   assert.equal(polarPower(ribbon, 180, 1000).axis, 1);
 });
 test('source and target swap together with placement, preserve source when switching families and handle nulls safely', () => {
   const v = {
-    ...micSource('Berlin 184', micPreset('Diamond 47')),
+    ...micSource('Neu KM-184', micPreset('Tele U-47')),
     sourceDistance: 18,
     distance: 52,
     sourceAngle: 5,
     angle: 12,
   };
   assert.deepEqual(swapMics(swapMics(v)), v);
-  const other = micPreset('Stage 57', v);
+  const other = micPreset('Shur SM-57', v);
   assert.equal(other.source, v.source);
   assert.equal(other.sourceDistance, 18);
   assert.equal(other.sourceAngle, 5);
@@ -103,12 +103,12 @@ test('source and target swap together with placement, preserve source when switc
   assert.ok(Math.abs(forward.tone(1000) + reverse.tone(1000)) < 1e-7);
   const dry = micPath({ ...v, source: neutral, amount: 50 });
   assert.equal(dry.tone(1000), dry.target(1000) / 2);
-  const bounded = micPath({ ...v, source: 'Emerald 520', recovery: 0, model: neutral });
+  const bounded = micPath({ ...v, source: 'Shur 520-DX', recovery: 0, model: neutral });
   assert.equal(bounded.tone(20000), 0);
 });
 test('printed transfer follows the graph after source compensation at several sample rates', () => {
   const v = {
-    ...micSource('Stage 58', micPreset('Berlin 49 V')),
+    ...micSource('Shur SM-58', micPreset('Neu M-49 V')),
     sourceDistance: 12,
     sourceAngle: 21,
     distance: 45,
@@ -137,7 +137,7 @@ test('the electronics stage adds level-dependent harmonics with little foldback,
     rate = 48000,
     k = 10943;
   const signal = Float32Array.from({ length: n * 2 }, (_, i) => 0.5 * Math.sin((2 * Math.PI * i * k) / n));
-  const v = { ...micPreset('Diamond 251'), drive: 10 };
+  const v = { ...micPreset('Tele ELA-M 251 E'), drive: 10 };
   const {
     out: [y],
     hardware,

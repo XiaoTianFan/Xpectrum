@@ -104,7 +104,7 @@ test('G.711 µ-law reconstruction vectors, telephone bandwidth, polarity and exa
 
 test('room responses are deterministic, start after the physical predelay and decay stably', () => {
   const rate = 16000;
-  for (const model of ['City hatchback', 'Nordic 5', 'Concert hall', 'Station PA']) {
+  for (const model of ['City hatchback', 'Gene 8030-C', 'Concert hall', 'Station PA']) {
     const p = systemFor(model).room;
     const x = [new Float32Array(3 * rate), new Float32Array(3 * rate)];
     x[0][0] = 1;
@@ -147,7 +147,7 @@ test('capstan trajectory retains stereo coherence, endpoints, pitch modulation a
 
 test('dynamic protection and nonlinear residuals agree with portable filters at chunk seams', () => {
   const y = tone(450, 118701).map((v, i) => v * 2 + Math.sin(i * 0.123) * 0.35);
-  for (const name of ['Pocket stereo', 'Talking toy', 'Worn cassette', 'Station PA']) {
+  for (const name of ['i-Fone 15 Pro Max', 'Talking toy', 'Worn cassette', 'Station PA']) {
     const v = systemPreset(name);
     const model = systemPath(v).nonlinear;
     const a = [y.slice()],
@@ -162,7 +162,7 @@ test('dynamic protection and nonlinear residuals agree with portable filters at 
 
 test('loudness compensation uses the processed result, honors output trim, and keeps float overs', () => {
   const x = [tone(955, 58000), tone(1445, 58000)];
-  const v = { ...systemPreset('Orbit Ultra'), match: true, monitor: neutral, trim: 1 };
+  const v = { ...systemPreset('Galax S-23 Ultra'), match: true, monitor: neutral, trim: 1 };
   const { hardware } = run(x, 48000, v);
   assert.ok(Math.abs(hardware.output - hardware.input - 1) < 0.03);
   const over = run(x, 48000, { ...v, amount: 0, trim: 12 });

@@ -160,11 +160,11 @@ for (const name of ['Spotify', 'Apple Music', 'YouTube', 'QQ Music', 'Qobuz']) {
     return decoded;
   };
 }
-for (const name of ['Pocket stereo', 'Rhine 600', 'Concert hall', 'Worn cassette']) {
+for (const name of ['i-Fone 15 Pro Max', 'Senn HD-600', 'Concert hall', 'Worn cassette']) {
   const preset = systemPreset(name);
   playbackCases['System ' + name] = (x) => emulate(x, rate, preset, systemPath(preset), listening, noop);
 }
-const mic = { ...micSource('Stage 58', micPreset('Berlin 49 V')), sourceDistance: 12, angle: 22 };
+const mic = { ...micSource('Shur SM-58', micPreset('Neu M-49 V')), sourceDistance: 12, angle: 22 };
 const cases = {
   'EQ low latency': (x) => equalize(x, rate, eq),
   'EQ linear phase': (x) => equalize(x, rate, { ...eq, phase: 'linear' }, fir),

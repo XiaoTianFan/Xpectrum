@@ -75,7 +75,7 @@ const base: Output = { amount: 100, recovery: 6, character: 100, drive: 0, match
 export const defaultSystems: Systems = {
   ...base,
   kind: 'systems',
-  model: 'Pocket stereo',
+  model: 'i-Fone 15 Pro Max',
   monitor: neutral,
   angle: 10,
   binaural: true,
@@ -86,7 +86,7 @@ export const defaultSystems: Systems = {
 export const defaultMic: Microphone = {
   ...base,
   kind: 'microphone',
-  model: 'Berlin 87',
+  model: 'Neu U-87 Ai',
   source: neutral,
   distance: 100,
   sourceDistance: 100,
