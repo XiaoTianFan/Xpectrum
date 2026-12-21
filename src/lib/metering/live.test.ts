@@ -54,3 +54,20 @@ test('live input leaves the output silent, transfers bounded blocks and recycles
   assert.equal(messages.length, 6);
   assert.ok(messages[5].block[0].every(value => value === left[0]));
 });
+
+test('the live meter honors the chosen hardware channel without mixing in other inputs', async () => {
+  const script = await readFile(new URL('../../../public/xpectrum-live-input.js', import.meta.url), 'utf8');
+  const messages: Block[] = [];
+  const port = { postMessage: (data: Block) => messages.push(data) };
+  runInNewContext(script, {
+    sampleRate: 48000,
+    AudioWorkletProcessor: class { port = port; },
+    registerProcessor(_name, ctor) {
+      const processor = new ctor({ processorOptions: { channels: [2] } });
+      const signal = [0,1,2,3].map(i=>new Float32Array(1920).fill(i / 8));
+      processor.process([signal]);
+    },
+  });
+  assert.equal(messages[0].mono, true);
+  assert.ok(messages[0].block.every(ch=>ch.every(x=>x===.25)));
+});

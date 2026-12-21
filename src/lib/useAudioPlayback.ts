@@ -1,3 +1,4 @@
+import { connectHardware, createOutput, currentDevice, resumeOutput } from './console/devices';
 import { registerPlaybackModule } from './playbackModule';
 import { editorDuration, extendedMix, mixTimeScale } from './processors/mixing';
 import { activeAlignment, alignedAudio, playbackMap as previewWarp } from './processors/alignedPlayback';
@@ -75,7 +76,7 @@ function unlockOutput(buffer: PcmAudio) {
   try {
     const context = getPlaybackContext(buffer);
     // Queue resume even if a fast pause has not finished suspending yet.
-    const ready = resuming = context.resume();
+    const ready = resuming = resumeOutput(context);
     // Start registering the already-local processor while the OS opens
     // the device and React updates the transport. The graph below awaits
     // the same promise and reports an error if playback is still requested.
@@ -307,7 +308,7 @@ async function startWorkletPlayback(buffer: PcmAudio, offsetSeconds: number, all
     await Promise.all([ensurePlaybackGraph(buffer, stream), loop?.prepare()]);
     if (!audioCtx || !workletNode || requested !== session || !useAppStore.getState().isPlaying) return;
     if (resuming) await resuming;
-    else if (audioCtx.state !== 'running') await audioCtx.resume();
+    else if (audioCtx.state !== 'running') await resumeOutput(audioCtx);
   } catch (error) {
     if (requested === session && useAppStore.getState().isPlaying && getCurrentBuffer() === buffer) {
       reportPlaybackError(error);
@@ -455,9 +456,9 @@ function getPlaybackContext(buffer: PcmAudio) {
   // Request media volume/routing in the Play gesture, before the browser
   // opens or resumes a device. The OS still chooses the user's output.
   claimAudioSession('playback', closePlayback);
-  if (!audioCtx || audioCtx.state === 'closed' || audioCtx.sampleRate !== buffer.sampleRate) {
+  if (!audioCtx || audioCtx.state === 'closed' || audioCtx.sampleRate !== buffer.sampleRate || !currentDevice(audioCtx)) {
     disposePlaybackContext();
-    const context = audioCtx = new AudioContext({ sampleRate: buffer.sampleRate });
+    const context = audioCtx = createOutput(buffer.sampleRate);
     context.onstatechange = () => {
       if (context !== audioCtx || context.state !== 'running') return;
       // A native interruption may finish after the user has already paused.
@@ -526,7 +527,7 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
     }
   };
 
-  workletNode.connect(context.destination);
+  connectHardware(workletNode, context);
 }
 
 function stopPlaybackGraph() {

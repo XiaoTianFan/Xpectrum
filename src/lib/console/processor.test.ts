@@ -1,0 +1,248 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { type Plan } from './graph';
+import { MASTER, newStrip } from './model';
+import { ConsoleProcessor, type Event, type Take } from './processor';
+import { LivePeaks } from './peaks';
+import { probe, roundTrip } from './latency';
+import { constraints, inputChannels, devices, correction } from './devices';
+
+function fixture() {
+  const plan: Plan = {
+    rate: 48000,
+    frames: 1024,
+    channels: [
+      {
+        id: MASTER,
+        strip: newStrip(),
+        muted: false,
+        voices: [{ first: 0, last: 1024, source: 1, delta: 0, gain: 1, fadeIn: 0, fadeOut: 0 }],
+        routes: [],
+      },
+    ],
+    bpm: 120,
+    beats: 4,
+    loop: false,
+    click: false,
+    start: 0,
+    end: 1024,
+  };
+  const data = Float32Array.from({ length: 1024 }, (_, i) => i / 1024);
+  const events: Event[] = [];
+  const processor = new ConsoleProcessor(plan.rate, (e, transfer = []) =>
+    events.push(structuredClone(e, { transfer })),
+  );
+  const load = () => processor.command({ type: 'load', plan, bank: new Map([[1, [data]]]) });
+  load();
+  const run = (length: number, start = 0) => {
+    const out = [new Float32Array(length), new Float32Array(length)];
+    processor.process(
+      [Float32Array.from({ length }, (_, i) => start + i), Float32Array.from({ length }, (_, i) => -start - i)],
+      out,
+    );
+    return out;
+  };
+  const take = (override: Partial<Take> = {}, blocks = 8) =>
+    processor.command({
+      type: 'take',
+      pool: Array.from({ length: blocks }, () => [new Float32Array(512), new Float32Array(512)]),
+      take: { origin: 0, lead: 0, correction: 0, inputs: [1, 0], length: 0, backing: true, ...override },
+    });
+  const pages = () => events.filter((e) => e.type === 'page');
+  const recorded = (i: number) => pages().flatMap((e) => Array.from(e.page[i].slice(0, e.length)));
+  return { processor, plan, data, events, load, run, take, pages, recorded };
+}
+test('a mono input tap meters its own raw channel with monitoring off', () => {
+  const { processor, take, run, events } = fixture();
+  processor.command({ type: 'tap', channel: 'input/1', input: [1] });
+  take({ backing: false });
+  const out = run(2200);
+  assert.ok(out.every((row) => row.every((value) => value === 0)));
+  const tap = events.find((e) => e.type === 'tap');
+  assert.ok(tap && tap.channel === 'input/1');
+  assert.equal(tap.block[0][511], -511);
+  assert.equal(tap.block[1][511], -511);
+});
+test('exact transport wrap even within a quantum, no accumulated error', () => {
+  const { plan, processor, data, load, run } = fixture();
+  plan.loop = true;
+  plan.start = 54;
+  plan.end = 143;
+  load();
+  processor.command({ type: 'play', frame: 54 });
+  let at = 0;
+  for (const n of [32, 127, 128, 600, 2048, 2307, 193]) {
+    const out = run(n);
+    for (const sample of out[0]) assert.equal(sample, data[54 + (at++ % 89)]);
+  }
+});
+test('count-in, click, monitor and backing are excluded from the exact punched range', () => {
+  const { plan, processor, take, events, load, run, recorded } = fixture();
+  plan.click = true;
+  load();
+  processor.command({ type: 'monitor', level: 0.5, inputs: [0, 1] });
+  take({ lead: 199, correction: 61, length: 523 });
+  for (let i = 0; i < 900; i += 113) run(113, i);
+  assert.deepEqual(
+    recorded(0),
+    Array.from({ length: 523 }, (_, i) => -260 - i),
+  );
+  assert.deepEqual(
+    recorded(1),
+    Array.from({ length: 523 }, (_, i) => 260 + i),
+  );
+  assert.equal(events.filter((e) => e.type === 'finished').length, 1);
+});
+test('headphones follow armed strip panning and gain while the two raw input channels remain identical', () => {
+  const { plan, processor, take, load, run, recorded } = fixture();
+  const strip = newStrip();
+  strip.pan = -100;
+  strip.gain = -6;
+  plan.channels[0].voices = [];
+  plan.channels.unshift({
+    id: 'vox',
+    strip,
+    muted: false,
+    voices: [],
+    routes: [{ target: MASTER, level: 1, pre: false }],
+  });
+  load();
+  processor.command({ type: 'monitor', level: 0.5, inputs: [0, 1] });
+  take({ through: [{ track: 'vox', left: 1, right: 0 }] });
+  run(128);
+  const out = run(128, 128);
+  assert.equal(out[0][0], Math.fround(-128 * 0.5 * 10 ** -0.3));
+  assert.ok(out[1].every((x) => x === 0));
+  processor.command({ type: 'monitor', level: 0, inputs: [0, 1] });
+  run(128, 256);
+  assert.ok(run(128, 384).every((row) => row.every((x) => x === 0)));
+  processor.command({ type: 'finish' });
+  assert.deepEqual(
+    recorded(0),
+    Array.from({ length: 512 }, (_, i) => -i),
+  );
+  assert.deepEqual(
+    recorded(1),
+    Array.from({ length: 512 }, (_, i) => i),
+  );
+});
+test('manual stop flushes every sample including the final partial page exactly once', () => {
+  const { processor, run, recorded, take, pages } = fixture();
+  take({ lead: 27, correction: -10, backing: false });
+  const out = run(1377);
+  assert.ok(out[0].slice(27).every((x) => x === 0));
+  processor.command({ type: 'finish' });
+  processor.command({ type: 'finish' });
+  assert.deepEqual(
+    pages().map((e) => e.length),
+    [512, 512, 336],
+  );
+  assert.deepEqual(
+    recorded(1),
+    Array.from({ length: 1360 }, (_, i) => i + 17),
+  );
+});
+test('starved capture pool reports a partial take instead of splicing gaps', () => {
+  const { take, run, events, recorded } = fixture();
+  take({}, 1);
+  run(600);
+  assert.equal(recorded(1).length, 512);
+  assert.match(events.find((e) => e.type === 'finished').warning, /could not store/);
+});
+test('tap sends unattenuated master to Meters and the device trim remains independent', () => {
+  const { processor, run, plan, load, events } = fixture();
+  plan.loop = true;
+  load();
+  processor.command({ type: 'tap', channel: MASTER });
+  processor.command({ type: 'volume', level: 0.25 });
+  processor.command({ type: 'play', frame: 0 });
+  const out = run(2048);
+  const tap = events.find((e) => e.type === 'tap');
+  assert.equal(tap.block[1][512], 0.5);
+  assert.equal(out[0][512], 0.125);
+});
+test('I/O defaults are unprocessed, explicit maps validate, and latency only affects overdubs', () => {
+  const prefs = { ...devices(), rate: 48000, input: 'device', offsetMs: -5 };
+  const c = constraints(prefs, ['0', '2,3']);
+  assert.deepEqual(c.deviceId, { exact: 'device' });
+  assert.deepEqual(c.channelCount, { ideal: 4 });
+  assert.equal(c.autoGainControl, false);
+  assert.equal(c.noiseSuppression, false);
+  assert.equal(c.echoCancellation, false);
+  assert.deepEqual(inputChannels('auto', 1), [0]);
+  assert.throws(() => inputChannels('0,1', 1));
+  const clock = { rate: 48000, base: 0.01, output: 0.01, input: 0.005, maxOutput: 2 };
+  assert.equal(correction(prefs, clock, true), 960);
+  assert.equal(correction(prefs, clock, false), -240);
+});
+
+test('selected input peaks follow each arm independently and ignore pre-roll', () => {
+  const { take, run, events } = fixture();
+  take({ lead: 141, length: 430 });
+  run(1024);
+  const event = events.find((e) => e.type === 'clock' && e.captured === 430);
+  assert.ok(event?.type === 'clock');
+  assert.deepEqual(Array.from(event.recordPeaks), [570, 570]);
+});
+test('the recording overview visits only visible peak bins, including a partial last bin', () => {
+  const peaks = new LivePeaks();
+  for (let i = 0; i < 200013; i++) peaks.add(i === 200011 || i === 80000 ? 1 : 0.2);
+  const seen: number[] = [];
+  peaks.visible(0.001, 0, 201, (_x, _w, v) => seen.push(v));
+  assert.ok(seen.length <= 402);
+  assert.equal(seen.filter((v) => v === 1).length, 2);
+  assert.equal(seen.at(-1), 1);
+  let n = 0;
+  peaks.visible(2, 79998 * 2, 8, () => n++);
+  assert.equal(n, 4);
+});
+
+test('the worklet probes only the left output and measures a sample-delayed physical input', () => {
+  const { processor, events } = fixture();
+  const spec = probe(48000);
+  const input = new Float32Array(spec.frames);
+  const offset = 3091;
+  const loop = new Float32Array(input.length + offset + 137);
+  processor.command({ type: 'calibrate', probe: spec, input, channel: 1 });
+  for (let i = 0; i < input.length; i += 137) {
+    const out = [new Float32Array(137), new Float32Array(137)];
+    processor.process([new Float32Array(137), loop.subarray(i, i + 137)], out);
+    assert.ok(out[0].every((x) => Math.abs(x) < 0.031));
+    assert.ok(out[1].every((x) => x === 0));
+    loop.set(out[0], i + offset);
+  }
+  const result = events.find((e) => e.type === 'latency');
+  assert.equal(roundTrip(48000, result.input), offset);
+});
+
+test('pause resumes at the exact sample with effect history intact', () => {
+  const { processor, plan, load, run, data } = fixture();
+  Object.assign(plan.channels[0].strip.fx, { echo: 100, delayMs: 2, feedback: 0 });
+  load();
+  processor.command({ type: 'play', frame: 0 });
+  run(315);
+  processor.command({ type: 'pause' });
+  assert.ok(run(87)[0].every((v) => !v));
+  processor.command({ type: 'resume' });
+  assert.equal(run(128)[0][0], data[315 - 96]);
+});
+test('returning a meter block halfway through the next one preserves order and the tail', () => {
+  const { processor, plan, load, run, events, data } = fixture();
+  plan.loop = true;
+  load();
+  processor.command({ type: 'tap', channel: MASTER });
+  processor.command({ type: 'play', frame: 0 });
+  run(2181);
+  const a = events.find((e) => e.type === 'tap');
+  processor.command({ type: 'recycle', block: a.block });
+  run(2000);
+  processor.command({ type: 'pause' });
+  const blocks = events.filter((e) => e.type === 'tap');
+  assert.deepEqual(
+    blocks.map((e) => e.block[0].length),
+    [2048, 2048, 85],
+  );
+  for (const { block } of blocks.slice(1)) {
+    for (let i = 0; i < block[0].length; i++) assert.equal(block[0][i], data[i % 1024]);
+  }
+});

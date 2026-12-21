@@ -17,10 +17,13 @@
     "test:dsp": "node --import tsx --test src/lib/dsp/*.test.ts",
     "test:stems": "node --import tsx bench/stems.mjs",
     "bench:restore": "node --import tsx bench/restore.mjs",
+    "bench:console": "node --import tsx bench/console.mjs",
     "bench:whole-track": "node --import tsx bench/whole-track.mjs",
     "bench:dsp": "node bench/serve.mjs",
     "agent:mcp": "node scripts/xpectrum-mcp.mjs",
-    "test:agent": "node --test --test-concurrency=1 scripts/agent.test.mjs scripts/companion.test.mjs"
+    "test:agent": "node --test --test-concurrency=1 scripts/agent.test.mjs scripts/companion.test.mjs",
+    "test:console:browser": "node --test scripts/console.test.mjs",
+    "test:console": "node --import tsx --test src/lib/console/*.test.ts"
   },
   "dependencies": {
     "@breezystack/lamejs": "1.2.7",

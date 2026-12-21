@@ -20,8 +20,9 @@ const descriptions = {
   regions: 'Isolate the time and frequency shapes you drew and skip the gaps.',
 };
 
-export function ExportDialog({ audio, video, selections, close }: {
-  audio: AudioHistoryState; video?: VideoSource; selections: SelectionArea[]; close: () => void;
+export function ExportDialog({ audio, video, selections, close, mix=false }: {
+  audio: Pick<AudioHistoryState,'sampleRate'|'channels'|'audioBuffer'|'sourceDepth'|'sourceFileName'|'operation'|'timeMap'> & {position?:number};
+  mix?: boolean; video?: VideoSource; selections: SelectionArea[]; close: () => void;
 }) {
   const inverted = useAppStore(s => s.selectionInverted);
   const monitor = useAppStore(monitorMode);
@@ -31,8 +32,8 @@ export function ExportDialog({ audio, video, selections, close }: {
   const task = useRef<AbortController>(null);
   const [name, setName] = useState((audio.sourceFileName || 'audio').replace(/\.[^.]+$/, '') + '-xpectrum');
   const [options, setOptions] = useState<ExportOptions>({
-    format: 'wav', scope: monitor === 'invert' || (!monitor && inverted) ? 'inverse' :
-      monitor === 'solo' ? 'regions' : 'all', gainEdges: edges, loopPass: looping, rate: audio.sampleRate, channel: 'source', bitrate: 256,
+    format: 'wav', scope: mix ? 'all' : monitor === 'invert' || (!monitor && inverted) ? 'inverse' :
+      monitor === 'solo' ? 'regions' : 'all', gainEdges: mix ? undefined : edges, loopPass: mix ? false : looping, rate: audio.sampleRate, channel: 'source', bitrate: 256,
     depth: audio.sourceDepth >= 32 ? 32 : audio.sourceDepth > 16 ? 24 : 16,
   });
   const [progress, setProgress] = useState<number | null>(null);
@@ -116,7 +117,7 @@ export function ExportDialog({ audio, video, selections, close }: {
       onCancel={e => { e.preventDefault(); close(); }} onClick={e => { if (e.target === dialog.current && !busy) close(); }}>
       <form onSubmit={event => { event.preventDefault(); if (download) close(); else void run(); }}>
         <header>
-          <h2 id="export-heading">Export</h2>
+          <h2 id="export-heading">{mix ? 'Export mixdown' : 'Export'}</h2>
           <button type="button" aria-label="Close export" onClick={close}><X size={19} /></button>
         </header>
         <div className="export-scroll">
@@ -182,7 +183,7 @@ export function ExportDialog({ audio, video, selections, close }: {
                 </select>
               </label>
             </div>
-            {preview && <p role="status">Export uses applied edits. Apply your tool preview first to include it.</p>}
+            {!mix && preview && <p role="status">Export uses applied edits. Apply your tool preview first to include it.</p>}
             {!!overs && <p role="alert">Track exceeds 0 dBFS. Lower gain or use 32-bit float to preserve peaks.</p>}
             {eligible && <>
               <label>Dither
@@ -215,7 +216,7 @@ export function ExportDialog({ audio, video, selections, close }: {
                 onChange={e => update({ gainEdges: e.target.checked ? edges : undefined })} />
               Use preview gain edges ({edges}% hardness)
             </label>}
-            {eligible && !busy && <ExportAudition audio={audio.audioBuffer} selections={selections} options={render}/>}
+            {eligible && !busy && <ExportAudition audio={audio.audioBuffer} selections={selections} options={render} mixPosition={audio.position}/>}
             <p>{scope === 'inverse' && timeOnly && options.gainEdges === undefined
               ? 'Join the unselected times in order. A fully selected recording gives silence.'
               : scope === 'inverse' && options.loopPass ? 'Hear everything outside the drawn mask for one pass through the loop.'

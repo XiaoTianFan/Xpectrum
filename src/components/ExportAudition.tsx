@@ -1,3 +1,4 @@
+import { connectHardware, createOutput, resumeOutput } from '../lib/console/devices';
 import { useEffect, useRef, useState } from 'react';
 import { useAppStore, type SelectionArea } from '../store';
 import { claimAudioSession, releaseAudioSession } from '../lib/audioSession';
@@ -11,10 +12,12 @@ export function ExportAudition({
   audio,
   options,
   selections,
+  mixPosition,
 }: {
   audio: PcmAudio;
   options: ExportOptions;
   selections: SelectionArea[];
+  mixPosition?: number;
 }) {
   const [tail, end] = useState(false);
   const [mode, select] = useState(1);
@@ -63,14 +66,14 @@ export function ExportAudition({
       set('idle');
     };
     try {
-      const position = tail ? 'tail' : (useAppStore.getState().playheadProgress * audio.duration) / 100;
+      const position = tail ? 'tail' : mixPosition ?? (useAppStore.getState().playheadProgress * audio.duration) / 100;
       claimAudioSession('playback', stop);
-      const context = new AudioContext();
+      const context = createOutput();
       const controller = new AbortController(),
         gains: GainNode[] = [];
       current.current = { context, controller, gains, stop };
       set('preparing');
-      await context.resume();
+      await resumeOutput(context);
       controller.signal.throwIfAborted();
       const result =
         cache.current?.position === position
@@ -95,7 +98,7 @@ export function ExportAudition({
         source.loop = true;
         gain.gain.value = 0;
         gains.push(gain);
-        source.connect(gain).connect(context.destination);
+        connectHardware(source.connect(gain), context);
         return source;
       });
       const when = context.currentTime + 0.025;

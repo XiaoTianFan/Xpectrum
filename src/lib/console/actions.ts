@@ -1,0 +1,214 @@
+import { create } from 'zustand';
+import { useAppStore, type AudioHistoryState } from '../../store';
+import { stopLiveInput } from '../audioSession';
+import { selectRecording } from '../useAudioPlayback';
+import { buildPlan, revisionOf } from './graph';
+import { MASTER, printFor, type Project } from './model';
+import { session, change, setSession, restoreProject } from './session';
+import { mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
+import { renderChannel } from './prepare';
+import { analyze } from './documents';
+
+export type View = 'spectrogram' | 'console' | 'metering';
+type Studio = {
+  view: View;
+  consoleMeters: boolean;
+  popup: 'open' | 'record' | 'io' | 'mixdown' | 'save' | null;
+  anchor?: DOMRect;
+  busy?: { label: string; progress: number; controller: AbortController };
+  exportMix?: Pick<AudioHistoryState, 'sampleRate' | 'channels' | 'audioBuffer' | 'sourceDepth' | 'sourceFileName'> & {
+    position: number;
+  };
+};
+export const useStudio = create<Studio>(() => ({ view: 'spectrogram', consoleMeters: false, popup: null }));
+const set = useStudio.setState;
+export const onConsole = (s: Studio) => s.view === 'console' || (s.view === 'metering' && s.consoleMeters);
+export const showChooser = (button: Element) => set({ popup: 'open', anchor: button.getBoundingClientRect() });
+export function popup(next: Studio['popup']) {
+  if (next) {
+    stopLiveInput();
+    stopConsole();
+    useAppStore.getState().setIsPlaying(false);
+  }
+  set({ popup: next });
+}
+
+export function navigate(view: View, meterConsole?: boolean) {
+  const state = useStudio.getState();
+  const consoleMeters = view === 'metering' && (meterConsole ?? onConsole(state));
+  const from = onConsole(state),
+    to = view === 'console' || consoleMeters;
+  const app = useAppStore.getState();
+  if (from !== to) {
+    if (recordingPhase(transport().phase)) return;
+    if (from) stopConsole();
+    if (to) {
+      app.setIsPlaying(false);
+      stopLiveInput();
+    }
+  }
+  if (view !== 'spectrogram') app.setMonitor(null);
+  set({ view, consoleMeters });
+  if (view === 'spectrogram' && from && !app.isProcessing) {
+    const media = session().library.get(app.activeRecording);
+    if (media?.print && !media.print.edited && media.version === media.print.base && app.audioHistory.length === 1) {
+      void editOutput(media.print.track);
+    }
+  }
+}
+
+export function closeSource() {
+  const state = useAppStore.getState();
+  if (state.isProcessing || recordingPhase(transport().phase)) return;
+  const active = state.activeRecording;
+  const media = state.recordings.find((f) => f.id === active);
+  const arrangement = session();
+  const pending =
+    media?.placement ||
+    media?.consolePrint?.edited ||
+    state.audioHistory.length > 1 ||
+    (arrangement.dirty && arrangement.project.clips.some((c) => c.source === active));
+  if (pending && !window.confirm('Close this recording and remove its clips and edits from the session?')) return;
+  state.closeAudioDocument();
+}
+
+export function showSource(id: number) {
+  const s = useAppStore.getState();
+  if (s.isProcessing) return;
+  const source = session().library.get(id);
+  if (!source) return;
+  if (source.print && session().project.tracks.some((t) => t.id === source.print.track)) {
+    void editOutput(source.print.track);
+  } else {
+    selectRecording(id);
+    if (useStudio.getState().view === 'console') navigate('spectrogram');
+  }
+}
+
+export async function task(label: string, run: (signal: AbortSignal, progress: (n: number) => void) => Promise<void>) {
+  const s = useAppStore.getState();
+  if (s.isProcessing || useStudio.getState().busy) return;
+  const controller = new AbortController();
+  stopLiveInput();
+  stopConsole();
+  s.setIsProcessing(true);
+  s.setProcessingWarning(null);
+  set({ busy: { label, controller, progress: 0 }, popup: null });
+  let percent = 0;
+  try {
+    await run(controller.signal, (progress) => {
+      const n = Math.round(progress * 100);
+      if (n !== percent && !controller.signal.aborted) {
+        percent = n;
+        set({ busy: { label, controller, progress: n } });
+      }
+    });
+  } catch (error) {
+    if (!controller.signal.aborted) s.setProcessingWarning((error as Error).message || 'The operation failed.');
+  } finally {
+    set({ busy: undefined });
+    s.setIsProcessing(false);
+  }
+}
+
+export function liveRevision(id: string) {
+  const { project, library } = session();
+  return revisionOf(buildPlan(project, library, mixRate(), id), library, id);
+}
+
+// Render the same post-fader signal that feeds the next bus. On the first
+// applied edit the graph swaps upstream routes for this document. Undoing
+// back to the source automatically restores live routing.
+export async function editOutput(id: string, refresh = false) {
+  const app = useAppStore.getState();
+  if (app.isProcessing) return;
+  const { project, library, duration } = session();
+  const channel = project.tracks.find((t) => t.id === id);
+  if (!channel || channel.kind === 'audio') return;
+  const old = printFor(channel, library);
+  const doc = old && (app.recordings.find((r) => r.id === old.id)?.parked ?? app);
+  const keep = old && (doc.audioHistory.length > 1 || old.print.edited || old.version !== old.print.base);
+  if (old && !refresh && (keep || !duration || old.print.revision === liveRevision(id))) {
+    selectRecording(old.id);
+    if (useStudio.getState().view !== 'spectrogram') set({ view: 'spectrogram', consoleMeters: false });
+    stopConsole();
+    return;
+  }
+  if (!duration) {
+    app.setProcessingWarning('Place audio on the timeline before opening an output.');
+    return;
+  }
+  if (
+    keep &&
+    !window.confirm('Replace the edited ' + channel.name + ' and its undo history with the current live mix?')
+  )
+    return;
+  await task('Opening ' + channel.name, async (signal, step) => {
+    const plan = buildPlan(project, library, mixRate(), id);
+    const result = await renderChannel(plan, library, id, signal, (p) => step(p * 0.8));
+    const audio = await analyze(result.audio, channel.name + '.wav', signal, (p) => step(0.8 + p * 0.2));
+    const revision = revisionOf(plan, library, id);
+    signal.throwIfAborted();
+    app.setIsProcessing(false);
+    if (old) app.switchRecording(old.id);
+    app.openFiles([{ audio, consolePrint: { track: id, base: audio.operation.id, revision } }], !!old);
+    if (channel.edited || channel.live) change(id, { edited: undefined, live: false }, 'Refresh live mix');
+    set({ view: 'spectrogram', consoleMeters: false });
+  });
+}
+
+export async function mixdown(channel: string, rate: number, range: boolean, tail: Project['tail']) {
+  const { project, library, title } = session();
+  await task('Rendering mixdown', async (signal, step) => {
+    const plan = buildPlan({ ...project, tail }, library, rate);
+    const region = range ? project.range : undefined;
+    const { audio } = await renderChannel(plan, library, channel, signal, step, region);
+    signal.throwIfAborted();
+    const name = channel === MASTER ? title : project.tracks.find((t) => t.id === channel).name;
+    const position = transport().seconds - (region?.start ?? 0);
+    set({
+      exportMix: {
+        sourceFileName: name + '.wav',
+        sourceDepth: 32,
+        sampleRate: rate,
+        channels: 2,
+        audioBuffer: audio,
+        position: position >= 0 && position < audio.duration ? position : 0,
+      },
+    });
+  });
+}
+
+export function saveSession(title: string) {
+  const { project, library } = session();
+  return task('Saving session', async (signal, step) => {
+    const { archive } = await import('./project');
+    const blob = await archive(project, library, title, signal, step);
+    signal.throwIfAborted();
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = title.replace(/[<>:"/\\|?*]/g, '-') + '.xpectrum';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+    setSession({ dirty: false, title });
+  });
+}
+export async function openSession(file: File) {
+  if (
+    (session().library.size || session().dirty) &&
+    !window.confirm('Replace the current session, including any unsaved edits?')
+  )
+    return;
+  await task('Opening session', async (signal, step) => {
+    const { readArchive } = await import('./project');
+    const { title, project, imports } = await readArchive(file, signal, step);
+    signal.throwIfAborted();
+    const s = useAppStore.getState();
+    s.setIsProcessing(false);
+    s.closeAll();
+    s.openFiles(imports);
+    restoreProject(project, title);
+    seek(0);
+    navigate('console');
+  });
+}

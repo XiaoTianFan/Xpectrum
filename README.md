@@ -1,10 +1,10 @@
 # Xpectrum
 
-Xpectrum is a browser-based spectrogram editor and audio meter. Switch between **Editor** and **Metering** during playback, or use live input when no file is open. Audio processing stays on the device.
+Xpectrum is a browser-based audio workstation. Record into **Editor**, arrange clips and mix channels in **Console**, and check your signal in **Meters**. Audio processing stays on the device.
 
-The project is built as a client-side React application. Users can open an audio file or a video soundtrack, generate a spectrogram, select regions of time and frequency, apply gain edits, play back the result, export audio or video with an edited soundtrack, and experiment with embedded audio fingerprinting for provenance workflows.
+Choose **Open → Open files** for local audio or video, **Record audio** for a new take, or **Audio I/O** to set up an interface. The empty Editor offers the same options under **Open or record**.
 
-> Status: early v1 prototype. Core editing and watermarking workflows are being actively developed, and some DSP architecture is still evolving.
+[Recording and Console](docs/CONSOLE.md) covers input monitoring, overdubs, routing, automation, editing buses and mixdown. Use **Save session** to download the arrangement, mixer and current audio as a local `.xpectrum` project before leaving the page.
 
 ## Local agent access
 
@@ -16,6 +16,7 @@ The project is built as a client-side React application. Users can open an audio
 
 ## Features
 
+- [Multitrack recording, arrangement and mixing](docs/CONSOLE.md) with input mapping, punch, buses, aux sends, effects, automation and editable output tabs
 - [Editor with a waveform blend control and music analysis](#editor-and-analysis) for the active recording
 - Paged PCM and floating-point WAV import plus browser decoding for other formats
 - [Floating video preview and local audio extraction](#opening-videos) with a choice of soundtracks
@@ -157,10 +158,10 @@ In **Tools → Analysis**, choose **Run analysis** to calculate all available me
 
 ## Comparing recordings
 
-Use **Open** to select multiple files at once. Choose **Open another** to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection, zoom and playback gain. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
+Use **Open → Open files** to select multiple files at once. Choose **Open another → Open files** to add another take. The first new file opens automatically. Each recording has its own letter, color, edit history, selection, zoom and playback gain. Xpectrum reads files one at a time to limit temporary memory. Close unused takes to free up space on a phone.
 
 - Choose **Listen** A, B or C, or use the number keys **1–9**. Open the headphones menu to check full filenames, durations, sample rates and channel counts. Switching keeps the current time in seconds and continues playback if it was running. Only one recording is audible. A shorter take stops at its end.
-- In **Metering**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
+- In **Meters**, choose additional letters under **Overlay**. The selected recordings share the cursor. Their colors identify the traces and values on each instrument. Switching the audible take within the group keeps the measurements. See [comparing meters](docs/METERING.md#comparing-meters).
 - For a repeated comparison, select a phrase in **Editor** and enable **Loop** before switching recordings. The same time ranges apply across takes, including the gaps to skip. Choose **Match → Time alignment** if the recordings have different lead-ins.
 - Use **×** to close the current take. In **Editor**, the list with an × closes all recordings. Save any edits first.
 
@@ -386,9 +387,9 @@ Choose **Export** to download a copy. If the browser blocks the automatic downlo
 
 ## Opening videos
 
-Choose **Open** or **Choose file** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Export your edits before switching. The original video stays on your device and is unchanged.
+Choose **Open → Open files** and select a video. Xpectrum opens the main playable soundtrack automatically. On a video with several soundtracks, use **Audio track** above the workspace to switch languages or mixes. Export your edits before switching. The original video stays on your device and is unchanged.
 
-A floating picture follows the audio in **Editor** and **Metering**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Open another** to hide or restore the picture. Hiding it releases the video decoder.
+A floating picture follows the audio in **Editor** and **Meters**, including seeks, pauses, and jumps between selected loop intervals. Drag the picture, resize from either bottom corner, or pinch with two fingers. Double-click the grip to reset. Keyboard users can focus the grip or a resize handle and use the arrow keys, Shift for larger steps, Home to reset, and Escape to hide. Use **Video** beside **Open another** to hide or restore the picture. Hiding it releases the video decoder.
 
 Common inputs include MOV and MP4 from iPhone and iPad, M4V, WebM, MKV, AVI and camera transport streams. The browser must be able to decode the audio codec. See [format support and memory use](docs/METERING.md#opening-a-file) for details.
 
@@ -445,9 +446,11 @@ Open Xpectrum over HTTPS on your phone so the browser can load the audio worklet
 - Tap **Fit** to see the entire file again, or **Clear** to discard the selection.
 - Open **Tools** for gain, brush size, undo and redo, fingerprinting, and export. Tap **Tools** again to return to the canvas.
 
-## Metering
+## Meters
 
-Choose **Metering** to see the signal before the playback volume control. Drag a meter’s title to preview its placement. Drop onto the upper or lower half of another chart to stack two meters within the row. Drag the lower-right corner to resize continuously. Green guides show alignment with neighboring cards. See [arranging meters](docs/METERING.md#arranging-meters). Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
+From Console, switch to **Meters** and choose Master, a channel, a bus, an aux or an active recording input. The mix keeps playing while you inspect it. From Editor, Meters follows your current audio and comparison choices.
+
+Choose **Meters** to see the signal before the playback volume control. Drag a meter’s title to preview its placement. Drop onto the upper or lower half of another chart to stack two meters within the row. Drag the lower-right corner to resize continuously. Green guides show alignment with neighboring cards. See [arranging meters](docs/METERING.md#arranging-meters). Open **Configure** to add, remove or restore meters. The browser saves the layout locally.
 
 The **Pitch** meter shows the current notes in blue and recent changes in gray. Choose **Single note** in its settings for a tuner or **Chords** to estimate up to six simultaneous pitches. Pause to inspect a chord, change the A4 reference or switch between sharps and flats.
 
@@ -459,6 +462,7 @@ On phones and tablets, **Play** requests media playback where supported. Opening
 
 ## Current Limitations
 
+- Recording requires HTTPS or localhost, microphone permission and AudioWorklet. Device selection and available channel pairs depend on the browser. Console mixes audio to stereo. It does not host MIDI instruments or external plug-ins.
 - Editing is mono or stereo. Supported multichannel WAVs and surround soundtracks with up to eight channels are mixed to stereo. There is no fixed file-size cap. Support for compressed formats depends on the browser.
 - Decoding and full-track operations still scale with the length of the recording. Large files and long histories can exhaust browser memory, especially on phones.
 - Watermark robustness is experimental and should be validated for your target audio workflow.
@@ -466,6 +470,7 @@ On phones and tablets, **Play** requests media playback where supported. Opening
 
 ## Documentation
 
+- [Recording and Console](docs/CONSOLE.md)
 - [Audio formats and metering](docs/METERING.md)
 - [Browser performance and benchmarks](docs/PERFORMANCE.md)
 - [Audio engine and reproducible kernel build](dsp/README.md)

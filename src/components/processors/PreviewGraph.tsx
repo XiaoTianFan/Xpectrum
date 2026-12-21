@@ -140,8 +140,9 @@ export function usePreviewGraph(audio: AudioHistoryState) {
   }, [audio, monitor, drag, selections, sourceOvers, range]);
 }
 
-function useSampleLevels(audio: AudioHistoryState | undefined) {
-  const [result, set] = useState<{ count: number; range: number; audio: AudioHistoryState }>();
+type LevelSource = Pick<AudioHistoryState,'audioBuffer'|'operation'>;
+function useSampleLevels(audio: LevelSource | undefined) {
+  const [result, set] = useState<{ count: number; range: number; audio: LevelSource }>();
   useEffect(() => {
     if (!audio) return;
     const controller = new AbortController();
@@ -157,7 +158,7 @@ function useSampleLevels(audio: AudioHistoryState | undefined) {
   return result && result.audio === audio ? result : { count: audio?.operation?.clippedSamples, range: 1 };
 }
 
-export function useOvers(audio: AudioHistoryState) {
+export function useOvers(audio: LevelSource) {
   return useSampleLevels(audio).count;
 }
 

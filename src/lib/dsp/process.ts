@@ -96,8 +96,16 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   if (band) result.patch = { start: start * HOP_SIZE, samples: [] };
   // One frequency selection is constant along the entire time axis.
   const repeated = gain?.selections.length === 1 && gain.selections[0].type === 'frequency';
+  // A whole-duration time selection is a scalar, including the Nyquist
+  // component. Keep a printed bus sample-for-sample equivalent to applying
+  // the same gain at a fader. Only partial masks need an FFT round trip.
+  const uniform = gain?.floating && !gain.inverted && gain.selections.some(s =>
+    s.type === 'time' && Math.min(s.startX, s.endX) <= 0 && Math.max(s.startX, s.endX) >= 1);
   let masked = false;
-  if (gain) {
+  if (uniform) {
+    result.dirty = { dirtyFrameRange: { start, end: end - 1 }, dirtyBinRange: { start: 0, end: BINS - 1 } };
+    result.patch = { start: start * HOP_SIZE, samples: [] };
+  } else if (gain) {
     const weights = repeated ? kernel.weights : kernel.weights.subarray(left * BINS);
     result.dirty = gainMask(gain.selections, first, repeated ? 1 : last - first, frames, map.rows, weights, sampleRate, gain.hardness);
     masked = !!result.dirty;
@@ -113,7 +121,14 @@ export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   for (let c = 0; c < samples.length; c++) {
     const audio = samples[c].subarray(offset, offset + length);
     const selected = gain && (gain.channelStrategy === 'all' || c === (gain.channelStrategy === 'left' ? 0 : 1));
-    if (selected) {
+    if (selected && uniform) {
+      const scale = 10 ** (gain.gainDb / 20);
+      for (let i = 0; i < audio.length; i++) {
+        audio[i] *= scale;
+        if (i < owned && Math.abs(audio[i]) > 1) result.clippedSamples++;
+      }
+      kernel.input.set(audio);
+    } else if (selected) {
       if (left || paddedEnd > last || job.sampleCount < WINDOW_SIZE) kernel.input.fill(0);
       kernel.input.set(samples[c], left * HOP_SIZE);
       const delta = 10 ** (gain.gainDb / 20) - 1;

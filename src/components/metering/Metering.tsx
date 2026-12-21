@@ -14,6 +14,9 @@ import type { MeterId } from '../../lib/metering/catalog';
 import { MeterGrid } from './MeterGrid';
 import { Configure } from './Configure';
 import { Waterfall } from './charts';
+import { closeSource, navigate, useStudio } from '../../lib/console/actions';
+import { useConsole, setSession } from '../../lib/console/session';
+import { listenToConsole, useTransport } from '../../lib/console/transport';
 import './metering.css';
 
 function LiveSource({ engine, setRate, thaw }: { engine: MeterEngine; setRate: (rate: number) => void; thaw: () => void }) {
@@ -65,7 +68,16 @@ function LiveSource({ engine, setRate, thaw }: { engine: MeterEngine; setRate: (
 }
 
 export default function Metering({ active }: { active: boolean }) {
-  const file = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
+  const consoleMode=useStudio(s=>s.consoleMeters);
+  const chosen=useConsole(s=>s.listen);
+  const tracks=useConsole(s=>s.project.tracks);
+  const consoleRate=useTransport(s=>s.rate);
+  const recording=useTransport(s=>s.recording);
+  const [inputIndex,pickInput]=useState(-1);
+  const selectedInput=recording?.targets[inputIndex];
+  useEffect(()=>{if(!recording)pickInput(-1);},[recording]);
+  const selected = useAppStore(state => state.audioHistory[state.currentHistoryIndex]);
+  const file=consoleMode?undefined:selected;
   const recordings = useAppStore(state => state.recordings);
   const comparison = useAppStore(state => state.comparison);
   const match=useAppStore(s=>s.alignmentPreview ?? s.alignment);
@@ -98,7 +110,7 @@ export default function Metering({ active }: { active: boolean }) {
   useEffect(() => {
     engine.setFrozen(false);
     setFrozen(null);
-  }, [file, sources, engine, active]);
+  }, [file, sources, engine, active, chosen, selectedInput]);
   // During inspection the displayed waterfall is a copy. Feed the live
   // ring so resuming never paints one column over the entire frozen time.
   useEffect(() => {
@@ -126,12 +138,17 @@ export default function Metering({ active }: { active: boolean }) {
     if (!active) setConfiguring(false);
   }, [layout, engine, active, file, preferences]);
   useEffect(() => {
+    if(consoleMode&&active){
+      engine.setComparison(undefined);
+      engine.reset();
+      return listenToConsole((samples,rate,release)=>engine.accept(samples,rate,release),selectedInput?.map);
+    }
     engine.setComparison(sources);
     if (!file) return;
     return observePlayback((pcm, from, to, source) => {
       if (pcm === file.audioBuffer) engine.play(source, from, to);
     });
-  }, [engine, file, sources]);
+  }, [engine, file, sources, consoleMode, chosen, active,selectedInput]);
   useEffect(() => {
     if (pausedAt === null) {
       setPreview(0);
@@ -168,16 +185,21 @@ export default function Metering({ active }: { active: boolean }) {
       setStored(false);
     }
   };
-  const closeFile = () => {
-    const state = useAppStore.getState();
-    if (state.audioHistory.length > 1 && !window.confirm('Close this recording and discard its edit history? Export your changes from the Editor first.')) return;
-    state.closeAudioDocument();
-  };
 
   return (
-    <main aria-label="Metering" className="metering">
+    <main aria-label="Meters" className="metering">
       <div className="meter-tools">
-        {file ? (
+        {consoleMode ? <div className="meter-source console-listen">
+          <AudioLines size={20}/>
+          <select aria-label="Console meter source" value={selectedInput?'input/'+inputIndex:chosen} onChange={e=>{
+            if(e.target.value.startsWith('input/'))pickInput(+e.target.value.slice(6));
+            else{pickInput(-1);setSession({listen:e.target.value});}
+          }}>
+            {recording?.targets.map((v,i)=><option key={i} value={'input/'+i}>Input · {v.name}</option>)}
+            {tracks.map(t=><option value={t.id} key={t.id}>Console · {t.name}</option>)}
+          </select>
+          {!recording&&<button className="studio-link" onClick={()=>navigate('metering',false)} disabled={processing}>{selected?'Editor audio':'Live input'}</button>}
+        </div> : file ? (
           <div className="meter-source">
             <AudioLines size={21} />
             <div className="meter-file">
@@ -187,10 +209,13 @@ export default function Metering({ active }: { active: boolean }) {
               </span> : <span>{file.channels === 1 ? 'Mono' : 'Stereo'} · {file.sampleRate / 1000} kHz</span>}
             </div>
             <button className="meter-icon" aria-label="Close audio" title={recordings.length > 1 ? "Close current recording" : "Close audio to switch to a live input"}
-              onClick={closeFile} disabled={processing}><X size={16} /></button>
+              onClick={closeSource} disabled={processing}><X size={16} /></button>
           </div>
         ) : processing ? <span>Reading file…</span> : <LiveSource engine={engine} setRate={setLiveRate} thaw={() => freeze(false)} />}
         <div className="meter-actions">
+          {!consoleMode&&selected&&<button className="utility-button" title="Meter Console mix" aria-label="Meter Console mix" onClick={()=>navigate('metering',true)} disabled={processing}>
+            <AudioLines size={17}/><span>Console</span>
+          </button>}
           <button className="utility-button" aria-label="Reset meters" title="Clear meter readings and history"
             onClick={() => {
               window.clearTimeout(previewTimer.current);
@@ -213,7 +238,7 @@ export default function Metering({ active }: { active: boolean }) {
         </div>
       </div>
       {!stored && <p className="meter-notice">Meter preferences will last until this tab closes. Browser storage is unavailable.</p>}
-      <MeterGrid layout={layout} change={setLayout} engine={engine} waterfall={frozen?.waterfall ?? waterfall} rate={file?.sampleRate ?? liveRate}
+      <MeterGrid layout={layout} change={setLayout} engine={engine} waterfall={frozen?.waterfall ?? waterfall} rate={consoleMode ? consoleRate || 48000 : file?.sampleRate ?? liveRate}
         mono={file?.channels === 1} settings={preferences} apply={apply} openSettings={() => setConfiguring(true)} />
       {configuring && <Configure layout={layout} change={setLayout} close={() => setConfiguring(false)} />}
     </main>

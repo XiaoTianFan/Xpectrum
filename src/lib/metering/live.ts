@@ -1,3 +1,4 @@
+import { constraints, devices, inputChannels } from '../console/devices';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from '../audioSession';
 import type { MeterEngine } from './engine';
 
@@ -28,18 +29,20 @@ function message(error: unknown, kind: LiveKind) {
   return label + ' is unavailable in this browser. Try another input or open a file.';
 }
 
-function createInputContext() {
+function createInputContext(kind: LiveKind) {
+  const {rate,latency} = devices();
+  const selected: AudioContextOptions = kind === 'microphone' ? { latencyHint: latency, ...(rate && {sampleRate: rate}) } : {};
   // Chromium can run the analysis clock without acquiring an output device.
   // Other engines still get an input-only worklet with no speaker connection.
   if ('sinkId' in AudioContext.prototype) {
     try {
-      const options: AudioContextOptions & { sinkId: { type: 'none' } } = { sinkId: { type: 'none' } };
+      const options: AudioContextOptions & { sinkId: { type: 'none' } } = { ...selected, sinkId: { type: 'none' } };
       return new AudioContext(options);
     } catch {
       // Some implementations only accept a device ID.
     }
   }
-  return new AudioContext();
+  return new AudioContext(selected);
 }
 
 // Must run directly from a click. A display-media picker requires a video
@@ -91,7 +94,7 @@ export function startCapture(
     } as const;
     const result = kind === 'system'
       ? await navigator.mediaDevices.getDisplayMedia(options)
-      : await navigator.mediaDevices.getUserMedia({ audio, video: false });
+      : await navigator.mediaDevices.getUserMedia({ audio: constraints(devices()), video: false });
     // A permission sheet may resolve after navigation or cancellation.
     if (closed) {
       result.getTracks().forEach(release);
@@ -107,7 +110,7 @@ export function startCapture(
 
   async function connect() {
     try {
-      const ctx = context = createInputContext();
+      const ctx = context = createInputContext(kind);
       // Start both during the gesture. A synchronous permission error must
       // also leave a rejection handler on the pending resume.
       await Promise.all([ctx.resume(), requestStream()]);
@@ -123,11 +126,16 @@ export function startCapture(
       if (closed) return;
       const sink = node = new AudioWorkletNode(ctx, 'xpectrum-live-input', {
         numberOfInputs: 1, numberOfOutputs: 0,
-        channelCount: 2, channelCountMode: 'clamped-max',
+        channelCount: 2, channelCountMode: kind === 'microphone' ? 'max' : 'clamped-max',
+        processorOptions: { channels: kind === 'microphone' && devices().inputMap !== 'auto' ? inputChannels(devices().inputMap, 32) : null },
       });
       sink.onprocessorerror = () => stop('The live audio input stopped. Reconnect to resume metering.');
-      sink.port.onmessage = ({ data }: MessageEvent<{ block: Float32Array[]; mono: boolean }>) => {
+      sink.port.onmessage = ({ data }: MessageEvent<{ block: Float32Array[]; mono: boolean; missing?: boolean }>) => {
         if (closed) return;
+        if (data.missing) {
+          stop('The selected channel is unavailable. Select another microphone channel in Audio I/O.');
+          return;
+        }
         const { block, mono } = data;
         engine.accept(mono ? [block[0]] : block, ctx.sampleRate, recycled => {
           if (closed) return;

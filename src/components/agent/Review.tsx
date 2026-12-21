@@ -1,3 +1,4 @@
+import { connectHardware, createOutput, resumeOutput } from '../../lib/console/devices';
 import { useEffect, useRef, useState } from 'react';
 import { Square, Play } from 'lucide-react';
 import { resolve } from '../../agent/session';
@@ -64,13 +65,14 @@ export default function Review({ review }: { review: ReviewInfo }) {
       const first = Math.floor(start * pcm.sampleRate);
       const count = Math.min(Math.ceil(span * pcm.sampleRate), pcm.length - first);
       if (count <= 0) throw Error('This take ends before the chosen excerpt.');
-      const ctx = (context.current ??= new AudioContext());
+      const ctx = (context.current ??= createOutput());
+      await resumeOutput(ctx);
       const buffer = ctx.createBuffer(pcm.numberOfChannels, count, pcm.sampleRate);
       for (let c = 0; c < pcm.numberOfChannels; c++) pcm.copyTo(buffer.getChannelData(c), 0, c, first, count);
       const node = ctx.createBufferSource(),
         fader = ctx.createGain();
       node.buffer = buffer;
-      node.connect(fader).connect(ctx.destination);
+      connectHardware(node.connect(fader), ctx);
       const now = ctx.currentTime;
       const elapsed = player.current ? now - player.current.origin : 0;
       const offset = elapsed < buffer.duration - 0.02 ? elapsed : 0;
@@ -91,7 +93,6 @@ export default function Review({ review }: { review: ReviewInfo }) {
       node.start(now, offset);
       player.current = { node, fader, origin: now - offset };
       setPlaying(choice);
-      if (ctx.state === 'suspended') await ctx.resume();
     } catch (e) {
       release();
       setError(e.message);

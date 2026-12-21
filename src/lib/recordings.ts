@@ -8,7 +8,12 @@ import type { AudioTracks, VideoSource } from './importAudio';
 import { timelineMode } from './dsp/audition';
 import { auditionSpans } from './dsp/playbackLoop';
 
-export interface ImportedRecording {
+type ConsoleOrigin = {
+  consolePrint?: import('./console/model').Print;
+  placement?: { lane?:string; time:number; replace?:boolean; crossfade?:number; dropped?:boolean };
+};
+
+export interface ImportedRecording extends ConsoleOrigin {
   audio: AudioHistoryState;
   tracks?: AudioTracks;
   video?: VideoSource;
@@ -17,7 +22,7 @@ export interface ImportedRecording {
 type Document = Pick<AppState, 'similarity' | 'gain' | 'hardness' | 'brushSize' | 'editMode' | 'editorHistory' | 'previewGainEdges' | 'audioHistory' | 'currentHistoryIndex' | 'audioTracks' | 'video' |
   'trackTools' | 'volumeDb' | 'videoVisible' | 'addingSelection' | 'selectionInverted' | 'selections' | 'spectrogramView' | 'detectionResult'> & { fingerprint: ReturnType<typeof fingerprintLevels> };
 
-export interface Recording {
+export interface Recording extends ConsoleOrigin {
   id: number;
   label: string;
   color: string;
@@ -76,7 +81,7 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
       if (r.id !== state.activeRecording) return r;
       const soundtrackGains = { ...r.soundtrackGains, [state.audioTracks?.selected ?? 0]: state.volumeDb };
       doc.volumeDb = soundtrackGains[doc.audioTracks?.selected ?? 0] ?? 0;
-      return { ...r, name: inputs[0].audio.sourceFileName, soundtrackGains };
+      return { ...r, name: inputs[0].audio.sourceFileName, soundtrackGains, consolePrint: inputs[0].consolePrint };
     });
     return { ...fresh, ...doc, fingerprint: state.fingerprint, recordings, activeRecording: state.activeRecording, comparison: state.comparison };
   }
@@ -86,6 +91,7 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
   inputs.forEach((input, i) => {
     const id = activeRecording + i;
     recordings.push({
+      consolePrint: input.consolePrint, placement: input.placement,
       id, label: label(id), name: input.audio.sourceFileName,
       color: colors[id] ?? 'hsl(' + (id * 137.508 % 360) + ', 66%, 36%)',
       parked: i ? documentFor(state, input) : undefined,

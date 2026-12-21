@@ -1,15 +1,35 @@
 import { editorDuration } from '../lib/processors/mixing';
-import { ChangeEvent, type RefObject, useEffect, useRef, useState } from 'react';
-import { Activity, AudioLines, SlidersVertical, FolderOpen, Video, X, ArrowUpRight } from 'lucide-react';
+import { ChangeEvent, type RefObject, useRef } from 'react';
+import {
+  Activity,
+  AudioLines,
+  SlidersVertical,
+  ChartNoAxesColumn,
+  ChevronDown,
+  FolderOpen,
+  Video,
+  X,
+  ArrowUpRight,
+} from 'lucide-react';
 import { useAppStore } from '../store';
-import { stopLiveInput } from '../lib/audioSession';
-import type { ImportedRecording } from '../lib/recordings';
+import { cancelImport, openMedia, useImportStatus } from '../lib/console/files';
 import { AgentButton } from './agent/AgentButton';
 import { RecordingBar } from './RecordingBar';
-import { AudioImportError, importRecording } from '../lib/importAudio';
 import { formatTime } from '../lib/spectrogramView';
 
-export type View = 'spectrogram' | 'metering';
+import { onConsole, showChooser, useStudio, type View } from '../lib/console/actions';
+import { useConsole } from '../lib/console/session';
+import { recordingPhase, useTransport } from '../lib/console/transport';
+
+function ConsoleTime() {
+  const seconds = useTransport((s) => Math.floor(s.seconds));
+  const duration = useConsole((s) => s.duration);
+  return (
+    <>
+      {formatTime(seconds)} / {formatTime(Math.max(seconds, duration))}
+    </>
+  );
+}
 
 interface HeaderProps {
   fileInputRef: RefObject<HTMLInputElement>;
@@ -20,74 +40,28 @@ interface HeaderProps {
 
 export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) {
   const about = useRef<HTMLDialogElement>(null);
-  const importRef = useRef<AbortController>(null);
-  const [fileName, setFileName] = useState('');
-  const [progress, setProgress] = useState<string | null>(null);
-  const isProcessing = useAppStore(state => state.isProcessing);
-  const hasFiles = useAppStore(state => state.recordings.length > 0);
-  const tracks = useAppStore(state => state.audioTracks);
-  const video = useAppStore(state => state.video);
-  const videoVisible = useAppStore(state => state.videoVisible);
-  const { openFiles, setIsProcessing, setProcessingWarning } = useAppStore.getState();
-  useEffect(() => () => importRef.current?.abort(), []);
-
+  const { progress, fileName } = useImportStatus();
+  const isProcessing = useAppStore((state) => state.isProcessing);
+  const hasFiles = useAppStore((state) => state.recordings.length > 0);
+  const tracks = useAppStore((state) => state.audioTracks);
+  const consoleMode = useStudio(onConsole);
+  const capturing = useTransport((s) => recordingPhase(s.phase));
+  const video = useAppStore((state) => state.video) && !consoleMode;
+  const videoVisible = useAppStore((state) => state.videoVisible);
   // Subscribe to the displayed second, so playhead ticks only move the cursor.
-  const timeLabel = useAppStore(state => {
+  const timeLabel = useAppStore((state) => {
     const current = state.audioHistory[state.currentHistoryIndex];
     if (!current) return '--:-- / --:--';
     const duration = editorDuration(state);
-    return `${formatTime(state.playheadProgress * duration / 100)} / ${formatTime(duration)}`;
+    return `${formatTime((state.playheadProgress * duration) / 100)} / ${formatTime(duration)}`;
   });
 
   const handleFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(event.target.files ?? []) as File[];
-    if (files.length) void openFilesFromPicker(files);
-  };
-
-  const openFilesFromPicker = async (files: File[], track?: number) => {
-    if (isProcessing || importRef.current) return;
-    if (track !== undefined && useAppStore.getState().audioHistory.length > 1 &&
-        !window.confirm('Switch tracks and discard the edit history? Export your changes first.')) return;
-    // Release the device as soon as a file is chosen, before decoding or
-    // waiting for the live controls to unmount. Cancelling the picker keeps it.
-    stopLiveInput();
-    onOpen();
-    const controller = new AbortController();
-    importRef.current = controller;
-    const { signal } = controller;
-    const results: ImportedRecording[] = [];
-    const failures: string[] = [];
-    try {
-      setIsProcessing(true);
-      setProcessingWarning(null);
-      // Decode sequentially to bound temporary memory. Cancellation leaves
-      // the open set untouched. One bad file does not lose the other mixes.
-      for (const [i, file] of files.entries()) {
-        setFileName(file.name);
-        const phase = (label: string) => {
-          const step = files.length > 1 ? (i + 1) + ' / ' + files.length + ' · ' + label : label;
-          setProgress(step);
-          return { signal, update: (part: number) => setProgress(step + ' · ' + Math.round(part * 100) + '%') };
-        };
-        try {
-          const result = await importRecording(file, phase, track);
-          if (signal.aborted) return;
-          results.push(result);
-        } catch (error) {
-          if (signal.aborted) return;
-          const reason = error instanceof AudioImportError ? error.message :
-            'This recording could not be analyzed. Try a shorter excerpt or a lower sample rate to reduce memory use.';
-          failures.push(files.length > 1 ? file.name + ' — ' + reason : reason);
-        }
-      }
-      if (results.length) openFiles(results, track !== undefined);
-      if (failures.length) setProcessingWarning(failures[0] + (failures.length > 1
-        ? ' (' + failures.length + ' files skipped)' : ''));
-    } finally {
-      importRef.current = null;
-      setProgress(null);
-      setIsProcessing(false);
-      if (fileInputRef.current) fileInputRef.current.value = '';
+    event.target.value = '';
+    if (files.length) {
+      onOpen();
+      void openMedia(files);
     }
   };
 
@@ -95,33 +69,74 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
     <>
       <header className={'app-header' + (video ? ' has-video' : '')}>
         <div className="app-brand">
-          <button className="wordmark" aria-label="About Xpectrum" aria-haspopup="dialog"
-            title="About Xpectrum" onClick={() => about.current?.showModal()}>Xpectrum</button>
+          <button
+            className="wordmark"
+            aria-label="About Xpectrum"
+            aria-haspopup="dialog"
+            title="About Xpectrum"
+            onClick={() => about.current?.showModal()}
+          >
+            Xpectrum
+          </button>
           <AgentButton />
         </div>
         <nav aria-label="Workspace view" className="view-switch">
-          <button aria-pressed={view === 'spectrogram'} onClick={() => switchView('spectrogram')}>
-            <Activity size={19} />Editor
+          <button
+            aria-pressed={view === 'spectrogram'}
+            disabled={consoleMode && capturing}
+            title={consoleMode && capturing ? 'Finish recording to switch to Editor' : undefined}
+            onClick={() => switchView('spectrogram')}
+          >
+            <Activity size={19} />
+            Editor
+          </button>
+          <button aria-pressed={view === 'console'} onClick={() => switchView('console')}>
+            <SlidersVertical size={17} />
+            Console
           </button>
           <button aria-pressed={view === 'metering'} onClick={() => switchView('metering')}>
-            <SlidersVertical size={17} />Metering
+            <ChartNoAxesColumn size={20} />
+            Meters
           </button>
         </nav>
         <div className="app-actions">
-          <span className="playback-time" aria-label="Playback time">{timeLabel}</span>
+          <span className="playback-time" aria-label="Playback time">
+            {consoleMode ? <ConsoleTime /> : timeLabel}
+          </span>
           {video && (
-            <button className="utility-button video-toggle" aria-label="Video preview" aria-pressed={videoVisible}
-              title={videoVisible ? 'Hide video' : 'Show video'} disabled={isProcessing}
-              onClick={() => useAppStore.getState().setVideoVisible(!videoVisible)}>
-              <Video size={18} aria-hidden="true" /><span>Video</span>
+            <button
+              className="utility-button video-toggle"
+              aria-label="Video preview"
+              aria-pressed={videoVisible}
+              title={videoVisible ? 'Hide video' : 'Show video'}
+              disabled={isProcessing}
+              onClick={() => useAppStore.getState().setVideoVisible(!videoVisible)}
+            >
+              <Video size={18} aria-hidden="true" />
+              <span>Video</span>
             </button>
           )}
           {/* iOS Files can disable WAVs when an accept filter is present.
               Validate the selected bytes instead of relying on the provider's MIME tag. */}
-          <input type="file" multiple aria-label="Open local audio or video files"
-            ref={fileInputRef} onChange={handleFileChange} hidden />
-          <button className="utility-button open-button" title="Open audio or video files locally in this browser" disabled={isProcessing} onClick={() => fileInputRef.current?.click()}>
-            <FolderOpen size={18} aria-hidden="true" /><span>{hasFiles ? 'Open another' : 'Open'}</span>
+          <input
+            id="workspace-file-input"
+            type="file"
+            multiple
+            aria-label="Open local audio or video files"
+            ref={fileInputRef}
+            onChange={handleFileChange}
+            hidden
+          />
+          <button
+            className="utility-button open-button"
+            title="Open files, record audio or set up devices"
+            aria-haspopup="dialog"
+            disabled={isProcessing}
+            onClick={(e) => showChooser(e.currentTarget)}
+          >
+            <FolderOpen size={18} aria-hidden="true" />
+            <span>{hasFiles ? 'Open another' : 'Open'}</span>
+            <ChevronDown size={15} />
           </button>
         </div>
         {progress && (
@@ -129,19 +144,29 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
             <span className="import-spinner" />
             <strong>{progress}</strong>
             <span>{fileName}</span>
-            <button className="utility-button" onClick={() => {
-              importRef.current?.abort();
-              setProgress('Cancelling…');
-            }}>Cancel</button>
+            <button className="utility-button" onClick={cancelImport}>
+              Cancel
+            </button>
           </div>
         )}
       </header>
-      <dialog ref={about} className="about-dialog" aria-labelledby="about-title"
-        onClick={e => { if (e.target === e.currentTarget) about.current?.close(); }}>
+      <dialog
+        ref={about}
+        className="about-dialog"
+        aria-labelledby="about-title"
+        onClick={(e) => {
+          if (e.target === e.currentTarget) about.current?.close();
+        }}
+      >
         <section>
-          <button aria-label="Close About" onClick={() => about.current?.close()}><X size={19} /></button>
+          <button aria-label="Close About" onClick={() => about.current?.close()}>
+            <X size={19} />
+          </button>
           <h2 id="about-title">About Xpectrum</h2>
-          <p>Explore sound in a waveform or spectrogram, repair recordings, and compare mixes with live meters.</p>
+          <p>
+            Record, edit and mix multitrack audio. Explore the waveform and spectrogram, repair recordings and check
+            your mix with live meters.
+          </p>
           <p>Audio and video files are processed locally in your browser.</p>
           <a href="/third-party-notices.txt" target="_blank" rel="noopener noreferrer">
             Credits and licenses <ArrowUpRight size={16} aria-hidden="true" />
@@ -151,24 +176,39 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
           </a>
         </section>
       </dialog>
-      <div className="source-controls">
-        <RecordingBar metering={view === 'metering'} />
-        {tracks && (
-          <div className="audio-tracks">
-            <AudioLines size={18} aria-hidden="true" />
-            {tracks.labels.length > 1 ? (
-              <>
-                <label htmlFor="audio-track">Audio track</label>
-                <select id="audio-track" value={tracks.selected} disabled={isProcessing}
-                  onChange={event => void openFilesFromPicker([tracks.file], Number(event.target.value))}>
-                  {tracks.labels.map((label, i) => <option key={i} value={i}>{label}</option>)}
-                </select>
-              </>
-            ) : <span>Surround audio mixed to stereo</span>}
-            <span className="track-filename">{tracks.file.name}</span>
-          </div>
-        )}
-      </div>
+      {!consoleMode && (
+        <div className="source-controls">
+          <RecordingBar metering={view === 'metering'} />
+          {tracks && (
+            <div className="audio-tracks">
+              <AudioLines size={18} aria-hidden="true" />
+              {tracks.labels.length > 1 ? (
+                <>
+                  <label htmlFor="audio-track">Audio track</label>
+                  <select
+                    id="audio-track"
+                    value={tracks.selected}
+                    disabled={isProcessing}
+                    onChange={(event) => {
+                      onOpen();
+                      void openMedia([tracks.file], Number(event.target.value));
+                    }}
+                  >
+                    {tracks.labels.map((label, i) => (
+                      <option key={i} value={i}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                </>
+              ) : (
+                <span>Surround audio mixed to stereo</span>
+              )}
+              <span className="track-filename">{tracks.file.name}</span>
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }

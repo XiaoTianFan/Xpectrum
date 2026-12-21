@@ -1,7 +1,8 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { ChevronDown, Headphones, Layers, X, ListX } from 'lucide-react';
 import { useAppStore } from '../store';
-import { selectRecording } from '../lib/useAudioPlayback';
+import { closeSource, showSource } from '../lib/console/actions';
+import { OutputTabs } from './console/OutputTabs';
 import { gainLabel } from '../lib/playbackGain';
 import { formatTime } from '../lib/spectrogramView';
 import { matchedDb, playbackDb } from '../lib/loudnessMatch';
@@ -29,18 +30,14 @@ export function RecordingBar({ metering }: { metering: boolean }) {
       const file = files[Number(event.key) - 1];
       if (!file) return;
       event.preventDefault();
-      selectRecording(file.id);
+      showSource(file.id);
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [files]);
-  if (files.length < 2) return null;
+  if (!files.length || (metering && files.length < 2)) return null;
 
-  const close = () => {
-    const state = useAppStore.getState();
-    if (state.audioHistory.length > 1 && !window.confirm('Close this recording and discard its edits?')) return;
-    state.closeAudioDocument();
-  };
+  const close = closeSource;
   const closeAll = () => {
     if (window.confirm('Close all recordings and discard any unsaved edits?')) useAppStore.getState().closeAll();
   };
@@ -68,7 +65,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
               return <li key={file.id} style={{ '--track': file.color } as CSSProperties}>
                 <button aria-pressed={listening} onClick={() => {
                   list.current.close();
-                  selectRecording(file.id);
+                  showSource(file.id);
                 }}>
                   <b>{file.label}</b>
                   <span>{file.name}
@@ -93,12 +90,13 @@ export function RecordingBar({ metering }: { metering: boolean }) {
           <button key={file.id} style={{ '--track': file.color } as CSSProperties}
             title={file.name + (i < 9 ? ' · ' + (i + 1) : '')} aria-keyshortcuts={i < 9 ? String(i + 1) : undefined}
             aria-label={'Listen to ' + file.label + ' · ' + file.name} disabled={processing}
-            aria-pressed={file.id === active} onClick={() => selectRecording(file.id)}>
+            aria-pressed={file.id === active} onClick={() => showSource(file.id)}>
             <b>{file.label}</b><span>{file.name}</span>
           </button>
         ))}
+        {!metering && <OutputTabs />}
       </div>
-      <MatchLoudness />
+      {files.length>1 && <MatchLoudness />}
       {metering ? (
         <>
           <span title="Overlay meters" className="recording-label compare-label">
@@ -122,8 +120,8 @@ export function RecordingBar({ metering }: { metering: boolean }) {
         <>
           <button className="close-recording" aria-label="Close current recording" disabled={processing}
             title="Close current recording" onClick={close}><X size={18} /></button>
-          <button className="close-recording" aria-label="Close all recordings" disabled={processing}
-            title="Close all recordings" onClick={closeAll}><ListX size={18} /></button>
+          {files.length>1 && <button className="close-recording" aria-label="Close all recordings" disabled={processing}
+            title="Close all recordings" onClick={closeAll}><ListX size={18} /></button>}
         </>
       )}
     </div>

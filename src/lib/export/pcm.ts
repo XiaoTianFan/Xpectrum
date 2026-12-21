@@ -62,7 +62,7 @@ export function pcmHeader(frames: number, channels: number, rate: number, depth:
 export const quantize = (x: number, scale: number) =>
   Math.max(-scale, Math.min(scale - 1, Math.round(x * scale)));
 
-export function exactPCM(audio:AudioHistoryState, options:ExportOptions) {
+export function exactPCM(audio:Pick<AudioHistoryState,'operation'|'audioBuffer'|'sampleRate'|'sourceDepth'>, options:ExportOptions) {
   return audio.operation?.type==='load' && audio.sourceDepth>0 && audio.sourceDepth<=options.depth &&
     !audio.audioBuffer.sourcePeaks && options.rate===audio.sampleRate &&
     (options.scope==='all'||options.scope==='time') && options.channel!=='mid' && options.channel!=='side';

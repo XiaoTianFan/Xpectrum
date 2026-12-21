@@ -2,7 +2,7 @@
 
 ## Opening a file
 
-Use **Choose file** or **Open**. With a recording loaded, choose **Open another** to add files. In iOS Safari, choose **Choose Files** to browse Files or **Photo Library** for a video if the browser offers it. If the provider shows a cloud icon or the file is still unavailable, download a local copy in Files first. Both controls use an unfiltered file picker. This prevents a provider's MIME label from making an otherwise valid WAV unselectable. Xpectrum checks the selected bytes locally. No file is sent to a server.
+Use **Open or record → Open files** or **Open → Open files**. With a recording loaded, choose **Open another → Open files** to add files. In iOS Safari, choose **Choose Files** to browse Files or **Photo Library** for a video if the browser offers it. If the provider shows a cloud icon or the file is still unavailable, download a local copy in Files first. These menus use an unfiltered file picker. This prevents a provider's MIME label from making an otherwise valid WAV unselectable. Xpectrum checks the selected bytes locally. No file is sent to a server.
 
 | Input | Handling |
 | --- | --- |
@@ -17,7 +17,7 @@ Use **Choose file** or **Open**. With a recording loaded, choose **Open another*
 
 Xpectrum reads local video containers on demand and opens the primary audio track or the first playable alternative. **Audio track** appears above both views for recordings with multiple tracks. Switch it to analyze another soundtrack. Each track opens separately with its own playback position and a fresh edit history. Export your edits before switching. Tracks with missing audio, unsupported codecs or copy protection may require a different recording or audio export.
 
-Only the active recording supplies sound. The floating picture and the other meter layers follow the same cursor silently, including when a loop skips gaps. The picture may take a few frames to catch up after a jump, especially with high-resolution video or widely spaced keyframes.
+In Editor comparisons, only the active recording supplies sound. The floating picture and the other meter layers follow the same cursor silently, including when a loop skips gaps. The picture may take a few frames to catch up after a jump, especially with high-resolution video or widely spaced keyframes.
 
 Xpectrum usually uses a muted inline player. For loops that reach the end of a movie, it prefers to decode frames directly with WebCodecs so the browser's end-of-playback handling cannot interrupt the loop. It keeps up to eight small previews of loop entry points to show while the decoder seeks. If one method fails, it tries the other. It can also read Motion JPEG frames from AVI. Some devices can analyze the audio without displaying the picture. For wider picture compatibility, use H.264 in MP4. [**Export**](../README.md#exporting-audio-and-video) saves the edited soundtrack separately or embeds it in a new MP4, MOV or WebM. When you choose a selection, Xpectrum applies the same cuts to the picture. The original movie stays intact.
 
@@ -29,11 +29,12 @@ There is **no fixed app-level file-size or duration limit**. The device has to h
 
 ## Choosing an input
 
-- **File playback.** Open a recording, press Play and switch between **Editor** and **Metering**. The [Editor meter](../README.md#matching-playback-levels) follows playback gain. The meters in this view read the played samples including edits, before the listening volume control. Muting the player leaves measurements unchanged. With [Solo or Invert](../README.md#listening-to-a-selection) enabled, the active layer measures the sound you are auditioning. Reference layers follow the same time intervals with their own audio. Pause holds readings. With [Loop](../README.md#looping-a-selection) on, the meters follow the selected ranges, skip gaps and keep accumulating readings across repeats. Choose **Reset** to clear readings and history without moving the playhead.
+- **Console mix.** Switch from [Console](CONSOLE.md) to **Meters** to inspect Master or another channel during playback. While recording you can choose a dry armed input even with monitoring off. This reuses the open device. Return to Console to keep mixing.
+- **File playback.** Open a recording, press Play and switch between **Editor** and **Meters**. The [Editor meter](../README.md#matching-playback-levels) follows playback gain. The meters in this view read the played samples including edits, before the listening volume control. Muting the player leaves measurements unchanged. With [Solo or Invert](../README.md#listening-to-a-selection) enabled, the active layer measures the sound you are auditioning. Reference layers follow the same time intervals with their own audio. Pause holds readings. With [Loop](../README.md#looping-a-selection) on, the meters follow the selected ranges, skip gaps and keep accumulating readings across repeats. Choose **Reset** to clear readings and history without moving the playhead.
 - **Shared audio.** With no recording open, choose **Share audio**, select a tab or a screen and enable audio sharing in the browser prompt. If the browser shares only video, Xpectrum releases the stream and explains how to try again. A website cannot grant itself access to system playback. Browser, OS and selected source determine whether an audio track is offered. Desktop Chromium with a shared audio tab is a good starting point. iOS Safari cannot listen to audio from other apps.
 - **Microphone.** Choose **Microphone** explicitly to analyze a connected input. The browser asks for permission. The app requests unprocessed audio when supported. Device processing, channel count and sample rate can still vary.
 
-Use HTTPS or localhost. Click **×** next to a file in Metering to close it. Live inputs become available when you close the last recording. Save any edits first. The screen-sharing API requires a video track. Xpectrum disables that track and passes only audio into Web Audio. Live input is never routed back to the speakers, recorded in the editor, or uploaded. **Stop**, ending a share, leaving Metering, selecting a file or leaving the page releases the capture.
+Use HTTPS or localhost. Click **×** next to a file in Meters to close it. Standalone live metering becomes available when you close the last recording. You can record alongside loaded files from **Open another → Record audio**. Save any edits first. The screen-sharing API requires a video track. Xpectrum disables that track and passes only audio into Web Audio. Live input is never routed back to the speakers, recorded in the editor, or uploaded. **Stop**, ending a share, leaving Meters, selecting a file or leaving the page releases the capture.
 
 ### Playback on phones and tablets
 
@@ -96,7 +97,7 @@ Tap or hover over the frequency spectrum, stereo spread or multi-band correlatio
 
 ## Reading the instruments
 
-Measurements begin when Metering first receives audio. To measure a whole recording, enable the desired meters, start at the beginning and choose the toolbar's **Reset**. A new file, edit, live source or noncontiguous playback range starts a fresh measurement. Once opened, enabled loudness, dynamics, true peak and cumulative measurements continue during playback in the editor. Scrolling graphs fill as new audio arrives.
+Measurements begin when Meters first receives audio. To measure a whole recording, enable the desired meters, start at the beginning and choose the toolbar's **Reset**. A new file, edit, live source or noncontiguous playback range starts a fresh measurement. Once opened, enabled loudness, dynamics, true peak and cumulative measurements continue during playback in the editor. Scrolling graphs fill as new audio arrives.
 
 | Meter | Settings and interpretation |
 | --- | --- |
@@ -116,7 +117,7 @@ For stereo files, mid = (L + R) / 2 and side = (L − R) / 2. A centered mono si
 
 ### Pitch and staff notation
 
-Open **Metering** and look for **Pitch** after the frequency spectrum. Start file playback or choose a live input. The staff shows the current notes in blue on the right. Earlier groups move to the left in gray. Stacked notes sound together. **Staff history** keeps up to three or six recent changes as space permits, or just the current group. The spacing shows the order of changes. It does not measure rhythm or note duration.
+Open **Meters** and look for **Pitch** after the frequency spectrum. Start file playback or choose a live input. The staff shows the current notes in blue on the right. Earlier groups move to the left in gray. Stacked notes sound together. **Staff history** keeps up to three or six recent changes as space permits, or just the current group. The spacing shows the order of changes. It does not measure rhythm or note duration.
 
 - **Single note** follows the most prominent estimated fundamental. The tuner shows the nearest note and octave, frequency in Hz and distance from that note in cents. Zero is in tune. A negative value is flat and a positive value is sharp. A semitone spans 100 cents.
 - **Chords** estimates simultaneous notes. Set the voice limit from two to six. Recognized groups get a chord symbol. **C/E** means C major with E in the bass. If a group has no matching chord, the meter still shows the individual notes.

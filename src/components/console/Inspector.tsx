@@ -1,0 +1,789 @@
+import {
+  ArrowDown,
+  ArrowUp,
+  AudioLines,
+  Bookmark,
+  Check,
+  GripVertical,
+  LocateFixed,
+  Pencil,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Trash2,
+  X,
+} from 'lucide-react';
+import { type CSSProperties } from 'react';
+import { useAppStore } from '../../store';
+import { editOutput, showSource } from '../../lib/console/actions';
+import { inputChoices, inputLabel, lastRoute } from '../../lib/console/devices';
+import { canRoute } from '../../lib/console/graph';
+import {
+  clipLength,
+  editedSource,
+  MASTER,
+  maxTime,
+  mutedDb,
+  newStrip,
+  palette,
+  printFor,
+  removeTrack,
+  stripFor,
+  timecode,
+  withPoint,
+  type Clip,
+  type Insert,
+  type Point,
+  type Send,
+  type Strip,
+  type Track,
+} from '../../lib/console/model';
+import {
+  change,
+  commit,
+  finishChange,
+  insertTrack,
+  mix,
+  setSession,
+  updateClip,
+  useConsole,
+} from '../../lib/console/session';
+import { seek } from '../../lib/console/transport';
+import { adjust, clipAction, focusClip, inspect, useDesk, type InspectorSection } from './desk';
+import { Dialog, NumberField, NumericEntry, Slider } from './Controls';
+import { Action } from './Toolbar';
+
+const close = () => {
+  finishChange();
+  adjust({ inspector: undefined, detail: undefined, selectedMarker: undefined, loopDialog: false });
+};
+
+function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
+  const busy = useAppStore((s) => s.isProcessing);
+  const tracks = useConsole((s) => s.project.tracks);
+  const lib = useConsole((s) => s.library);
+  const clips = useConsole((s) => s.project.clips);
+  const media = printFor(t, lib);
+  const edited = editedSource(t, lib);
+  const hasEdit = media && (media.print.edited || media.print.base !== media.version);
+  const lane = clips.filter((c) => c.track === t.id).sort((a, b) => a.start - b.start);
+  const sources = [...new Set([t.source, ...lane.map((c) => c.source)].filter((n) => n !== undefined))];
+  const index = tracks.indexOf(t);
+  function shift(amount: number) {
+    commit('Reorder channels', (p) => {
+      const tracks = p.tracks.slice();
+      tracks.splice(index, 1);
+      tracks.splice(index + amount, 0, t);
+      return { ...p, tracks };
+    });
+  }
+  return (
+    <>
+      <div className="channel-name">
+        <label>
+          Name
+          <input
+            value={t.name}
+            maxLength={110}
+            onChange={(e) => change(t.id, { name: e.target.value }, 'Rename channel', 'name')}
+            onBlur={() => {
+              if (!t.name.trim())
+                change(t.id, { name: t.kind === 'master' ? 'Master' : 'Channel' }, 'Rename channel', 'name');
+              finishChange();
+            }}
+          />
+        </label>
+        {t.kind !== 'master' && (
+          <>
+            <Action icon={ArrowUp} label="Move up" disabled={index === 0} run={() => shift(-1)} />
+            <Action icon={ArrowDown} label="Move down" disabled={index >= tracks.length - 2} run={() => shift(1)} />
+          </>
+        )}
+      </div>
+      <div className="track-colors">
+        {palette.map((color) => (
+          <button
+            key={color}
+            aria-label={'Set color ' + color}
+            aria-pressed={t.color === color}
+            style={{ backgroundColor: color }}
+            onClick={() => change(t.id, { color }, 'Track color')}
+          >
+            {t.color === color && <Check size={15} />}
+          </button>
+        ))}
+      </div>
+      <div className="device-grid">
+        {t.kind === 'audio' && (
+          <label>
+            Record input
+            <select
+              disabled={busy}
+              value={t.input}
+              onChange={(e) => change(t.id, { input: e.target.value }, 'Record input')}
+            >
+              {['default', ...inputChoices(Math.max(8, lastRoute()?.inputs ?? 0))].map((map) => (
+                <option key={map} value={map}>
+                  {inputLabel(map)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {t.kind !== 'master' && (
+          <label className={t.kind === 'audio' ? '' : 'field-wide'}>
+            Output
+            <select value={t.output} onChange={(e) => change(t.id, { output: e.target.value }, 'Route channel')}>
+              {tracks
+                .filter(
+                  (d) => d.id === t.output || (!t.sends.some((s) => s.to === d.id) && canRoute(tracks, t.id, d.id)),
+                )
+                .map((d) => (
+                  <option key={d.id} value={d.id}>
+                    {d.name}
+                  </option>
+                ))}
+            </select>
+          </label>
+        )}
+      </div>
+      <Slider
+        label="Fader"
+        value={strip.gain}
+        min={mutedDb}
+        max={12}
+        step={0.1}
+        unit=" dB"
+        update={(gain) => mix(t.id, { gain }, 'fader')}
+      />
+      <Slider label="Pan" value={strip.pan} min={-100} max={100} update={(pan) => mix(t.id, { pan }, 'pan')} />
+      <div className="studio-checks">
+        <label>
+          <input type="checkbox" checked={strip.invert} onChange={() => mix(t.id, { invert: !strip.invert })} />
+          Invert polarity
+        </label>
+        {t.kind === 'audio' && (
+          <label>
+            <input
+              type="checkbox"
+              disabled={busy}
+              checked={t.armed}
+              onChange={() => change(t.id, { armed: !t.armed }, 'Arm input')}
+            />
+            Arm for recording
+          </label>
+        )}
+      </div>
+      {lane.length > 0 && (
+        <label>
+          Clips
+          <select
+            disabled={busy}
+            value=""
+            onChange={(e) => {
+              const clip = lane.find((c) => c.id === e.target.value);
+              if (clip) {
+                close();
+                seek(clip.start);
+                focusClip(clip, true);
+              }
+            }}
+          >
+            <option value="" disabled>
+              Choose a clip to edit
+            </option>
+            {lane.map((c) => (
+              <option key={c.id} value={c.id}>
+                {timecode(c.start, true)} · {lib.get(c.source)?.name}
+                {c.muted ? ' (muted)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      {t.kind === 'audio' ? (
+        sources.map((id) => (
+          <button
+            className="studio-link document-link"
+            disabled={busy}
+            key={id}
+            onClick={() => {
+              close();
+              showSource(id);
+            }}
+          >
+            <Pencil size={14} />
+            Edit {lib.get(id)?.name}
+          </button>
+        ))
+      ) : (
+        <div className="return-controls">
+          {hasEdit && (
+            <>
+              <label>
+                Signal source
+                <select
+                  value={edited ? 'edited' : 'live'}
+                  onChange={(e) => change(t.id, { live: e.target.value === 'live' }, 'Select mix source')}
+                >
+                  <option value="edited">Editor audio</option>
+                  <option value="live">Live routing</option>
+                </select>
+              </label>
+              <p className="studio-note">
+                {edited
+                  ? 'The edit replaces the live sum. This fader and inserts process the edited version.'
+                  : 'Inputs and sends feed this channel. Its Editor version is kept.'}
+              </p>
+            </>
+          )}
+          <div className="device-actions">
+            <button
+              className="studio-link"
+              onClick={() => {
+                close();
+                void editOutput(t.id);
+              }}
+            >
+              <Pencil size={15} />
+              Open in Editor
+            </button>
+            {media && (
+              <button
+                className="studio-link"
+                onClick={() => {
+                  close();
+                  void editOutput(t.id, true);
+                }}
+              >
+                <RefreshCw size={14} />
+                Refresh live mix
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {t.kind !== 'master' && (
+        <button
+          className="remove-track"
+          disabled={busy}
+          onClick={() => {
+            if (!window.confirm('Remove ' + t.name + ' and its clips from the Console? Source recordings stay open.'))
+              return;
+            close();
+            commit('Remove ' + t.kind, (p) => removeTrack(p, t.id));
+          }}
+        >
+          <Trash2 size={15} />
+          Remove channel
+        </button>
+      )}
+    </>
+  );
+}
+
+function Sends({ track: t }: { track: Track }) {
+  const tracks = useConsole((s) => s.project.tracks);
+  const options = tracks.filter(
+    (d) => d.id !== t.output && d.id !== MASTER && !t.sends.some((s) => s.to === d.id) && canRoute(tracks, t.id, d.id),
+  );
+  function edit(index: number, data: Partial<Send>, tag?: string) {
+    change(t.id, { sends: t.sends.map((s, i) => (i === index ? { ...s, ...data } : s)) }, 'Adjust send', tag);
+  }
+  function add(to: string) {
+    change(t.id, { sends: [...t.sends, { to, gain: -12, pre: false }] }, 'Add send');
+  }
+  return (
+    <>
+      {t.sends.map((s, i) => (
+        <div className="send-row" key={s.to}>
+          <div>
+            <select
+              value={s.to}
+              aria-label={'Destination ' + (i + 1)}
+              onChange={(e) => edit(i, { to: e.target.value })}
+            >
+              {[tracks.find((d) => d.id === s.to), ...options].map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
+                </option>
+              ))}
+            </select>
+            <select
+              aria-label={'Send position ' + (i + 1)}
+              value={s.pre ? 'pre' : 'post'}
+              onChange={(e) => edit(i, { pre: e.target.value === 'pre' })}
+            >
+              <option value="pre">Pre-fader</option>
+              <option value="post">Post-fader</option>
+            </select>
+            <Action
+              label="Remove send"
+              icon={X}
+              run={() => change(t.id, { sends: t.sends.filter((v) => v !== s) }, 'Remove send')}
+            />
+          </div>
+          <Slider
+            label="Send level"
+            value={s.gain}
+            min={mutedDb}
+            max={12}
+            step={0.1}
+            unit=" dB"
+            update={(gain) => edit(i, { gain }, 'send' + i)}
+          />
+        </div>
+      ))}
+      <div className="send-buttons">
+        {options.length > 0 && (
+          <button
+            className="utility-button"
+            onClick={() => add(options.find((d) => d.kind === 'aux')?.id ?? options[0].id)}
+          >
+            <Plus size={15} />
+            Add send
+          </button>
+        )}
+        <button className="utility-button" onClick={() => add(insertTrack('aux').id)}>
+          <Plus size={15} />
+          Send to new aux
+        </button>
+      </div>
+      <p className="studio-note">
+        Pre-fader sends follow inserts and mute. Post-fader sends also follow level and pan. For shared effects set the
+        aux insert to 100% wet.
+      </p>
+    </>
+  );
+}
+
+type FxKey = Exclude<keyof Insert, 'enabled'>;
+const groups: [string, [FxKey, string, number, number, number, string][]][] = [
+  [
+    'Equalizer',
+    [
+      ['highpass', 'Low cut', 0, 1000, 1, ' Hz'],
+      ['bass', 'Low shelf', -18, 18, 0.1, ' dB'],
+      ['mid', 'Mid gain', -18, 18, 0.1, ' dB'],
+      ['midHz', 'Mid frequency', 80, 16000, 1, ' Hz'],
+      ['treble', 'High shelf', -18, 18, 0.1, ' dB'],
+    ],
+  ],
+  [
+    'Compressor',
+    [
+      ['threshold', 'Threshold', -60, 0, 0.1, ' dB'],
+      ['ratio', 'Ratio', 1, 20, 0.1, ':1'],
+      ['attack', 'Attack', 0.1, 250, 0.1, ' ms'],
+      ['release', 'Release', 5, 2000, 1, ' ms'],
+      ['makeup', 'Makeup', -12, 18, 0.1, ' dB'],
+    ],
+  ],
+  [
+    'Delay',
+    [
+      ['echo', 'Delay mix', 0, 100, 1, '%'],
+      ['delayMs', 'Delay time', 1, 1500, 1, ' ms'],
+      ['feedback', 'Feedback', 0, 90, 1, '%'],
+    ],
+  ],
+  [
+    'Reverb',
+    [
+      ['room', 'Reverb mix', 0, 100, 1, '%'],
+      ['decay', 'Decay', 0.1, 8, 0.1, ' s'],
+    ],
+  ],
+];
+function Inserts({ track, strip }: { track: Track; strip: Strip }) {
+  const f = strip.fx,
+    neutral = newStrip().fx;
+  return (
+    <>
+      <div className="device-actions">
+        <label>
+          <input
+            type="checkbox"
+            checked={f.enabled}
+            onChange={() => mix(track.id, { fx: { ...f, enabled: !f.enabled } })}
+          />
+          Enable inserts
+        </label>
+        <button className="studio-link" onClick={() => mix(track.id, { fx: neutral })}>
+          Reset inserts
+        </button>
+      </div>
+      {groups.map(([title, settings], i) => (
+        <details
+          className="insert-section"
+          key={title}
+          open={i === 0 || settings.some(([id]) => f[id] !== neutral[id])}
+        >
+          <summary>{title}</summary>
+          <div className="device-grid">
+            {settings.map(([id, label, min, max, step, unit]) => (
+              <Slider
+                key={id}
+                label={label}
+                disabled={!f.enabled}
+                value={f[id]}
+                min={min}
+                max={max}
+                step={step}
+                unit={unit}
+                neutral={neutral[id]}
+                update={(value) => mix(track.id, { fx: { ...f, [id]: value } }, id)}
+              />
+            ))}
+          </div>
+        </details>
+      ))}
+    </>
+  );
+}
+
+function Automation({ t, strip }: { t: Track; strip: Strip }) {
+  const lanes = useConsole((s) => s.automation);
+  return (
+    <>
+      <p className="studio-note">
+        Draw a level or pan adjustment on the timeline. The fader and pan knob still trim the curve. Alt-click a point
+        to remove it.
+      </p>
+      {(['gain', 'pan'] as const).map((key) => {
+        const points = strip.curves[key];
+        const remove = (p?: Point) =>
+          mix(t.id, { curves: { ...strip.curves, [key]: p ? points.filter((x) => x !== p) : [] } });
+        return (
+          <div className="curve-group" key={key}>
+            <div className="device-actions">
+              <button
+                className={'utility-button' + (lanes[t.id] === key ? ' primary' : '')}
+                onClick={() => {
+                  setSession({ automation: { ...lanes, [t.id]: lanes[t.id] === key ? undefined : key } });
+                  adjust({ pane: 'both' });
+                  close();
+                }}
+              >
+                {lanes[t.id] === key ? 'Hide' : 'Draw'} {key}
+              </button>
+              <button className="studio-link" disabled={!points.length} onClick={() => remove()}>
+                Clear {key}
+              </button>
+            </div>
+            {points.map((p, i) => {
+              const set = (delta: Partial<Point>) =>
+                mix(t.id, { curves: { ...strip.curves, [key]: withPoint(points, { ...p, ...delta }, i) } });
+              const id = key + ' point ' + (i + 1);
+              return (
+                <div className="point-row" key={i}>
+                  <Action
+                    small
+                    icon={LocateFixed}
+                    label={'Go to ' + id}
+                    run={() => {
+                      seek(p.time);
+                      close();
+                    }}
+                  />
+                  <span className="slider-value">
+                    <NumericEntry
+                      label={'Time of ' + id}
+                      value={p.time}
+                      min={0}
+                      max={maxTime}
+                      step={0.001}
+                      precision={6}
+                      update={(time) => set({ time })}
+                    />
+                    s
+                  </span>
+                  <span className="slider-value">
+                    <NumericEntry
+                      label={'Value of ' + id}
+                      value={p.value}
+                      min={key === 'gain' ? mutedDb : -100}
+                      max={key === 'gain' ? 12 : 100}
+                      step={key === 'gain' ? 0.1 : 1}
+                      neutral={0}
+                      update={(value) => set({ value })}
+                    />
+                    {key === 'gain' ? 'dB' : '%'}
+                  </span>
+                  <Action small icon={X} label={'Delete ' + id} run={() => remove(p)} />
+                </div>
+              );
+            })}
+          </div>
+        );
+      })}
+    </>
+  );
+}
+
+function ClipSettings({ clip: c }: { clip: Clip }) {
+  const lib = useConsole((s) => s.library);
+  const media = lib.get(c.source);
+  const tracks = useConsole((s) => s.project.tracks);
+  const length = clipLength(c, lib);
+  const available = media.buffer.duration;
+  const step = 0.001;
+  return (
+    <Dialog
+      title="Clip settings"
+      icon={<AudioLines />}
+      close={close}
+      footer={
+        <>
+          <button
+            className="studio-link"
+            onClick={() => {
+              close();
+              showSource(c.source);
+            }}
+          >
+            <Pencil size={15} />
+            Open in Editor
+          </button>
+          <button className="utility-button primary" onClick={close}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <p className="studio-note clip-file">{media.name}</p>
+      <label>
+        Track
+        <select value={c.track} onChange={(e) => updateClip(c.id, { track: e.target.value })}>
+          {tracks
+            .filter((t) => t.kind === 'audio')
+            .map((t) => (
+              <option value={t.id} key={t.id}>
+                {t.name}
+              </option>
+            ))}
+        </select>
+      </label>
+      <NumberField
+        label="Timeline start"
+        value={c.start}
+        min={0}
+        max={maxTime}
+        step={step}
+        precision={6}
+        unit="s"
+        update={(start) => updateClip(c.id, { start })}
+      />
+      <NumberField
+        label="Source offset"
+        value={c.offset}
+        min={0}
+        max={Math.max(0, available - step)}
+        step={step}
+        precision={6}
+        unit="s"
+        update={(offset) => updateClip(c.id, { offset })}
+      />
+      <NumberField
+        label="Length"
+        value={length}
+        min={step}
+        max={available - c.offset}
+        step={step}
+        precision={6}
+        unit="s"
+        update={(length) => updateClip(c.id, { length })}
+      />
+      <button className="studio-link" onClick={() => updateClip(c.id, { offset: 0, length: null })}>
+        Restore full source
+      </button>
+      <Slider
+        label="Clip gain"
+        value={c.gain}
+        unit=" dB"
+        min={mutedDb}
+        max={12}
+        step={0.1}
+        update={(gain) => updateClip(c.id, { gain }, 'gain')}
+      />
+      <div className="device-grid">
+        {(['fadeIn', 'fadeOut'] as const).map((key) => (
+          <Slider
+            key={key}
+            label={key === 'fadeIn' ? 'Fade in' : 'Fade out'}
+            value={Math.min(c[key], length)}
+            min={0}
+            max={length}
+            step={step}
+            unit=" s"
+            update={(value) => updateClip(c.id, { [key]: value }, key)}
+          />
+        ))}
+      </div>
+      <div className="clip-control-row">
+        {(['mute', 'copy', 'cut', 'duplicate', 'delete'] as const).map((action) => (
+          <button
+            className="desk-button"
+            key={action}
+            onClick={() => {
+              clipAction(action);
+              close();
+            }}
+          >
+            {action === 'mute' && c.muted ? 'Unmute' : action}
+          </button>
+        ))}
+      </div>
+    </Dialog>
+  );
+}
+
+export function Inspector() {
+  const { inspector, detail, selectedMarker, loopDialog } = useDesk();
+  const project = useConsole((s) => s.project);
+  const lib = useConsole((s) => s.library);
+  const clip = project.clips.find((c) => c.id === detail);
+  const t = project.tracks.find((t) => t.id === inspector?.id);
+  const marker = project.markers.find((m) => m.id === selectedMarker);
+  if (marker)
+    return (
+      <Dialog
+        title="Marker"
+        icon={<Bookmark />}
+        close={close}
+        footer={
+          <>
+            <button
+              className="remove-track"
+              onClick={() => {
+                commit('Remove marker', (p) => ({ ...p, markers: p.markers.filter((m) => m.id !== marker.id) }));
+                close();
+              }}
+            >
+              Remove
+            </button>
+            <button className="utility-button primary" onClick={close}>
+              Done
+            </button>
+          </>
+        }
+      >
+        <label>
+          Name
+          <input
+            value={marker.name}
+            onBlur={finishChange}
+            maxLength={60}
+            onChange={(e) =>
+              commit(
+                'Name marker',
+                (p) => ({
+                  ...p,
+                  markers: p.markers.map((m) => (m.id === marker.id ? { ...m, name: e.target.value || 'Marker' } : m)),
+                }),
+                'marker',
+              )
+            }
+          />
+        </label>
+        <NumberField
+          label="Time"
+          value={marker.time}
+          min={0}
+          max={maxTime}
+          unit="s"
+          step={0.001}
+          precision={4}
+          update={(time) =>
+            commit('Move marker', (p) => ({
+              ...p,
+              markers: p.markers.map((m) => (m.id === marker.id ? { ...m, time } : m)).sort((a, b) => a.time - b.time),
+            }))
+          }
+        />
+      </Dialog>
+    );
+  if (loopDialog && project.range)
+    return (
+      <Dialog
+        title="Time range"
+        icon={<GripVertical />}
+        close={close}
+        footer={
+          <button className="utility-button primary" onClick={close}>
+            Done
+          </button>
+        }
+      >
+        <NumberField
+          label="Start"
+          value={project.range.start}
+          min={0}
+          max={project.range.end - 0.001}
+          unit="s"
+          step={0.001}
+          precision={5}
+          update={(start) => commit('Range start', (p) => ({ ...p, range: { ...p.range, start } }))}
+        />
+        <NumberField
+          label="End"
+          value={project.range.end}
+          min={project.range.start + 0.001}
+          max={maxTime}
+          unit="s"
+          step={0.001}
+          precision={5}
+          update={(end) => commit('Range end', (p) => ({ ...p, range: { ...p.range, end } }))}
+        />
+        <label>
+          <input
+            type="checkbox"
+            checked={project.loop}
+            onChange={() => commit('Loop range', (p) => ({ ...p, loop: !p.loop }))}
+          />
+          Loop range
+        </label>
+      </Dialog>
+    );
+  if (clip) return <ClipSettings clip={clip} />;
+  if (!t) return null;
+  const { section } = inspector;
+  const strip = stripFor(t, lib);
+  return (
+    <Dialog
+      title={t.name || 'Channel'}
+      icon={<SlidersHorizontal />}
+      close={close}
+      className="channel-dialog"
+      footer={
+        <>
+          <span className="channel-kind" style={{ '--strip': t.color } as CSSProperties}>
+            {t.kind}
+          </span>
+          <button className="utility-button primary" onClick={close}>
+            Done
+          </button>
+        </>
+      }
+    >
+      <div className="channel-sections">
+        {(['Channel', 'Sends', 'Inserts', 'Automation'] as InspectorSection[])
+          .filter((s) => s !== 'Sends' || t.kind !== 'master')
+          .map((s) => (
+            <button key={s} aria-pressed={section === s} onClick={() => inspect(t.id, s)}>
+              {s}
+            </button>
+          ))}
+      </div>
+      {section === 'Channel' ? (
+        <Channel track={t} strip={strip} />
+      ) : section === 'Sends' ? (
+        <Sends track={t} />
+      ) : section === 'Inserts' ? (
+        <Inserts track={t} strip={strip} />
+      ) : (
+        <Automation t={t} strip={strip} />
+      )}
+    </Dialog>
+  );
+}

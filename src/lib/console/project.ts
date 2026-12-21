@@ -1,0 +1,239 @@
+// Local, versioned, lossless session format. A bounded JSON header precedes
+// planar little-endian float32 audio. No device IDs, file paths, scripts,
+// external resources or automatic device activation on restore.
+import { z } from 'zod';
+import { PAGE_SIZE, PcmAudio } from '../dsp/pcm';
+import type { ImportedRecording } from '../recordings';
+import { MASTER, maxTime, type Library, type Project } from './model';
+import { ordered } from './graph';
+import { analyze } from './documents';
+
+const signature = 'XPECTR01';
+const headerLimit = 8 * 1024 * 1024;
+const real = (min: number, max: number) => z.number().min(min).max(max);
+const key = z.string().refine((v) => v === MASTER || z.uuid().safeParse(v).success);
+const seconds = real(0, maxTime);
+const number = z.int().min(0).max(65535);
+const label = z.string().min(1).max(512);
+const gain = real(-90, 12);
+const pan = real(-100, 100);
+const mixPercent = real(0, 100);
+const points = (value: typeof pan) =>
+  z
+    .array(z.object({ time: seconds, value }))
+    .max(50000)
+    .refine((ps) => ps.every((p, i) => !i || ps[i - 1].time < p.time));
+const strip = z.object({
+  gain,
+  pan,
+  invert: z.boolean(),
+  curves: z.object({ gain: points(gain), pan: points(pan) }),
+  fx: z.object({
+    enabled: z.boolean(),
+    highpass: real(0, 1000),
+    bass: real(-18, 18),
+    mid: real(-18, 18),
+    midHz: real(80, 16000),
+    treble: real(-18, 18),
+    threshold: real(-60, 0),
+    ratio: real(1, 20),
+    attack: real(0.1, 250),
+    release: real(5, 2000),
+    makeup: real(-12, 18),
+    delayMs: real(1, 1500),
+    feedback: real(0, 90),
+    echo: mixPercent,
+    room: mixPercent,
+    decay: real(0.1, 8),
+  }),
+});
+const track = z.object({
+  id: key,
+  kind: z.enum(['audio', 'aux', 'bus', 'master']),
+  source: number.optional(),
+  name: label,
+  color: z.string().regex(/^(#[0-9a-fA-F]{6}|hsl\([0-9.]+, 66%, 36%\))$/),
+  mute: z.boolean(),
+  solo: z.boolean(),
+  armed: z.boolean(),
+  input: z.string().regex(/^(default|auto|\d{1,2}(,\d{1,2})?)$/),
+  output: z.string().refine((v) => !v || key.safeParse(v).success),
+  sends: z.array(z.object({ to: key, gain, pre: z.boolean() })).max(128),
+  mix: strip,
+  edited: strip.optional(),
+  live: z.boolean(),
+});
+const clip = z.object({
+  id: z.uuid(),
+  track: key,
+  source: number,
+  start: seconds,
+  offset: seconds,
+  length: seconds.nullable(),
+  gain,
+  fadeIn: seconds,
+  fadeOut: seconds,
+  muted: z.boolean(),
+});
+const schema = z.object({
+  title: label,
+  project: z.object({
+    tracks: z.array(track).min(1).max(512),
+    clips: z.array(clip).max(50000),
+    bpm: real(20, 400),
+    beats: z.int().min(1).max(16),
+    snap: z.int().refine((n) => [0, 1, 2, 4, 8, 16, 32].includes(n)),
+    click: z.boolean(),
+    loop: z.boolean(),
+    tail: z.union([z.literal('auto'), real(0, 60)]),
+    range: z.object({ start: seconds, end: seconds }).nullable(),
+    markers: z.array(z.object({ name: label, id: z.uuid(), time: seconds })).max(10000),
+  }),
+  documents: z
+    .array(
+      z.object({
+        name: label,
+        id: number,
+        version: label,
+        frames: z
+          .int()
+          .min(1)
+          .max(2 ** 31 - 1),
+        channels: z.int().min(1).max(2),
+        rate: z.int().min(8000).max(96000),
+        print: z.object({ track: key, base: label, revision: label, edited: z.boolean().optional() }).optional(),
+      }),
+    )
+    .max(512),
+});
+type Header = z.infer<typeof schema>;
+function validate(input: unknown) {
+  const result = schema.safeParse(input);
+  if (!result.success) throw new Error('Invalid session data. Check the file or try a newer Xpectrum version.');
+  const { project: p, documents } = result.data;
+  const ids = new Set(p.tracks.map((t) => t.id));
+  const sources = new Set(documents.filter((d) => !d.print).map((d) => d.id));
+  const returns = documents.filter((d) => d.print).map((d) => d.print.track);
+  const audio = new Set(p.tracks.filter((t) => t.kind === 'audio').map((t) => t.id));
+  if (
+    !ids.has(MASTER) ||
+    ids.size !== p.tracks.length ||
+    new Set(documents.map((d) => d.id)).size !== documents.length ||
+    p.tracks.at(-1)?.id !== MASTER ||
+    returns.some((id) => audio.has(id)) ||
+    new Set(p.markers.map((m) => m.id)).size !== p.markers.length ||
+    p.tracks.some((t) => t.kind !== 'audio' && (t.armed || t.source !== undefined)) ||
+    new Set(returns).size !== returns.length ||
+    new Set(p.clips.map((c) => c.id)).size !== p.clips.length ||
+    p.tracks.some((t) =>
+      t.id === MASTER
+        ? t.kind !== 'master' || t.output || t.sends.length
+        : t.kind === 'master' ||
+          !t.output ||
+          (t.source !== undefined && !sources.has(t.source)) ||
+          t.sends.some((s) => s.to === t.output || s.to === MASTER) ||
+          new Set(t.sends.map((s) => s.to)).size !== t.sends.length,
+    ) ||
+    p.clips.some((c) => !sources.has(c.source) || !audio.has(c.track)) ||
+    (p.range && p.range.end <= p.range.start)
+  ) {
+    throw new Error('Invalid channel or clip references in session.');
+  }
+  ordered(p.tracks);
+  return result.data;
+}
+
+const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+function sizeOf(header: Header) {
+  return header.documents.reduce((n, d) => n + 4 * d.frames * d.channels, 0);
+}
+
+export async function archive(
+  project: Project,
+  library: Library,
+  title: string,
+  signal: AbortSignal,
+  step: (p: number) => void,
+) {
+  if (!littleEndian) throw new Error('This device cannot write the session sample format.');
+  const documents = Array.from(library.values(), ({ id, name, version, print, buffer: b }) => ({
+    id,
+    name,
+    version,
+    print: print ? { ...print, edited: !!print.edited || print.base !== version } : undefined,
+    frames: b.length,
+    channels: b.numberOfChannels,
+    rate: b.sampleRate,
+  }));
+  const header = validate({ title, project, documents });
+  const bytes = new TextEncoder().encode(JSON.stringify(header));
+  if (bytes.length > headerLimit) throw new Error('The arrangement is too large to save.');
+  const count = new Uint8Array(4);
+  new DataView(count.buffer).setUint32(0, bytes.length, true);
+  const parts: BlobPart[] = [signature, count, bytes];
+  const total = sizeOf(header);
+  let done = 0,
+    lastYield = 0;
+  for (const { buffer } of library.values()) {
+    for (let c = 0; c < buffer.numberOfChannels; c++) {
+      for (let i = 0; i < buffer.length; i += PAGE_SIZE * 128) {
+        signal.throwIfAborted();
+        const length = Math.min(PAGE_SIZE * 128, buffer.length - i);
+        const block = buffer.read(c, i, length);
+        parts.push(new Blob([block as BlobPart]));
+        done += length * 4;
+        step(done / total);
+        if (done - lastYield >= PAGE_SIZE * 128 * 4 * 4) {
+          lastYield = done;
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      }
+    }
+  }
+  return new Blob(parts, { type: 'application/octet-stream' });
+}
+
+export async function readArchive(file: Blob, signal: AbortSignal, step: (p: number) => void) {
+  signal.throwIfAborted();
+  const prefix = await file.slice(0, 12).arrayBuffer();
+  if (prefix.byteLength !== 12 || new TextDecoder().decode(prefix.slice(0, 8)) !== signature || !littleEndian)
+    throw new Error('Choose an Xpectrum session file.');
+  const length = new DataView(prefix).getUint32(8, true);
+  if (length > headerLimit || length + 12 > file.size) throw new Error('Invalid session header.');
+  let pos = length + 12;
+  let metadata: unknown;
+  try {
+    metadata = JSON.parse(await file.slice(12, pos).text());
+  } catch {
+    throw new Error('The session header is damaged.');
+  }
+  const header = validate(metadata);
+  signal.throwIfAborted();
+  if (pos + sizeOf(header) !== file.size) throw new Error('The session is incomplete or damaged.');
+  const { project, documents, title } = header;
+  const ids = new Map(documents.map((doc, i) => [doc.id, i]));
+  const imports: ImportedRecording[] = [];
+  for (const [i, d] of documents.entries()) {
+    const planes: Float32Array[][] = [];
+    for (let c = 0; c < d.channels; c++) {
+      const pages: Float32Array[] = [];
+      for (let start = 0; start < d.frames; start += PAGE_SIZE * 128) {
+        signal.throwIfAborted();
+        const end = pos + 4 * Math.min(PAGE_SIZE * 128, d.frames - start);
+        const block = new Float32Array(await file.slice(pos, end).arrayBuffer());
+        pos = end;
+        for (let j = 0; j < block.length; j++)
+          if (!Number.isFinite(block[j])) throw new Error('Non-finite audio in session.');
+        for (let j = 0; j < block.length; j += PAGE_SIZE) pages.push(block.subarray(j, j + PAGE_SIZE));
+      }
+      planes.push(pages);
+    }
+    const pcm = PcmAudio.fromPages(planes, d.rate, d.frames);
+    const audio = await analyze(pcm, d.name, signal, (f) => step((i + f) / documents.length));
+    audio.operation.id = d.version;
+    imports.push({ audio, consolePrint: d.print });
+  }
+  for (const c of project.clips) c.source = ids.get(c.source);
+  for (const t of project.tracks) if (t.source !== undefined) t.source = ids.get(t.source);
+  return { title, project: project as Project, imports };
+}

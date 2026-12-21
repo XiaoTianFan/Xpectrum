@@ -1,0 +1,200 @@
+import { create } from 'zustand';
+import { useAppStore } from '../../store';
+import { clamp, clipLength, maxTime, newClip, snapped, splitClip, type Clip } from '../../lib/console/model';
+import { commit, history, insertTrack, placeClip, session, setSession, useConsole } from '../../lib/console/session';
+import { popup } from '../../lib/console/actions';
+import { recordingPhase, seek, transport } from '../../lib/console/transport';
+
+export type Pane = 'both' | 'timeline' | 'mixer';
+export type InspectorSection = 'Channel' | 'Sends' | 'Inserts' | 'Automation';
+type Desk = {
+  pane: Pane;
+  ratio: number;
+  zoom: number;
+  offset: number;
+  follow: boolean;
+  grid: 'time' | 'bars';
+  showOutputs: boolean;
+  inspector?: { id: string; section: InspectorSection };
+  detail?: string;
+  selectedMarker?: string;
+  dense: boolean;
+  multiple: boolean;
+  loopDialog: boolean;
+};
+export const useDesk = create<Desk>(() => ({
+  pane: 'both',
+  ratio: 0.4,
+  zoom: 1,
+  offset: 0,
+  follow: true,
+  grid: 'time',
+  showOutputs: false,
+  dense: false,
+  multiple: false,
+  loopDialog: false,
+}));
+export const desk = useDesk.getState;
+export const adjust = useDesk.setState;
+export function inspect(id: string, section: InspectorSection = 'Channel') {
+  setSession({ track: id });
+  adjust({ inspector: { id, section } });
+}
+export function focusClip(clip: Clip, detail = false) {
+  setSession({ track: clip.track, selected: [clip.id] });
+  if (detail) adjust({ detail: clip.id });
+}
+export function insertSource(source: number) {
+  const s = session();
+  const lane = s.project.tracks.find((t) => t.id === s.track && t.kind === 'audio') ?? insertTrack('audio');
+  placeClip(newClip(lane.id, source, snapped(transport().seconds, s.project)));
+}
+export function zoom(next: number) {
+  adjust({ zoom: clamp(next, 1, 65536), offset: next === 1 ? 0 : desk().offset });
+}
+export function marker() {
+  const time = transport().seconds;
+  const project = session().project;
+  const found = project.markers.find((m) => Math.abs(m.time - time) < 0.001);
+  const id = found?.id ?? crypto.randomUUID();
+  if (found) {
+    adjust({ selectedMarker: id });
+    return;
+  }
+  commit('Add marker', (p) => ({
+    ...p,
+    markers: [...p.markers, { id, time, name: 'Marker ' + (p.markers.length + 1) }].sort((a, b) => a.time - b.time),
+  }));
+}
+
+export function selectedClips() {
+  const { selected, project } = session();
+  const ids = new Set(selected);
+  return project.clips.filter((c) => ids.has(c.id));
+}
+export function selectClip(c: Clip, extend: boolean, keepGroup = false) {
+  const { selected } = session();
+  if (extend) {
+    setSession({
+      track: c.track,
+      selected: selected.includes(c.id) ? selected.filter((id) => id !== c.id) : [c.id, ...selected],
+    });
+  } else if (keepGroup && selected.includes(c.id)) {
+    setSession({ track: c.track, selected: [c.id, ...selected.filter((id) => id !== c.id)] });
+  } else focusClip(c);
+}
+export function moveGroup(original: Clip[], anchor: Clip, time: number, lane?: string) {
+  const list = session()
+    .project.tracks.filter((t) => t.kind === 'audio')
+    .map((t) => t.id);
+  const rows = original.map((c) => list.indexOf(c.track));
+  const from = list.indexOf(anchor.track);
+  const dy = lane ? clamp(list.indexOf(lane) - from, -Math.min(...rows), list.length - 1 - Math.max(...rows)) : 0;
+  const dt = clamp(
+    time - anchor.start,
+    -Math.min(...original.map((c) => c.start)),
+    maxTime - Math.max(...original.map((c) => c.start)),
+  );
+  const changes = new Map(original.map((c, i) => [c.id, { ...c, start: c.start + dt, track: list[rows[i] + dy] }]));
+  commit(
+    original.length > 1 ? 'Move clips' : 'Move clip',
+    (p) => ({ ...p, clips: p.clips.map((c) => changes.get(c.id) ?? c) }),
+    'timeline',
+  );
+  setSession({ track: changes.get(anchor.id).track });
+}
+
+export function clipAction(action: 'split' | 'delete' | 'copy' | 'duplicate' | 'paste' | 'cut' | 'mute') {
+  const s = session(),
+    items = action === 'paste' ? s.clipboard : selectedClips();
+  if (!items?.length) return;
+  const ids = new Set(items.map((c) => c.id));
+  const plural = items.length > 1 ? ' clips' : ' clip';
+  if (action === 'copy' || action === 'cut') setSession({ clipboard: items });
+  if (action === 'delete' || action === 'cut')
+    commit('Remove' + plural, (p) => ({ ...p, clips: p.clips.filter((c) => !ids.has(c.id)) }));
+  if (action === 'duplicate' || action === 'paste') {
+    const tracks = new Set(s.project.tracks.filter((t) => t.kind === 'audio').map((t) => t.id));
+    const first = Math.min(...items.map((c) => c.start));
+    const end = Math.max(...items.map((c) => c.start + clipLength(c, s.library)));
+    const at = action === 'duplicate' ? end : snapped(transport().seconds, s.project);
+    const copies = items.map((c) => ({
+      ...c,
+      id: crypto.randomUUID(),
+      start: at + (c.start - first),
+      track: action === 'paste' && items.length === 1 && tracks.has(s.track) ? s.track : c.track,
+    }));
+    if (copies.some((c) => !tracks.has(c.track) || !s.library.has(c.source) || c.start > maxTime)) {
+      useAppStore.getState().setProcessingWarning('Choose an available audio lane and paste within the timeline.');
+      return;
+    }
+    commit((action === 'duplicate' ? 'Duplicate' : 'Paste') + plural, (p) => ({
+      ...p,
+      clips: [...p.clips, ...copies],
+    }));
+    setSession({ track: copies[0].track, selected: copies.map((c) => c.id) });
+  }
+  if (action === 'split')
+    commit('Split' + plural, (p) => {
+      const at = transport().seconds;
+      for (const c of items)
+        if (at > c.start && at < c.start + clipLength(c, s.library)) p = splitClip(p, s.library, c.id, at);
+      return p;
+    });
+  if (action === 'mute')
+    commit('Mute' + plural, (p) => ({
+      ...p,
+      clips: p.clips.map((c) => (ids.has(c.id) ? { ...c, muted: !items[0].muted } : c)),
+    }));
+}
+
+export function shortcuts(e: KeyboardEvent) {
+  if (
+    e.defaultPrevented ||
+    document.querySelector('dialog[open]') ||
+    useAppStore.getState().isProcessing ||
+    (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable],[role=slider]'))
+  )
+    return;
+  const key = e.key.toLowerCase(),
+    mod = e.ctrlKey || e.metaKey;
+  const s = session();
+  const c = s.project.clips.find((c) => c.id === s.selected[0]);
+  const at = transport().seconds;
+  if (mod && key === 'z') history(e.shiftKey ? 1 : -1);
+  else if (mod && key === 'y') history(1);
+  else if (mod && key === 'a') setSession({ selected: s.project.clips.map((c) => c.id) });
+  else if (mod && key === 'd') clipAction('duplicate');
+  else if (mod && key === 's') popup('save');
+  else if (mod && key === 'c') clipAction('copy');
+  else if (mod && key === 'x') clipAction('cut');
+  else if (mod && key === 'v') clipAction('paste');
+  else if ((mod && key === 'e') || (!mod && key === 's')) clipAction('split');
+  else if (mod || e.altKey) return;
+  else if (key === 'delete' || key === 'backspace') clipAction('delete');
+  else if (key === 'r') popup('record');
+  else if (key === 'm') marker();
+  else if (key === 'l') commit('Toggle loop', (p) => ({ ...p, loop: !p.loop }));
+  else if (key === 'home') seek(0);
+  else if (key === 'end') seek(s.duration);
+  else if (key === 'escape') {
+    setSession({ selected: [] });
+    adjust({ multiple: false });
+  } else if (key === 'enter' && c) focusClip(c, true);
+  else if (key === '=' || key === '+') zoom(desk().zoom * 2);
+  else if (key === '-') zoom(desk().zoom / 2);
+  else if (key === 'arrowleft' || key === 'arrowright') {
+    const step =
+      (key === 'arrowleft' ? -1 : 1) *
+      (e.shiftKey ? 1 : s.project.snap ? 240 / (s.project.bpm * s.project.snap) : 0.01);
+    seek(Math.max(0, at + step));
+  } else return;
+  e.preventDefault();
+}
+
+useConsole.subscribe((s, prev) => {
+  if (!s.library.size && prev.library.size) {
+    adjust({ offset: 0, zoom: 1, multiple: false, inspector: undefined, detail: undefined, selectedMarker: undefined });
+    if (!recordingPhase(transport().phase)) seek(0);
+  }
+});

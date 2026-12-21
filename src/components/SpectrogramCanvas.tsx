@@ -50,7 +50,7 @@ import { auditionSpans } from '../lib/dsp/playbackLoop';
 const MIN_AREA_SELECTION_DELTA = 0.004;
 const MIN_PATH_SELECTION_DISTANCE = 0.01;
 
-export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () => void; openMeters: () => void }) {
+export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: (el:Element) => void; openMeters: () => void }) {
   const placing = usePlacement(s => !!s.draft);
   const blend = useAppStore(s => s.blend);
   const inverted = useAppStore(s => s.selectionInverted);
@@ -551,10 +551,10 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: () =
       {!currentAudioState && !isProcessing ? (
         <div className="open-audio">
           <AudioLines size={44} strokeWidth={1.5} className="text-brand-blue" />
-          <h2>Analyze audio</h2>
-          <p>Open audio or video, or select several files to compare. Processing stays on this device.</p>
+          <h2>Audio editor</h2>
+          <p>Open audio or video files, or record a take. Processing stays on this device.</p>
           <div>
-            <button className="utility-button primary" onClick={chooseFile}><FolderOpen size={18} />Choose file</button>
+            <button className="utility-button primary" onClick={e=>chooseFile(e.currentTarget)} aria-haspopup="dialog"><FolderOpen size={18} />Open or record</button>
             <button className="utility-button" onClick={openMeters}><SlidersVertical size={17} />Live meters</button>
           </div>
         </div>
