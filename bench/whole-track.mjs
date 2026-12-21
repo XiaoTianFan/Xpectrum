@@ -21,6 +21,7 @@ import { deplosive } from '../src/lib/processors/deplosive.ts';
 import { learnTexture } from '../src/lib/processors/roomTexture.ts';
 import { matchMix, roomInput } from '../src/lib/processors/ambienceMatch.ts';
 import { debreath } from '../src/lib/processors/debreath.ts';
+import { Measurements } from '../src/lib/processors/measurements.ts';
 import { learnRoom } from '../src/lib/processors/roomProfile.ts';
 import { dereverb } from '../src/lib/processors/envelope.ts';
 import { retime } from '../src/lib/processors/retime.ts';
@@ -128,6 +129,8 @@ const converter = await import('../src/lib/processors/varispeed.ts')
   });
 const edit = (x, v) => retime(x, rate, v, span, noop, init, converter);
 const repairChannels = patches.repairChannels ?? ((xs, ...args) => xs.map((x) => patches.repair(x, ...args)));
+let room;
+const fits = new Measurements().forSource(1, 'dereverb');
 const cases = {
   'EQ low latency': (x) => equalize(x, rate, eq),
   'EQ linear phase': (x) => equalize(x, rate, { ...eq, phase: 'linear' }, fir),
@@ -153,6 +156,10 @@ const cases = {
   'De-reverb manual': (x) => dereverb(x, rate, d.dereverb, noop, fft),
   'De-reverb learn': (x) => learnRoom(x, rate, fft),
   'De-reverb auto': (x) => dereverb(x, rate, d.dereverb, noop, fft, learnRoom(x, rate, fft)),
+  'De-reverb cached': (x) => {
+    room ??= learnRoom(x, rate, fft);
+    return dereverb(x, rate, d.dereverb, noop, fft, room, fits);
+  },
   'Ambience Match': async (x) => {
     const signal = new AbortController().signal;
     const bed = learnTexture(await roomInput(PcmAudio.fromChannels(x, rate), [span], -10, pcm, signal));

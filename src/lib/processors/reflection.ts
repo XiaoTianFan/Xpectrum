@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import { fft, inverseFft } from '../fft';
 import { BINS, HOP_SIZE, WINDOW_SIZE, type Kernel } from '../dsp/kernel';
 import { Frames, batchSize } from './frames';
@@ -10,7 +11,7 @@ import type { Progress } from './repair';
 // spectrum. Look for its delay as an isolated peak in the real cepstrum.
 // Use a short, low-rate survey only to nominate a delay. Every subsequent
 // estimate and the inverse filter operate at the file's own sample rate.
-function findDelay(planes: Float32Array[], rate: number, opt: Dereverb) {
+function findDelay(planes: Float32Array[], rate: number, opt: Pick<Dereverb, 'early' | 'decay' | 'sensitivity'>) {
   const n = 8192,
     stride = Math.max(1, Math.round(rate / 8000)),
     sr = rate / stride;
@@ -175,26 +176,25 @@ function fit(planes: Float32Array[], kernel: Kernel, delay: number, radius: numb
   return models[0].map((_, i) => models.reduce((s, m) => s + m[i], 0) / models.length);
 }
 
-// Return a new plane only for a verified common reflection. This buffer
-// becomes the working/output buffer for the diffuse room treatment.
-export function cancelReflection(
-  planes: Float32Array[],
+type Survey = { planes: Float32Array[]; kernel: Kernel };
+
+function measureReflection(
+  { planes, kernel }: Survey,
   rate: number,
-  opt: Dereverb,
-  kernel: Kernel,
-  progress: Progress,
-  found?: (tap: Reflection) => void,
+  early: number,
+  decay: number,
+  sensitivity: number,
 ) {
-  const delay = findDelay(planes, rate, opt);
-  if (!delay) return;
+  const delay = findDelay(planes, rate, { early, decay, sensitivity });
+  if (!delay) return null;
   const radius = Math.max(3, Math.ceil(0.0002 * rate));
   const taps = fit(planes, kernel, delay, radius, roomSpacing(rate));
-  if (!taps) return;
+  if (!taps) return null;
   // Respect the protected interval even within the fine delay search.
-  const first = Math.max(0, Math.ceil((opt.early * rate) / 1000) - delay + radius);
+  const first = Math.max(0, Math.ceil((early * rate) / 1000) - delay + radius);
   if (first > 0) {
     const peak = Math.max(...taps.map(Math.abs));
-    if (taps.subarray(0, first).some((t) => Math.abs(t) === peak)) return;
+    if (taps.subarray(0, first).some((t) => Math.abs(t) === peak)) return null;
     taps.fill(0, 0, first);
   }
   // Bound the gain of the feedback path at every frequency. The grid
@@ -207,12 +207,31 @@ export function cancelReflection(
   for (let i = 0; i <= BINS; i++) max = Math.max(max, re[i] * re[i] + im[i] * im[i]);
   const scale = Math.min(1, 0.75 / Math.sqrt(max));
   for (let j = 0; j < taps.length; j++) taps[j] *= scale;
-  if (found) {
-    let at = 0;
-    for (let j = 1; j < taps.length; j++) if (Math.abs(taps[j]) > Math.abs(taps[at])) at = j;
-    found({ ms: ((delay - radius + at) * 1000) / rate, db: 20 * Math.log10(Math.max(1e-9, Math.abs(taps[at]))) });
-  }
-  taps.reverse();
+  let at = 0;
+  for (let j = 1; j < taps.length; j++) if (Math.abs(taps[j]) > Math.abs(taps[at])) at = j;
+  const ms = ((delay - radius + at) * 1000) / rate;
+  const db = 20 * Math.log10(Math.max(1e-9, Math.abs(taps[at])));
+  return { delay, radius, taps: taps.reverse(), ms, db };
+}
+
+// Return a new plane only for a verified common reflection. This buffer
+// becomes the working/output buffer for the diffuse room treatment.
+export function cancelReflection(
+  planes: Float32Array[],
+  rate: number,
+  opt: Dereverb,
+  kernel: Kernel,
+  progress: Progress,
+  found?: (tap: Reflection) => void,
+  cache?: Measurements,
+) {
+  const survey = { planes, kernel };
+  const filter = cache
+    ? cache.read(0, measureReflection, survey, rate, opt.early, opt.decay, opt.sensitivity)
+    : measureReflection(survey, rate, opt.early, opt.decay, opt.sensitivity);
+  if (!filter) return;
+  const { delay, radius, taps, ms, db } = filter;
+  found?.({ ms, db });
   const d = delay + radius;
   return planes.map((x, c) => {
     const out = x.slice();

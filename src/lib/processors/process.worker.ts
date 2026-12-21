@@ -125,6 +125,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
           (n) => progress(0.08 + n * 0.92),
           fft,
           room,
+          cache,
         ));
         break;
       }

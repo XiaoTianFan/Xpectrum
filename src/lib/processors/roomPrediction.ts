@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import { BINS, WINDOW_SIZE, HOP_SIZE, type Kernel } from '../dsp/kernel';
 import { Frames, batchSize, type Spectrum } from './frames';
 import type { Progress } from './repair';
@@ -42,14 +43,13 @@ function solve(r: Float64Array, i: Float64Array, n: number) {
 // within each. Both channels contribute observations to the same filter.
 // This is a single, regularized weighted prediction error (WPE) fit.
 function identify(
-  planes: Float32Array[],
-  kernel: Kernel,
+  { planes, kernel, progress }: { planes: Float32Array[]; kernel: Kernel; progress: Progress },
   bins: number,
   lag: number,
   stride: number,
   taps: number,
   spacing: 1 | 2 | 4,
-  progress: Progress,
+  ..._correction: number[]
 ) {
   const context = lag + (taps - 1) * stride;
   const count = Math.floor((planes[0].length * spacing - WINDOW_SIZE) / HOP_SIZE) + 1;
@@ -63,7 +63,7 @@ function identify(
     Math.floor((kernel.input.length / 3 - 4) / planes.length),
     Math.floor(4194304 / (planes.length * bins)),
   );
-  if (frames - context < 140) return;
+  if (frames - context < 140) return null;
   const sections = count <= frames ? 1 : Math.min(6, Math.floor(frames / (context + 72)));
   const span = Math.floor(frames / sections);
   const length = span * sections * planes.length;
@@ -271,6 +271,8 @@ export function roomPrediction(
   kernel: Kernel,
   progress: Progress,
   learned = false,
+  cache?: Measurements,
+  corrected = false,
 ) {
   const spacing = roomSpacing(rate);
   const bins = Math.min(BINS / spacing, Math.ceil((10800 * WINDOW_SIZE) / (rate * spacing)));
@@ -279,9 +281,26 @@ export function roomPrediction(
   const lag = Math.max(2, Math.round(opt.early * 0.001 * framesPerSecond));
   const stride = Math.max(1, Math.round(framesPerSecond * 0.009));
   const taps = Math.max(4, Math.min(10, Math.round((0.084 * framesPerSecond) / stride)));
-  const model = identify(planes, kernel, bins, lag, stride, taps, spacing, progress);
+  // The immutable source and lag determine the fit. If the input has
+  // already had an echo removed, include every variable of that filter.
+  const survey = { planes, kernel, progress };
+  const model = cache
+    ? cache.read(
+        1,
+        identify,
+        survey,
+        bins,
+        lag,
+        stride,
+        taps,
+        spacing,
+        ...(corrected ? [opt.early, opt.decay, opt.sensitivity] : []),
+      )
+    : identify(survey, bins, lag, stride, taps, spacing);
   if (!model) return;
-  const { coefficients, trust, evidence, supported, directSound } = model;
+  const { coefficients, evidence, supported, directSound } = model;
+  // Sensitivity changes this multiplier on every render. Keep the fit pristine.
+  const trust = cache ? model.trust.slice() : model.trust;
   // With many well-observed but predominantly dry bins, back off the
   // late-field model too. Sparse recordings leave the envelope fallback
   // intact. Raising sensitivity lets the user override this protection.

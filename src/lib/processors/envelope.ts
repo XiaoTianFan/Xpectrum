@@ -1,3 +1,4 @@
+import type { Measurements } from './measurements';
 import { BINS, HOP_SIZE, WINDOW_SIZE, javascriptKernel, type Kernel } from '../dsp/kernel';
 import type { Progress } from './repair';
 import { batchSize, Frames } from './frames';
@@ -148,6 +149,7 @@ export function dereverb(
   progress: Progress,
   kernel: Kernel = javascriptKernel(),
   profile?: RoomProfile,
+  cache?: Measurements,
 ) {
   const opt = roomSettings(settings, profile);
   const bands = profile?.decay && opt.mode !== 'manual' ? roomBands(profile, opt) : null;
@@ -203,9 +205,19 @@ export function dereverb(
     (tap) => {
       reflection = tap;
     },
+    cache,
   );
   const work = direct ?? input;
-  const prediction = roomPrediction(work, rate, opt, kernel, (n) => progress(0.09 + n * 0.33), !!bands);
+  const prediction = roomPrediction(
+    work,
+    rate,
+    opt,
+    kernel,
+    (n) => progress(0.09 + n * 0.33),
+    !!bands,
+    cache,
+    !!direct,
+  );
   const planes = reshape(
     work,
     rate,

@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { wasmKernel, javascriptKernel } from './kernel';
+import { Measurements } from '../processors/measurements';
+import { learnRoom } from '../processors/roomProfile';
 import { cancelReflection, mixReflection } from '../processors/reflection';
 import { dereverb, defaultDereverb } from '../processors/envelope';
 
@@ -149,5 +151,40 @@ test('low-rate music rejects one-hop direct-sound leakage and protects dry trans
     } = dereverb([note], hz, defaultDereverb, noop, wasm);
     const snr = 10 * Math.log10(note.reduce((e, v) => e + v * v, 0) / energy(note, y));
     assert.ok(snr > 25, hz + ' Hz, ' + snr + ' dB');
+  }
+});
+
+test('reusing the learned filter is sample-identical after changing depth, smoothing, sensitivity, early time or source', () => {
+  const dry = bursts();
+  const memo = new Measurements();
+  for (const [id, source] of [dry, echo(dry, 4800)].entries()) {
+    const cache = memo.forSource(id + 1, 'dereverb');
+    const room = learnRoom([source], rate, wasm);
+    for (const [index, patch] of [
+      {},
+      { reduction: 4, smoothing: 6 },
+      { reduction: 18, smoothing: 97 },
+      { sensitivity: 88 },
+      { early: 120, mode: 'adjusted' as const },
+      { early: 40, decay: 250, mode: 'manual' as const },
+      {},
+    ].entries()) {
+      const opt = { ...defaultDereverb, ...patch };
+      const cold = dereverb([source.slice()], rate, opt, noop, wasm, room);
+      const updates: number[] = [];
+      const hot = dereverb([source.slice()], rate, opt, (p) => updates.push(p), wasm, room, cache);
+      assert.equal(energy(hot.planes[0], cold.planes[0]), 0);
+      assert.deepEqual(hot.trace, cold.trace);
+      assert.deepEqual(hot.roomEvidence, cold.roomEvidence);
+      assert.ok(updates.every((v, j) => !j || v >= updates[j - 1]));
+      if (index <= 2) {
+        assert.equal(
+          updates.some((v) => v > 0.09 && v < 0.42),
+          index === 0,
+          'only the first render fits',
+        );
+        if (id) assert.ok(Math.abs(hot.roomEvidence.tap.ms - 100) < 0.1);
+      }
+    }
   }
 });

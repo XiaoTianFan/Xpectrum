@@ -150,10 +150,14 @@ choice and does not measure listening preference. Short, dry responses
 can have too little late energy for a reliable fit. Faint tails in large
 rooms can be underestimated. Manual may perform better on such files.
 
-For CPU timing use `ONLY=De-reverb npm run bench:whole-track -- 20 5`.
+For CPU timing use `ONLY=De-reverb npm run bench:whole-track -- 20 7`.
 One Node 24 run on the development Linux host with stereo 48 kHz audio
-took 34 ms to learn the profile and 251 ms for the full Auto path, medians
-of five runs. These timings exclude worker startup, copies and drawing.
+took 34 ms to learn the profile, 272 ms for the full Auto path and 96 ms
+for a subsequent render, medians of seven runs. These timings exclude
+worker startup, copies and drawing. While the worker is warm, a repeat
+render can reuse the echo filter and the delayed predictor. Changes to the
+source revision, analysis lag or prefilter invalidate the fit. A new
+gain envelope, history and output are created for each render.
 
 ### Ambience Match
 
