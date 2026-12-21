@@ -1,3 +1,4 @@
+import { hardwarePrefix } from '../../lib/listening/window';
 import { sameEncoding } from '../../lib/listening/stream';
 import { deliveryPrefix } from '../../lib/listening/delivery';
 import { colorBlend } from '../../lib/processors/colorMix';
@@ -147,41 +148,63 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
       setPending(!live);
       void quick().catch(() => {}); // The full worker remains the fallback.
     }
-    let prefix:ReturnType<typeof deliveryPrefix>;
-    let unsubscribe:(()=>void)|undefined;
-    // While a long conversion runs, start playing its completed prefix.
-    // Loops, time alignment and arbitrary-rate reads can jump far ahead.
-    const cached = effect.kind==='streaming' && current?.kind==='rendered' && current.effect.kind==='streaming' &&
-      sameEncoding(current.effect,effect) ? current.delivery : undefined;
+    const progressive = effect.kind === 'streaming' || effect.kind === 'microphone' || effect.kind === 'systems';
+    let prefix: ReturnType<typeof deliveryPrefix> | ReturnType<typeof hardwarePrefix>;
+    let unsubscribe: (() => void) | undefined;
+    // Hardware jobs publish a bounded block window at the cursor. Codec
+    // jobs publish completed decoded pages. Never arm a partial result
+    // where a loop, alignment or seek could read unrendered samples.
+    const cached =
+      effect.kind === 'streaming' &&
+      current?.kind === 'rendered' &&
+      current.effect.kind === 'streaming' &&
+      sameEncoding(current.effect, effect)
+        ? current.delivery
+        : undefined;
     const early = () => {
-      if(effect.kind!=='streaming' || !valid() || ready || audio.duration<6)return;
-      const s=useAppStore.getState();
-      prefix ??= deliveryPrefix(audio,effect,cached);
+      if (!progressive || !valid() || ready || audio.duration < 6) return;
+      const s = useAppStore.getState();
+      prefix ??= effect.kind === 'streaming' ? deliveryPrefix(audio, effect, cached) : hardwarePrefix(audio, effect);
       if (!prefix) return;
-      const m=s.monitor;
-      const active=m?.kind==='rendered' && m.buffer===prefix.buffer;
-      const end=prefix.partial.through;
-      const enough=end===audio.length || end>=audio.length*s.playheadProgress/100+2*audio.sampleRate;
-      if(!enough || s.isLooping || s.speed!==1 || s.alignmentPreview || s.alignment){
-        if(active) {prefix=undefined;setMonitor(null);}
-      }else if(!active) {
-        setMonitor({kind:'rendered',effect,buffer:prefix.buffer,listen:true,peak:0,delivery:prefix.cached});
+      const { partial, buffer } = prefix;
+      const start = 'start' in partial ? partial.start : 0;
+      const m = s.monitor;
+      const active = m?.kind === 'rendered' && m.buffer === buffer;
+      const cursor = (audio.length * s.playheadProgress) / 100;
+      const enough =
+        cursor >= start &&
+        (partial.through === audio.length || partial.through >= cursor + Math.max(40960, 2 * audio.sampleRate));
+      if (!enough || s.isLooping || s.audition || s.speed !== 1 || s.alignmentPreview || s.alignment) {
+        if (active) {
+          prefix = undefined;
+          setMonitor(null);
+        }
+      } else if (!active) {
+        setMonitor({ kind: 'rendered', effect, buffer, listen: true, peak: 0, delivery: cached });
       }
     };
     const finish = async () => {
       try {
         if (!valid()) return;
-        if (effect.kind==='streaming' && !ready) {
+        if (progressive && !ready) {
           // Don't keep an abandoned, unfinished reader during a new encode.
-          if (current?.kind==='rendered' && current.buffer.streaming && !cached) setMonitor(null);
+          if (current?.kind === 'rendered' && current.buffer.streaming && !cached) setMonitor(null);
           early();
-          unsubscribe=useAppStore.subscribe((s,old)=>{
-            if (s.playheadProgress!==old.playheadProgress || s.speed!==old.speed || s.isLooping!==old.isLooping) early();
+          unsubscribe = useAppStore.subscribe((s, old) => {
+            if (
+              s.playheadProgress !== old.playheadProgress ||
+              s.speed !== old.speed ||
+              s.isLooping !== old.isLooping ||
+              s.audition !== old.audition ||
+              s.alignment !== old.alignment ||
+              s.alignmentPreview !== old.alignmentPreview
+            )
+              early();
           });
         }
         let lastUpdate = performance.now() + 250;
         ready ??= await processEffect(audio, effect, signal, (amount) => {
-          if(effect.kind==='streaming')early();
+          if (progressive) early();
           const now = performance.now();
           if (now - lastUpdate > 100 && valid()) {
             setPercent(Math.min(99, Math.round(amount * 100)));
@@ -224,7 +247,8 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         if (!valid()) return;
         setPending(false);
         const m = useAppStore.getState().monitor;
-        if (!live && !(m?.kind === 'rendered' && m.effect === effect && (effect.kind !== 'streaming' || !m.buffer.streaming))) setMonitor(null);
+        if (!live && !(m?.kind === 'rendered' && m.effect === effect && (!progressive || !m.buffer.streaming)))
+          setMonitor(null);
         setError(e instanceof Error ? e.message : 'Unable to update preview.');
       }
     };

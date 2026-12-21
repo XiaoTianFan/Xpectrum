@@ -62,11 +62,15 @@ export default function SystemControls({
   rate,
   mono,
   report,
+  early,
+  progress,
 }: {
   value: Systems;
   rate: number;
   mono: boolean;
   report?: HardwareReadings;
+  early: boolean;
+  progress?: number;
 }) {
   const apply = useAppStore.getState().setEffect;
   const update = (patch: Partial<Systems>) => apply({ ...v, ...patch });
@@ -93,6 +97,8 @@ export default function SystemControls({
       />
       <p>{model.detail}</p>
       <ResponsePanel
+        early={early}
+        progress={progress}
         v={v}
         rate={rate}
         path={path}

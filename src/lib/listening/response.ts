@@ -1,3 +1,4 @@
+import { available, blocks, type Advance } from './flow';
 import { fft, inverseFft } from '../fft';
 import type { Convolution } from '../processors/convolution';
 
@@ -88,10 +89,18 @@ export function minimumPhase(rate: number, response: Response) {
   return r;
 }
 
-// All plans consume their data immediately. Use a real and imaginary
+// Use a real and imaginary
 // channel together, or pack two consecutive mono blocks into one FFT.
 // Each block is transformed in place, with just a short overlap tail.
 export function convolve(planes: Float32Array[], ir: Float64Array, engine: Convolution) {
+  convolutionFlow(planes, ir, engine, available)(planes[0].length);
+}
+export function convolutionFlow(
+  planes: Float32Array[],
+  ir: Float64Array,
+  engine: Convolution,
+  input: Advance,
+): Advance {
   const n = ir.length,
     overlap = n / 4,
     step = n - overlap;
@@ -110,12 +119,15 @@ export function convolve(planes: Float32Array[], ir: Float64Array, engine: Convo
     data.set(buffer.subarray(0, count), from);
     tail.set(buffer.subarray(step));
   }
-  for (let p = 0; p < a.length; p += b ? step : 2 * step) {
-    const q = b ? p : p + step;
-    load(a, p, re);
-    load(b ?? a, q, im);
-    run();
-    store(a, p, re, tailA);
-    if (q < a.length) store(b ?? a, q, im, tailB);
-  }
+  const block = b ? step : 2 * step;
+  return blocks(a.length, block, input, (from, end) => {
+    for (let p = from; p < end; p += block) {
+      const q = b ? p : p + step;
+      load(a, p, re);
+      load(b ?? a, q, im);
+      run();
+      store(a, p, re, tailA);
+      if (q < a.length) store(b ?? a, q, im, tailB);
+    }
+  });
 }

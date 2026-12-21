@@ -127,10 +127,14 @@ export default function MicControls({
   value: v,
   rate,
   report,
+  early,
+  progress,
 }: {
   value: Microphone;
   rate: number;
   report?: HardwareReadings;
+  early: boolean;
+  progress?: number;
 }) {
   const apply = useAppStore.getState().setEffect;
   const update = (patch: Partial<Microphone>) => apply({ ...v, ...patch });
@@ -164,7 +168,16 @@ export default function MicControls({
         onChange={preset}
       />
       <p>{same && path.bypass ? 'Source and target match. No mic coloration.' : model.detail}</p>
-      <ResponsePanel v={v} update={update} rate={rate} report={report} path={path} sourceName={known ? 'Source' : ''} />
+      <ResponsePanel
+        early={early}
+        progress={progress}
+        v={v}
+        update={update}
+        rate={rate}
+        report={report}
+        path={path}
+        sourceName={known ? 'Source' : ''}
+      />
       <Position v={v} update={update} />
       <Position v={v} update={update} source />
       {known && (

@@ -37,12 +37,16 @@ export function ResponsePanel({
   path,
   sourceName,
   report,
+  early,
+  progress,
   v,
   update,
 }: Controls & {
   rate: number;
   path: AcousticPath;
   sourceName: string;
+  early: boolean;
+  progress?: number;
   report?: HardwareReadings;
 }) {
   const frequencies = logAxis(rate);
@@ -74,17 +78,27 @@ export function ResponsePanel({
         ticks={ticks}
         footer={path.stage ? 'Tone · dB before space and output gain' : 'Tone · dB before color and output gain'}
       />
-      <div className="listen-stats" role="group" aria-label="Emulation levels">
-        <span>
-          Input LUFS<b>{number(report?.input)}</b>
-        </span>
-        <span>
-          Output LUFS<b>{number(report?.output)}</b>
-        </span>
-        <span>
-          Reduction<b>{report ? number(report.reduction) + ' dB' : '—'}</b>
-        </span>
-      </div>
+      {!report && progress !== undefined ? (
+        <div className="listen-progress listen-processing" role="status">
+          <span>
+            {early ? 'Preview ready · Rendering track' : v.match ? 'Measuring loudness match' : 'Rendering preview'}
+            {progress ? ' · ' + progress + '%' : '…'}
+          </span>
+          <progress aria-label="Rendering track" value={progress} max={100} />
+        </div>
+      ) : (
+        <div className="listen-stats" role="group" aria-label="Emulation levels">
+          <span>
+            Input LUFS<b>{number(report?.input)}</b>
+          </span>
+          <span>
+            Output LUFS<b>{number(report?.output)}</b>
+          </span>
+          <span>
+            Reduction<b>{report ? number(report.reduction) + ' dB' : '—'}</b>
+          </span>
+        </div>
+      )}
       <Slider
         name="Amount"
         value={v.amount}

@@ -1,3 +1,4 @@
+import { openWindow } from '../listening/window';
 import { deliver } from '../listening/delivery';
 import { matchMix, type AmbienceMatch } from './ambienceMatch';
 import type { RoomProfile } from './roomCurve';
@@ -161,6 +162,9 @@ async function runEffect(
   signal.throwIfAborted();
   const hardware = effect.kind === 'systems' || effect.kind === 'microphone';
   const worker = takeProcessor(hardware);
+  const audition = hardware && !useAppStore.getState().isProcessing
+    ? openWindow(audio, effect, useAppStore.getState().playheadProgress)
+    : undefined;
   let reusable = false;
   let abort: () => void;
   try {
@@ -171,6 +175,7 @@ async function runEffect(
         reject(new Error('Audio processor unavailable. Try a shorter recording or reload the app.'));
       worker.onmessage = ({ data }) => {
         try {
+          if (data.prefix) audition?.add(data.from, data.prefix);
           if (data.progress !== undefined) return progress(delivery ? .87 + .13*data.progress : decode ? 0.2 + 0.8 * data.progress : data.progress);
           if (data.error) return reject(new Error(data.error));
           if (data.balance !== undefined) {
@@ -245,6 +250,7 @@ async function runEffect(
           rate: audio.sampleRate,
           sourceId: revision(audio),
           original: delivery?.before,
+          audition: audition?.range,
           balance: effect.kind === 'mixing' ? balances.get(audio) : undefined,
           room: effect.kind === 'dereverb' ? learnedRoom(audio, effect.scope) : undefined,
           effect: settings,
@@ -265,6 +271,7 @@ async function runEffect(
     return rendered;
   } finally {
     signal.removeEventListener('abort', abort);
+    audition?.close();
     releaseProcessor(worker, reusable && !signal.aborted, hardware);
   }
 }

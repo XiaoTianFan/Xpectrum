@@ -11,6 +11,8 @@ export type Convolution = ((
   im: Float64Array;
   run(): void;
 }) & {
+  // A second simultaneous plan needs private transform scratch.
+  independent?(): Convolution;
   split?(
     d: number,
     weights: Float64Array,
@@ -34,7 +36,8 @@ export const portableConvolution: Convolution = (impulse, odd = false) => {
       fft(re, im);
       if (odd === 'causal') {
         for (let j = 0; j < n; j++) {
-          const x = re[j], y = im[j];
+          const x = re[j],
+            y = im[j];
           re[j] = x * impulse[j] - y * imag[j];
           im[j] = y * impulse[j] + x * imag[j];
         }
@@ -65,7 +68,7 @@ type Exports = {
   up(d: number, count: number): void;
   down(d: number, count: number): void;
 };
-export function simdConvolution(instance: WebAssembly.Instance): Convolution {
+export function simdConvolution(instance: WebAssembly.Instance, module?: WebAssembly.Module): Convolution {
   const api = instance.exports as unknown as Exports;
   const plan: Convolution = (impulse, odd = false) => {
     const n = impulse.length;
@@ -78,6 +81,8 @@ export function simdConvolution(instance: WebAssembly.Instance): Convolution {
     api.prepare(mode);
     return { re, im, run: () => api.run(mode) };
   };
+  let other: Convolution;
+  if (module) plan.independent = () => (other ??= simdConvolution(new WebAssembly.Instance(module)));
   plan.split = (d, w) => {
     const max = 32768 / d;
     new Float64Array(api.memory.buffer, api.weights(), w.length).set(w);
@@ -121,7 +126,8 @@ export function simdConvolution(instance: WebAssembly.Instance): Convolution {
 export async function loadConvolution() {
   try {
     const response = await fetch(new URL('../dsp/convolution.wasm', import.meta.url));
-    return simdConvolution((await WebAssembly.instantiate(await response.arrayBuffer())).instance);
+    const { instance, module } = await WebAssembly.instantiate(await response.arrayBuffer());
+    return simdConvolution(instance, module);
   } catch {
     return portableConvolution;
   }

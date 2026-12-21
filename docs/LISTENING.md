@@ -69,7 +69,7 @@ Change the level or disable normalization to check other clients.
 | SoundCloud | [Standard 160 and HQ 256 AAC](https://help.soundcloud.com/hc/en-us/articles/360051838074-High-Quality-streaming), example rate 44.1 kHz. |
 | TIDAL | [CD and HiRes FLAC up to 24/192](https://tidal.com/sound-quality) and a low-tier AAC example. Down-only −14 approximates an album containing just this track. |
 | Amazon Music | [HD and Ultra HD](https://press.aboutamazon.com/2019/9/amazon-music-introduces-highest-quality-audio-for-streaming-with-amazon-music-hd) CD and upper-limit Hi-Res cases. Down-only −14 estimate. |
-| Deezer | [HiFi limits](https://apps.apple.com/us/app/id292738169), CD and MP3 320 examples. Down-only −15 estimate. |
+| Deezer | [HiFi limits](https://apps.apple.com/us/app/id292738169), CD, 24-bit/192 kHz and MP3 320 examples. Down-only −15 estimate. |
 | Qobuz | [Quality tiers](https://www.qobuz.com/us-en/audio-quality) including 320 MP3, CD and Hi-Res. |
 | Apple Podcasts | [Stereo AAC guidance and Sound Check metadata](https://podcasters.apple.com/support/893-audio-requirements). 128 at 44.1 and 256 at 48 kHz, −16 reference, −1 peak headroom. |
 | Pandora | [High mobile MP3 192](https://www.pcmag.com/reviews/pandora), [legacy MP3 128](https://github.com/pithos/pithos/blob/master/pithos/pandora/pandora.py). Estimated −14. Lower AAC+ tiers use another profile and are excluded. |
@@ -299,3 +299,37 @@ tolerances and vintage capsule conditions will give different results.
 | Sphere 50 | [Neumann M 50 V](https://www.neumann.com/en-us/products/microphones/m-50-v) |
 | Boundary 91 | [Shure BETA 91A p. 8](https://pubs.shure.com/view/guide/BETA91A/en-US.pdf) |
 | Emerald 520 | [Shure 520DX](https://pubs.shure.com/view/guide/520DX/en-US.pdf) |
+
+## Preview and render cost
+
+Work stays in browser workers. Each compressed format loads its own codec
+on demand. Sound Systems and Mic Emulator process successive blocks with
+continuous filter, dynamics, delay and room state. On recordings of at least
+12 seconds at 1×, they can publish an initial window near the playhead
+(up to 8 MiB extra for stereo). Seeking late in the track requires earlier
+samples to establish the same filter and room history as Apply. Looping,
+alignment, speed changes or **Match input loudness** require the full render.
+The original is available while the preview builds.
+
+To reproduce the processing benchmark run
+`ONLY='Streaming|System |Mic Emulator' npm run bench:whole-track -- 20 5`.
+These are medians of five renders of 20 seconds of stereo audio at 48 kHz,
+on one Linux host using Node 24.22.3, excluding startup and compilation.
+
+| Processing case | Time |
+| --- | ---: |
+| Spotify Vorbis | 650 ms |
+| Apple Music AAC | 1,165 ms |
+| YouTube Opus | 391 ms |
+| QQ Music MP3 | 981 ms |
+| Qobuz FLAC precision | 318 ms |
+| Pocket stereo | 347 ms |
+| Rhine 600 | 59 ms |
+| Concert hall | 158 ms |
+| Worn cassette | 332 ms |
+| Stage 58 to Berlin 49 V | 198 ms |
+
+In a separate Chromium run on a 185-second stereo recording, the first
+playable window appeared in 0.28–1.08 seconds across five device and mic
+settings. The complete renders took 0.84–4.17 seconds. These timings depend
+on the engine, device, sample rate and position in the track.

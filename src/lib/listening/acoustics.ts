@@ -1,13 +1,15 @@
+import { available, blocks } from './flow';
+import { hardwareBlock } from './window';
 import type { AcousticPath, Hardware, HardwareReadings } from './hardware';
 import type { Convolution } from '../processors/convolution';
 import type { Oversampler } from '../processors/oversample';
 import type { Measurements } from '../processors/measurements';
 import type { Trace } from '../processors/dynamics';
 import { Loudness } from '../metering/loudness';
-import { character } from './character';
+import { characterFlow } from './character';
 import { clamp, ratio } from './response';
-import { toneStage, roomField } from './stage';
-import { flutter, telephone } from './transport';
+import { toneFlow, roomFlow } from './stage';
+import { flutterFlow, telephone } from './transport';
 
 type Engines = {
   convolution: Convolution;
@@ -37,6 +39,7 @@ export function emulate(
   path: AcousticPath,
   engines: Engines,
   progress: (p: number) => void,
+  publish?: (from: number, through: number) => void,
 ) {
   const input = (engines.cache?.read(0, loudness, planes, rate) ?? loudness(planes, rate)).lufs;
   let trace: Trace,
@@ -49,27 +52,48 @@ export function emulate(
     const dry = planes.length === 2 && path.stage?.width === 0 ? [planes[0]] : planes;
     // A mic's placement and capsule feed its electronics. Speaker
     // electronics drive the transducers and the listening space.
-    if (v.kind === 'microphone') {
-      toneStage(dry, rate, path.tone, engines.convolution);
-      progress(0.33);
-    }
     if (path.phone) telephone(dry, rate, v.amount / 100, engines.converter);
-    ({ trace, reduction } = character(dry, rate, path.nonlinear, v, engines.oversampler));
-    progress(0.45);
-    if (path.wow) flutter(dry, rate, path.wow);
-    if (v.kind === 'systems') toneStage(dry, rate, path.tone, engines.convolution, path.stage);
-    if (planes.length !== dry.length) planes[1].set(planes[0]);
-    progress(0.7);
-    if (path.cabinet) roomField(planes, rate, path.cabinet, (f) => progress(0.7 + f * 0.18));
+    const inlet = v.kind === 'microphone' ? toneFlow(dry, rate, path.tone, engines.convolution, available) : available;
+    const color = characterFlow(dry, rate, path.nonlinear, v, engines.oversampler, inlet);
+    let feed = color.feed;
+    if (path.wow) feed = flutterFlow(dry, rate, path.wow, feed);
+    if (v.kind === 'systems') feed = toneFlow(dry, rate, path.tone, engines.convolution, feed, path.stage);
+    const length = planes[0].length;
+    if (planes.length !== dry.length)
+      feed = blocks(length, 1, feed, (a, b) => planes[1].set(planes[0].subarray(a, b), a));
+    if (path.cabinet) feed = roomFlow(planes, rate, path.cabinet, feed);
+    // Bound time to first sound without restarting any filter. Publish
+    // only complete samples. A loudness match depends on the last frame.
+    const size = hardwareBlock;
+    const trim = ratio(v.trim);
+    for (let start = 0; start < length; start += size) {
+      const end = Math.min(length, start + size);
+      feed(end);
+      if (!v.match) {
+        if (v.trim) scaleSamples(planes, trim, start, end);
+        publish?.(start, end);
+      }
+      progress(0.08 + (0.8 * end) / length);
+    }
+    ({ trace, reduction } = color.read());
   }
-  const raw = path.bypass ? input : loudness(planes, rate).lufs;
-  const adjust = v.match && Number.isFinite(input - raw) ? clamp(input - raw, -12, 12) : 0;
-  const gain = adjust + v.trim;
-  const scale = ratio(gain);
-  if (gain) for (const channel of planes) for (let j = 0; j < channel.length; j++) channel[j] *= scale;
+  let gain = v.trim;
+  if (v.match && !path.bypass) {
+    const raw = loudness(planes, rate).lufs;
+    if (Number.isFinite(input - raw)) gain += clamp(input - raw, -12, 12);
+    if (gain) scaleSamples(planes, ratio(gain), 0, planes[0].length);
+    else {
+      progress(1);
+      return { hardware: { input, output: raw, gain, reduction }, trace };
+    }
+  } else if (path.bypass && gain) scaleSamples(planes, ratio(gain), 0, planes[0].length);
   // Recheck the absolute loudness gate when applying a gain change.
-  const output = gain ? loudness(planes, rate).lufs : raw;
+  const output = path.bypass && !gain ? input : loudness(planes, rate).lufs;
   const hardware: HardwareReadings = { input, output, gain, reduction };
   progress(1);
   return { hardware, trace };
+}
+
+function scaleSamples(planes: Float32Array[], gain: number, start: number, end: number) {
+  for (const x of planes) for (let i = start; i < end; i++) x[i] *= gain;
 }

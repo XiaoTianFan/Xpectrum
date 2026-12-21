@@ -317,11 +317,11 @@ export function TrackTools({ close }: { close: () => void }) {
                 <Cleanup value={effect} learning={listening && !auto.error} />
               ) : effect.kind==='microphone'? (
                 <Suspense fallback={<p>Loading microphone profiles…</p>}>
-                  <MicControls value={effect} rate={rate} report={prepared?.hardware}/>
+                  <MicControls value={effect} rate={rate} report={prepared?.hardware} early={!!prepared?.buffer.streaming} progress={auto.pending?auto.percent:undefined}/>
                 </Suspense>
               ) : effect.kind==='systems'? (
                 <Suspense fallback={<p>Loading sound systems…</p>}>
-                  <SystemControls value={effect} rate={rate} mono={audio.numberOfChannels===1} report={prepared?.hardware}/>
+                  <SystemControls value={effect} rate={rate} mono={audio.numberOfChannels===1} report={prepared?.hardware} early={!!prepared?.buffer.streaming} progress={auto.pending?auto.percent:undefined}/>
                 </Suspense>
               ) : effect.kind==='streaming'? (
                 <Suspense fallback={<p>Loading streaming presets…</p>}>

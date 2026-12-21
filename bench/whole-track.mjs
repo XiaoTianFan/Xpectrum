@@ -11,7 +11,7 @@ import { normalize, rotate } from '../src/lib/processors/levelPhase.ts';
 import { defaultWidths } from '../src/lib/processors/stereoWidth.ts';
 import { simdDetector } from '../src/lib/processors/trueCeiling.ts';
 import { applyGate } from '../src/lib/processors/gate.ts';
-import { reachTarget } from '../src/lib/processors/target.ts';
+import { measure, reachTarget } from '../src/lib/processors/target.ts';
 import { clip } from '../src/lib/processors/clipper.ts';
 import { declip, deess, fade, image } from '../src/lib/processors/dynamics.ts';
 import * as patches from '../src/lib/processors/repair.ts';
@@ -28,6 +28,14 @@ import { retime } from '../src/lib/processors/retime.ts';
 import { colorBands, colorize } from '../src/lib/processors/coloration.ts';
 import { mixChannels } from '../src/lib/processors/mixing.ts';
 import { renderMix } from '../src/lib/stems/mix.ts';
+
+import { convertDelivery } from '../src/lib/listening/convert.ts';
+import { codecSpectrum } from '../src/lib/listening/spectrum.ts';
+import { applyPlayback } from '../src/lib/listening/streamLevels.ts';
+import { streamPreset } from '../src/lib/listening/services.ts';
+import { emulate } from '../src/lib/listening/acoustics.ts';
+import { systemPreset, systemPath } from '../src/lib/listening/systems.ts';
+import { micSource, micPreset, micPath } from '../src/lib/listening/microphones.ts';
 
 const rate = Number(process.env.RATE || 48000),
   seconds = Number(process.argv[2] || 6),
@@ -86,12 +94,12 @@ const { denoiseChannels } = await import('../src/lib/processors/denoise.ts').cat
   return {};
 });
 const fir = await import('../src/lib/processors/convolution.ts')
-  .then(async ({ simdConvolution }) =>
-    simdConvolution(
-      (await WebAssembly.instantiate(readFileSync(new URL('../src/lib/dsp/convolution.wasm', import.meta.url))))
-        .instance,
-    ),
-  )
+  .then(async ({ simdConvolution }) => {
+    const { instance, module } = await WebAssembly.instantiate(
+      readFileSync(new URL('../src/lib/dsp/convolution.wasm', import.meta.url)),
+    );
+    return simdConvolution(instance, module);
+  })
   .catch((error) => {
     if (error.code !== 'ERR_MODULE_NOT_FOUND') throw error;
   });
@@ -131,6 +139,32 @@ const edit = (x, v) => retime(x, rate, v, span, noop, init, converter);
 const repairChannels = patches.repairChannels ?? ((xs, ...args) => xs.map((x) => patches.repair(x, ...args)));
 let room;
 const fits = new Measurements().forSource(1, 'dereverb');
+// The listening cases include metering, codec and resampling passes.
+// Compile each module once, outside the timed DSP path.
+const binary = (file) => new WebAssembly.Module(readFileSync(new URL('../src/lib/' + file + '.wasm', import.meta.url)));
+const listening = { convolution: fir, oversampler: sampler, converter: binary('dsp/delivery') };
+const playbackCases = {};
+for (const name of ['Spotify', 'Apple Music', 'YouTube', 'QQ Music', 'Qobuz']) {
+  const v = streamPreset(name);
+  const codec = ['aac', 'vorbis', 'opus', 'mp3'].includes(v.codec) ? binary('listening/' + v.codec) : undefined;
+  playbackCases['Streaming ' + v.codec] = (x) => {
+    const before = measure(x, rate, detector);
+    const spectrum = codecSpectrum(x, rate);
+    const decoded = x.map((p) => new Float32Array(p.length));
+    convertDelivery(x, rate, v, codec, listening.converter, (page, from) => {
+      spectrum.push(page, from);
+      page.forEach((p, ch) => decoded[ch].set(p, from));
+    });
+    spectrum.finish();
+    applyPlayback(decoded, rate, v, before, detector, noop);
+    return decoded;
+  };
+}
+for (const name of ['Pocket stereo', 'Rhine 600', 'Concert hall', 'Worn cassette']) {
+  const preset = systemPreset(name);
+  playbackCases['System ' + name] = (x) => emulate(x, rate, preset, systemPath(preset), listening, noop);
+}
+const mic = { ...micSource('Stage 58', micPreset('Berlin 49 V')), sourceDistance: 12, angle: 22 };
 const cases = {
   'EQ low latency': (x) => equalize(x, rate, eq),
   'EQ linear phase': (x) => equalize(x, rate, { ...eq, phase: 'linear' }, fir),
@@ -175,6 +209,8 @@ const cases = {
   Coloration: (x) => colorize(x, rate, color, noop, sampler, fft),
   'Stereo image': (x) => image(x, rate, { ...d.image, advanced: true, bands: width }),
   Phase: (x) => rotate(x, rate, d.phase, noop, fir),
+  ...playbackCases,
+  'Mic Emulator': (x) => emulate(x, rate, mic, micPath(mic), listening, noop),
   'Stem remix': () => renderMix(pcm, stems, [0.6, 0.4, 0.9, 1.2], new AbortController().signal, noop),
 };
 console.log({ rate, seconds, repetitions, version: process.version });

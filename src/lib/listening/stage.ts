@@ -1,8 +1,9 @@
-import type { Convolution } from '../processors/convolution';
+import { available, blocks, type Advance } from './flow';
+import { portableConvolution, type Convolution } from '../processors/convolution';
 import { ears } from './ears';
 import { stops } from './headphones';
 import type { Cabinet, EarModel } from './hardware';
-import { clamp, convolve, interpolate, minimumPhase, ratio, type Response } from './response';
+import { clamp, convolutionFlow, interpolate, minimumPhase, ratio, type Response } from './response';
 
 // Use only measured interaural differences. This keeps the playback
 // system's transfer separate from the mannequin's common ear response.
@@ -43,10 +44,19 @@ function offset(ir: Float64Array, delay: number) {
 }
 
 export function toneStage(x: Float32Array[], rate: number, tone: Response, engine: Convolution, stage?: EarModel) {
+  toneFlow(x, rate, tone, engine, available, stage)(x[0].length);
+}
+export function toneFlow(
+  x: Float32Array[],
+  rate: number,
+  tone: Response,
+  engine: Convolution,
+  input: Advance,
+  stage?: EarModel,
+): Advance {
   const [l, r] = x;
   if (!r || !stage?.binaural || !stage.width) {
-    convolve(x, minimumPhase(rate, tone), engine);
-    return;
+    return convolutionFlow(x, minimumPhase(rate, tone), engine, input);
   }
   // Mirror a pair of speakers. The mid and side eigenvectors turn the
   // 2x2 matrix into two independent FIRs (near + far and near - far).
@@ -62,20 +72,34 @@ export function toneStage(x: Float32Array[], rate: number, tone: Response, engin
     direct[j] = d + c;
     cross[j] = d - c;
   }
-  for (let i = 0; i < l.length; i++) {
-    const a = l[i],
-      b = r[i];
-    l[i] = 0.5 * (a + b);
-    r[i] = 0.5 * (a - b);
-  }
-  convolve([l], direct, engine);
-  convolve([r], cross, engine);
-  for (let i = 0; i < l.length; i++) {
-    const m = l[i],
-      s = r[i];
-    l[i] = m + s;
-    r[i] = m - s;
-  }
+  const split = blocks(l.length, 1.5 * direct.length, input, (from, end) => {
+    for (let i = from; i < end; i++) {
+      const a = l[i],
+        b = r[i];
+      l[i] = 0.5 * (a + b);
+      r[i] = 0.5 * (a - b);
+    }
+  });
+  const mid = convolutionFlow([l], direct, engine, split);
+  const side = convolutionFlow([r], cross, engine.independent?.() ?? portableConvolution, split);
+  // Both convolution plans pull the same blocks from the split. Pack
+  // two consecutive mono blocks into the real and imaginary lanes.
+  return blocks(
+    l.length,
+    1.5 * direct.length,
+    (through) => {
+      mid(through);
+      side(through);
+    },
+    (from, end) => {
+      for (let i = from; i < end; i++) {
+        const m = l[i],
+          s = r[i];
+        l[i] = m + s;
+        r[i] = m - s;
+      }
+    },
+  );
 }
 
 function nextPrime(n: number) {
@@ -89,7 +113,16 @@ function nextPrime(n: number) {
 // Prime lengths disperse modes. Calibrate feedback at the mid-band
 // reference, including the one-pole absorption on every traversal.
 export function roomField(x: Float32Array[], rate: number, model: Cabinet, progress: (n: number) => void) {
-  if (!model?.level) return;
+  roomFlow(x, rate, model, available, progress)(x[0].length);
+}
+export function roomFlow(
+  x: Float32Array[],
+  rate: number,
+  model: Cabinet,
+  input: Advance,
+  progress?: (n: number) => void,
+): Advance {
+  if (!model?.level) return input;
   const [l, r] = x;
   const pre = (model.preDelay * rate) / 1000;
   const wall = [1, 1.584, 2.316, 3.543, 4.259].map((t) => Math.max(1, Math.round(t * pre)));
@@ -121,27 +154,29 @@ export function roomField(x: Float32Array[], rate: number, model: Cabinet, progr
     0.23 * x[(i - wall[3] - shift) & mask] -
     0.18 * y[(i - wall[4]) & mask];
   const delta = Math.round(Math.min(rate * 0.0006, 0.2 * pre));
-  for (let i = 0; i < l.length; i++) {
-    if (!(i & 65535)) progress(i / l.length);
-    a[i & mask] = l[i];
-    b[i & mask] = r ? r[i] : l[i];
-    let total = 0;
-    for (let k = 0; k < 8; k++) {
-      v[k] += cutoff * (line[k][idx[k]] - v[k]);
-      total += v[k];
+  return blocks(l.length, 1, input, (from, end) => {
+    for (let i = from; i < end; i++) {
+      if (progress && !(i & 65535)) progress(i / l.length);
+      a[i & mask] = l[i];
+      b[i & mask] = r ? r[i] : l[i];
+      let total = 0;
+      for (let k = 0; k < 8; k++) {
+        v[k] += cutoff * (line[k][idx[k]] - v[k]);
+        total += v[k];
+      }
+      const mid = 0.25 * (a[(i - wall[1]) & mask] + b[(i - wall[1]) & mask]);
+      const dif = 0.25 * (a[(i - wall[1]) & mask] - b[(i - wall[1]) & mask]);
+      for (let k = 0; k < 8; k++) {
+        // (I - 2 uu' / 8) with u = (1, ..., 1) is energy preserving.
+        line[k][idx[k]] = mid * excitation[k] + dif * side[k] + gain[k] * (v[k] - 0.25 * total);
+        if (++idx[k] === line[k].length) idx[k] = 0;
+      }
+      const even = v[0] - v[2] + v[4] - v[6],
+        odd = v[1] + v[3] - v[5] - v[7];
+      const left = tap(a, b, i, 0) + late * (even + odd);
+      const right = tap(b, a, i, delta) + late * (even - odd);
+      l[i] += model.level * (r ? left : 0.5 * (left + right));
+      if (r) r[i] += model.level * right;
     }
-    const mid = 0.25 * (a[(i - wall[1]) & mask] + b[(i - wall[1]) & mask]);
-    const dif = 0.25 * (a[(i - wall[1]) & mask] - b[(i - wall[1]) & mask]);
-    for (let k = 0; k < 8; k++) {
-      // (I - 2 uu' / 8) with u = (1, ..., 1) is energy preserving.
-      line[k][idx[k]] = mid * excitation[k] + dif * side[k] + gain[k] * (v[k] - 0.25 * total);
-      if (++idx[k] === line[k].length) idx[k] = 0;
-    }
-    const even = v[0] - v[2] + v[4] - v[6],
-      odd = v[1] + v[3] - v[5] - v[7];
-    const left = tap(a, b, i, 0) + late * (even + odd);
-    const right = tap(b, a, i, delta) + late * (even - odd);
-    l[i] += model.level * (r ? left : 0.5 * (left + right));
-    if (r) r[i] += model.level * right;
-  }
+  });
 }

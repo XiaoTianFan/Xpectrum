@@ -1,3 +1,4 @@
+import { available, blocks, type Advance } from './flow';
 import { convertDelivery } from './convert';
 import { clamp } from './response';
 
@@ -52,45 +53,56 @@ function phaseTable() {
   return rows;
 }
 export function flutter(x: Float32Array[], rate: number, amount: number) {
-  if (!amount) return;
+  flutterFlow(x, rate, amount, available)(x[0].length);
+}
+export function flutterFlow(x: Float32Array[], rate: number, amount: number, input: Advance): Advance {
+  if (!amount) return input;
   phases ??= phaseTable();
   const size = 4096,
     halo = lobes + Math.ceil(rate * amount * 0.0014);
   const scratch = x.map(() => new Float32Array(size + 2 * halo));
   const n = x[0].length,
     omega = (2 * Math.PI) / rate;
-  for (let p = 0; p < n; p += size) {
-    const count = Math.min(n - p, size);
-    for (const [c, buf] of scratch.entries()) {
-      // The preceding samples have already been processed in place.
-      if (p) buf.copyWithin(0, size, size + halo);
-      const original = x[c].subarray(p, p + count + halo);
-      buf.set(original, halo);
-      buf.fill(0, original.length + halo);
-    }
-    for (let i = 0; i < count; i++) {
-      const j = p + i,
-        t = j * omega;
-      const drift =
-        0.00088 * Math.sin(0.61 * t + 0.42 * Math.sin(0.147 * t)) +
-        0.00029 * Math.sin(1.07 * t) +
-        0.00006 * Math.sin(6.7 * t + 0.21 * Math.sin(0.39 * t)) +
-        0.000009 * Math.sin(12.18 * t);
-      const ease = Math.min(1, Math.min(j, n - 1 - j) / (0.08 * rate));
-      const read = halo + i + drift * amount * rate * ease * ease * (3 - 2 * ease);
-      const floor = Math.floor(read),
-        start = floor - lobes + 1;
-      const phase = (read - floor) * 256,
-        h = Math.floor(phase),
-        f = phase - h;
-      const a = phases[h],
-        b = phases[h + 1];
-      for (let c = 0; c < x.length; c++) {
-        const y = scratch[c];
-        let value = 0;
-        for (let k = 0; k < 2 * lobes; k++) value += y[k + start] * (a[k] + (b[k] - a[k]) * f);
-        x[c][j] = value;
+  return blocks(
+    n,
+    size,
+    input,
+    (from, end) => {
+      for (let p = from; p < end; p += size) {
+        const count = Math.min(n - p, size);
+        for (const [c, buf] of scratch.entries()) {
+          // The preceding samples have already been processed in place.
+          if (p) buf.copyWithin(0, size, size + halo);
+          const original = x[c].subarray(p, p + count + halo);
+          buf.set(original, halo);
+          buf.fill(0, original.length + halo);
+        }
+        for (let i = 0; i < count; i++) {
+          const j = p + i,
+            t = j * omega;
+          const drift =
+            0.00088 * Math.sin(0.61 * t + 0.42 * Math.sin(0.147 * t)) +
+            0.00029 * Math.sin(1.07 * t) +
+            0.00006 * Math.sin(6.7 * t + 0.21 * Math.sin(0.39 * t)) +
+            0.000009 * Math.sin(12.18 * t);
+          const ease = Math.min(1, Math.min(j, n - 1 - j) / (0.08 * rate));
+          const read = halo + i + drift * amount * rate * ease * ease * (3 - 2 * ease);
+          const floor = Math.floor(read),
+            start = floor - lobes + 1;
+          const phase = (read - floor) * 256,
+            h = Math.floor(phase),
+            f = phase - h;
+          const a = phases[h],
+            b = phases[h + 1];
+          for (let c = 0; c < x.length; c++) {
+            const y = scratch[c];
+            let value = 0;
+            for (let k = 0; k < 2 * lobes; k++) value += y[k + start] * (a[k] + (b[k] - a[k]) * f);
+            x[c][j] = value;
+          }
+        }
       }
-    }
-  }
+    },
+    halo,
+  );
 }
