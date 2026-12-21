@@ -2,7 +2,7 @@
 // planar little-endian float32 audio. No device IDs, file paths, scripts,
 // external resources or automatic device activation on restore.
 import { z } from 'zod';
-import { PAGE_SIZE, PcmAudio } from '../dsp/pcm';
+import { PAGE_SIZE, PcmAudio, residentBlock } from '../dsp/pcm';
 import type { ImportedRecording } from '../recordings';
 import { MASTER, maxTime, type Library, type Project } from './model';
 import { ordered } from './graph';
@@ -236,14 +236,14 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
   const { project, documents, title } = header;
   const ids = new Map(documents.map((doc, i) => [doc.id, i]));
   const imports: ImportedRecording[] = [];
-  for (const [i, d] of documents.entries()) {
+  const read = async (d: (typeof documents)[number]) => {
     const planes: Float32Array[][] = [];
     for (let c = 0; c < d.channels; c++) {
       const pages: Float32Array[] = [];
       for (let start = 0; start < d.frames; start += PAGE_SIZE * 128) {
         signal.throwIfAborted();
         const end = pos + 4 * Math.min(PAGE_SIZE * 128, d.frames - start);
-        const block = new Float32Array(await file.slice(pos, end).arrayBuffer());
+        const block = residentBlock(new Float32Array(await file.slice(pos, end).arrayBuffer()));
         pos = end;
         for (let j = 0; j < block.length; j++)
           if (!Number.isFinite(block[j])) throw new Error('Non-finite audio in session.');
@@ -251,8 +251,21 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
       }
       planes.push(pages);
     }
-    const pcm = PcmAudio.fromPages(planes, d.rate, d.frames);
-    const audio = await analyze(pcm, d.name, signal, (f) => step((i + f) / documents.length));
+    return PcmAudio.fromPages(planes, d.rate, d.frames);
+  };
+  // While workers analyze the current document, read and validate the
+  // next one. Keep one file reader and a bounded number of DSP jobs. Both
+  // operations settle before a cancelled or corrupt session can return.
+  let pcm = documents.length ? await read(documents[0]) : undefined;
+  for (const [i, d] of documents.entries()) {
+    const [current, next] = await Promise.allSettled([
+      analyze(pcm, d.name, signal, (f) => step((i + f) / documents.length)),
+      documents[i + 1] ? read(documents[i + 1]) : undefined,
+    ]);
+    if (current.status === 'rejected') throw current.reason;
+    if (next.status === 'rejected') throw next.reason;
+    pcm = next.value;
+    const audio = current.value;
     audio.operation.id = d.version;
     imports.push({ audio, consolePrint: d.print });
   }

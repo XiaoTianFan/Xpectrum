@@ -19,5 +19,5 @@ export async function registerPlaybackModule(worklet: AudioWorklet) {
       if (url) URL.revokeObjectURL(url);
     }
   }
-  await worklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=9`);
+  await worklet.addModule(`${import.meta.env.BASE_URL}xpectrum-audio-worklet.js?v=10`);
 }

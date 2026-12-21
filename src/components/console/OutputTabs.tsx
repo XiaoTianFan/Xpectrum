@@ -1,7 +1,8 @@
 import { GitMerge, RefreshCw } from 'lucide-react';
-import type { CSSProperties } from 'react';
+import { useMemo, type CSSProperties } from 'react';
 import { useAppStore } from '../../store';
 import { editOutput, liveRevision } from '../../lib/console/actions';
+import { mixRate } from '../../lib/console/transport';
 import { editedSource, printFor } from '../../lib/console/model';
 import { change, useConsole } from '../../lib/console/session';
 
@@ -36,12 +37,14 @@ export function OutputStatus() {
   const lib = useConsole((s) => s.library);
   const project = useConsole((s) => s.project);
   const item = lib.get(id);
+  const rate = mixRate();
+  const revision = useMemo(() => item?.print && liveRevision(item.print.track), [item, project, lib, rate]);
   if (!item?.print) return null;
   const t = project.tracks.find((t) => t.id === item.print.track);
   if (!t) return null;
   const hasEdit = item.print.edited || item.version !== item.print.base;
   const active = !!editedSource(t, lib);
-  const stale = item.print.revision !== liveRevision(t.id);
+  const stale = item.print.revision !== revision;
   return (
     <div className="print-status">
       <GitMerge size={15} />

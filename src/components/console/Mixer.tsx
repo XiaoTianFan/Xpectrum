@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ChevronDown,
   ChevronUp,
@@ -44,30 +44,69 @@ function decibel(h: number) {
   return Math.round(10 * (scale[i] + (h * 0.1 - i) * (scale[i + 1] - scale[i]))) / 10;
 }
 
+// There is one console clock. Coalesce its ticks into one paint for just
+// the visible strips. After playback stops, only the decay needs frames.
+type Paint = (now: number) => boolean;
+const painters = new Map<Element, Paint>();
+const visible = new Set<Paint>();
+let observer: IntersectionObserver,
+  unsubscribe: () => void,
+  frame = 0;
+function schedule() {
+  if (frame || !visible.size) return;
+  frame = requestAnimationFrame((now) => {
+    frame = 0;
+    let decay = false;
+    for (const paint of visible) if (paint(now)) decay = true;
+    if (decay) schedule();
+  });
+}
+function watchMeter(el: Element, paint: Paint) {
+  if (!painters.size) {
+    observer = new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const draw = painters.get(entry.target);
+        if (draw) {
+          if (entry.isIntersecting) visible.add(draw);
+          else visible.delete(draw);
+        }
+      }
+      schedule();
+    });
+    unsubscribe = useTransport.subscribe(schedule);
+  }
+  painters.set(el, paint);
+  observer.observe(el);
+  return () => {
+    observer.unobserve(el);
+    painters.delete(el);
+    visible.delete(paint);
+    if (!painters.size) {
+      observer.disconnect();
+      unsubscribe();
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+  };
+}
 function Meters({ id, name }: { id: string; name: string }) {
   const ref = useRef<HTMLButtonElement>(null);
-  const recording = useTransport((s) => s.recording?.targets.some((t) => t.lane === id));
+  const recording = useTransport((s) => !!s.recording?.targets.some((t) => t.lane === id));
   useEffect(() => {
     const el = ref.current;
     const [left, right] = el.querySelectorAll('i');
-    let frame = 0,
-      last = 0,
-      l = 0,
-      r = 0,
+    let last = 0,
+      l = -1,
+      r = -1,
       peak = -Infinity;
-    let visible = true;
-    const observer = new IntersectionObserver(([entry]) => {
-      visible = entry.isIntersecting;
-    });
-    observer.observe(el);
-    function paint(now: number) {
-      frame = requestAnimationFrame(paint);
-      if (!visible || now - last < 22) return;
+    return watchMeter(el, (now) => {
       const v = levels.get(id),
         dt = (now - last) * 0.001;
       last = now;
-      const nextL = Math.max(height(dB(v?.left ?? 0)), l - 52 * dt, 0);
-      const nextR = Math.max(height(dB(v?.right ?? 0)), r - 52 * dt, 0);
+      const targetL = height(dB(v?.left ?? 0)),
+        targetR = height(dB(v?.right ?? 0));
+      const nextL = Math.max(targetL, l - 52 * dt);
+      const nextR = Math.max(targetR, r - 52 * dt);
       if (nextL !== l) left.style.transform = 'scaleY(' + nextL / 100 + ')';
       if (nextR !== r) right.style.transform = 'scaleY(' + nextR / 100 + ')';
       if (!!v?.over !== (el.dataset.over === 'true')) el.dataset.over = String(!!v?.over);
@@ -83,12 +122,8 @@ function Meters({ id, name }: { id: string; name: string }) {
       }
       l = nextL;
       r = nextR;
-    }
-    frame = requestAnimationFrame(paint);
-    return () => {
-      cancelAnimationFrame(frame);
-      observer.disconnect();
-    };
+      return l > targetL || r > targetR;
+    });
   }, [id, recording]);
   return (
     <button
@@ -96,7 +131,10 @@ function Meters({ id, name }: { id: string; name: string }) {
       title="Clear clip indicator"
       className="strip-meters"
       aria-label={'Clear clipping · ' + name}
-      onClick={() => clearClips(id)}
+      onClick={() => {
+        clearClips(id);
+        schedule();
+      }}
     >
       <span>
         <i />
@@ -236,7 +274,48 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
   );
 }
 
-function ChannelStrip({ t, tracks, source }: { key?: string; t: Track; tracks: Track[]; source?: number }) {
+// Options depend on the routing graph. Keep their input stable across
+// slider gestures so they don't invalidate every other channel's controls.
+function createRoutingSelector() {
+  let routes: Track[] = [];
+  return ({ project: { tracks } }: ReturnType<typeof useConsole.getState>) => {
+    if (
+      routes !== tracks &&
+      (tracks.length !== routes.length ||
+        tracks.some((t, i) => {
+          const p = routes[i];
+          return (
+            t !== p &&
+            (t.id !== p.id ||
+              t.kind !== p.kind ||
+              t.name !== p.name ||
+              t.output !== p.output ||
+              t.sends.length !== p.sends.length ||
+              t.sends.some((s, j) => s.to !== p.sends[j].to))
+          );
+        }))
+    )
+      routes = tracks;
+    return routes;
+  };
+}
+function EditButton({ t, source, print, empty }: { t: Track; source?: number; print: boolean; empty: boolean }) {
+  const busy = useAppStore((s) => s.isProcessing);
+  return (
+    <button
+      className="edit-output"
+      title={print ? 'Using edited audio · Open in Editor' : 'Open in Editor'}
+      data-on={print}
+      aria-label={'Edit ' + t.name + ' in Editor'}
+      disabled={busy || (t.kind === 'audio' && source === undefined) || empty}
+      onClick={() => (t.kind === 'audio' ? showSource(source) : editOutput(t.id))}
+    >
+      {print ? <GitMerge size={14} /> : <Pencil size={13} />}
+    </button>
+  );
+}
+
+const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Track; tracks: Track[]; source?: number }) {
   const focused = useConsole((s) => s.track === t.id);
   const lib = useConsole((s) => s.library);
   const strip = stripFor(t, lib);
@@ -246,7 +325,7 @@ function ChannelStrip({ t, tracks, source }: { key?: string; t: Track; tracks: T
   const hasFx =
     f.enabled && !!(f.bass || f.treble || f.mid || f.highpass || f.echo || f.room || f.ratio !== 1 || f.makeup);
   const assigned = strip.curves.gain.length + strip.curves.pan.length > 0;
-  const input = useAppStore((s) => s.isProcessing);
+  const input = useAppStore((s) => master && s.isProcessing);
   return (
     <section
       className={'channel-strip' + (master ? ' master-strip' : '') + (focused ? ' focused' : '')}
@@ -330,23 +409,14 @@ function ChannelStrip({ t, tracks, source }: { key?: string; t: Track; tracks: T
             A
           </button>
         )}
-        <button
-          className="edit-output"
-          title={print ? 'Using edited audio · Open in Editor' : 'Open in Editor'}
-          data-on={!!print}
-          aria-label={'Edit ' + t.name + ' in Editor'}
-          disabled={input || (t.kind === 'audio' && source === undefined) || !lib.size}
-          onClick={() => (t.kind === 'audio' ? showSource(source) : editOutput(t.id))}
-        >
-          {print ? <GitMerge size={14} /> : <Pencil size={13} />}
-        </button>
+        <EditButton t={t} source={source} print={!!print} empty={!lib.size} />
       </div>
       <Pan t={t} strip={strip} />
       <MuteSolo track={t} />
       <Fader t={t} strip={strip} />
     </section>
   );
-}
+});
 
 export function MixerHeader({ short }: { short: boolean }) {
   const pane = useDesk((s) => s.pane);
@@ -389,6 +459,8 @@ export function MixerHeader({ short }: { short: boolean }) {
 }
 export function Mixer() {
   const tracks = useConsole((s) => s.project.tracks);
+  const [routing] = useState(createRoutingSelector);
+  const routes = useConsole(routing);
   const clips = useConsole((s) => s.project.clips);
   const selected = useConsole((s) => s.selected[0]);
   // Find each strip's source once per clip change, outside fader gestures.
@@ -414,7 +486,7 @@ export function Mixer() {
         <ChannelStrip
           key={t.id}
           t={t}
-          tracks={tracks}
+          tracks={routes}
           source={sources.focused?.track === t.id ? sources.focused.source : (t.source ?? sources.first.get(t.id))}
         />
       ))}

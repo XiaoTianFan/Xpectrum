@@ -1,3 +1,4 @@
+import { MeterFeed, type FeedCommand } from './feed';
 import type { Readings } from './analyzer';
 import { AnalysisGroup } from './analysisGroup';
 import { recycledPlanes, type ComparisonBlock } from './comparison';
@@ -25,7 +26,9 @@ export interface Response {
 
 let analyzer: AnalysisGroup;
 let session = -1;
-self.onmessage = ({ data }: MessageEvent<Request>) => {
+const stream = new MeterFeed(frame => self.postMessage(frame));
+self.onmessage = ({ data }: MessageEvent<Request | FeedCommand>) => {
+  if ('kind' in data) return stream.command(data);
   const { id, generation } = data;
   if (session !== generation) {
     analyzer = new AnalysisGroup();

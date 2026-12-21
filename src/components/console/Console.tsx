@@ -1,5 +1,6 @@
 import { useEffect } from 'react';
-import { useTransport } from '../../lib/console/transport';
+import { stageConsole, useTransport } from '../../lib/console/transport';
+import { useConsole } from '../../lib/console/session';
 import { clamp } from '../../lib/console/model';
 import { adjust, shortcuts, useDesk } from './desk';
 import { drag, useSize } from './Controls';
@@ -19,6 +20,8 @@ function Loading() {
 }
 
 export default function Console() {
+  const library = useConsole((s) => s.library);
+  useEffect(stageConsole, [library]);
   const pane = useDesk((s) => s.pane),
     ratio = useDesk((s) => s.ratio);
   const [ref, { height }] = useSize<HTMLDivElement>();

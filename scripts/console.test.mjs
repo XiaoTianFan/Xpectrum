@@ -333,6 +333,117 @@ test('Editor return feeds a bus exactly once and the saved session can switch ba
   assert.equal(await page.evaluate(() => window.requests.length), 0);
 });
 
+test('a monitored overdub uses running device timing and preserves every input sample through a page stall', async (t) => {
+  const { page, button, load, save, states } = await workspace(t);
+  await load(...Array.from({ length: 12 }, (_, i) => file('Backing ' + i, 4, 44100)));
+  await button('Record').click();
+  await page.getByLabel('Sample rate').selectOption('48000');
+  await page.getByLabel('Input monitoring').check();
+  await page.evaluate(() => {
+    // Deterministically reproduce devices that report zero until running.
+    Object.defineProperty(AudioContext.prototype, 'outputLatency', {
+      get() {
+        return this.state === 'running' && this.currentTime > 0 ? 0.03 : 0;
+      },
+    });
+    // An independent, silent tap on the same graph gives us the actual
+    // input samples after the browser's hardware and resampling path.
+    window.observed = [];
+    const url = URL.createObjectURL(
+      new Blob(
+        [
+          `
+      class Tap extends AudioWorkletProcessor {
+        process([channels]) {
+          if (channels.length) this.port.postMessage(channels)
+          return true
+        }
+      }
+      registerProcessor('independent-input', Tap)
+    `,
+        ],
+        { type: 'text/javascript' },
+      ),
+    );
+    const register = Worklet.prototype.addModule;
+    Worklet.prototype.addModule = function (...args) {
+      return Promise.all([register.apply(this, args), register.call(this, url)]);
+    };
+    const source = AudioContext.prototype.createMediaStreamSource;
+    const Node = AudioWorkletNode;
+    AudioContext.prototype.createMediaStreamSource = function (...args) {
+      const mic = source.apply(this, args);
+      const tap = new Node(this, 'independent-input', { channelInterpretation: 'discrete' });
+      tap.port.onmessage = ({ data }) => window.observed.push(data);
+      mic.connect(tap).connect(this.destination);
+      return mic;
+    };
+    window.AudioWorkletNode = class extends Node {
+      constructor(...args) {
+        super(...args);
+        if (args[1] !== 'xpectrum-console') return;
+        const send = this.port.postMessage.bind(this.port);
+        this.port.postMessage = (m, ...rest) => {
+          if (m.type === 'take') {
+            const { baseLatency, outputLatency, sampleRate } = this.context;
+            const input = window.inputs[0].getSettings().latency || 0;
+            window.timing = {
+              outputLatency,
+              expected: Math.round((baseLatency + outputLatency + input) * sampleRate),
+              actual: m.take.correction,
+            };
+          }
+          return send(m, ...rest);
+        };
+      }
+    };
+  });
+  await button('Start recording').click();
+  await button('Finish recording').waitFor();
+  const canvas = page.locator('.live-clip canvas').last();
+  await canvas.locator('../..').scrollIntoViewIfNeeded();
+  await canvas.waitFor();
+  await page.waitForTimeout(360);
+  await page.evaluate(() => {
+    const until = performance.now() + 1100;
+    while (performance.now() < until) {}
+  });
+  await page.waitForTimeout(400);
+  const timing = await page.evaluate(() => window.timing);
+  assert.equal(timing.outputLatency, 0.03);
+  assert.equal(timing.actual, timing.expected);
+  assert.ok(
+    await canvas.evaluate((el) => {
+      const { data } = el.getContext('2d').getImageData(0, 0, el.width, el.height);
+      return el.offsetWidth === el.width && data.some((n) => n > 0);
+    }),
+  );
+  await button('Stop and keep').click();
+  await button('Record').waitFor();
+  assert.deepEqual(await states(), ['ended']);
+  const { data, offset, documents } = await save();
+  const take = documents.at(-1);
+  assert.equal(take.channels, 2);
+  assert.ok(take.frames > 1.6 * take.rate);
+  let pos = documents.slice(0, -1).reduce((sum, d) => sum + d.frames * d.channels * 4, offset);
+  let alignment;
+  for (let c = 0; c < take.channels; c++) {
+    const blocks = await page.evaluate(
+      (channel) => window.observed.map((block) => btoa(String.fromCharCode(...new Uint8Array(block[channel].buffer)))),
+      c,
+    );
+    const input = Buffer.concat(blocks.map((b) => Buffer.from(b, 'base64')));
+    const saved = data.subarray(pos, pos + take.frames * 4);
+    const anchor = take.rate * 4;
+    const start = input.indexOf(saved.subarray(anchor, anchor + 1024)) - anchor;
+    assert.ok(start >= 0 && start % 4 === 0);
+    if (c === 0) alignment = start;
+    assert.equal(start, alignment);
+    assert.ok(saved.equals(input.subarray(start, start + saved.length)));
+    pos += saved.length;
+  }
+});
+
 test('editing and live metering follow the active transport without microphone capture', async (t) => {
   const { page, button, load, range } = await workspace(t);
   await load(file('Voice', 8, 44100), file('Guide', 6));
@@ -407,4 +518,292 @@ test('group touch edits keep timing and automation values survive session save',
     [0, 0, 6, 6],
   );
   assert.deepEqual(project.tracks[0].mix.curves.gain, [{ time: 2.125, value: -4.5 }]);
+});
+
+for (const direct of [true, false]) {
+  test(
+    'Console measures the last sample through a UI stall and a view switch via ' +
+      (direct ? 'direct worker' : 'transfer fallback'),
+    async (t) => {
+      const { page, button, load } = await workspace(t);
+      await page.evaluate((usePorts) => {
+        const status = (window.measurement = { received: 0, ports: 0, transfers: 0, graphs: [], end: 0 });
+        window.AudioWorkletNode = class extends AudioWorkletNode {
+          constructor(...args) {
+            super(...args);
+            if (args[1] !== 'xpectrum-console') return;
+            status.graphs.push(this.context);
+            this.port.addEventListener('message', ({ data }) => {
+              if (data.type === 'end') status.end = data.position;
+              if (data.type === 'tap') status.transfers += data.block[0].length;
+            });
+            this.port.start();
+          }
+        };
+        window.Worker = class extends Worker {
+          constructor(...args) {
+            super(...args);
+            this.addEventListener('message', ({ data }) => {
+              if (status.graphs.length && data.readings?.seconds) {
+                const { seconds, rate } = data.readings;
+                status.received = Math.max(status.received, Math.round(seconds * rate));
+              }
+            });
+          }
+          postMessage(message, ...rest) {
+            if (message.kind === 'configure' && message.port) {
+              if (!usePorts) throw new DOMException('MessagePort unavailable', 'DataCloneError');
+              status.ports++;
+            }
+            return super.postMessage(message, ...rest);
+          }
+        };
+      }, direct);
+      await load(file('Four seconds', 4));
+      await button('Meters').click();
+      await page.getByLabel('Console meter source').waitFor();
+      await button('Console').click();
+      await button('Play').click();
+      await button('Pause').waitFor();
+      await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.28);
+      await button('Meters').click();
+      await page.getByLabel('Console meter source').waitFor();
+      await page.evaluate(() => {
+        const end = performance.now() + 900;
+        while (performance.now() < end) {
+          /* model a stalled main thread */
+        }
+      });
+      await page.waitForFunction(() => measurement.end > 0 && measurement.received === measurement.end);
+      const info = await page.evaluate(() => ({
+        transferred: measurement.transfers,
+        received: measurement.received,
+        ports: measurement.ports,
+        rate: measurement.graphs[0].sampleRate,
+      }));
+      assert.equal(info.received, 4 * info.rate);
+      assert.equal(info.transferred, direct ? 0 : info.received);
+      assert.equal(info.ports, direct ? 1 : 0);
+      await button('Console').click();
+      await button('Stop').click();
+      await page.waitForFunction(() => measurement.graphs[0].state === 'suspended');
+      await button('Play').click();
+      await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.1);
+      assert.equal(await page.evaluate(() => measurement.graphs.length), 1);
+      await button('Stop').click();
+      await button('Editor').click();
+      await page.waitForFunction(() => measurement.graphs[0].state === 'closed');
+      if (await page.evaluate(() => !!measurement.graphs[0].playbackStats)) {
+        await button('Open another').click();
+        await button('Audio I/O').click();
+        await button('Routing and timing').click();
+        const report = await page.getByLabel('Console output report').innerText();
+        assert.match(report, /Last Console playback/);
+        assert.match(report, /\d+ output underrun/);
+      }
+      assert.equal(await page.evaluate(() => window.requests.length), 0);
+    },
+  );
+}
+
+test('large sessions start with a clean graph and fader changes reach audio before repaint', async (t) => {
+  const { page, button, load } = await workspace(t);
+  await page.evaluate(() => {
+    window.events = [];
+    window.AudioWorkletNode = class extends AudioWorkletNode {
+      constructor(...args) {
+        super(...args);
+        if (args[1] !== 'xpectrum-console') return;
+        const send = this.port.postMessage.bind(this.port);
+        this.port.postMessage = (m, ...rest) => {
+          if (['mix', 'load', 'play'].includes(m.type))
+            window.events.push({ op: m.type, prime: m.prime, channels: m.plan?.channels.length });
+          return send(m, ...rest);
+        };
+      }
+    };
+  });
+  await load(...Array.from({ length: 12 }, (_, i) => file('Voice ' + i, 3, 44100)));
+  await button('Play').click();
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.2);
+  const changes = await page.evaluate(() => {
+    const slider = document.querySelector('.volume-fader input');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    const value = Number(slider.value);
+    for (let i = 0; i < 5; i++) {
+      setter.call(slider, value - i - 1);
+      slider.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+    return window.events;
+  });
+  assert.deepEqual(
+    changes.map((c) => c.op),
+    ['load', 'play', ...Array(5).fill('mix')],
+  );
+  assert.equal(changes[0].prime, 0);
+  assert.ok(changes.slice(2).every((c) => c.channels === 1));
+  await button('Stop').click();
+  // Coalesce adjustments while stopped. Replay should not register
+  // another worklet or resend the original audio, even with new routing.
+  await button('Mute Voice 0').first().click();
+  await button('Mute Voice 1').first().click();
+  await button('Play').click();
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.2);
+  const replay = await page.evaluate(() => window.events);
+  assert.deepEqual(
+    replay.slice(changes.length).map((c) => [c.op, c.channels]),
+    [
+      ['mix', 2],
+      ['play', undefined],
+    ],
+  );
+  await button('Stop').click();
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+});
+
+test('digital loopback calibration places a later stereo overdub exactly on the source timeline', async (t) => {
+  const { page, button, load, save, states } = await workspace(t);
+  await load(file('Backing', 7));
+  await page.evaluate(() => {
+    // Close a feedback path through a DelayNode instead of speakers.
+    // Chromium's feedback quantum is in addition to the programmed delay.
+    const inputs = new WeakMap();
+    AudioContext.prototype.createMediaStreamSource = function () {
+      const input = this.createDelay(1);
+      input.delayTime.value = 786 / this.sampleRate;
+      inputs.set(this, input);
+      return input;
+    };
+    window.AudioWorkletNode = class extends AudioWorkletNode {
+      connect(target, ...args) {
+        const ctx = this.context;
+        if (target !== ctx.destination || !inputs.has(ctx)) return super.connect(target, ...args);
+        super.connect(inputs.get(ctx));
+        const silent = ctx.createGain();
+        silent.gain.value = 0;
+        silent.connect(target);
+        return super.connect(silent, ...args);
+      }
+    };
+  });
+  await button('Audio I/O').first().click();
+  await page.getByLabel('Sample rate').selectOption('48000');
+  await button('Routing and timing').click();
+  await page.locator('.loop-check summary').click();
+  await button('Check input').click();
+  await button('Release input').waitFor();
+  await button('Measure round trip').click();
+  await page.getByText(/Measured .* (786|914) samples/).waitFor();
+  await button('Release input').click();
+  await button('Apply settings').click();
+  await button('Record').click();
+  await button('Start recording').click();
+  await button('Finish recording').waitFor();
+  await page.waitForTimeout(1100);
+  await button('Stop and keep').click();
+  await button('Record').waitFor();
+  assert.deepEqual(await states(), ['ended', 'ended']);
+  const {
+    data,
+    offset,
+    documents: [source, take],
+  } = await save();
+  assert.equal(take.channels, 2);
+  assert.equal(take.rate, source.rate);
+  assert.ok(take.frames > 0.8 * source.rate && take.frames <= source.frames);
+  const base = offset + source.frames * 8;
+  for (let c = 0; c < 2; c++) {
+    const ref = offset + c * source.frames * 4;
+    const start = base + c * take.frames * 4;
+    const expected = data.subarray(ref, ref + take.frames * 4);
+    assert.ok(expected.equals(data.subarray(start, start + take.frames * 4)), 'misaligned waveform on channel ' + c);
+  }
+});
+
+test('mixed-rate playback matches the float mixdown even if the conversion helper stops', async (t) => {
+  const { page, button, load, download } = await workspace(t);
+  await button('Open').click();
+  await button('Audio I/O').click();
+  await page.getByLabel('Sample rate').selectOption('48000');
+  await button('Apply settings').click();
+  await load(...[44100, 44100, 44100, 44100, 96000, 48000].map((rate, i) => file('Rate ' + i, 2, rate)));
+  await button('Mixdown').click();
+  await page.getByLabel('Render rate').selectOption('48000');
+  await button('Render and export').click();
+  const rendered = await download('Export WAV');
+  await button('Done').click();
+  const pcm = rendered.subarray(rendered.indexOf('data', 36) + 8);
+  assert.equal(rendered.readUInt16LE(20), 3);
+  assert.equal(pcm.length, 48000 * 2 * 2 * 4);
+  assert.ok(pcm.readFloatLE(0) !== 0);
+  // A separate silent node observes the real output. Use an integral
+  // number of render quanta so the last page is complete before teardown.
+  await page.evaluate(() => {
+    const module = URL.createObjectURL(
+      new Blob(
+        [
+          `
+      class Output extends AudioWorkletProcessor {
+        constructor() {
+          super();
+          this.data = new Float32Array(sampleRate * 4);
+          this.offset = 0;
+        }
+        process([[left, right]]) {
+          if (!left || !right || (!this.offset && !left[0])) return true;
+          for (let i = 0; i < left.length; i++) {
+            this.data[this.offset++] = left[i];
+            this.data[this.offset++] = right[i];
+          }
+          if (this.offset < this.data.length) return true;
+          this.port.postMessage(this.data, [this.data.buffer]);
+          return false;
+        }
+      }
+      registerProcessor('sample-check', Output);
+    `,
+        ],
+        { type: 'text/javascript' },
+      ),
+    );
+    const add = Worklet.prototype.addModule;
+    Worklet.prototype.addModule = function (...args) {
+      return Promise.all([add.apply(this, args), add.call(this, module)]);
+    };
+    const Native = AudioWorkletNode;
+    window.AudioWorkletNode = class extends Native {
+      constructor(...args) {
+        super(...args);
+        if (args[1] !== 'xpectrum-console') return;
+        const probe = new Native(this.context, 'sample-check');
+        this.connect(probe).connect(this.context.destination);
+        probe.port.onmessage = (e) => {
+          window.captured = e.data;
+        };
+      }
+    };
+    window.Worker = class extends Worker {
+      postMessage(payload, ...args) {
+        if (Array.isArray(payload) && payload[0]?.ahead) window.helper = this;
+        super.postMessage(payload, ...args);
+      }
+    };
+  });
+  await button('Play').click();
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.3);
+  await page.evaluate(() => window.helper.terminate());
+  await page.waitForFunction(() => window.captured);
+  const pending = page.waitForEvent('download');
+  await page.evaluate(() => {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([window.captured]));
+    a.download = 'heard.pcm';
+    a.click();
+  });
+  const heard = await readFile(await (await pending).path());
+  assert.equal(heard.length, pcm.length);
+  let peak = 0;
+  for (let offset = 0; offset < heard.length; offset += 4)
+    peak = Math.max(peak, Math.abs(heard.readFloatLE(offset) - pcm.readFloatLE(offset)));
+  assert.ok(peak < 1e-6, 'Live and offline paths differed by ' + peak);
 });

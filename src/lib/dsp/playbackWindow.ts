@@ -1,11 +1,12 @@
-import { PAGE_SIZE, PcmAudio } from './pcm';
+import { PAGE_SIZE, PcmAudio, hasPlaybackPages } from './pcm';
 import { PlaybackLoop, type PlaybackSource } from './playbackLoop';
 
 const BLOCK = 4 * PAGE_SIZE;
 const LIMIT = 8;
 
 export function needsPlaybackWindow(audio: PcmAudio) {
-  return audio.streaming || audio.length * audio.numberOfChannels * Float32Array.BYTES_PER_ELEMENT > 16 * 1024 * 1024;
+  return audio.streaming || (audio.length * audio.numberOfChannels * Float32Array.BYTES_PER_ELEMENT > 16 * 1024 * 1024
+    && !hasPlaybackPages(audio));
 }
 
 // Keep up to 4 MiB of stereo PCM in the worklet, independent of file length.

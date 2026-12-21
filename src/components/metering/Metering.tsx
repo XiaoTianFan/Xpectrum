@@ -14,7 +14,7 @@ import type { MeterId } from '../../lib/metering/catalog';
 import { MeterGrid } from './MeterGrid';
 import { Configure } from './Configure';
 import { Waterfall } from './charts';
-import { closeSource, navigate, useStudio } from '../../lib/console/actions';
+import { closeSource, navigate, onConsole, useStudio } from '../../lib/console/actions';
 import { useConsole, setSession } from '../../lib/console/session';
 import { listenToConsole, useTransport } from '../../lib/console/transport';
 import './metering.css';
@@ -68,7 +68,7 @@ function LiveSource({ engine, setRate, thaw }: { engine: MeterEngine; setRate: (
 }
 
 export default function Metering({ active }: { active: boolean }) {
-  const consoleMode=useStudio(s=>s.consoleMeters);
+  const consoleMode=useStudio(onConsole);
   const chosen=useConsole(s=>s.listen);
   const tracks=useConsole(s=>s.project.tracks);
   const consoleRate=useTransport(s=>s.rate);
@@ -125,30 +125,34 @@ export default function Metering({ active }: { active: boolean }) {
       setStored(false);
     }
   }, [layout]);
-  useEffect(() => {
+  const enabled = useMemo(() => {
     const ids = layout.order.filter(id => !layout.hidden.includes(id));
     // Continue requested session measurements during playback in the
     // editor, while dropping canvas work and instantaneous-only meters.
-    engine.configure(active ? ids : file ? ids.filter(id => {
+    return active ? ids : file || consoleMode ? ids.filter(id => {
       const option = preferences[id];
       return ['loudness', 'history', 'truePeak', 'dynamics'].includes(id) ||
         ('cumulative' in option && option.cumulative === 'on');
-    }) : []);
-    if (!file && !active) engine.reset();
-    if (!active) setConfiguring(false);
-  }, [layout, engine, active, file, preferences]);
+    }) : [];
+  }, [layout, active, file, preferences, consoleMode]);
+  const watchConsole = consoleMode && enabled.length > 0;
   useEffect(() => {
-    if(consoleMode&&active){
+    engine.configure(enabled, !active);
+    if (!file && !active && !consoleMode) engine.reset();
+    if (!active) setConfiguring(false);
+  }, [enabled, engine, active, file, consoleMode]);
+  useEffect(() => {
+    if (consoleMode) {
       engine.setComparison(undefined);
-      engine.reset();
-      return listenToConsole((samples,rate,release)=>engine.accept(samples,rate,release),selectedInput?.map);
+      if (watchConsole) return listenToConsole(engine, selectedInput?.map);
+      return;
     }
     engine.setComparison(sources);
     if (!file) return;
     return observePlayback((pcm, from, to, source) => {
       if (pcm === file.audioBuffer) engine.play(source, from, to);
     });
-  }, [engine, file, sources, consoleMode, chosen, active,selectedInput]);
+  }, [engine, file, sources, consoleMode, chosen, selectedInput, watchConsole]);
   useEffect(() => {
     if (pausedAt === null) {
       setPreview(0);

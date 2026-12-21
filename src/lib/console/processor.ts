@@ -1,10 +1,12 @@
 import { type Plan, type Revision, mergeChanges } from './graph';
 import { Mixer, type Planes, type Bank, type MonitorRoute, type LiveInput } from './render';
+import type { MeterPacket } from '../metering/feed';
 import type { Probe } from './latency';
 
 export type Take = {
   // Timeline samples, lead-in length, round-trip correction and punch
   // length use the same device clock as playback. 0 length runs to Stop.
+  committed?: Uint32Array;
   origin: number;
   lead: number;
   correction: number;
@@ -14,22 +16,23 @@ export type Take = {
   through?: MonitorRoute[];
 };
 export type Command =
-  | { type: 'load'; bank: Bank; plan: Plan }
+  | { type: 'load'; bank: Bank; plan: Plan; prime?: number }
   | { type: 'mix'; plan: Revision; additions?: Bank }
-  | { type: 'play'; frame: number }
-  | { type: 'resume' }
-  | { type: 'seek'; frame: number }
-  | { type: 'pause' }
+  | { type: 'play'; frame: number; serial?: number }
+  | { type: 'resume'; serial?: number }
+  | { type: 'seek'; frame: number; serial?: number; playing?: boolean }
+  | { type: 'pause'; serial?: number }
   | { type: 'monitor'; level: number; inputs: number[] }
   | { type: 'volume'; level: number }
   | { type: 'calibrate'; probe: Probe; input: Float32Array; channel: number }
-  | { type: 'tap'; channel: string; input?: number[] }
+  | { type: 'tap'; channel: string; input?: number[]; port?: MessagePort; pool?: Planes[] }
   | { type: 'recycle'; block: Planes }
   | { type: 'take'; take: Take; pool: Planes[] }
   | { type: 'spare'; page: Planes }
   | { type: 'finish' };
 export type Clock = {
   type: 'clock';
+  serial: number;
   position: number;
   playing: boolean;
   elapsed: number;
@@ -42,9 +45,10 @@ export type Clock = {
 export type Event =
   | Clock
   | { type: 'loaded'; order: string[] }
-  | { type: 'tap'; channel: string; block: Planes }
-  | { type: 'page'; page: Planes; length: number }
-  | { type: 'end'; position: number }
+  | { type: 'tap'; channel: string; block: Planes; end: boolean }
+  | { type: 'meterGap' }
+  | { type: 'page'; page?: Planes; length: number }
+  | { type: 'end'; position: number; serial: number }
   | { type: 'finished'; warning: string }
   | { type: 'latency'; input: Float32Array }
   | { type: 'error'; message: string };
@@ -54,6 +58,7 @@ export type Event =
 export class ConsoleProcessor {
   mixer?: Mixer;
   private playing = false;
+  private serial = 0;
   private position = 0;
   private elapsed = 0;
   private monitor = 0;
@@ -65,6 +70,10 @@ export class ConsoleProcessor {
   private tap = '';
   private tapInput?: number[];
   private tapIndex = 0;
+  private meterPort?: MessagePort;
+  private writing?: Planes;
+  private meterGap = false;
+  private meterCapacity = 4;
   private recycled: Planes[] = [];
   private inputPeak = new Float32Array(2);
   private recordPeaks = new Float32Array(0);
@@ -78,7 +87,8 @@ export class ConsoleProcessor {
   private written = 0;
   private captured = 0;
   private missed = 0;
-  private readonly meterLength = 2048;
+  private missingFrames = 0;
+  private meterLength = 2048;
   private readonly clockStep: number;
   private readonly smooth: number;
 
@@ -91,12 +101,25 @@ export class ConsoleProcessor {
   }
 
   command(cmd: Command) {
+    // Only the newest transport command can advance or finish the UI
+    // timeline. A late end-of-stream reply must not cancel a newer seek.
+    if ('serial' in cmd) this.serial = cmd.serial;
     switch (cmd.type) {
       case 'load':
       case 'mix': {
         const old = this.mixer?.channels;
-        if (cmd.type === 'load') this.mixer = new Mixer(cmd.plan, cmd.bank);
-        else if (this.mixer) {
+        if (cmd.type === 'load') {
+          this.mixer = new Mixer(cmd.plan, cmd.bank);
+          if (cmd.prime !== undefined) {
+            // First use of the resampler, filters and automation can take
+            // several deadlines in a cold worklet. Exercise just the DSP
+            // before starting the output clock. Never capture or meter
+            // these samples. Clear every delay, peak and envelope.
+            const start = cmd.prime;
+            for (let i = 0; i < 8; i++) this.mixer.process(start + i * 128, 128);
+            this.mixer.update(cmd.plan, true);
+          }
+        } else if (this.mixer) {
           if (cmd.additions) for (const [id, planes] of cmd.additions) this.mixer.bank.set(id, planes);
           this.mixer.update(mergeChanges(this.mixer.plan, cmd.plan));
         }
@@ -110,7 +133,9 @@ export class ConsoleProcessor {
       }
       case 'play':
         if (this.mixer && !this.capture) {
-          if (this.elapsed) this.mixer.update(this.mixer.plan, true);
+          // Replay starts at the latest requested settings, including
+          // edits sent while the previous device clock was suspended.
+          this.mixer.update(this.mixer.plan, true);
           this.position = cmd.frame;
           this.elapsed = 0;
           this.playing = true;
@@ -133,6 +158,7 @@ export class ConsoleProcessor {
         break;
       case 'seek':
         if (!this.capture) {
+          if (cmd.playing !== undefined) this.playing = cmd.playing;
           this.position = cmd.frame;
           this.flushTap();
           if (this.mixer) this.mixer.update(this.mixer.plan, true);
@@ -160,18 +186,29 @@ export class ConsoleProcessor {
         this.calibration = cmd;
         this.calibrationFrame = 0;
         break;
-      case 'tap':
+      case 'tap': {
+        this.meterPort?.close();
+        this.meterPort = cmd.port;
         this.tap = cmd.channel;
         this.tapInput = cmd.input;
         this.tapIndex = 0;
+        this.meterGap = false;
+        this.writing = undefined;
+        this.recycled = cmd.pool ?? [];
+        this.meterLength = this.recycled[0]?.[0].length ?? 2048;
         if (this.tap && !this.recycled.length) {
           for (let i = 0; i < 4; i++)
             this.recycled.push([new Float32Array(this.meterLength), new Float32Array(this.meterLength)]);
         }
+        this.meterCapacity = this.recycled.length;
+        if (cmd.port)
+          cmd.port.onmessage = ({ data }: MessageEvent<Planes>) => {
+            if (this.meterPort === cmd.port) this.recycle(data);
+          };
         break;
+      }
       case 'recycle':
-        // Keep a partially written block at the top of the stack.
-        if (this.recycled.length < 5 && cmd.block[0]?.length === this.meterLength) this.recycled.unshift(cmd.block);
+        this.recycle(cmd.block);
         break;
       case 'take':
         this.capture = cmd.take;
@@ -180,7 +217,7 @@ export class ConsoleProcessor {
           : undefined;
         this.recordPeaks = new Float32Array(cmd.take.inputs.length);
         this.pool = cmd.pool;
-        this.elapsed = this.written = this.captured = this.missed = 0;
+        this.elapsed = this.written = this.captured = this.missed = this.missingFrames = 0;
         this.position = cmd.take.origin - cmd.take.lead;
         this.playing = true;
         break;
@@ -196,17 +233,27 @@ export class ConsoleProcessor {
   private flush() {
     if (!this.written) return;
     const page = this.pool.pop();
-    this.emit(
-      { type: 'page', page, length: this.written },
-      page.map((p) => p.buffer as ArrayBuffer),
-    );
+    if (this.capture.committed) {
+      Atomics.store(this.capture.committed, 0, this.captured);
+      this.emit({ type: 'page', length: this.written });
+    } else
+      this.emit(
+        { type: 'page', page, length: this.written },
+        page.map((p) => p.buffer as ArrayBuffer),
+      );
     this.written = 0;
   }
 
   private finish(warning = '') {
     if (!this.capture) return;
+    if (this.capture.committed) Atomics.store(this.capture.committed, 0, this.captured);
+    if (!warning && this.missingFrames)
+      warning =
+        'Input interrupted. ' +
+        this.missingFrames +
+        ' missing frames were filled with silence to keep the take in sync.';
     this.flush();
-    this.flushTap();
+    this.flushTap(true);
     this.capture = undefined;
     this.monitor = this.monitorGain = 0;
     this.live = undefined;
@@ -248,11 +295,13 @@ export class ConsoleProcessor {
           this.recordPeaks[j] = peak;
         }
       }
+      if (!input.length) this.missingFrames += available;
       i += available;
       this.written += available;
       this.captured += available;
       if (this.written === page[0].length) this.flush();
     }
+    if (take.committed) Atomics.store(take.committed, 0, this.captured);
     if (this.missed >= this.rate) this.finish('The input stopped supplying samples. Check Audio I/O.');
   }
 
@@ -267,6 +316,7 @@ export class ConsoleProcessor {
     }
     this.emit({
       type: 'clock',
+      serial: this.serial,
       playing: this.playing,
       position: this.position,
       elapsed: this.elapsed,
@@ -281,10 +331,26 @@ export class ConsoleProcessor {
     this.meterClock = 0;
   }
 
-  private sendTap(left: ArrayLike<number>, right: ArrayLike<number>, n: number) {
+  private recycle(block: Planes) {
+    if (this.recycled.length < this.meterCapacity && block[0]?.length === this.meterLength) this.recycled.push(block);
+  }
+
+  private deliver(block: Planes, end: boolean) {
+    const transfer = [block[0].buffer as ArrayBuffer, block[1].buffer as ArrayBuffer];
+    if (this.meterPort)
+      this.meterPort.postMessage({ samples: block, rate: this.rate, end } satisfies MeterPacket, transfer);
+    else this.emit({ type: 'tap', channel: this.tap, block, end }, transfer);
+  }
+
+  private sendTap(left: ArrayLike<number>, right: ArrayLike<number>, n: number, end = false) {
     for (let i = 0; i < n; ) {
-      if (!this.recycled.length) return;
-      const pair = this.recycled[this.recycled.length - 1];
+      const pair = (this.writing ??= this.recycled.pop());
+      if (!pair) {
+        if (!this.meterGap) this.emit({ type: 'meterGap' });
+        this.meterGap = true;
+        return;
+      }
+      this.meterGap = false;
       const size = Math.min(n - i, this.meterLength - this.tapIndex);
       for (let j = 0; j < size; j++) {
         pair[0][this.tapIndex + j] = left[i + j];
@@ -293,25 +359,18 @@ export class ConsoleProcessor {
       this.tapIndex += size;
       i += size;
       if (this.tapIndex === this.meterLength) {
-        this.recycled.pop();
+        this.writing = undefined;
         this.tapIndex = 0;
-        this.emit({ type: 'tap', channel: this.tap, block: pair }, [
-          pair[0].buffer as ArrayBuffer,
-          pair[1].buffer as ArrayBuffer,
-        ]);
+        this.deliver(pair, end && i === n);
       }
     }
   }
 
-  private flushTap() {
-    if (!this.tapIndex || !this.recycled.length) return;
-    const pair = this.recycled[this.recycled.length - 1];
-    const block = pair.map((plane) => plane.slice(0, this.tapIndex));
+  private flushTap(end = false) {
+    if (!this.tapIndex || !this.writing) return;
+    const block = this.writing.map((plane) => plane.slice(0, this.tapIndex));
     this.tapIndex = 0;
-    this.emit(
-      { type: 'tap', channel: this.tap, block },
-      block.map((plane) => plane.buffer),
-    );
+    this.deliver(block, end);
   }
 
   private metronome(out: Planes, offset: number, n: number, time: number, plan: Plan) {
@@ -352,6 +411,8 @@ export class ConsoleProcessor {
     const slope = (this.monitor - cue) / n;
     this.monitorGain = this.monitor;
     const live = cue || this.monitor ? this.live : undefined;
+    // Input activation is a handshake, independent of the display clock.
+    const layoutChanged = input.length && this.channels !== input.length;
     if (input.length) {
       this.channels = input.length;
       const a = input[this.listen[0]],
@@ -382,9 +443,9 @@ export class ConsoleProcessor {
         if (!take && plan.loop && this.position >= plan.end) this.position = plan.start;
         if (!take && this.position >= plan.frames) {
           this.playing = false;
-          this.flushTap();
+          this.flushTap(true);
           this.tick();
-          this.emit({ type: 'end', position: this.position });
+          this.emit({ type: 'end', position: this.position, serial: this.serial });
           break;
         }
         const limit = take ? Infinity : plan.loop ? plan.end : plan.frames;
@@ -404,7 +465,8 @@ export class ConsoleProcessor {
             out[1][index + i] += master.right[i];
           }
           const tap = !this.tapInput && this.tap && engine.nodes.get(this.tap);
-          if (tap) this.sendTap(tap.left, tap.right, count);
+          if (tap)
+            this.sendTap(tap.left, tap.right, count, !take && !plan.loop && this.position + count >= plan.frames);
         }
         // Count-in and monitor are never on the captured or printed bus.
         if (take && this.elapsed < take.lead) {
@@ -420,9 +482,9 @@ export class ConsoleProcessor {
       if (take?.length && this.elapsed >= take.lead + take.correction + take.length) this.finish();
       else if (!take && this.playing && !plan.loop && this.position >= plan.frames) {
         this.playing = false;
-        this.flushTap();
+        this.flushTap(true);
         this.tick();
-        this.emit({ type: 'end', position: this.position });
+        this.emit({ type: 'end', position: this.position, serial: this.serial });
       }
     }
     for (let i = 0; i < n; i++) {
@@ -431,6 +493,6 @@ export class ConsoleProcessor {
       out[1][i] *= this.volume;
     }
     this.meterClock += n;
-    if (this.meterClock >= this.clockStep) this.tick();
+    if (layoutChanged || this.meterClock >= this.clockStep) this.tick();
   }
 }

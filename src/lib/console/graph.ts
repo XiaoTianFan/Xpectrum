@@ -84,15 +84,21 @@ export type Plan = {
   end: number;
 };
 
-export const samples = (time: number, rate: number) => Math.round(time * rate);
+// Round both signs the same way. Math.round(-0.5) skips the first
+// sample of a clip placed at +0.5 frames. The small tolerance absorbs
+// the subtraction error in a split even on a 24-hour 96 kHz timeline.
+export const samples = (time: number, rate: number) => {
+  const frames = Math.round(Math.abs(time) * rate + 1e-5);
+  return time < 0 && frames ? -frames : frames;
+};
 function tailOf(fx: Insert) {
   if (!fx.enabled) return 0;
   const taps = fx.feedback ? Math.ceil(Math.log(1e-4) / Math.log(fx.feedback / 100)) : 1;
   return (fx.echo ? Math.min(30, (taps * fx.delayMs) / 1000) : 0) + (fx.room ? fx.decay * 1.4 : 0);
 }
-export function neededMedia(plan: Plan) {
+export function neededMedia(plan: Plan | Revision) {
   const ids = new Set<number>();
-  for (const ch of plan.channels) for (const v of ch.voices) ids.add(v.source);
+  for (const ch of plan.channels) if (ch.voices) for (const v of ch.voices) ids.add(v.source);
   return ids;
 }
 
@@ -106,10 +112,10 @@ function compileWindows(project: Project, lib: Library, rate: number) {
     const first = samples(clip.start, rate);
     const delta = samples(clip.offset - clip.start, rate);
     // Use one absolute rounding origin for both halves of a split.
-    const last = Math.min(
-      samples(clip.start + clipLength(clip, lib), rate),
-      samples(source.buffer.duration, rate) - delta,
-    );
+    const length = clipLength(clip, lib);
+    if (length <= 0) continue;
+    const available = samples(source.buffer.duration, rate) - delta;
+    const last = clip.length === null ? available : Math.min(samples(clip.start + length, rate), available);
     if (last <= first) continue;
     dry = Math.max(dry, last);
     if (clip.muted) continue;
@@ -131,32 +137,121 @@ function compileWindows(project: Project, lib: Library, rate: number) {
 
 // Keep one window set per sample rate for the active immutable arrangement.
 // Fader gestures and routing changes need neither PCM nor fresh clip lists.
-const recent = new WeakMap<Library, Map<number, ReturnType<typeof compileWindows>>>();
+type SessionPlan = { project: Project; windows: ReturnType<typeof compileWindows>; plan: Plan };
+const recent = new WeakMap<Library, Map<number, SessionPlan>>();
 export function sessionPlan(project: Project, lib: Library, rate: number) {
   let cache = recent.get(lib);
   if (!cache) {
     cache = new Map();
     recent.set(lib, cache);
   }
-  let windows = cache.get(rate);
-  if (windows?.clips !== project.clips) {
-    windows = compileWindows(project, lib, rate);
-    cache.set(rate, windows);
-  }
-  return buildPlan(project, lib, rate, undefined, windows);
+  const prior = cache.get(rate);
+  if (prior?.project === project) return prior.plan;
+  const windows = prior?.windows.clips === project.clips ? prior.windows : compileWindows(project, lib, rate);
+  const plan = buildPlan(project, lib, rate, undefined, windows);
+  cache.set(rate, { project, windows, plan });
+  return plan;
 }
 
-export type Revision = Omit<Plan, 'channels'> & { channels: (Omit<Channel, 'voices'> & { voices?: Voice[] })[] };
-export function planChanges(next: Plan, previous: Plan): Revision {
-  const before = new Map(previous.channels.map((c) => [c.id, c]));
-  return {
-    ...next,
-    channels: next.channels.map((c) => (before.get(c.id)?.voices === c.voices ? { ...c, voices: undefined } : c)),
-  };
+// Channel revisions cross the MessagePort on every gesture. An unchanged
+// timeline, insert rack or automation lane must never get cloned along
+// with a fader value. Omission means "keep", an empty array means "clear".
+type StripDelta = Partial<Omit<Strip, 'curves'>> & { curves?: Partial<Strip['curves']> };
+type ChannelDelta = Pick<Channel, 'id'> &
+  Partial<Pick<Channel, 'voices' | 'routes' | 'muted'>> & { strip?: StripDelta };
+export type Revision = Omit<Plan, 'channels'> & { channels: ChannelDelta[]; order?: string[] };
+const noClips: Voice[] = [];
+function sameRoutes(before: Route[], next: Route[]) {
+  return (
+    before.length === next.length &&
+    next.every((r, i) => {
+      const a = before[i];
+      return r.level === a.level && r.target === a.target && r.pre === a.pre;
+    })
+  );
 }
-export function mergeChanges(previous: Plan, delta: Revision): Plan {
-  const before = new Map(previous.channels.map((c) => [c.id, c]));
-  return { ...delta, channels: delta.channels.map((c) => ({ ...c, voices: c.voices ?? before.get(c.id).voices })) };
+function sameOrder(a: Channel[], b: Channel[]) {
+  return a.length === b.length && a.every((c, i) => c.id === b[i].id);
+}
+function sameVoices(a: Voice[], b: Voice[]) {
+  if (a === b) return true;
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i],
+      y = b[i];
+    if (
+      x.source !== y.source ||
+      x.first !== y.first ||
+      x.last !== y.last ||
+      x.delta !== y.delta ||
+      x.fadeIn !== y.fadeIn ||
+      x.fadeOut !== y.fadeOut ||
+      x.gain !== y.gain
+    )
+      return false;
+  }
+  return true;
+}
+export function planChanges(next: Plan, previous: Plan): Revision {
+  const reorder = !sameOrder(next.channels, previous.channels);
+  const before = reorder ? new Map(previous.channels.map((c) => [c.id, c])) : undefined;
+  const channels: ChannelDelta[] = [];
+  for (let i = 0; i < next.channels.length; i++) {
+    const c = next.channels[i],
+      old = reorder ? before.get(c.id) : previous.channels[i];
+    if (!old) {
+      channels.push(c);
+      continue;
+    }
+    const voices = !sameVoices(c.voices, old.voices);
+    const routes = !sameRoutes(old.routes, c.routes);
+    if (!voices && !routes && c.muted === old.muted && c.strip === old.strip) continue;
+    const delta: ChannelDelta = { id: c.id };
+    if (voices) delta.voices = c.voices;
+    if (routes) delta.routes = c.routes;
+    if (c.muted !== old.muted) delta.muted = c.muted;
+    if (c.strip !== old.strip) {
+      const a = old.strip,
+        b = c.strip;
+      const strip: StripDelta = {};
+      if (a.gain !== b.gain) strip.gain = b.gain;
+      if (a.pan !== b.pan) strip.pan = b.pan;
+      if (a.invert !== b.invert) strip.invert = b.invert;
+      if (a.fx !== b.fx) strip.fx = b.fx;
+      if (a.curves !== b.curves) {
+        strip.curves = {};
+        if (a.curves.gain !== b.curves.gain) strip.curves.gain = b.curves.gain;
+        if (a.curves.pan !== b.curves.pan) strip.curves.pan = b.curves.pan;
+      }
+      delta.strip = strip;
+    }
+    channels.push(delta);
+  }
+  const delta: Revision = { ...next, channels };
+  if (reorder) delta.order = next.channels.map((c) => c.id);
+  return delta;
+}
+export function mergeChanges(previous: Plan, { order, channels: edits, ...timing }: Revision): Plan {
+  const before = order ? new Map(previous.channels.map((c) => [c.id, c])) : undefined;
+  const channels = order ? order.map((id) => before.get(id)) : previous.channels.slice();
+  let index = 0;
+  for (const edit of edits) {
+    while (index < channels.length && (order?.[index] ?? channels[index].id) !== edit.id) index++;
+    const old = channels[index];
+    if (!old) channels[index] = edit as Channel;
+    else {
+      const strip = edit.strip
+        ? {
+            ...old.strip,
+            ...edit.strip,
+            curves: edit.strip.curves ? { ...old.strip.curves, ...edit.strip.curves } : old.strip.curves,
+          }
+        : old.strip;
+      channels[index] = { ...old, ...edit, strip };
+    }
+    index++;
+  }
+  return { ...timing, channels };
 }
 
 // A soloed return needs its upstream feeds, but their parallel dry paths
@@ -196,7 +291,7 @@ export function buildPlan(
             fadeOut: 0,
           },
         ]
-      : (voices.get(t.id) ?? []);
+      : (voices.get(t.id) ?? noClips);
     let end = print ? incoming[0].last : Math.max(ends.get(t.id) ?? 0, arrangement.ends.get(t.id) ?? 0);
     if (end && project.tail === 'auto') end += samples(tailOf(strip.fx), rate);
     ends.set(t.id, end);

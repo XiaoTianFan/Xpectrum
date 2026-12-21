@@ -1,4 +1,4 @@
-import { processAudioToSpectrogram } from '../audioEngine';
+import { processAudioToSpectrogram, type GrowingSpectrum } from '../audioEngine';
 import type { PcmAudio } from '../dsp/pcm';
 import type { AudioHistoryState } from '../../store';
 
@@ -7,8 +7,9 @@ export async function analyze(
   name: string,
   signal: AbortSignal,
   update: (n: number) => void,
+  growing?: GrowingSpectrum,
 ): Promise<AudioHistoryState> {
-  const analysis = await processAudioToSpectrogram(audio, { signal, update });
+  const analysis = await processAudioToSpectrogram(audio, { signal, update }, growing);
   signal.throwIfAborted();
   return {
     ...analysis,

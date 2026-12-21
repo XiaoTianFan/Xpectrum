@@ -193,7 +193,9 @@ function Playhead({ view }: { view: Viewport }) {
       const x = view.scale * s.seconds;
       element.style.transform = 'translate3d(' + x + 'px,0,0)';
       if (desk().follow && (s.phase === 'playing' || s.phase === 'recording')) {
-        const delta = x - container.scrollLeft;
+        // onScroll maintains this value. Reading layout after moving the
+        // ruler and playhead forces a style flush on every clock message.
+        const delta = x - desk().offset;
         if (delta > view.visible - 5 || delta < 0) container.scrollLeft = Math.max(0, x - view.visible * 0.14);
       }
     };
@@ -203,7 +205,15 @@ function Playhead({ view }: { view: Viewport }) {
   return <div ref={ref} className="console-playhead" style={{ left: view.rail }} />;
 }
 
-function AutomationLane({ track, kind, view }: { track: Track; kind: Automation; view: Viewport }) {
+const AutomationLane = memo(function AutomationLane({
+  track,
+  kind,
+  view,
+}: {
+  track: Track;
+  kind: Automation;
+  view: Viewport;
+}) {
   const lib = useConsole((s) => s.library);
   const strip = stripFor(track, lib);
   const points = strip.curves[kind];
@@ -254,7 +264,7 @@ function AutomationLane({ track, kind, view }: { track: Track; kind: Automation;
       ))}
     </div>
   );
-}
+});
 
 // Present overlapping takes on their own rows. A short crossfade can
 // still share one row. The inspector can reach every clip even when a
@@ -498,9 +508,23 @@ export function MuteSolo({ track }: { track: Track }) {
   );
 }
 
-function TrackHeader({ t, index }: { t: Track; index: number }) {
-  const selected = useConsole((s) => s.track === t.id);
+function ArmButton({ t }: { t: Track }) {
   const locked = useTransport((s) => recordingPhase(s.phase));
+  return (
+    <button
+      aria-label={'Arm ' + t.name}
+      title="Arm for recording"
+      disabled={locked}
+      aria-pressed={t.armed}
+      className="arm-track"
+      onClick={() => change(t.id, { armed: !t.armed }, 'Arm input')}
+    >
+      <i />
+    </button>
+  );
+}
+const TrackHeader = memo(function TrackHeader({ t, index }: { t: Track; index: number }) {
+  const selected = useConsole((s) => s.track === t.id);
   return (
     <div
       className={'track-head' + (selected ? ' focused' : '')}
@@ -527,48 +551,79 @@ function TrackHeader({ t, index }: { t: Track; index: number }) {
       </button>
       <div className="lane-controls">
         <MuteSolo track={t} />
-        {t.kind === 'audio' && (
-          <button
-            aria-label={'Arm ' + t.name}
-            title="Arm for recording"
-            disabled={locked}
-            aria-pressed={t.armed}
-            className="arm-track"
-            onClick={() => change(t.id, { armed: !t.armed }, 'Arm input')}
-          >
-            <i />
-          </button>
-        )}
+        {t.kind === 'audio' && <ArmButton t={t} />}
         <Action small icon={Ellipsis} label={'Track settings · ' + t.name} run={() => inspect(t.id)} />
       </div>
     </div>
   );
-}
+});
 
 function LiveClip({ view, lane = '' }: { view: Viewport; lane?: string }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const recording = useTransport((s) => s.recording);
-  const captured = useTransport((s) => s.captured);
-  const length = captured * view.scale;
   const start = (recording?.origin ?? 0) * view.scale;
-  const x = Math.max(0, view.offset - start),
-    width = Math.min(view.visible, length - x);
+  const x = Math.max(0, view.offset - start);
+  const available = Math.max(0, view.offset + view.visible - start - x);
+  // Reveal a viewport-sized canvas as the recording grows. Reallocating
+  // its bitmap on clock messages also forced synchronous layout for every
+  // armed channel. Only the latest visible state needs painting.
   useLayoutEffect(() => {
     const el = ref.current;
-    if (!el || !recording) return;
-    const w = (el.width = Math.max(1, Math.ceil(width))),
-      h = (el.height = el.clientHeight);
+    if (!el || !recording || !available) return;
+    const box = el.parentElement;
     const ctx = el.getContext('2d');
-    ctx.fillStyle = '#b71c23';
+    if (!ctx) return;
+    const h = el.height;
     const peaks = recordingPeaks.get(lane);
-    if (!peaks?.length) return;
-    peaks.visible(length / peaks.length, x, w, (px, size, value) => {
-      const y = clamp(value * h * 0.96, 1, h);
-      ctx.fillRect(px, (h - y) / 2, Math.max(1, size), y);
-    });
-  }, [recording, captured, width, x, length, lane]);
-  return width > 0 ? (
-    <canvas ref={ref} className="live-clip" aria-label="Recording in progress" style={{ left: start + x, width }} />
+    let visible = true,
+      complete = false,
+      frame = 0;
+    const draw = () => {
+      frame = 0;
+      if (!visible || complete || !peaks?.length) return;
+      const length = transport().captured * view.scale;
+      const width = Math.min(available, length - x);
+      if (!(width > 0)) return;
+      box.style.width = width + 'px';
+      box.style.visibility = 'visible';
+      ctx.clearRect(0, 0, el.width, h);
+      ctx.fillStyle = '#b71c23';
+      peaks.visible(length / peaks.length, x, width, (px, size, value) => {
+        const y = clamp(value * h * 0.96, 1, h);
+        ctx.fillRect(px, (h - y) / 2, Math.max(1, size), y);
+      });
+      complete = width >= available;
+    };
+    const schedule = () => {
+      if (!frame && visible && !complete) frame = requestAnimationFrame(draw);
+    };
+    box.style.visibility = 'hidden';
+    const observer =
+      typeof IntersectionObserver !== 'undefined'
+        ? new IntersectionObserver(([entry]) => {
+            visible = entry.isIntersecting;
+            if (visible) schedule();
+          })
+        : null;
+    observer?.observe(box.parentElement);
+    const detach = useTransport.subscribe(schedule);
+    schedule();
+    return () => {
+      detach();
+      observer?.disconnect();
+      if (frame) cancelAnimationFrame(frame);
+    };
+  }, [recording, available, x, view.scale, lane]);
+  return available > 0 ? (
+    <div className="live-clip" style={{ left: start + x }}>
+      <canvas
+        ref={ref}
+        width={Math.ceil(available)}
+        style={{ width: Math.ceil(available) }}
+        height={64}
+        aria-label="Recording in progress"
+      />
+    </div>
   ) : null;
 }
 
@@ -585,7 +640,7 @@ export function Timeline() {
   const duration = useConsole((s) => s.duration);
   const { zoom, offset, grid, showOutputs, pane, follow } = useDesk();
   const recording = useTransport((s) => s.recording);
-  const inProgress = useTransport((s) => (s.recording ? Math.ceil(s.seconds / 20) * 20 : 0));
+  const inProgress = useTransport((s) => (s.recording ? Math.max(1, Math.ceil(s.seconds / 20)) * 20 : 0));
   const rail = width < 540 ? 138 : width < 900 ? 172 : Math.min(230, Math.max(194, Math.round(width * 0.136) + 10));
   const visible = Math.max(1, width - rail - 12);
   // An edited master may be shorter than its original source material.

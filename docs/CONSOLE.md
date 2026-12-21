@@ -13,6 +13,12 @@
 
 The Console uses one interface input stream and one stereo output pair. The device can expose several input channels. A browser may restrict them to mono or stereo. After testing an output, choose a pair under **Routing and timing** if available. Where output selection is unavailable, use the OS sound settings. Regular playback never requests microphone permission. The Editor plays files at their own sample rate. The Console converts sources to its shared mix rate.
 
+### Check latency and dropouts
+
+After playback or a take, choose **Open → Audio I/O → Routing and timing**. Where the browser supports it, **Last Console playback** or **Last Console recording** shows the average output latency and counts times the device ran out of playback audio. The figures cover that device session, including quick restarts. They describe the speaker or headphone feed. Input interruptions are reported separately when the take ends.
+
+For live playing, start with Interactive, wired headphones and the interface's native sample rate. If you hear gaps, check the underrun count, try Balanced and share effects on an aux. Use direct hardware monitoring with software monitoring off when possible. Changing the overdub correction moves the saved take on the timeline. It cannot reduce the delay in your headphones.
+
 ## Overdub and punch
 
 - In **Console**, open a track's settings, choose **Record input** and arm the track with the red dot. Arm several tracks for simultaneous inputs from the same device. Choose the red Record button or press R. **Record to** selects those tracks or a new lane.
@@ -26,6 +32,8 @@ The Console uses one interface input stream and one stereo output pair. The devi
 **Compensate overdub latency** uses reported latencies when playing the mix. Missing latency values and wireless routes can make that estimate inaccurate. Positive manual offsets advance a take. Negative offsets delay it.
 
 For a measured correction, mute your speakers and disable direct and software monitoring. With phantom power off, connect the indicated line output to a compatible line input. Use line levels. Choose **Check input → Routing and timing → Calibrate with a loopback cable → Measure round trip**. Two quiet probes measure the delay in samples. Unclear or inconsistent returns are rejected. Disconnect the cable before recording. Recheck after changing cables, hardware, driver settings or sample rate. Device choices and calibration stay in this tab.
+
+Calibration follows the reported device, output pair, rate and buffer settings. When the browser reports a different route, overdubs revert to the latency estimate. If you use **System default**, measure again after changing the OS device. Some browsers keep reporting the same default identifier.
 
 ## Arrange and mix
 
@@ -50,6 +58,7 @@ Use **Select multiple clips** on touch screens, or Ctrl/Cmd-click. Drag a group 
 - Drag the pan dial or fader. Click the dB value for numeric entry. You can also enter values for inserts, fades and sends. Double-click or double-tap a slider to reset it. M mutes, S solos. Click the meter to clear its overload indicator. The Master fader changes the mix. The footer volume changes listening level only.
 - Open channel settings and **Automation** to draw gain or pan changes. Drag points, Alt-click to delete one, or edit the list in settings. The static controls trim these curves. Use **Show output lanes** for bus, aux and Master automation.
 - Switch from Console to **Meters** during playback to check Master or another strip. Select an armed input during recording. Coming from Editor retains the single-file and comparison workflow.
+- With Console open, enabled loudness, history, true peak, dynamics and cumulative meters continue measuring in the background. Switching to Meters reveals the accumulated readings. Changing the source starts a new measurement. Use Reset to measure a single pass.
 
 ## Edit a bus, aux or Master
 
@@ -69,8 +78,12 @@ Use **Mixdown** to render Master or an individual channel. Select the timeline o
 
 ## Implementation and verification
 
-The [session](../src/lib/console/session.ts) references immutable Editor audio. A [routing plan](../src/lib/console/graph.ts) orders strips and converts time to absolute sample frames. The [same mixer](../src/lib/console/render.ts) sums with double precision in an AudioWorklet and an offline worker. Live recording transfers pooled PCM pages. The render thread owns punch, count-in and loop boundaries. Conversion uses Xpectrum's windowed sinc resampler. Isolated contexts can reuse prepared buffers. Other contexts transfer dedicated copies so undo retains its source audio.
+The [session](../src/lib/console/session.ts) references immutable Editor audio. A [routing plan](../src/lib/console/graph.ts) orders strips and converts time to absolute sample frames. The [same mixer](../src/lib/console/render.ts) sums with double precision in an AudioWorklet and an offline worker. The render thread owns punch, count-in and loop boundaries. The [rate converter](../src/lib/console/source.ts) reads the original PCM as needed. Large mixed-rate projects can use a helper worker. The audio thread always has a direct conversion path if the worker falls behind.
+
+Recording reserves a bounded supply of writable pages. The worklet publishes completed frames and the Editor builds spectrogram tiles during the take. Isolated contexts share immutable PCM between Editor, Console and analysis. Other contexts transfer private copies so undo retains its source audio. Stop releases inputs immediately. The playback-only graph can stay suspended for 15 seconds to speed replay, including after fader adjustments.
 
 The [project reader](../src/lib/console/project.ts) validates a versioned header, channel references, routing and the exact PCM length before replacing the session. Run `npm run test:console` for deterministic sample tests. After `npm run build`, run `npm run test:console:browser` with Chromium available. `npm run bench:console` measures DSP time per block on the current CPU. Hardware round-trip latency needs a separate physical measurement.
+
+See the [performance audit](CONSOLE-PERFORMANCE.md) for the comparison with the first Console release, test fixtures and measurement limits.
 
 Design references include the W3C specifications for [capture and tracks](https://www.w3.org/TR/mediacapture-streams/), [Web Audio](https://www.w3.org/TR/webaudio-1.1/) and [output selection](https://www.w3.org/TR/audio-output/), [AudioWorklet design patterns](https://developer.chrome.com/blog/audio-worklet-design-pattern), [render quantum sizing](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process), [Ardour's signal routing](https://manual.ardour.org/signal-routing/) and [Audacity's loopback procedure](https://support.audacityteam.org/troubleshooting/solving-recording-problems/latency-compensation).

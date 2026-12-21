@@ -124,6 +124,27 @@ test('waveform peak buckets are exact across pages, zoom and edit boundaries', (
   }
 });
 
+test('fit zoom yields often and preserves extrema spanning several PCM pages per pixel', () => {
+  const width = 23, stride = 65003;
+  const samples = new Float32Array(width * stride);
+  for (let i = 0; i < width; i++) {
+    samples[i * stride + 32197] = i + 1;
+    samples[(i + 1) * stride - 1] = -i - 1;
+  }
+  const audio = PcmAudio.fromChannels([samples], rate);
+  let next = 0;
+  for (const {x, lows, highs} of peakColumns(audio, {startX:0, endX:1}, width)) {
+    assert.equal(x, next);
+    assert.ok(lows.length * stride <= 262144);
+    for (let i = 0; i < lows.length; i++) {
+      assert.equal(lows[i], -next - 1);
+      assert.equal(highs[i], next + 1);
+      next++;
+    }
+  }
+  assert.equal(next, width);
+});
+
 test('local tempo follows changes, leaves gaps and honors window and BPM bounds', () => {
   const times = [...Array.from({ length: 20 }, (_,i) => i*.6), ...Array.from({ length: 30 }, (_,i) => 12 + .4*i)];
   const a = () => new Float32Array(1200);

@@ -1,3 +1,4 @@
+import type { FeedCommand, Snapshot } from './feed';
 import type { Readings } from './analyzer';
 import { AnalysisGroup } from './analysisGroup';
 import { comparisonBlock, recycledPlanes, type Comparison, type ComparisonBlock } from './comparison';
@@ -13,6 +14,8 @@ const MAX_PENDING = 6;
 export class MeterEngine {
   private worker?: Worker;
   private fallback?: AnalysisGroup;
+  private feedFailed?: () => void;
+  private background = false;
   private comparison?: Comparison;
   private switching = false;
   private previewSeconds = 0;
@@ -63,9 +66,11 @@ export class MeterEngine {
     this.settingsChanged = true;
     if (this.previewSeconds) this.refreshPreview(id);
     else if (fresh) this.resetMeter(id);
+    else this.updateFeed();
   }
 
-  configure(enabled: MeterId[]) {
+  configure(enabled: MeterId[], background = false) {
+    this.background = background;
     const added = this.previewSeconds && enabled.some(id => !this.enabled.includes(id));
     this.enabled = enabled;
     if (!enabled.length) {
@@ -74,6 +79,38 @@ export class MeterEngine {
     }
     if (enabled.length && !this.worker && !this.onPage) this.start();
     if (added) this.refreshPreview();
+    this.updateFeed();
+  }
+
+  // The returned port goes to the audio thread. Older hosts can use
+  // accept() with the same bounded pool if MessagePort transfer fails.
+  openFeed(failed: () => void) {
+    if (!this.worker || typeof MessageChannel === 'undefined') return;
+    const { port1, port2 } = new MessageChannel();
+    try {
+      this.feedFailed = failed;
+      this.updateFeed(port1);
+      return { port: port2, close: () => {
+        if (this.feedFailed !== failed) return;
+        this.feedFailed = undefined;
+        this.worker?.postMessage({ kind: 'close' } satisfies FeedCommand);
+      }};
+    } catch {
+      this.feedFailed = undefined;
+      port1.close();
+      port2.close();
+    }
+  }
+
+  private updateFeed(port?: MessagePort) {
+    if (!this.feedFailed || !this.worker) return;
+    const cmd: FeedCommand = {
+      kind: 'configure', port, id: ++this.sequence, generation: this.generation,
+      enabled: this.enabled, settings: this.settings, background: this.background,
+      resets: this.resets.size ? [...this.resets] : undefined,
+    };
+    this.worker.postMessage(cmd, port ? [port] : []);
+    this.resets.clear();
   }
 
   private publish(readings: Readings | null, sequence = this.sequence) {
@@ -91,7 +128,14 @@ export class MeterEngine {
   private start() {
     try {
       this.worker = new Worker(new URL('./analyzer.worker.ts', import.meta.url), { type: 'module' });
-      this.worker.onmessage = ({ data }: MessageEvent<Response>) => {
+      this.worker.onmessage = ({ data }: MessageEvent<Response | Snapshot>) => {
+        if ('kind' in data) {
+          this.worker?.postMessage({ kind: 'received' } satisfies FeedCommand);
+          // A final display snapshot can arrive after the device closes.
+          // Source generation and sequence still reject stale readings.
+          if (data.generation === this.generation) this.publish(data.readings, data.id);
+          return;
+        }
         this.pending.get(data.id)?.(data.samples);
         this.pending.delete(data.id);
         if (data.generation === this.generation) this.publish(data.readings, data.id);
@@ -110,6 +154,9 @@ export class MeterEngine {
     this.worker?.terminate();
     this.worker = undefined;
     this.onPage = true;
+    const failed = this.feedFailed;
+    this.feedFailed = undefined;
+    failed?.();
     // Transferred blocks are gone if a worker dies. Tell a live producer
     // to replace its empty slots so capture can continue.
     for (const release of this.pending.values()) release([]);
@@ -147,6 +194,7 @@ export class MeterEngine {
     this.backlog = undefined;
     this.fallback = undefined;
     this.publish(null);
+    this.updateFeed();
   }
 
   // Clear the selected display now, including while paused. Other listeners
@@ -157,6 +205,7 @@ export class MeterEngine {
     this.invalidThrough.set(id, this.backlog ? Infinity : this.sequence);
     if (this.backlog) this.deferred.set(id, this.backlog.end);
     else this.resets.add(id);
+    this.updateFeed();
     for (const [listener, meter] of this.listeners) if (meter === id) listener(null);
   }
 
@@ -170,6 +219,7 @@ export class MeterEngine {
   }
 
   dispose() {
+    this.feedFailed = undefined;
     this.frozen = undefined;
     this.comparison = undefined;
     this.worker?.terminate();
@@ -269,7 +319,19 @@ export class MeterEngine {
   }
 
   accept(samples: Float32Array[], rate: number, release: Release, end = false, comparison?: ComparisonBlock) {
-    if (!this.enabled.length || this.pending.size >= MAX_PENDING) {
+    this.dispatch(samples, rate, release, end, comparison, false);
+  }
+
+  // Only used when direct MessagePort transfer is unavailable. The
+  // audio thread owns a bounded pool, so it already limits outstanding
+  // packets. A second six-packet cap here would discard buffered audio.
+  acceptPooled(samples: Float32Array[], rate: number, release: Release, end: boolean) {
+    this.dispatch(samples, rate, release, end, undefined, true);
+  }
+
+  private dispatch(samples: Float32Array[], rate: number, release: Release, end: boolean,
+    comparison: ComparisonBlock | undefined, pooled: boolean) {
+    if (!this.enabled.length || (!pooled && this.pending.size >= MAX_PENDING)) {
       release(samples);
       return;
     }

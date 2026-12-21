@@ -23,6 +23,8 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
     super();
 
     this.channels = [];
+    this.pages = null;
+    this.pageSize = 0;
     this.queue = null;
     this.length = 0;
     this.ranges = null;
@@ -59,6 +61,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
 
       if (message.type === 'unload') {
         this.channels = [];
+        this.pages = null;
         this.queue = null;
         this.length = this.position = this.reportStart = 0;
         this.ranges = null;
@@ -69,6 +72,8 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       if (message.type === 'load') {
         this.queue = null;
         this.channels = message.channels || [];
+        this.pages = message.pages || null;
+        this.pageSize = message.pageSize || 0;
         this.ranges = null;
         this.length = message.length || 0;
         this.reportStart = this.position = Math.min(this.position, this.length);
@@ -90,7 +95,14 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
         // A normal seek, resume or change of speed still uses its own offset.
         const follow = message.continueSession !== undefined && message.continueSession === this.session;
         const offset = message.offsetSamples || 0;
-        if (message.streamLength) {
+        if (message.pages) {
+          this.length = message.length;
+          this.channels = [];
+          this.pages = message.pages;
+          this.pageSize = message.pageSize;
+          this.queue = null;
+        } else if (message.streamLength) {
+          this.pages = null;
           this.length = message.streamLength;
           this.channels = [];
           this.queue = message.blocks || [];
@@ -203,14 +215,16 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
     const end = this.ranges ? Infinity : this.length;
     while (written < frames && this.position < end) {
       const block = this.queue?.[0];
-      const channels = block ? block.channels : this.channels;
-      if (!channels.length) break;
       const range = this.ranges?.[this.rangeIndex];
-      const offset = range
+      const sample = range
         ? range.start + (this.position - this.cycleStart - range.offset)
         : this.position - (block ? block.start : 0);
-      const limit = range ? range.end : channels[0].length;
-      const count = Math.min(frames - written, limit - offset);
+      const page = this.pages ? Math.floor(sample / this.pageSize) : 0;
+      const channels = this.pages ? this.pages[page] : block ? block.channels : this.channels;
+      if (!channels?.length) break;
+      const offset = this.pages ? sample - page * this.pageSize : sample;
+      const limit = channels[0].length;
+      const count = Math.min(frames - written, limit - offset, range ? range.end - sample : Infinity);
       if (block && offset >= limit) {
         this.recycle();
         continue;
@@ -256,7 +270,7 @@ class XpectrumPlaybackProcessor extends AudioWorkletProcessor {
       written += count;
       // Continue filling this very render quantum across a selection edge.
       // Never wait for the UI or emit a position message per wrap.
-      if (range && offset + count === limit) {
+      if (range && sample + count === range.end) {
         this.rangeIndex++;
         if (this.rangeIndex === this.ranges.length) {
           this.rangeIndex = 0;

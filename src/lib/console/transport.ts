@@ -2,27 +2,59 @@ import { create } from 'zustand';
 import workletUrl from './audio.worklet.ts?worker&url';
 import { useAppStore } from '../../store';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from '../audioSession';
-import { planChanges, sessionPlan, neededMedia, type Plan } from './graph';
+import { planChanges, samples, sessionPlan, neededMedia, type Plan } from './graph';
 import { dbToGain, punchLane, newProject, type Library, type Project } from './model';
 import { session, useConsole } from './session';
 import {
   connectHardware,
   constraints,
   createOutput,
+  currentDevice,
   describe,
   deviceError,
   devices,
   inputChannels,
+  outputReport,
   resumeOutput,
   type DeviceConfig,
   type RouteInfo,
 } from './devices';
-import { prepareBank, transferBank } from './prepare';
+import { prepareAhead, prepareBank, transferBank } from './prepare';
+import { stageMedia } from './bank';
 import { Recorder, processTakes, type PendingTake, type RecordOptions } from './takes';
+import type { MeterEngine } from '../metering/engine';
 import type { Bank, Planes } from './render';
 import type { Event, Command } from './processor';
 import { LivePeaks } from './peaks';
 import { probe, roundTrip } from './latency';
+
+// Fetch the self-contained worklet at idle without creating an audio
+// context, requesting a device, or changing the operating system route.
+let worklet: Blob | undefined;
+export function warmConsole() {
+  if (!import.meta.env.PROD) return;
+  void fetch(workletUrl)
+    .then(async (r) => {
+      if (r.ok && r.headers.get('content-type')?.includes('javascript'))
+        worklet = new Blob([await r.arrayBuffer()], { type: 'text/javascript' });
+    })
+    .catch(() => {});
+}
+async function register(engine: AudioWorklet) {
+  if (worklet) {
+    const url = URL.createObjectURL(worklet);
+    try {
+      await engine.addModule(url);
+      return;
+    } catch {
+      // Some content policies only allow same-origin modules.
+      worklet = undefined;
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
+  await engine.addModule(workletUrl);
+}
 
 export type Phase =
   | 'idle'
@@ -42,6 +74,7 @@ type State = {
   progress: number;
   error: string;
   info: RouteInfo | null;
+  report?: ReturnType<typeof outputReport>;
   input: Float32Array;
   muted: boolean;
   recording: RecordOptions | null;
@@ -82,14 +115,13 @@ export const clearClips = (id: string) => {
   if (v) v.over = false;
 };
 let current: Driver;
-type Tap = (samples: Planes, rate: number, release: (samples: Planes) => void) => void;
-let tap: { callback: Tap; input?: string };
+let tap: { engine: MeterEngine; input?: string };
 const tapSource = () => (tap?.input ? 'input/' + tap.input : session().listen);
-export function listenToConsole(callback: Tap, input?: string) {
-  tap = { callback, input };
+export function listenToConsole(engine: MeterEngine, input?: string) {
+  const listener = (tap = { engine, input });
   current?.setTap();
   return () => {
-    if (tap?.callback === callback) {
+    if (tap === listener) {
       tap = undefined;
       current?.setTap();
     }
@@ -100,7 +132,7 @@ function warn(message: string) {
   useAppStore.getState().setProcessingWarning(message);
 }
 function postTransfers(planes: Planes) {
-  return planes.map((p) => p.buffer as ArrayBuffer);
+  return planes.map((p) => p.buffer).filter((buffer): buffer is ArrayBuffer => buffer instanceof ArrayBuffer);
 }
 function silenceLevels() {
   for (const v of levels.values()) v.left = v.right = 0;
@@ -115,18 +147,25 @@ const EMPTY: Project = newProject();
 
 // The pre-roll still plays the previous performance. Only suppress an
 // armed lane inside the replacement window while laying down a new take.
+const punched = new WeakMap<RecordOptions, { library: Library; source: Project['clips']; clips: Project['clips'] }>();
 function backingProject(project: Project, library: Library, options?: RecordOptions) {
   if (!options) return project;
   if (!options.backing) return { ...EMPTY, bpm: project.bpm, beats: project.beats };
   if (!options.replace) return project;
+  const cached = punched.get(options),
+    source = project.clips;
+  if (cached?.source === source && cached.library === library) return { ...project, clips: cached.clips };
   const end = options.length ? options.origin + options.length : Infinity;
   for (const { lane } of options.targets) {
     if (lane) project = punchLane(project, library, lane, options.origin, end);
   }
+  punched.set(options, { library, source, clips: project.clips });
   return project;
 }
 
 class Driver {
+  private detachMeter?: () => void;
+  private stopAhead?: () => void;
   private controller = new AbortController();
   private ctx: AudioContext;
   private node: AudioWorkletNode;
@@ -138,25 +177,61 @@ class Driver {
   private recorder: Recorder;
   private takeWarning = '';
   private timer = 0;
-  private renderFrame = 0;
   private updating = false;
   private pendingMix = false;
   private prefs: DeviceConfig;
 
   private info: RouteInfo;
   private disposed = false;
+  private parked = false;
   private capturedInput = 0;
   private inputReady?: () => void;
+  private graphReady?: () => void;
   private measured?: (input: Float32Array) => void;
   private change: () => void;
+  private serial = 0;
   constructor(readonly capture: boolean) {}
 
   private post(cmd: Command, buffers: Transferable[] = []) {
+    if (cmd.type === 'play' || cmd.type === 'pause' || cmd.type === 'resume' || cmd.type === 'seek')
+      cmd.serial = ++this.serial;
     if (!this.disposed) this.node?.port.postMessage(cmd, buffers);
   }
+  private reportOutput() {
+    if (!this.ctx || (!this.plan && !this.recorder)) return;
+    const report = outputReport(this.ctx, this.prefs.latency, this.capture);
+    if (report) set({ report });
+  }
   setTap() {
-    const input = tap?.input && this.recorder ? inputChannels(tap.input, this.info.inputs) : undefined;
-    this.post({ type: 'tap', channel: tap ? tapSource() : '', input });
+    if (!this.node || this.disposed) return;
+    this.detachMeter?.();
+    this.detachMeter = undefined;
+    if (!tap) {
+      this.post({ type: 'tap', channel: '' });
+      return;
+    }
+    const input = tap.input && this.recorder ? inputChannels(tap.input, this.info.inputs) : undefined;
+    const channel = tapSource();
+    const feed = tap.engine.openFeed(() => this.setTap());
+    // Roughly 21 ms per readout and two seconds of reserve. Allocate
+    // outside the realtime thread, including for the MessagePort fallback.
+    const size = Math.max(256, 2 ** Math.round(Math.log2(this.ctx.sampleRate / 47)));
+    const pool = Array.from({ length: Math.ceil((2 * this.ctx.sampleRate) / size) }, () => [
+      new Float32Array(size),
+      new Float32Array(size),
+    ]);
+    const buffers = pool.flatMap(postTransfers);
+    if (feed) {
+      try {
+        this.post({ type: 'tap', channel, input, pool, port: feed.port }, [...buffers, feed.port]);
+        this.detachMeter = feed.close;
+        return;
+      } catch {
+        feed.close();
+        feed.port.close();
+      }
+    }
+    this.post({ type: 'tap', channel, input, pool }, buffers);
   }
   volume(db: number) {
     this.post({ type: 'volume', level: dbToGain(db) });
@@ -188,16 +263,18 @@ class Driver {
       clearTimeout(timer);
     });
     signal.throwIfAborted();
-    return { rate, label, frames: roundTrip(rate, data) };
+    return { rate, label, timingKey: this.info.timingKey, frames: roundTrip(rate, data) };
   }
 
   release = (nextPhase: 'idle' | 'saving' = 'idle') => {
     if (this.disposed) return;
     this.disposed = true;
+    this.reportOutput();
     this.controller.abort();
     this.change?.();
+    this.stopAhead?.();
+    this.detachMeter?.();
     window.clearTimeout(this.timer);
-    window.cancelAnimationFrame(this.renderFrame);
     stopMedia(this.stream);
     if (this.node) {
       this.node.onprocessorerror = null;
@@ -273,6 +350,7 @@ class Driver {
   // the actual worklet channel layout before allocating take buffers. A
   // checked input remains ready, so Record needs no second connection.
   private waitForInput() {
+    if (this.capturedInput) return Promise.resolve();
     const { signal } = this.controller;
     return new Promise<void>((resolve, reject) => {
       const finish = () => {
@@ -290,6 +368,16 @@ class Driver {
     });
   }
 
+  // A suspended or newly opened output can advertise zero device
+  // latency. Read it again on the running graph after real input arrived,
+  // preserving the channel count actually delivered by the worklet.
+  private refreshRoute() {
+    const next = describe(this.ctx, this.stream.getAudioTracks()[0]);
+    if (this.capturedInput) next.inputs = this.capturedInput;
+    this.info = next;
+    set({ info: next });
+  }
+
   async start(prefs: DeviceConfig, options?: RecordOptions, monitor = 0, maps?: string[]) {
     this.prefs = prefs;
 
@@ -299,17 +387,24 @@ class Driver {
     try {
       const ctx = (this.ctx = createOutput(prefs.rate, prefs));
       if (!ctx.audioWorklet) throw new Error('This browser needs AudioWorklet support on a secure connection.');
+      if (ctx.sampleRate < 8000 || ctx.sampleRate > 96000)
+        throw new Error('Choose a rate between 8 and 96 kHz in Audio I/O.');
       // Device activation happens inside the original user gesture. No
       // microphone permission is requested on load, open, or normal Play.
-      await Promise.all([
-        resumeOutput(ctx),
-        ctx.audioWorklet.addModule(workletUrl),
+      const { tracks, clips } = session().project;
+      const prime = (!this.capture || options?.backing) && (tracks.length >= 12 || clips.length >= 512);
+      const ready = resumeOutput(ctx);
+      const suspended = prime ? ctx.suspend().catch(() => {}) : undefined;
+      const [, , , mix] = await Promise.all([
+        ready,
+        register(ctx.audioWorklet),
         this.capture ? this.openInput(maps ?? options?.targets.map((t) => t.map) ?? [prefs.inputMap]) : undefined,
+        options || !this.capture ? this.prepare(options) : undefined,
+        suspended,
       ]);
       if (this.disposed) return;
       const input = this.stream?.getAudioTracks()[0];
       const info = (this.info = describe(ctx, input));
-      if (info.rate < 8000 || info.rate > 96000) throw new Error('Choose a rate between 8 and 96 kHz in Audio I/O.');
       set({ rate: ctx.sampleRate, info });
       const node = (this.node = new AudioWorkletNode(ctx, 'xpectrum-console', {
         numberOfInputs: this.capture ? 1 : 0,
@@ -327,9 +422,20 @@ class Driver {
       this.volume(transport().volume);
       connectHardware(node, ctx);
       this.setTap();
+      if (prime && ctx.state === 'suspended') {
+        // A large backing mix must be ready before the first monitored
+        // sample. An already checked input always stays live.
+        if (session().library !== mix.library) return this.release();
+        this.install(mix, options ? samples(options.origin, mix.plan.rate) : this.firstFrame(mix.plan));
+        await this.primed();
+        if (this.disposed) return;
+        await ctx.resume();
+        if (this.disposed) return;
+      }
       if (input) {
         await this.waitForInput();
         if (this.disposed) return;
+        this.refreshRoute();
         const map = options?.monitorMap ?? maps?.[0] ?? prefs.inputMap;
         this.monitor(options?.through ? 0 : monitor, map);
         if (!options) {
@@ -337,7 +443,7 @@ class Driver {
           return;
         }
       }
-      await this.prepare(options);
+      await this.activate(mix, options);
     } catch (e) {
       this.fail(e);
     }
@@ -348,8 +454,9 @@ class Driver {
     set({ phase: 'checking', error: '' });
     this.prefs = prefs;
     try {
+      this.refreshRoute();
       this.monitor(options.through ? 0 : monitor, options.monitorMap);
-      await this.prepare(options);
+      await this.activate(await this.prepare(options), options);
     } catch (e) {
       this.fail(e);
     }
@@ -361,17 +468,41 @@ class Driver {
     const backing = !this.capture || options.backing;
     const p = backingProject(project, library, options);
     const plan = sessionPlan(p, library, this.ctx.sampleRate);
-    const bank = (this.bank = await prepareBank(plan, library, signal, (progress) => set({ progress })));
-    if (this.disposed) return;
+    const bank = await prepareBank(plan, library, signal, (progress) => {
+      if (!this.disposed && progress < 1) set({ progress });
+    });
+    return { plan, bank, project, library, backing };
+  }
+  // Some hosts defer worklet messages until resume. Never require an
+  // acknowledgement from a suspended device to start its output.
+  private async primed() {
+    const { signal } = this.controller;
+    return new Promise<void>((resolve) => {
+      const finish = () => {
+        window.clearTimeout(timer);
+        signal.removeEventListener('abort', finish);
+        this.graphReady = undefined;
+        resolve();
+      };
+      const timer = window.setTimeout(finish, 180);
+      this.graphReady = finish;
+      signal.addEventListener('abort', finish, { once: true });
+    });
+  }
+  private install({ plan, bank }: Awaited<ReturnType<Driver['prepare']>>, prime?: number) {
     this.plan = plan;
-    if (session().library !== library) {
-      this.release();
-      return;
-    }
-    this.post({ type: 'load', plan, bank }, transferBank(bank));
+    this.bank = bank;
+    this.stopAhead = prepareAhead(bank, plan.rate);
+    this.post({ type: 'load', plan, bank, prime }, transferBank(bank));
+  }
+  private async activate(mix: Awaited<ReturnType<Driver['prepare']>>, options?: RecordOptions) {
+    if (this.disposed) return;
+    const { plan, project, library, backing } = mix;
+    if (session().library !== library) return this.release();
+    if (!this.plan) this.install(mix);
     if (options) {
       const recorder = (this.recorder = new Recorder(options, this.info, this.prefs));
-      const pool = Array.from({ length: 8 }, () => recorder.page());
+      const pool = recorder.reserve();
       this.post({ type: 'take', take: recorder.take, pool }, pool.flatMap(postTransfers));
       this.monitor(options.monitorLevel, options.monitorMap);
       recordingPeaks.clear();
@@ -389,16 +520,18 @@ class Driver {
     } else this.playPlan(plan);
     this.change = useConsole.subscribe((now, prev) => {
       if (this.disposed) return;
-      if (now.listen !== prev.listen) this.setTap();
       if (now.library !== prev.library) {
         this.interrupt();
         return;
       }
-      if (now.project === prev.project || !backing || this.renderFrame) return;
-      this.renderFrame = requestAnimationFrame(() => {
-        this.renderFrame = 0;
-        void this.update().catch(this.fail);
-      });
+      if (now.project === prev.project || !backing) return;
+      // While stopped, coalesce every control edit into the revision
+      // sent at the next Play. Changing actual media still releases I/O.
+      if (this.parked) return;
+      // Send the control change in this event, before React paints. A
+      // background tab can go seconds without a frame. If new media is
+      // still being prepared, update() coalesces to the latest revision.
+      void this.update().catch(this.fail);
     });
     if (backing && (session().project !== project || session().library !== library)) await this.update();
   }
@@ -414,16 +547,14 @@ class Driver {
         this.pendingMix = false;
         const { project, library } = session();
         const plan = sessionPlan(backingProject(project, library, transport().recording), library, this.ctx.sampleRate);
+        const delta = planChanges(plan, this.plan);
         let additions: Bank;
-        if ([...neededMedia(plan)].some((id) => !this.bank.has(id))) {
+        if ([...neededMedia(delta)].some((id) => !this.bank.has(id))) {
           additions = await prepareBank(plan, library, this.controller.signal, () => {}, this.bank);
           if (this.disposed) return;
           for (const [id, value] of additions) this.bank.set(id, value);
         }
-        this.post(
-          { type: 'mix', plan: planChanges(plan, this.plan), additions },
-          additions ? transferBank(additions) : [],
-        );
+        this.post({ type: 'mix', plan: delta, additions }, additions ? transferBank(additions) : []);
         this.plan = plan;
       } while (this.pendingMix && !this.disposed);
     } finally {
@@ -431,17 +562,59 @@ class Driver {
     }
   }
 
-  private playPlan(plan: Plan) {
-    let frame = Math.round(transport().seconds * plan.rate);
+  private firstFrame(plan: Plan) {
+    let frame = samples(transport().seconds, plan.rate);
     if (plan.loop && (frame >= plan.end || frame < plan.start)) frame = plan.start;
     else if (frame >= plan.frames) frame = 0;
+    return frame;
+  }
+  private playPlan(plan: Plan) {
+    const frame = this.firstFrame(plan);
     this.post({ type: 'play', frame });
     set({ phase: 'playing', progress: 0, seconds: frame / plan.rate });
+  }
+  // Stop rewinds. Keep a playback-only graph suspended briefly for a
+  // repeat take. Other modes, device changes, media changes and pagehide
+  // dispose it immediately. A microphone is never parked.
+  rewind() {
+    if (this.parked) return true;
+    if (this.capture || !this.plan || this.updating || !['playing', 'paused'].includes(transport().phase)) return false;
+    this.parked = true;
+    this.reportOutput();
+    this.post({ type: 'pause' });
+    set({ phase: 'idle' });
+    silenceLevels();
+    void this.ctx.suspend().catch(this.fail);
+    releaseAudioSession(this.interrupt);
+    this.timer = window.setTimeout(() => this.release(), 15000);
+    return true;
+  }
+  restart() {
+    if (!this.parked || !currentDevice(this.ctx) || this.ctx.state === 'closed') return false;
+    const { project, library } = session();
+    const plan = sessionPlan(project, library, this.ctx.sampleRate);
+    if (plan !== this.plan) {
+      const delta = planChanges(plan, this.plan);
+      for (const id of neededMedia(delta)) if (!this.bank.has(id)) return false;
+      this.post({ type: 'mix', plan: delta });
+      this.plan = plan;
+    }
+    this.parked = false;
+    window.clearTimeout(this.timer);
+    this.timer = 0;
+    claimAudioSession('playback', this.interrupt);
+    set({ phase: 'preparing' });
+    void resumeOutput(this.ctx)
+      .then(() => {
+        if (!this.disposed) this.playPlan(this.plan);
+      })
+      .catch(this.fail);
+    return true;
   }
   async resume() {
     try {
       await resumeOutput(this.ctx);
-      if (!this.disposed) {
+      if (!this.disposed && !this.parked) {
         this.post({ type: 'resume' });
         set({ phase: 'playing' });
       }
@@ -450,13 +623,19 @@ class Driver {
     }
   }
   pause() {
+    this.reportOutput();
     this.post({ type: 'pause' });
     set({ phase: 'paused' });
     silenceLevels();
     void this.ctx.suspend().catch(this.fail);
   }
   seek(seconds: number) {
-    this.post({ type: 'seek', frame: Math.round(seconds * this.ctx.sampleRate) });
+    if (this.parked) return;
+    this.post({
+      type: 'seek',
+      frame: samples(seconds, this.ctx.sampleRate),
+      playing: transport().phase === 'playing',
+    });
   }
 
   stop(warning = '') {
@@ -506,11 +685,13 @@ class Driver {
     switch (data.type) {
       case 'loaded':
         this.order = data.order;
+        this.graphReady?.();
         break;
       case 'latency':
         this.measured?.(data.input);
         break;
       case 'clock': {
+        if (this.parked || data.serial !== this.serial) break;
         const rate = this.ctx.sampleRate;
         if (this.capture && data.channels && data.channels !== this.capturedInput) {
           this.capturedInput = data.channels;
@@ -541,7 +722,7 @@ class Driver {
           }
         }
         set({
-          ...((data.playing && status.phase !== 'paused') ||
+          ...((data.playing && (status.phase === 'playing' || status.phase === 'recording')) ||
           (!data.playing && !this.capture && status.phase === 'paused')
             ? { seconds: Math.max(0, data.position / rate) }
             : {}),
@@ -556,25 +737,34 @@ class Driver {
         break;
       }
       case 'tap': {
+        const size = data.block[0].length;
         const recycle = (block: Planes) => {
-          if (!this.disposed && block.length === 2) this.post({ type: 'recycle', block }, postTransfers(block));
+          if (this.disposed) return;
+          if (!block.length) block = [new Float32Array(size), new Float32Array(size)];
+          if (block.length === 2) this.post({ type: 'recycle', block }, postTransfers(block));
         };
-        if (tap && data.channel === tapSource()) tap.callback(data.block, this.ctx.sampleRate, recycle);
+        if (tap && data.channel === tapSource())
+          tap.engine.acceptPooled(data.block, this.ctx.sampleRate, recycle, data.end);
         else recycle(data.block);
         break;
       }
+      case 'meterGap':
+        tap?.engine.reset();
+        warn('Meters fell behind and restarted. This does not affect the recorded audio.');
+        break;
       case 'page':
         if (this.recorder) {
           this.recorder.write(data.page, data.length);
           try {
             const page = this.recorder.page();
-            this.post({ type: 'spare', page }, postTransfers(page));
+            if (page) this.post({ type: 'spare', page }, postTransfers(page));
           } catch {
             this.stop('Insufficient memory to continue recording.');
           }
         }
         break;
       case 'end':
+        if (data.serial !== this.serial || transport().phase !== 'playing') break;
         set({ seconds: data.position / this.ctx.sampleRate });
         this.pause();
         break;
@@ -589,6 +779,12 @@ class Driver {
   }
 }
 
+export function stageConsole() {
+  const { project, library } = session();
+  if (!library.size || current) return;
+  return stageMedia(sessionPlan(project, library, 48000), library, () => !!current || library !== session().library);
+}
+
 export function toggleConsole() {
   if (useAppStore.getState().isProcessing || !session().duration) return;
   const { phase } = transport();
@@ -596,6 +792,8 @@ export function toggleConsole() {
   else if (phase === 'paused' && current) void current.resume();
   else if (phase === 'preparing') current?.release();
   else if (phase === 'idle') {
+    if (current?.restart()) return;
+    current?.release();
     current = new Driver(false);
     void current.start(devices());
   }
@@ -608,7 +806,7 @@ export function seek(seconds: number) {
 }
 export function stopConsole(reset = false) {
   if (transport().phase === 'saving') return;
-  current?.stop();
+  if (!reset || !current?.rewind()) current?.stop();
   if (reset && !recordingPhase(transport().phase))
     seek(session().project.loop ? (session().project.range?.start ?? 0) : 0);
 }

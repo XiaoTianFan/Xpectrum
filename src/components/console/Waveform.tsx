@@ -3,6 +3,25 @@ import { peakColumns } from '../../lib/analysis/waveform';
 import type { PcmAudio } from '../../lib/dsp/pcm';
 import { clamp, dbToGain } from '../../lib/console/model';
 
+// A frame budget for the entire timeline, including simultaneous resizes
+// and zooms. A per-clip budget multiplies a 3 ms task by the track count.
+type Draw = (deadline: number) => boolean;
+const jobs = new Set<Draw>();
+let pending = 0;
+function paint() {
+  pending = 0;
+  const deadline = performance.now() + 4;
+  for (const draw of jobs) {
+    if (draw(deadline)) jobs.delete(draw);
+    if (performance.now() >= deadline) break;
+  }
+  if (jobs.size) pending = requestAnimationFrame(paint);
+}
+function queue(draw: Draw) {
+  jobs.add(draw);
+  if (!pending) pending = requestAnimationFrame(paint);
+}
+
 // The canvas covers the visible interval plus an overscan gutter, never
 // the width of a highly zoomed timeline. Translating a visible clip
 // without changing its source window does not rescan the waveform.
@@ -33,13 +52,12 @@ export const Waveform = memo(function Waveform({
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ctx = el.getContext('2d');
-    let frame = 0;
-    const draw = () => {
-      cancelAnimationFrame(frame);
+    let job: Draw;
+    const draw = ([{ contentRect: bounds }]: ResizeObserverEntry[]) => {
+      if (job) jobs.delete(job);
       const pixel = Math.min(devicePixelRatio, 2);
-      const w = (el.width = Math.max(1, Math.round(el.clientWidth * pixel))),
-        h = (el.height = Math.max(1, Math.round(el.clientHeight * pixel)));
+      const w = Math.max(1, Math.round(bounds.width * pixel)),
+        h = Math.max(1, Math.round(bounds.height * pixel));
       const start = from / scale,
         stop = Math.min(duration, to / scale);
       if (stop <= start || !audio.length) return;
@@ -49,13 +67,18 @@ export const Waveform = memo(function Waveform({
       };
       const columns = peakColumns(audio, view, w);
       const factor = dbToGain(gain) * h * 0.49;
-      ctx.fillStyle = color;
-      let pass = 0;
-      function plot() {
-        const now = performance.now();
+      let ctx: CanvasRenderingContext2D;
+      job = (deadline) => {
+        if (!ctx) {
+          el.width = w;
+          el.height = h;
+          ctx = el.getContext('2d');
+          if (!ctx) return true;
+          ctx.fillStyle = color;
+        }
         for (;;) {
           const part = columns.next();
-          if (part.done === true) return;
+          if (part.done === true) return true;
           const { x, lows, highs } = part.value;
           for (let i = 0; i < lows.length; i++) {
             const time = start + ((x + i) * (stop - start)) / w;
@@ -66,20 +89,32 @@ export const Waveform = memo(function Waveform({
               y1 = Math.max(0, highs[i]) * k;
             ctx.fillRect(x + i, h / 2 - y1, 1, Math.max(pixel * 0.65, y1 - y0));
           }
-          if ((++pass & 3) === 0 && performance.now() - now > 3) {
-            frame = requestAnimationFrame(plot);
-            return;
-          }
+          if (performance.now() >= deadline) return false;
         }
-      }
-      plot();
+      };
+      queue(job);
     };
-    const observer = new ResizeObserver(draw);
+    const size = new ResizeObserver(draw);
+    // Don't index PCM or retain a full bitmap for every offscreen take.
+    // Keep a few extra lanes on either side to absorb short scrolls.
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) size.observe(el);
+        else {
+          size.disconnect();
+          if (job) jobs.delete(job);
+          job = undefined;
+          el.width = el.height = 0;
+        }
+      },
+      { root: el.closest('.arrange-scroll'), rootMargin: '220px 400px' },
+    );
     observer.observe(el);
     return () => {
-      cancelAnimationFrame(frame);
+      if (job) jobs.delete(job);
+      size.disconnect();
       observer.disconnect();
     };
   }, [audio, offset, duration, from, to, scale, color, gain, fadeIn, fadeOut]);
-  return <canvas ref={ref} style={{ left: from, width: to - from }} />;
+  return <canvas ref={ref} width={0} height={0} style={{ left: from, width: to - from }} />;
 });

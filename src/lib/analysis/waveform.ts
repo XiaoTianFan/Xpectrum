@@ -28,10 +28,13 @@ export function* peakColumns(audio: PcmAudio, view: SpectrogramTimeView, width: 
   preview?:{from:number;part:Float32Array[];length:number}) {
   const start = view.startX * audio.length;
   const step = (view.endX - view.startX) * audio.length / width;
+  // The caller can only yield to the browser between chunks. At fit zoom
+  // even 128 pixels might have to index millions of samples on first draw.
+  const batch = Math.max(1, Math.min(128, Math.floor(262144 / Math.max(1, step))));
   const at=(x:number)=>remap?Math.max(0,remap((start+step*x)/audio.length)*audio.length):start+step*x;
   for (const [channel, pages] of audio.planes.entries()) {
-    for (let x = 0; x < width; x += 128) {
-      const lows = new Float32Array(Math.min(128, width - x)), highs = new Float32Array(lows.length);
+    for (let x = 0; x < width; x += batch) {
+      const lows = new Float32Array(Math.min(batch, width - x)), highs = new Float32Array(lows.length);
       for (let i = 0; i < lows.length; i++) {
         // For the fast preview the cursor block already has actual PCM.
         // Elsewhere project cached source extrema until the worker finishes.
@@ -55,9 +58,12 @@ export function* peakColumns(audio: PcmAudio, view: SpectrogramTimeView, width: 
           const at = j % PAGE_SIZE;
           if (!(at % group) && j + group <= b) {
             const peaks = index(page);
-            lo = Math.min(lo, peaks[at / group * 2]);
-            hi = Math.max(hi, peaks[at / group * 2 + 1]);
-            j += group;
+            const end = Math.min(peaks.length, 2 * Math.floor((at + b - j) / group));
+            for (let p = at / group * 2; p < end; p += 2) {
+              lo = Math.min(lo, peaks[p]);
+              hi = Math.max(hi, peaks[p + 1]);
+              j += group;
+            }
           } else {
             lo = Math.min(lo, page[at]);
             hi = Math.max(hi, page[at]);

@@ -236,6 +236,28 @@ test('fader messages omit unchanged clip lists and still reconcile lane moves an
   mixer.process(0, 128);
   near(mixer.master.left[127], 0.5);
 });
+test('dragging a clip sends only the affected lane and no unrelated insert changes', () => {
+  const { p, lib, a } = fixture();
+  const first = sessionPlan(p, lib, rate);
+  assert.equal(sessionPlan(p, lib, rate), first);
+  for (const patch of [
+    { start: 0.8 },
+    { offset: 0.1 },
+    { gain: -4 },
+    { fadeIn: 0.05 },
+    { fadeOut: 0.02 },
+    { muted: true },
+  ]) {
+    const changed = { ...p, clips: [{ ...p.clips[0], ...patch }, p.clips[1]] };
+    const plan = sessionPlan(changed, lib, rate);
+    const revision = structuredClone(planChanges(plan, first));
+    assert.deepEqual(
+      revision.channels.map((c) => c.id),
+      [a.id],
+    );
+    assert.deepEqual(mergeChanges(first, revision), buildPlan(changed, lib, rate));
+  }
+});
 test('seek into a dense arrangement keeps active overlapping clips and skips earlier cuts', () => {
   const { p, lib, a, bank } = fixture();
   const pieces = Array.from({ length: 1000 }, (_, i) => ({ ...newClip(a.id, 0, i / 1000), length: 0.001 }));
@@ -247,6 +269,32 @@ test('seek into a dense arrangement keeps active overlapping clips and skips ear
   }
 });
 
+test('gain ramps follow linear dB at each frame and repeat bit exactly across seeks and callback sizes', () => {
+  const { a, b, bank, graph } = fixture();
+  b.mute = true;
+  const start = 127,
+    end = rate - 21;
+  a.mix.curves.gain = [
+    { time: start / rate, value: -90 },
+    { time: end / rate, value: 12 },
+  ];
+  const plan = graph();
+  const mix = new Mixer(plan, bank, rate);
+  mix.process(0, rate);
+  const other = new Mixer(plan, bank);
+  for (let at = 0; at < rate; at += 213) {
+    const size = Math.min(rate - at, 213);
+    other.process(at, size);
+    for (let i = 0; i < size; i++) {
+      const frame = at + i;
+      const sample = mix.master.left[frame];
+      const expected =
+        frame <= start ? 0 : 0.5 * 10 ** ((-90 + 102 * Math.min(1, (frame - start) / (end - start))) / 20);
+      assert.ok(Math.abs(sample - expected) < 3e-14);
+      assert.equal(other.master.left[i], sample);
+    }
+  }
+});
 test('a selected bus range nulls against a full render including prior delay, EQ and compressor history', () => {
   const { a, bus, bank, graph } = fixture();
   a.output = bus.id;
@@ -301,4 +349,154 @@ test('moving delay time retains the line, and changing EQ does not step the outp
   let largest = 0;
   for (let i = 1; i < 2048; i++) largest = Math.max(largest, Math.abs(mixer.master.left[i] - mixer.master.left[i - 1]));
   assert.ok(largest < 0.025);
+});
+
+test('half-frame placements preserve both end samples and do not slip after repeated sub-frame splits', () => {
+  const { p, lib, bank, graph, a } = fixture();
+  const data = bank.get(0)[0];
+  for (let i = 0; i < rate; i++) data[i] = i + 1;
+  for (const first of [0, 9, rate * 7, 23 * 3600 * rate]) {
+    const origin = (first + 0.5) / rate;
+    const cut = { ...p.clips[0], start: origin };
+    p.clips = [cut];
+    const whole = graph();
+    const t = whole.channels.find((c) => c.id === a.id).voices[0];
+    assert.equal(t.first, first + 1);
+    assert.equal(t.delta, -t.first);
+    assert.equal(t.last, first + 1 + rate);
+    const split = splitClip(p, lib, cut.id, origin + 0.211234);
+    const split2 = splitClip(split, lib, split.clips.at(-1).id, origin + 0.61801);
+    const plan = buildPlan(split2, lib, rate);
+    const parts = plan.channels.find((c) => c.id === a.id).voices;
+    assert.deepEqual(
+      parts.map((v) => v.delta),
+      [t.delta, t.delta, t.delta],
+    );
+    const mixer = new Mixer(plan, bank);
+    for (const j of [t.first, parts[1].first, parts[2].first, t.last]) {
+      mixer.process(j - 1, 2);
+      assert.equal(mixer.master.left[0], j - t.first);
+      assert.equal(mixer.master.left[1], j === t.last ? 0 : j - t.first + 1);
+    }
+  }
+});
+
+test('a live routing revision can add, reorder, change just one curve, clear it, bypass FX, delete and undo', () => {
+  const { p, lib, bank, a, b, bus, aux } = fixture();
+  const mix = { ...a.mix, curves: { gain: [{ time: 0, value: 3 }], pan: [{ time: 1, value: -20 }] } };
+  const patched = (next: typeof mix) => ({ ...p, tracks: p.tracks.map((t) => (t === a ? { ...t, mix: next } : t)) });
+  let current = sessionPlan(patched(mix), lib, rate);
+  const initial = structuredClone(current);
+  const mixer = new Mixer(initial, bank);
+  const publish = (project: typeof p) => {
+    const next = sessionPlan(project, lib, rate);
+    const revision = structuredClone(planChanges(next, current));
+    const applied = mergeChanges(mixer.plan, revision);
+    assert.deepEqual(applied, next);
+    mixer.update(applied);
+    mixer.process(0, 480);
+    assert.ok(Number.isFinite(mixer.master.left[479]));
+    current = next;
+    return revision;
+  };
+  const alternate = { ...mix, curves: { ...mix.curves, gain: [{ time: 0, value: 1 }] } };
+  const delta = publish(patched(alternate));
+  assert.deepEqual(delta.channels, [{ id: a.id, strip: { curves: { gain: alternate.curves.gain } } }]);
+  assert.equal(mixer.plan.channels[0].strip.curves.pan, initial.channels[0].strip.curves.pan);
+  const clean = { ...alternate, curves: { ...alternate.curves, gain: [] } };
+  assert.deepEqual(publish(patched(clean)).channels[0].strip.curves, { gain: [] });
+  const fx = { ...clean, fx: { ...mix.fx, highpass: 100, mid: -3 } };
+  publish(patched(fx));
+  publish(patched({ ...fx, fx: { ...fx.fx, enabled: false } }));
+  const extra = newTrack('bus', 2);
+  const routed = {
+    ...p,
+    tracks: [b, { ...a, output: extra.id }, { ...extra, output: bus.id }, aux, bus, p.tracks.at(-1)],
+  };
+  assert.ok(publish(routed).order);
+  assert.ok(publish(removeTrack(routed, extra.id)).order);
+  publish(routed);
+  publish(patched(mix));
+  assert.deepEqual(mixer.plan, initial);
+});
+
+test('seeking reuses every strip and clears compressor, crossfade, room and delay memory exactly', () => {
+  const { a, b, bank, graph } = fixture();
+  b.mute = true;
+  Object.assign(a.mix.fx, {
+    highpass: 20,
+    mid: 2,
+    ratio: 4,
+    threshold: -30,
+    delayMs: 8,
+    echo: 54,
+    feedback: 77,
+    room: 25,
+    makeup: 2,
+  });
+  const mixer = new Mixer(graph(), bank);
+  const channels = mixer.channels;
+  for (let i = 0; i < 90; i++) mixer.process(128 * i, 128);
+  // Interrupt a live transition in every stateful stage.
+  Object.assign(a.mix.fx, { highpass: 42, mid: -6, delayMs: 40, echo: 65, room: 30, makeup: -4 });
+  a.mix.gain = -9;
+  const plan = graph();
+  mixer.update(plan);
+  mixer.process(1024, 111);
+  mixer.update(plan, true);
+  const clean = new Mixer(plan, bank);
+  assert.equal(mixer.channels, channels);
+  for (let i = 0; i < 22; i++) {
+    clean.process(3000 + i * 257, 257);
+    mixer.process(3000 + i * 257, 257);
+    for (const name of ['left', 'right'] as const)
+      assert.deepEqual(mixer.master[name].subarray(0, 257), clean.master[name].subarray(0, 257));
+  }
+});
+
+test('silent lanes sleep only after the filters, compressor and longest delay have drained', () => {
+  const { p, a, bank, lib, graph } = fixture();
+  Object.assign(a.mix.fx, {
+    highpass: 52,
+    mid: -5,
+    ratio: 4,
+    threshold: -30,
+    release: 32,
+    echo: 68,
+    feedback: 7,
+    delayMs: 102,
+    room: 27,
+    decay: 0.15,
+  });
+  const length = rate * 6;
+  const input = new Float32Array(length);
+  input.fill(0.7, 0, 1536);
+  input.fill(0.4, length - 1536);
+  bank.set(0, [input]);
+  lib.get(0).buffer = PcmAudio.fromChannels([input], rate);
+  p.clips = [newClip(a.id, 0)];
+  const continuous = new Mixer(graph(), bank);
+  const short = 1536 / rate;
+  p.clips[0].length = short;
+  p.clips.push({ ...newClip(a.id, 0, 6 - short), offset: 6 - short });
+  const gaps = new Mixer(graph(), bank);
+  let slept = 0,
+    echo = 0,
+    delta = 0;
+  for (let i = 0; i < length; i += 128) {
+    continuous.process(i, 128);
+    gaps.process(i, 128);
+    if (!gaps.nodes.get(a.id).dirty) slept++;
+    for (let j = 0; j < 128; j++) {
+      if (i > rate * 0.102 && i < rate * 0.125) echo = Math.max(echo, Math.abs(gaps.master.left[j]));
+      delta = Math.max(
+        delta,
+        Math.abs(gaps.master.left[j] - continuous.master.left[j]),
+        Math.abs(gaps.master.right[j] - continuous.master.right[j]),
+      );
+    }
+  }
+  assert.ok(echo > 0.001);
+  assert.ok(slept > rate / 128);
+  assert.ok(delta < 1e-25, 'peak difference ' + delta);
 });

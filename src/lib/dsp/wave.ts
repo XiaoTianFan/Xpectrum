@@ -23,9 +23,10 @@ function sampleReader(wave: Wave) {
 
 // Deinterleave one channel directly into history storage. The extra STFT
 // samples at a block's right edge are read-only and never enter a page twice.
-export function waveChannel(wave: Wave, bytes: DataView, channel: number) {
+export function waveChannel(wave: Wave, bytes: DataView, channel: number, shared = false) {
   const { stride, bits, float } = wave;
-  const pcm = new Float32Array(bytes.byteLength / stride);
+  const length = bytes.byteLength / stride;
+  const pcm = shared ? new Float32Array(new SharedArrayBuffer(length * 4)) : new Float32Array(length);
   let i = channel * (bits / 8);
   const sample = sampleReader(wave);
   if (float) {

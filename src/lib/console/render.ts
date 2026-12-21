@@ -1,42 +1,94 @@
-import { clamp, dbToGain, MASTER, valueAt, type Point, type Region } from './model';
-import { curveFrames, type Channel, type Plan, type Voice } from './graph';
-import { Rack } from './inserts';
+import { clamp, dbToGain, MASTER, mutedDb, type Point, type Region } from './model';
+import { curveFrames, samples, type Channel, type Plan, type Voice } from './graph';
+import { Readers, type Media, type Reader } from './source';
+import { Rack, hasInsert } from './inserts';
 
 export type Planes = Float32Array[];
-export type Bank = Map<number, Planes>;
+export type Bank = Map<number, Media>;
 export type MonitorRoute = { track: string; left: number; right: number };
 export type LiveInput = { routes: MonitorRoute[]; input: Planes; offset: number; gain: number; change: number };
 type Feed = { to: ChannelBuffer; pre: boolean; level: number; current: number };
-type Windowed = Voice & { left: Float32Array; right: Float32Array };
+type Windowed = Voice & { reader: Reader };
 
 // Unity centre, identical to Editor for both stereo and dual-mono.
 // Pan attenuates only the opposite side, with a cosine taper.
 const side = (pan: number) => (pan <= 0 ? 1 : pan >= 100 ? 0 : Math.cos((pan * Math.PI) / 200));
 
 export function renderRange(plan: Plan, range?: Region) {
-  const first = range ? Math.max(0, Math.round(range.start * plan.rate)) : 0;
-  const end = range ? Math.min(plan.frames, Math.round(range.end * plan.rate)) : plan.frames;
+  const first = range ? Math.max(0, samples(range.start, plan.rate)) : 0;
+  const end = range ? Math.min(plan.frames, samples(range.end, plan.rate)) : plan.frames;
   if (end <= first) throw new Error('The selected range is outside the mix.');
   return { first, end };
 }
 
 // Stateful effects (including the linked compressor envelope) need the
 // signal leading up to the cut. Warm them without allocating output pages.
+export function needsPreroll(plan: Plan) {
+  return plan.channels.some((c) => {
+    const f = c.strip.fx;
+    return f.enabled && (f.highpass || f.bass || f.mid || f.treble || f.ratio > 1 || f.room || f.echo);
+  });
+}
+
 export function warmInserts(mixer: Mixer, first: number, step: (n: number) => void) {
-  if (
-    !first ||
-    !mixer.plan.channels.some((c) => {
-      const f = c.strip.fx;
-      return f.enabled && (f.highpass || f.bass || f.mid || f.treble || f.ratio > 1 || f.room || f.echo);
-    })
-  )
-    return;
+  if (!first || !needsPreroll(mixer.plan)) return;
   const block = mixer.capacity;
-  for (let i = 0; i < first; i += block) {
+  let earliest = first;
+  for (const channel of mixer.plan.channels)
+    for (const voice of channel.voices) earliest = Math.min(earliest, voice.first);
+  for (let i = earliest - (earliest % block); i < first; i += block) {
     mixer.process(i, Math.min(block, first - i));
     if (i % (block * 64) === 0) step(i);
   }
   for (const c of mixer.channels) c.peakL = c.peakR = 0;
+}
+
+// Resolve the first segment once per block. Evaluate at absolute frames
+// (not elapsed wall time) to keep offline and live automation identical
+// even when a clip crosses an arbitrary quantum or two points coincide.
+function automation(points: Point[], target: Float64Array, time: number, count: number, gain: boolean) {
+  let lo = 0,
+    hi = points.length;
+  while (lo < hi) {
+    const k = (lo + hi) >>> 1;
+    if (points[k].time <= time) lo = k + 1;
+    else hi = k;
+  }
+  let i = 0;
+  if (time <= points[0].time) {
+    i = Math.min(count, points[0].time - time + 1);
+    target.fill(gain ? dbToGain(points[0].value) : points[0].value, 0, i);
+  }
+  while (i < count) {
+    while (hi < points.length && points[hi].time <= time + i) hi++;
+    const a = points[hi - 1],
+      b = points[hi];
+    const stop = b ? Math.min(count, b.time - time) : count;
+    if (!b || b.value === a.value) {
+      target.fill(gain ? dbToGain(a.value) : a.value, i, stop);
+      i = stop;
+      continue;
+    }
+    const slope = (b.value - a.value) / (b.time - a.time);
+    const base = time - a.time;
+    if (gain) {
+      // A linear dB segment is a geometric amplitude series. Anchor to
+      // the point every 64 samples to bound rounding error and reproduce
+      // the same output across arbitrary seek and block boundaries.
+      const unit = Math.LN10 / 20;
+      const multiplier = Math.exp(slope * unit);
+      for (; i < stop; ) {
+        const anchor = base + i - ((base + i) % 64);
+        const until = Math.min(stop, anchor + 64 - base);
+        let level = Math.exp((a.value + slope * anchor) * unit);
+        for (let k = anchor; k < base + i; k++) level *= multiplier;
+        for (; i < until; i++) {
+          target[i] = a.value + slope * (base + i) <= mutedDb ? 0 : level;
+          level *= multiplier;
+        }
+      }
+    } else for (; i < stop; i++) target[i] = a.value + slope * (base + i);
+  }
 }
 
 export class ChannelBuffer {
@@ -59,13 +111,28 @@ export class ChannelBuffer {
   private muteTarget = 1;
   private ramp = 0;
   private gain: Point[] = [];
+  private gainPoints?: Point[];
+  private panPoints?: Point[];
   private pan: Point[] = [];
   private position = 0;
+  private gainValues?: Float64Array;
+  private panValues?: Float64Array;
+  private hasEffects = false;
+  private tail = false;
+  dirty = 0;
+  clear() {
+    if (this.dirty) {
+      this.left.fill(0, 0, this.dirty);
+      this.right.fill(0, 0, this.dirty);
+      this.dirty = 0;
+    }
+  }
 
   constructor(
     readonly id: string,
     private rate: number,
     block: number,
+    private readonly readers: Readers,
   ) {
     this.left = new Float64Array(block);
     this.right = new Float64Array(block);
@@ -78,14 +145,17 @@ export class ChannelBuffer {
     if (reset || key !== this.rackKey) {
       this.rack.configure(m.fx, reset);
       this.rackKey = key;
+      const f = m.fx;
+      // A live transition or a tail must always finish, including after
+      // the last voice stops. Fresh, silent strips need no filter passes.
+      this.hasEffects = !reset || hasInsert(f);
+      this.tail = !reset;
     }
     if (this.windows !== c.voices) {
       this.windows = c.voices;
       this.voices = c.voices
         .map((v) => {
-          const source = bank.get(v.source);
-          if (!source) throw new Error('A clip has no prepared audio.');
-          return { ...v, left: source[0], right: source[1] ?? source[0] };
+          return { ...v, reader: this.readers.get(bank.get(v.source)) };
         })
         .sort((a, b) => a.first - b.first);
       // Prefix maxima let us binary-search an arbitrary seek, including
@@ -98,30 +168,48 @@ export class ChannelBuffer {
       const old = this.feeds.find((f) => f.to.id === r.target && f.pre === r.pre);
       return { to: map.get(r.target), pre: r.pre, level: r.level, current: reset ? r.level : (old?.current ?? 0) };
     });
-    this.gain = curveFrames(m.curves.gain, this.rate);
-    this.pan = curveFrames(m.curves.pan, this.rate);
+    if (this.gainPoints !== m.curves.gain) this.gain = curveFrames((this.gainPoints = m.curves.gain), this.rate);
+    if (this.panPoints !== m.curves.pan) this.pan = curveFrames((this.panPoints = m.curves.pan), this.rate);
+    if (this.gain.length) this.gainValues ??= new Float64Array(this.left.length);
+    if (this.pan.length) this.panValues ??= new Float64Array(this.left.length);
     this.position = m.pan;
     this.baseGain = dbToGain(m.gain) * (m.invert ? -1 : 1);
     this.leftTarget = this.baseGain * (this.pan.length ? 1 : side(m.pan));
     this.rightTarget = this.baseGain * (this.pan.length ? 1 : side(-m.pan));
     this.muteTarget = c.muted ? 0 : 1;
-    if (reset) {
-      this.ramp = 0;
-      this.leftTrim = this.leftTarget;
-      this.rightTrim = this.rightTarget;
-      this.mute = this.muteTarget;
-      this.peakL = this.peakR = 0;
-    } else this.ramp = Math.max(1, Math.round(0.005 * this.rate));
+    if (reset) this.resetStrip();
+    else this.ramp = Math.max(1, Math.round(0.005 * this.rate));
+  }
+  private resetStrip() {
+    this.ramp = 0;
+    this.leftTrim = this.leftTarget;
+    this.rightTrim = this.rightTarget;
+    this.mute = this.muteTarget;
+    this.peakL = this.peakR = 0;
+  }
+  seek() {
+    this.resetStrip();
+    for (let i = 0; i < this.feeds.length; i++) this.feeds[i].current = this.feeds[i].level;
+    if (this.hasEffects) this.hasEffects = this.rack.reset();
+    this.tail = false;
   }
 
   private send(pre: boolean, n: number, ramp: number) {
     for (let j = 0; j < this.feeds.length; j++) {
       const f = this.feeds[j];
       if (f.pre !== pre || (!f.current && !f.level)) continue;
+      f.to.dirty = n;
       const l = f.to.left,
         r = f.to.right;
       let value = f.current;
-      const step = ramp ? (f.level - value) / ramp : 0;
+      if (!ramp) {
+        for (let i = 0; i < n; i++) {
+          l[i] += this.left[i] * value;
+          r[i] += this.right[i] * value;
+        }
+        continue;
+      }
+      const step = (f.level - value) / ramp;
       for (let i = 0; i < n; i++) {
         if (i < ramp) value += step;
         l[i] += this.left[i] * value;
@@ -134,6 +222,10 @@ export class ChannelBuffer {
   process(time: number, n: number) {
     const l = this.left,
       r = this.right;
+    if (!this.ramp && !this.mute && !this.hasEffects) {
+      this.clear();
+      return;
+    }
     let lo = 0,
       hi = this.voices.length;
     if (hi > 4)
@@ -148,26 +240,80 @@ export class ChannelBuffer {
       const start = Math.max(time, v.first);
       const stop = Math.min(time + n, v.last);
       if (stop <= start) continue;
-      const delta = time + v.delta;
-      if (!v.fadeIn && !v.fadeOut) {
-        for (let i = start - time; i < stop - time; i++) {
-          l[i] += v.left[i + delta] * v.gain;
-          r[i] += v.right[i + delta] * v.gain;
+      this.dirty = n;
+      const reader = v.reader;
+      for (let pos = start; pos < stop; ) {
+        const frames = reader.read(pos + v.delta, stop - pos, v.last + v.delta);
+        const left = reader.left,
+          right = reader.right;
+        const delta = reader.offset - (pos - time);
+        const until = pos + frames - time;
+        if (pos - v.first >= v.fadeIn && v.last - (pos + frames) >= v.fadeOut) {
+          for (let i = pos - time; i < until; i++) {
+            l[i] += left[i + delta] * v.gain;
+            r[i] += right[i + delta] * v.gain;
+          }
+        } else {
+          for (let i = pos - time; i < until; i++) {
+            const a = time + i - v.first,
+              b = v.last - time - i - 1;
+            let gain = v.gain;
+            if (a < v.fadeIn) gain *= Math.sin((Math.PI * 0.5 * a) / v.fadeIn);
+            if (b < v.fadeOut) gain *= Math.sin((Math.PI * 0.5 * b) / v.fadeOut);
+            l[i] += left[i + delta] * gain;
+            r[i] += right[i + delta] * gain;
+          }
         }
-      } else {
-        for (let i = start - time; i < stop - time; i++) {
-          const a = time + i - v.first,
-            b = v.last - time - i - 1;
-          let gain = v.gain;
-          if (a < v.fadeIn) gain *= Math.sin((Math.PI * 0.5 * a) / v.fadeIn);
-          if (b < v.fadeOut) gain *= Math.sin((Math.PI * 0.5 * b) / v.fadeOut);
-          l[i] += v.left[i + delta] * gain;
-          r[i] += v.right[i + delta] * gain;
-        }
+        pos += frames;
       }
     }
-    this.rack.process(l, r, n);
     const ramp = this.ramp;
+    if (!this.dirty && !this.tail && !ramp) return;
+    if (this.hasEffects) {
+      const gap = !this.dirty;
+      this.dirty = n;
+      this.rack.process(l, r, n, gap);
+      this.tail = !gap || this.rack.ringing;
+    }
+    if (!ramp && !this.pan.length && this.mute === 1) {
+      const first = this.feeds[0];
+      const direct = this.feeds.length === 1 && !first.pre && first.current === 1 && first.level === 1;
+      let lp = this.peakL,
+        rp = this.peakR;
+      const a = this.leftTrim,
+        b = this.rightTrim;
+      if (this.gain.length) {
+        this.send(true, n, 0);
+        automation(this.gain, this.gainValues, time, n, true);
+        for (let i = 0; i < n; i++) {
+          const value = this.gainValues[i];
+          lp = Math.max(lp, Math.abs((l[i] *= a * value)));
+          rp = Math.max(rp, Math.abs((r[i] *= b * value)));
+        }
+        this.send(false, n, 0);
+      } else if (direct) {
+        const to = first.to;
+        to.dirty = n;
+        for (let i = 0; i < n; i++) {
+          const x = (l[i] *= a),
+            y = (r[i] *= b);
+          to.left[i] += x;
+          to.right[i] += y;
+          lp = Math.max(lp, Math.abs(x));
+          rp = Math.max(rp, Math.abs(y));
+        }
+      } else {
+        this.send(true, n, 0);
+        for (let i = 0; i < n; i++) {
+          lp = Math.max(lp, Math.abs((l[i] *= a)));
+          rp = Math.max(rp, Math.abs((r[i] *= b)));
+        }
+        this.send(false, n, 0);
+      }
+      this.peakL = lp;
+      this.peakR = rp;
+      return;
+    }
     if (this.mute !== 1 || this.muteTarget !== 1) {
       const change = ramp ? (this.muteTarget - this.mute) / ramp : 0;
       for (let i = 0; i < n; i++) {
@@ -180,6 +326,8 @@ export class ChannelBuffer {
     this.send(true, n, ramp);
     let lp = this.peakL,
       rp = this.peakR;
+    if (this.gain.length) automation(this.gain, this.gainValues, time, n, true);
+    if (this.pan.length) automation(this.pan, this.panValues, time, n, false);
     const dl = ramp ? (this.leftTarget - this.leftTrim) / ramp : 0,
       dr = ramp ? (this.rightTarget - this.rightTrim) / ramp : 0;
     for (let i = 0; i < n; i++) {
@@ -190,12 +338,12 @@ export class ChannelBuffer {
       let left = this.leftTrim,
         right = this.rightTrim;
       if (this.gain.length) {
-        const scale = dbToGain(valueAt(this.gain, time + i, 0));
+        const scale = this.gainValues[i];
         left *= scale;
         right *= scale;
       }
       if (this.pan.length) {
-        const pan = clamp(this.position + valueAt(this.pan, time + i, 0), -100, 100);
+        const pan = clamp(this.position + this.panValues[i], -100, 100);
         left *= side(pan);
         right *= side(-pan);
       }
@@ -221,18 +369,37 @@ export class Mixer {
   channels: ChannelBuffer[] = [];
   nodes = new Map<string, ChannelBuffer>();
   master: ChannelBuffer;
+  private readonly readers: Readers;
   constructor(
     public plan: Plan,
     public bank: Bank,
     readonly capacity = 2048,
   ) {
+    this.readers = new Readers(capacity);
     this.update(plan, true);
   }
   update(plan: Plan, reset = false) {
+    if (reset && this.plan === plan && this.master) {
+      // A seek changes the clock, never the routing or automation.
+      for (let i = 0; i < this.channels.length; i++) this.channels[i].seek();
+      return;
+    }
+    const previous = this.plan;
     this.plan = plan;
+    if (
+      !reset &&
+      plan.channels.length === this.channels.length &&
+      plan.channels.every((c, i) => this.channels[i].id === c.id)
+    ) {
+      for (let i = 0; i < this.channels.length; i++) {
+        const channel = plan.channels[i];
+        if (previous.channels[i] !== channel) this.channels[i].configure(channel, this.bank, this.nodes, false);
+      }
+      return;
+    }
     const map = new Map<string, ChannelBuffer>();
     this.channels = plan.channels.map((c) => {
-      const node = this.nodes.get(c.id) ?? new ChannelBuffer(c.id, plan.rate, this.capacity);
+      const node = this.nodes.get(c.id) ?? new ChannelBuffer(c.id, plan.rate, this.capacity, this.readers);
       map.set(c.id, node);
       return node;
     });
@@ -245,10 +412,7 @@ export class Mixer {
   process(time: number, n: number, live?: LiveInput) {
     if (n > this.capacity) throw new RangeError('Invalid render block size.');
     const channels = this.channels;
-    for (let i = 0; i < channels.length; i++) {
-      channels[i].left.fill(0, 0, n);
-      channels[i].right.fill(0, 0, n);
-    }
+    for (let i = 0; i < channels.length; i++) channels[i].clear();
     // Feed the real strip before inserts. Never route the monitored signal
     // back to the recorder or create a second path to the speakers.
     if (live)
@@ -258,6 +422,7 @@ export class Mixer {
         const left = live.input[route.left],
           right = live.input[route.right];
         if (!node || !left || !right) continue;
+        node.dirty = n;
         let gain = live.gain;
         for (let i = 0; i < n; i++) {
           gain += live.change;

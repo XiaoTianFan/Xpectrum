@@ -9,7 +9,7 @@ export type DeviceConfig = {
   latency: AudioContextLatencyCategory;
   compensate: boolean;
   offsetMs: number;
-  loopback?: { frames: number; rate: number; label: string };
+  loopback?: { frames: number; rate: number; label: string; timingKey?: string };
 };
 let config: DeviceConfig = {
   input: '',
@@ -33,11 +33,35 @@ export type RouteInfo = {
   input?: number;
   inputs?: number;
   inputRate?: number;
+  inputBits?: number;
   processing?: string[];
   label?: string;
+  timingKey?: string;
 };
 let last: RouteInfo;
 export const lastRoute = () => last;
+
+// These observations describe the audio device's output queue. They
+// cannot establish round-trip latency or tell us whether ADC data was lost.
+type PlaybackStats = { averageLatency: number; underrunDuration: number; underrunEvents: number };
+export function outputReport(ctx: AudioContext, latency: AudioContextLatencyCategory, recording: boolean) {
+  try {
+    const stats = (ctx as AudioContext & { playbackStats?: PlaybackStats }).playbackStats;
+    if (!stats || !Number.isFinite(stats.underrunEvents) || ctx.currentTime <= 0) return;
+    const { averageLatency, underrunDuration, underrunEvents } = stats;
+    return {
+      recording,
+      latency,
+      rate: ctx.sampleRate,
+      average: Number.isFinite(averageLatency) && averageLatency > 0 ? averageLatency : undefined,
+      duration: Number.isFinite(underrunDuration) && underrunDuration >= 0 ? underrunDuration : undefined,
+      underruns: underrunEvents,
+    };
+  } catch {
+    // Optional telemetry must never interfere with finishing a take.
+    return;
+  }
+}
 
 type RoutedContext = AudioContext & { setSinkId?: (id: string) => Promise<void>; sinkId?: string };
 type Picker = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo> };
@@ -59,6 +83,7 @@ export function createOutput(rate?: number, prefs = config) {
 
 export function describe(ctx: AudioContext, track?: MediaStreamTrack): RouteInfo {
   const settings = track?.getSettings() as MediaTrackSettings & { latency?: number };
+  const prefs = owner.get(ctx) ?? config;
   return (last = {
     rate: ctx.sampleRate,
     base: ctx.baseLatency,
@@ -67,8 +92,20 @@ export function describe(ctx: AudioContext, track?: MediaStreamTrack): RouteInfo
     ...(track && {
       inputs: settings?.channelCount,
       inputRate: settings?.sampleRate,
+      inputBits: settings?.sampleSize,
       input: settings?.latency,
       label: track.label,
+      // Two interfaces of the same model may have identical labels.
+      // Keep this comparison local to the tab, never in a session file.
+      timingKey: JSON.stringify([
+        settings?.deviceId,
+        settings?.groupId,
+        settings?.sampleRate,
+        (ctx as RoutedContext).sinkId ?? prefs.output,
+        prefs.outputPair,
+        prefs.latency,
+        Math.round((ctx.baseLatency || 0) * ctx.sampleRate),
+      ]),
       processing: [
         settings?.echoCancellation && 'echo cancellation',
         settings?.noiseSuppression && 'noise suppression',
@@ -160,13 +197,19 @@ export function constraints(prefs: DeviceConfig, maps = [prefs.inputMap]): Media
   };
 }
 
-export function correction(prefs: DeviceConfig, info: RouteInfo, overdub: boolean) {
+export function calibrated(prefs: DeviceConfig, info: RouteInfo) {
   const measured = prefs.loopback;
-  const estimate =
-    measured && measured.label === info.label && measured.rate === info.rate
-      ? measured.frames
-      : info.rate * ((info.base || 0) + (info.output || 0) + (info.input || 0));
-  return Math.round((overdub && prefs.compensate ? estimate : 0) + (info.rate * prefs.offsetMs) / 1000);
+  return (
+    !!measured && measured.label === info.label && measured.rate === info.rate && measured.timingKey === info.timingKey
+  );
+}
+
+export function correction(prefs: DeviceConfig, info: RouteInfo, overdub: boolean) {
+  const estimate = calibrated(prefs, info)
+    ? prefs.loopback.frames
+    : info.rate * ((info.base || 0) + (info.output || 0) + (info.input || 0));
+  const samples = (overdub && prefs.compensate ? estimate : 0) + (info.rate * prefs.offsetMs) / 1000;
+  return Math.sign(samples) * Math.round(Math.abs(samples)) || 0;
 }
 
 export function deviceError(error: unknown) {

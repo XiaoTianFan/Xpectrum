@@ -5,6 +5,7 @@ import { encodePcmWav } from '../../lib/exportAudio';
 import { MASTER, timecode, type Project } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
 import { mixRate, useTransport } from '../../lib/console/transport';
+import { warmMixdown } from '../../lib/console/prepare';
 import { useStudio, onConsole, newSession, openSession, popup, saveSession, mixdown } from '../../lib/console/actions';
 import { Dialog, Popover } from './Controls';
 import AudioSetup from './AudioSetup';
@@ -12,6 +13,7 @@ import './dialogs.css';
 
 const close = () => popup(null);
 function Mixdown() {
+  useEffect(warmMixdown, []);
   const project = useConsole((s) => s.project);
   const [track, setTrack] = useState(MASTER);
   const [rate, setRate] = useState(mixRate);

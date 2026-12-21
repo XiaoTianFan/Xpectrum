@@ -2,9 +2,9 @@ import type { AudioHistoryState } from '../store';
 import { BINS, BLOCK, frameCount, HOP_SIZE, WINDOW_SIZE } from './dsp/kernel';
 import { editSpans, FrameSpan } from './dsp/mask';
 import { bandRadius, checkBand, type BandCut } from './dsp/bandCut';
-import { PAGE_SIZE, PcmAudio } from './dsp/pcm';
+import { PAGE_SIZE, PcmAudio, sharedPCM } from './dsp/pcm';
 import type { Wave } from './dsp/wave';
-import { runJobs, JobProgress } from './dsp/pool';
+import { runJobs, prepareTail, finishAnalysis, JobProgress } from './dsp/pool';
 import { BlockResult, Gain, inputSpan, JobFactory } from './dsp/process';
 
 export { frameCount, WINDOW_SIZE, HOP_SIZE };
@@ -23,7 +23,8 @@ export interface Spectrogram {
   channels: number;
 }
 
-function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progress?: JobProgress, band?: BandCut) {
+function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progress?: JobProgress, band?: BandCut,
+  dispatch = runJobs) {
   const frames = frameCount(buffer.length);
   const jobs: JobFactory[] = [];
   for (const span of spans) {
@@ -45,12 +46,18 @@ function processSpans(buffer: PcmAudio, spans: FrameSpan[], gain?: Gain, progres
       }
       jobs.push(recycled => ({
         start: first, end, frames, sampleCount: buffer.length, sampleRate: buffer.sampleRate, gain, band,
-        samples: buffer.planes.map((_, c) => buffer.read(c, input.start, input.length, gain ? undefined : recycled?.[c])),
+        samples: buffer.planes.map((_, c) => {
+          if (!gain && !band) {
+            const view = buffer.sharedView(c, input.start, input.length);
+            if (view) return view;
+          }
+          return buffer.read(c, input.start, input.length, gain ? undefined : recycled?.[c]);
+        }),
       }));
       start = end;
     }
   }
-  return runJobs(jobs, progress);
+  return dispatch(jobs, progress);
 }
 
 function spectrumFromBlocks(buffer: PcmAudio, blocks: BlockResult[], previous?: Spectrogram): Spectrogram {
@@ -94,7 +101,9 @@ export async function analyzeWave(wave: Wave, read: (offset: number, bytes: numb
     const count = end === frames ? sampleCount - input.start : input.length;
     jobs.push(async () => ({
       start, end, frames, sampleRate, sampleCount, samples: [],
-      wave: { format: wave, bytes: await read(offset + input.start * stride, count * stride) },
+      // Decode directly into the final storage on the DSP lane. Copying a
+      // long WAV to shared memory on the page would stall the last frame.
+      wave: { format: wave, bytes: await read(offset + input.start * stride, count * stride), shared: sharedPCM },
     }));
   }
   const blocks = await runJobs(jobs, progress);
@@ -110,13 +119,95 @@ export async function analyzeWave(wave: Wave, read: (offset: number, bytes: numb
     bins: BINS, duration: audioBuffer.duration, sampleRate, channels };
 }
 
-export async function processAudioToSpectrogram(source: AudioBuffer | PcmAudio, progress?: JobProgress) {
+// Append only complete FFT windows. Keep a partially filled tile so
+// stopping a take needs at most the unprocessed tail, not another 2.73s
+// tile. The same peak and level layout is used by all Editor operations.
+function appendWindows(spectrum: Spectrogram, blocks: BlockResult[]) {
+  for (const block of blocks) {
+    let at = 0;
+    while (at < block.peaks.length) {
+      const index = Math.floor(spectrum.frames / BLOCK);
+      const dest = spectrum.frames % BLOCK;
+      const count = Math.min(BLOCK - dest, block.peaks.length - at);
+      if (!dest && count === BLOCK) {
+        const peakPower = Math.max(...block.peaks);
+        spectrum.tiles.push({ levels: block.levels, peaks: block.peaks, peakPower });
+      } else {
+        const tile = spectrum.tiles[index] ??= {
+          levels: new Uint16Array(BINS * BLOCK), peaks: new Float32Array(BLOCK), peakPower: 0,
+        };
+        tile.levels.set(block.levels.subarray(at * BINS, (at + count) * BINS), dest * BINS);
+        const peaks = block.peaks.subarray(at, at + count);
+        tile.peaks.set(peaks, dest);
+        tile.peakPower = Math.max(tile.peakPower, ...peaks);
+      }
+      spectrum.peakPower = Math.max(spectrum.peakPower, spectrum.tiles[index].peakPower);
+      spectrum.frames += count;
+      at += count;
+    }
+  }
+}
+
+export class GrowingSpectrum {
+  private readonly spectrum: Spectrogram = { frames: 0, peakPower: 0, channels: 0, tiles: [] };
+  private running?: Promise<void>;
+  private input?: PcmAudio;
+  private failed = false;
+
+  append(pages: Float32Array[][], rate: number, length: number) {
+    if (this.running || this.failed || length < WINDOW_SIZE) return;
+    prepareTail();
+    const start = this.spectrum.frames;
+    const end = frameCount(length);
+    if (end <= start) return;
+    this.input = PcmAudio.fromPages(pages, rate, length);
+    this.spectrum.channels = pages.length;
+    this.running = processSpans(this.input, [{ start, end }])
+      .then(results => appendWindows(this.spectrum, results))
+      .catch(() => { this.failed = true; })
+      .finally(() => { this.running = undefined; });
+  }
+
+  async completed(audio: PcmAudio) {
+    await this.running;
+    const source = this.input;
+    if (this.failed || !source || source.length > audio.length || audio.sampleRate !== source.sampleRate ||
+        audio.numberOfChannels !== source.numberOfChannels ||
+        source.planes.some((plane, i) => plane !== audio.planes[i])) return;
+    return this.spectrum;
+  }
+}
+
+export async function processAudioToSpectrogram(source: AudioBuffer | PcmAudio, progress?: JobProgress, growing?: GrowingSpectrum) {
   const audioBuffer = source instanceof PcmAudio ? source : PcmAudio.from(source);
   const { duration, sampleRate, numberOfChannels: channels } = audioBuffer;
   if (channels < 1 || channels > 2) throw new Error('Only mono and stereo audio are supported.');
   const frames = frameCount(audioBuffer.length);
-  const blocks = await processSpans(audioBuffer, [{ start: 0, end: frames }], undefined, progress);
-  const spectrogram = spectrumFromBlocks(audioBuffer, blocks);
+  const ready = await growing?.completed(audioBuffer);
+  progress?.signal.throwIfAborted();
+  const start = ready?.frames ?? 0;
+  const blocks = start < frames ? await processSpans(audioBuffer, [{ start, end: frames }], undefined, progress,
+    undefined, ready && frames - start <= PAGE_SIZE / HOP_SIZE ? finishAnalysis : runJobs) : [];
+  let spectrogram: Spectrogram;
+  if (!ready) spectrogram = spectrumFromBlocks(audioBuffer, blocks);
+  else {
+    spectrogram = { ...ready, tiles: ready.tiles.slice() };
+    // Finished tiles are immutable. Only the trailing tile can change.
+    if (start % BLOCK && blocks.length) {
+      const last = spectrogram.tiles.at(-1);
+      spectrogram.tiles[spectrogram.tiles.length - 1] = {
+        levels: last.levels.slice(), peaks: last.peaks.slice(), peakPower: last.peakPower,
+      };
+    }
+    appendWindows(spectrogram, blocks);
+    const size = frames % BLOCK;
+    if (size) {
+      const last = spectrogram.tiles.at(-1);
+      spectrogram.tiles[spectrogram.tiles.length - 1] = {
+        levels: last.levels.subarray(0, size * BINS), peaks: last.peaks.subarray(0, size), peakPower: last.peakPower,
+      };
+    }
+  }
   return { audioBuffer, spectrogram, frames, bins: BINS, duration, sampleRate, channels };
 }
 

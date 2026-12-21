@@ -8,6 +8,7 @@ import { session, change, setSession, restoreProject } from './session';
 import { levels, mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
 import { renderChannel } from './prepare';
 import { analyze } from './documents';
+import { GrowingSpectrum } from '../audioEngine';
 
 export type View = 'spectrogram' | 'console' | 'metering';
 type Studio = {
@@ -145,8 +146,9 @@ export async function editOutput(id: string, refresh = false) {
     return;
   await task('Opening ' + channel.name, async (signal, step) => {
     const plan = buildPlan(project, library, mixRate(), id);
-    const result = await renderChannel(plan, library, id, signal, (p) => step(p * 0.8));
-    const audio = await analyze(result.audio, channel.name + '.wav', signal, (p) => step(0.8 + p * 0.2));
+    const growing = new GrowingSpectrum();
+    const result = await renderChannel(plan, library, id, signal, (p) => step(p * 0.8), undefined, growing);
+    const audio = await analyze(result.audio, channel.name + '.wav', signal, (p) => step(0.8 + p * 0.2), growing);
     const revision = revisionOf(plan, library, id);
     signal.throwIfAborted();
     app.setIsProcessing(false);

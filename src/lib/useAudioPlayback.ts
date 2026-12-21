@@ -9,7 +9,7 @@ import { playbackDb } from './loudnessMatch';
 import { amplitude } from './playbackGain';
 import { playbackRegions, timelineMode } from './dsp/audition';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from './audioSession';
-import { PcmAudio, playbackUpdate } from './dsp/pcm';
+import { PcmAudio, playbackUpdate, playbackPages } from './dsp/pcm';
 import { RateWindow, sourceSample, type Speed } from './dsp/playbackRate';
 import { needsPlaybackWindow, PlaybackWindow } from './dsp/playbackWindow';
 import { PlaybackLoop, adjacentBoundary, selectionSpan, sharesTimeline, type PlaybackSource } from './dsp/playbackLoop';
@@ -367,23 +367,28 @@ function continueRecording(buffer: PcmAudio, loop: PlaybackLoop | null, monitorC
   const start=clock.start+shift;
   if (position<0 || (speed!==1 && start<0)) return false;
   const monitor = speed === 1 ? null : new RateWindow(source, start, speed, keepPitch, position);
-  const stream = monitor ?? new PlaybackWindow(source, position);
+  // A/B of recorded takes can adopt immutable pages and the new trim
+  // together. No queued page from the old recording can leak into it.
+  const paged = !monitor && !loop && position < buffer.length ? playbackPages(buffer) : undefined;
+  const stream = paged ? null : monitor ?? new PlaybackWindow(source, position);
   const blocks: { start: number; channels: Float32Array[] }[] = [];
-  for (let i = 0; i < (monitor ? 3 : 2); i++) {
+  for (let i = 0; stream && i < (monitor ? 3 : 2); i++) {
     const block = stream.next();
     if (!block) break;
     blocks.push(block);
   }
-  if (!blocks.length) return false;
+  if (!paged && !blocks.length) return false;
   const next = previous + 1;
   workletNode.port.postMessage({
     type: 'play', session: next, continueSession: previous, shift:speed===1 ? shift : 0, compare: !monitorChange && comparison.includes(clock.recording),
     gain: amplitude(playbackDb(useAppStore.getState())), eq: liveFilters(),
-    offsetSamples: position, streamLength: monitor?.length ?? source.length, blocks,
-  }, blocks.flatMap(block => block.channels.map(s => s.buffer as ArrayBuffer)));
+    offsetSamples: position,
+    ...(paged ? { length: buffer.length, pages: paged.pages, pageSize: paged.pageSize }
+      : { streamLength: monitor?.length ?? source.length, blocks }),
+  }, paged?.transfer ?? blocks.flatMap(block => block.channels.map(s => s.buffer as ArrayBuffer)));
   session = next;
   loadedBuffer = buffer;
-  resident = null;
+  resident = paged ? buffer : null;
   playbackWindow = stream;
   clock = { ...clock, session, warp:previewWarp(state), recording: activeRecording, source, position, start };
   return true;

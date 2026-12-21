@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, Headphones, HeadphoneOff, Mic, Square, Volume2 } from 'lucide-react';
 import { useAppStore } from '../../store';
 import {
+  calibrated,
   canSelectOutput,
   connectHardware,
   correction,
@@ -42,6 +43,32 @@ const close = () => {
   popup(null);
 };
 const ms = (time: number) => (time != null ? (time * 1000).toFixed(1) + ' ms' : 'Unavailable');
+
+function OutputReport() {
+  const report = useTransport((s) => s.report);
+  if (!report) return null;
+  const { recording, rate, latency, average, underruns, duration } = report;
+  return (
+    <div className="studio-note" aria-label="Console output report">
+      <strong>
+        Last Console {recording ? 'recording' : 'playback'} · {rate / 1000} kHz · {latency}
+      </strong>
+      <p>
+        {average !== undefined && <>Average output latency {ms(average)} · </>}
+        {underruns} output {underruns === 1 ? 'underrun' : 'underruns'}
+        {!!underruns && duration !== undefined && <> · {ms(duration)} total</>}
+      </p>
+      {!!underruns && (
+        <p>
+          The browser ran short of audio for the speakers.{' '}
+          {latency === 'interactive'
+            ? 'Try Balanced for more buffering at higher latency.'
+            : 'Try the device sample rate or reduce live effects.'}
+        </p>
+      )}
+    </div>
+  );
+}
 
 function useDevices() {
   const [list, set] = useState<MediaDeviceInfo[]>([]);
@@ -621,16 +648,30 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
                 Positive offsets place the take earlier. Compensation uses browser estimates unless you measure your
                 interface.
               </p>
+              {!!route?.inputRate && (
+                <p className="studio-note">
+                  Browser input {route.inputRate / 1000} kHz
+                  {!!route.inputBits && <> · {route.inputBits}-bit</>}
+                  {route.inputRate !== route.rate && <> · Converted to {route.rate / 1000} kHz</>}
+                </p>
+              )}
               {route && (
                 <p className="studio-note">
                   Input {ms(route.input)} · Buffer {ms(route.base)} · Output {ms(route.output)} · Overdub correction{' '}
                   {ms(correction(prefs, route, true) / route.rate)}
                 </p>
               )}
+              <OutputReport />
               {prefs.loopback && (
                 <div className="loop-result" role="status">
                   <strong>
-                    Measured {ms(prefs.loopback.frames / prefs.loopback.rate)} · {prefs.loopback.frames} samples
+                    {route && !calibrated(prefs, route) ? (
+                      'Route changed. Measure this connection again.'
+                    ) : (
+                      <>
+                        Measured {ms(prefs.loopback.frames / prefs.loopback.rate)} · {prefs.loopback.frames} samples
+                      </>
+                    )}
                   </strong>
                   <button className="studio-link" onClick={() => patch({ loopback: undefined }, false)}>
                     Clear measurement
@@ -645,7 +686,7 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
                 </p>
                 <p className="studio-note">
                   Choose Check input, then measure. Two short noise bursts below −30 dBFS measure the round trip for
-                  this route.
+                  this route. Repeat after changing the system output.
                 </p>
                 <button className="studio-link" disabled={!ready || monitor || muted} onClick={calibrate}>
                   {measuring ? 'Measuring…' : 'Measure round trip'}

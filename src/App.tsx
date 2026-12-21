@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType } from 'react';
 import { Header } from './components/Header';
 import { LeftPanel } from './components/LeftPanel';
 import { MobileToolbar } from './components/MobileToolbar';
@@ -14,13 +14,31 @@ import { OutputStatus } from './components/console/OutputTabs';
 import { StudioDialogs } from './components/console/StudioDialogs';
 import { ConsoleTransport } from './components/console/ConsoleTransport';
 
-const Console = lazy(() => import('./components/console/Console'));
-
-const Metering = lazy(() => import('./components/metering/Metering'));
+const loadConsole = () => import('./components/console/Console');
+const loadMeters = () => import('./components/metering/Metering');
+const deferred = { Console: lazy(loadConsole), Metering: lazy(loadMeters) };
+type Panels = { Console: ComponentType; Metering: ComponentType<{ active: boolean }> };
 
 const VideoPreview = lazy(() => import('./components/VideoPreview'));
 
 export default function App() {
+  // Resolve the panels after first paint. A cold Suspense fallback can
+  // otherwise hold back the mixer and its meter tap for ~300 ms after
+  // the last analysis job completes. Loading code never opens a device.
+  const [{ Console, Metering }, setPanels] = useState<Panels>(deferred);
+  useEffect(() => {
+    const start = () => {
+      void Promise.all([loadConsole(), loadMeters()])
+        .then(([desk, meters]) => setPanels({ Console: desk.default, Metering: meters.default }))
+        .catch(() => {}); // Lazy imports retry on demand.
+    };
+    if (window.requestIdleCallback) {
+      const id = window.requestIdleCallback(start, { timeout: 1000 });
+      return () => window.cancelIdleCallback(id);
+    }
+    const id = window.setTimeout(start, 50);
+    return () => window.clearTimeout(id);
+  }, []);
   const [toolsOpen, setToolsOpen] = useState(false);
   const view = useStudio((s) => s.view);
   const consoleMode = useStudio(onConsole);
@@ -108,13 +126,9 @@ export default function App() {
             <SpectrogramCanvas chooseFile={showChooser} openMeters={() => switchView('metering')} />
           </>
         )}
-        {visitedMeters && (
+        {(visitedMeters || consoleMode) && (
           <Suspense
-            fallback={
-              <div className="m-auto" role="status">
-                Loading meters…
-              </div>
-            }
+            fallback={metering ? <div className="m-auto" role="status">Loading meters…</div> : null}
           >
             <Metering active={metering} />
           </Suspense>

@@ -20,7 +20,7 @@ export interface Job extends FrameSpan {
   sampleRate: number;
   sampleCount: number;
   samples: Float32Array[];
-  wave?: { format: Wave; bytes: DataView };
+  wave?: { format: Wave; bytes: DataView; shared?: boolean };
   gain?: Gain;
   band?: BandCut;
 }
@@ -63,7 +63,7 @@ export function addDelta(samples: Float32Array, delta: Float32Array, firstFrame:
 export function processBlock(kernel: Kernel, job: Job): BlockResult | null {
   const { start, end, frames, sampleRate, gain, band } = job;
   const decoded = job.wave && Array.from({ length: job.wave.format.channels }, (_, c) =>
-    waveChannel(job.wave.format, job.wave.bytes, c));
+    waveChannel(job.wave.format, job.wave.bytes, c, job.wave.shared));
   const input = decoded ?? job.samples;
   const height = BINS / input.length;
   const count = end - start;

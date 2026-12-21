@@ -93,8 +93,21 @@ export function createSpectrogramRenderer(canvas: HTMLCanvasElement, software = 
 
   return {
     render(data, view) {
-      const depth = Math.min(MAX_LAYERS, data.tiles.length);
+      const start = view.startX * data.frames;
+      const end = view.endX * data.frames;
+      const first = Math.max(0, Math.floor((start - 1) / BLOCK));
+      const last = Math.min(data.tiles.length, Math.ceil((end + 1) / BLOCK));
+      const { width, height } = canvas;
+      // Returning from Console should cost screen pixels, not minutes
+      // of audio. Allocate just the overview on first paint. Keep room
+      // for a sliding full-resolution window once zoomed in.
+      const overview = end - start > 4 * width || last - first > MAX_LAYERS;
+      const capacity = Math.min(MAX_LAYERS, data.tiles.length, Math.ceil(4 * width / BLOCK) + 2);
+      const depth = overview
+        ? Math.min(capacity, Math.max(cached.length, Math.ceil(width / BLOCK)))
+        : capacity;
       if (depth !== cached.length) {
+        viewport = undefined;
         gl.deleteTexture(texture);
         texture = gl.createTexture();
         gl.bindTexture(target, texture);
@@ -112,22 +125,26 @@ export function createSpectrogramRenderer(canvas: HTMLCanvasElement, software = 
         cached.fill(undefined);
       }
 
-      const start = view.startX * data.frames;
-      const end = view.endX * data.frames;
-      const first = Math.max(0, Math.floor((start - 1) / BLOCK));
-      const last = Math.min(data.tiles.length, Math.ceil((end + 1) / BLOCK));
-      const { width, height } = canvas;
       let left = 0;
       let right = width;
-      if (last - first > depth) {
-        // Sample only screen columns for the overview. Zoom uses the original
-        // full-resolution tiles and never depends on this reduced view.
+      if (overview) {
+        // Interpolate the same two frames as the full-resolution shader,
+        // including across tile seams. Only the GPU copy is screen-sized.
         const columns = Math.min(canvas.width, depth * BLOCK);
         for (let x = 0; x < columns; x++) {
-          const frame = Math.floor(start + (x + 0.5) * (end - start) / columns);
-          const tile = data.tiles[Math.floor(frame / BLOCK)];
+          const f = Math.min(data.frames - 1, Math.max(0, start + (x + 0.5) * (end - start) / columns - 0.5));
+          const frame = Math.floor(f);
+          const next = Math.min(frame + 1, data.frames - 1);
+          const a = data.tiles[Math.floor(frame / BLOCK)].levels;
+          const b = data.tiles[Math.floor(next / BLOCK)].levels;
+          const from = (frame % BLOCK) * BINS;
+          const to = (next % BLOCK) * BINS;
+          const mix = f - frame;
           const dest = x % BLOCK;
-          pack(tile.levels, (frame % BLOCK) * BINS, dest * BINS, BINS);
+          for (let j = 0; j < BINS; j++) {
+            const level = table[a[from + j]];
+            scratch[dest * BINS + j] = level + (table[b[to + j]] - level) * mix + 0.5;
+          }
           const layer = Math.floor(x / BLOCK);
           if (dest === 0 && x > 0) {
             gl.texSubImage3D(target, 0, 0, BLOCK, layer - 1, BINS, 1, 1, gl.RED, gl.UNSIGNED_BYTE, scratch);

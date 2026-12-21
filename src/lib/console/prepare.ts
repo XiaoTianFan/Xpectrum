@@ -1,58 +1,111 @@
-import { PcmAudio } from '../dsp/pcm';
-import { isolate, neededMedia, type Plan } from './graph';
+import kernelUrl from '../dsp/console.wasm?url';
+import { buildBank, printWindow, releaseClosed, transferBank, type Window } from './bank';
+import { reserveAhead } from './ahead';
+import type { Source } from './source';
+import { PAGE_SIZE, PcmAudio, sharedPCM } from '../dsp/pcm';
+import type { GrowingSpectrum } from '../audioEngine';
+import { isolate, type Plan } from './graph';
 import type { Library, Region } from './model';
 import { renderRange } from './render';
 import type { Bank, Planes } from './render';
 import { useConsole } from './session';
 
 type Step = (progress: number) => void;
-type Converted = { source: PcmAudio; rate: number; planes: Planes };
-const cache = new Map<number, Converted>();
 useConsole.subscribe(({ library }, prev) => {
-  if (library !== prev.library)
-    for (const [id, prepared] of cache) if (library.get(id)?.buffer !== prepared.source) cache.delete(id);
+  if (library !== prev.library) releaseClosed(library);
 });
-const shared = typeof SharedArrayBuffer !== 'undefined' && globalThis.crossOriginIsolated;
-const memoryGiB = (globalThis.navigator as Navigator & { deviceMemory?: number })?.deviceMemory ?? 4;
-const maxCache = Math.min(160, Math.max(32, 20 * memoryGiB)) * 1024 ** 2;
-function remember(id: number, entry: Converted) {
-  cache.delete(id);
-  const size = (item: Converted) => item.planes.length * item.planes[0].byteLength;
-  let total = size(entry);
-  if (total > maxCache) return;
-  for (const value of cache.values()) total += size(value);
-  for (const [key, value] of cache) {
-    if (total <= maxCache) break;
-    cache.delete(key);
-    total -= size(value);
+export { transferBank };
+
+let kernel: Promise<Uint8Array | undefined>;
+function simd() {
+  return (kernel ??= fetch(kernelUrl)
+    .then((r) => r.arrayBuffer())
+    .then((b) => new Uint8Array(b))
+    .then((bytes) => (WebAssembly.validate(bytes) ? bytes : undefined))
+    .catch(() => undefined));
+}
+
+// Small sessions already fit easily in one callback. For larger banks,
+// let one dedicated worker stay ahead using an upper bound of 16 MiB.
+// Console can always render directly if the extra worker is unavailable.
+export function prepareAhead(bank: Bank, rate: number) {
+  if (!sharedPCM || !globalThis.Worker) return;
+  const sources: Source[] = [];
+  let cost = 0,
+    channels = 0;
+  for (const media of bank.values()) {
+    if (Array.isArray(media) || !media.filter) continue;
+    const n = media.blocks[0].length;
+    if (channels + n > 128) break;
+    channels += n;
+    cost += n * rate * media.filter.taps * (media.filter.simd ? 1 : 5);
+    sources.push(media);
   }
-  cache.set(id, entry);
+  if (cost < 8 * 48000 * 192) return;
+  let worker: Worker;
+  try {
+    const wake = new Int32Array(new SharedArrayBuffer(8));
+    for (const source of sources) source.ahead = reserveAhead(source.blocks[0].length, wake);
+    worker = new Worker(new URL('./ahead.worker.ts', import.meta.url), { type: 'module' });
+    const stop = () => {
+      Atomics.store(wake, 1, 1);
+      Atomics.store(wake, 0, 1);
+      Atomics.notify(wake, 0);
+      worker.terminate();
+    };
+    worker.onerror = (event) => {
+      event.preventDefault();
+      stop();
+    };
+    worker.postMessage(sources);
+    return stop;
+  } catch {
+    worker?.terminate();
+    for (const source of sources) delete source.ahead;
+  }
 }
-// Without cross-origin isolation each prepared plane is a disposable
-// copy, transferred once. Editor pages never enter the transfer list.
-export function transferBank(bank: Bank) {
-  return shared ? [] : [...bank.values()].flatMap((planes) => planes.map((a) => a.buffer as ArrayBuffer));
-}
-const yieldThread = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 type Response = {
   type: 'done' | 'progress' | 'page' | 'error';
-  out?: Planes;
   peak?: number;
   left?: Float32Array;
   right?: Float32Array;
   progress?: number;
   message?: string;
 };
+
+const spawnRenderer = () => new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
+let staged: Worker;
+
+// The dialog gives the browser time to load the offline mixer. This
+// worker holds no samples until Render. Closing the dialog cancels it.
+export function warmMixdown() {
+  if (staged) return;
+  try {
+    const idle = (staged = spawnRenderer());
+    const close = () => {
+      if (idle !== staged) return;
+      staged = undefined;
+      idle.terminate();
+    };
+    idle.onerror = close;
+    return close;
+  } catch {
+    // Retry on Render so failures are reported in the normal UI.
+  }
+}
+
 function work(
-  payload: unknown,
-  transfer: Transferable[],
+  payload: object,
+  prepare: (signal: AbortSignal) => Promise<Bank>,
   signal: AbortSignal,
   update: (message: Response) => void,
 ): Promise<Response> {
   signal.throwIfAborted();
-  const worker = new Worker(new URL('./engine.worker.ts', import.meta.url), { type: 'module' });
+  const worker = staged ?? spawnRenderer();
+  staged = undefined;
   let cancel: () => void;
+  const setup = new AbortController();
   return new Promise<Response>((resolve, reject) => {
     cancel = () => reject(signal.reason);
     signal.addEventListener('abort', cancel, { once: true });
@@ -60,60 +113,35 @@ function work(
     worker.onmessage = ({ data }: { data: Response }) => {
       if (data.type === 'error') reject(new Error(data.message));
       else if (data.type === 'done') resolve(data);
-      else update(data);
+      else {
+        try {
+          update(data);
+        } catch (error) {
+          reject(error);
+        }
+      }
     };
-    worker.postMessage(payload, transfer);
+    void prepare(setup.signal)
+      .then((bank) => {
+        if (!setup.signal.aborted) worker.postMessage({ ...payload, bank }, transferBank(bank));
+      })
+      .catch(reject);
   }).finally(() => {
+    setup.abort();
     worker.terminate();
     signal.removeEventListener('abort', cancel);
   });
 }
 
-async function prepare(source: PcmAudio, rate: number, signal: AbortSignal, step: Step) {
-  const convert = source.sampleRate !== rate;
-  const planes: Planes = [];
-  // History pages are immutable and never transferred or detached. Where
-  // isolated, the mixer and the render worker share one private read copy.
-  for (let channel = 0; channel < source.numberOfChannels; channel++) {
-    const plane = new Float32Array(
-      shared && !convert ? new SharedArrayBuffer(4 * source.length) : new ArrayBuffer(4 * source.length),
-    );
-    for (let i = 0; i < source.length; i += 1048576) {
-      signal.throwIfAborted();
-      source.copyTo(plane, i, channel, i, Math.min(1048576, source.length - i));
-      if (i && i % 4194304 === 0) await yieldThread();
-    }
-    planes.push(plane);
-  }
-  if (!convert) return planes;
-  const response = await work(
-    { type: 'convert', planes, shared, ratio: source.sampleRate / rate },
-    planes.map((p) => p.buffer as ArrayBuffer),
-    signal,
-    (data) => step(data.progress),
-  );
-  return response.out;
-}
-
-export async function prepareBank(plan: Plan, library: Library, signal: AbortSignal, step: Step, loaded?: Bank) {
-  const bank: Bank = new Map();
-  const ids = neededMedia(plan);
-  if (loaded) for (const id of loaded.keys()) ids.delete(id);
-  for (const id of ids) {
-    signal.throwIfAborted();
-    const source = library.get(id).buffer;
-    const cached = cache.get(id);
-    let planes = cached?.source === source && cached.rate === plan.rate ? cached.planes : null;
-    if (!planes) {
-      planes = await prepare(source, plan.rate, signal, (p) => step((bank.size + p) / ids.size));
-      signal.throwIfAborted();
-    }
-    if (shared && useConsole.getState().library.get(id)?.buffer === source)
-      remember(id, { source, rate: plan.rate, planes });
-    bank.set(id, planes);
-    step(bank.size / ids.size);
-  }
-  return bank;
+export function prepareBank(
+  plan: Plan,
+  library: Library,
+  signal: AbortSignal,
+  step: Step,
+  loaded?: Bank,
+  range?: Window,
+) {
+  return buildBank(plan, library, signal, step, simd, loaded, range);
 }
 
 export async function renderChannel(
@@ -123,20 +151,27 @@ export async function renderChannel(
   signal: AbortSignal,
   step: Step,
   range?: Region,
+  growing?: GrowingSpectrum,
 ) {
-  const plan = isolate(input, channel);
+  let plan = isolate(input, channel);
   if (!plan.frames) throw new Error('Add audio to the timeline first.');
   const { first, end } = renderRange(plan, range);
-  const bank = await prepareBank(plan, library, signal, (p) => step(p * 0.18));
+  const window = range ? { first, end } : undefined;
+  if (window) plan = printWindow(plan, window);
   const pages: Planes[] = [[], []];
+  let length = 0;
   const { peak } = await work(
-    { type: 'render', plan, bank, channel, first, end },
-    transferBank(bank),
+    { type: 'render', plan, channel, first, end, editor: !!growing },
+    (cancel) => prepareBank(plan, library, cancel, (p) => step(p * 0.18), undefined, window),
     signal,
     (data) => {
       if (data.type === 'page') {
-        pages[0].push(data.left);
-        pages[1].push(data.right);
+        for (let i = 0; i < data.left.length; i += PAGE_SIZE) {
+          pages[0].push(data.left.subarray(i, i + PAGE_SIZE));
+          pages[1].push(data.right.subarray(i, i + PAGE_SIZE));
+        }
+        length += data.left.length;
+        growing?.append(pages, plan.rate, length);
       }
       step(0.18 + 0.82 * data.progress);
     },

@@ -378,7 +378,13 @@
   overflow: hidden;
   white-space: nowrap;
 }
+.live-clip canvas {
+  height: 100%;
+  max-width: none;
+}
 .live-clip {
+  overflow: hidden;
+  width: 0;
   position: absolute;
   height: calc(100% - 12px);
   top: 6px;
@@ -678,6 +684,9 @@
   overscroll-behavior: contain;
   scrollbar-width: thin;
   container: mixer/size;
+  /* Isolate the strip paint tree. Otherwise every cursor move can cause
+     the browser to recomposite it together with all the waveform canvases. */
+  transform: translateZ(0);
 }
 .channel-strip {
   display: flex;

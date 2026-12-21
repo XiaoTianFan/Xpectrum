@@ -19,10 +19,13 @@ self.onmessage = async (event: MessageEvent<(Job & { id: number }) | { module: W
     const result = processBlock(await kernel, event.data);
     const buffers = result
       ? [result.levels.buffer, result.peaks.buffer,
-        ...(result.decoded?.map(s => s.buffer) ?? []),
+        ...(result.decoded?.map(s => s.buffer).filter(b => b instanceof ArrayBuffer) ?? []),
         ...(result.patch?.samples.flatMap(s => s ? [s.buffer] : []) ?? [])]
       : [];
-    const recycled = event.data.gain || event.data.wave ? undefined : event.data.samples;
+    // A shared view belongs to the recording. Never return one as
+    // writable scratch space, even when its other channel was copied.
+    const recycled = event.data.gain || event.data.wave ||
+      event.data.samples.some(s => !(s.buffer instanceof ArrayBuffer)) ? undefined : event.data.samples;
     if (recycled) buffers.push(...recycled.map(s => s.buffer));
     self.postMessage({ id, result, recycled } satisfies WorkerReply, { transfer: buffers as ArrayBuffer[] });
   } catch (error) {

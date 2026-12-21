@@ -52,6 +52,40 @@ function fixture() {
   const recorded = (i: number) => pages().flatMap((e) => Array.from(e.page[i].slice(0, e.length)));
   return { processor, plan, data, events, load, run, take, pages, recorded };
 }
+test('cold startup cannot leak priming audio into effects, meters, capture or the first audible block', () => {
+  for (const capture of [false, true]) {
+    const render = (prime?: number) => {
+      const { processor, data, events, plan, run, take, recorded } = fixture();
+      events.length = 0;
+      const { fx, curves } = plan.channels[0].strip;
+      Object.assign(fx, {
+        highpass: 80,
+        bass: 3,
+        room: 23,
+        ratio: 4,
+        threshold: -26,
+        echo: 27,
+        feedback: 18,
+        delayMs: 2,
+      });
+      curves.gain = [
+        { time: 0, value: -6 },
+        { time: 0.01, value: 2 },
+      ];
+      processor.command({ type: 'tap', channel: MASTER });
+      processor.command({ type: 'load', bank: new Map([[1, [data]]]), plan, prime });
+      assert.deepEqual(
+        events.map((e) => e.type),
+        ['loaded'],
+      );
+      if (capture) take({ length: 1024 });
+      else processor.command({ type: 'play', frame: 0 });
+      const output = [run(99), run(372), run(553)];
+      return { output, events, capture: recorded(0) };
+    };
+    assert.deepEqual(render(209), render());
+  }
+});
 test('a mono input tap meters its own raw channel with monitoring off', () => {
   const { processor, take, run, events } = fixture();
   processor.command({ type: 'tap', channel: 'input/1', input: [1] });
@@ -244,5 +278,62 @@ test('returning a meter block halfway through the next one preserves order and t
   );
   for (const { block } of blocks.slice(1)) {
     for (let i = 0; i < block[0].length; i++) assert.equal(block[0][i], data[i % 1024]);
+  }
+});
+
+test('a seek concurrent with natural end resumes from the requested frame and supersedes the earlier end event', () => {
+  const { processor, run, events, data } = fixture();
+  processor.command({ type: 'play', frame: 1010, serial: 5 });
+  run(128);
+  processor.command({ type: 'seek', frame: 110, playing: true, serial: 6 });
+  const output = run(128);
+  assert.deepEqual(output[0], data.slice(110, 238));
+  const end = events.find((e) => e.type === 'end');
+  const latest = events
+    .slice()
+    .reverse()
+    .find((e) => e.type === 'clock');
+  assert.equal(end.serial, 5);
+  assert.equal(latest.serial, 6);
+  assert.equal(latest.position, 110);
+  assert.ok(latest.playing);
+  processor.command({ type: 'pause', serial: 7 });
+  processor.command({ type: 'seek', frame: 512, playing: false, serial: 8 });
+  assert.ok(run(128)[0].every((x) => x === 0));
+  processor.command({ type: 'resume', serial: 9 });
+  assert.deepEqual(run(128)[0], data.slice(512, 640));
+});
+
+test('dry and post-insert input monitoring add no sample delay to an impulse and never color the recorded float data', () => {
+  for (const through of [false, true]) {
+    const { processor, events, take, recorded } = fixture();
+    const plan = processor.mixer.plan;
+    const strip = plan.channels[0].strip;
+    strip.gain = -6;
+    strip.fx.makeup = 3;
+    strip.fx.ratio = 1;
+    plan.channels[0].voices = [];
+    processor.command({ type: 'load', plan, bank: new Map() });
+    processor.command({ type: 'monitor', level: 0.5, inputs: [0, 1] });
+    take({ inputs: [0, 1], length: 416, through: through ? [{ track: MASTER, left: 0, right: 1 }] : undefined });
+    let frames = 0;
+    const heard: number[] = [],
+      raw: number[] = [];
+    for (const count of [80, 128, 129, 79]) {
+      const data = Float32Array.from({ length: count }, (_, i) => (i === count - 1 ? 1.2 : i === 0 ? -0.75 : 0));
+      const out = [new Float32Array(count), new Float32Array(count)];
+      processor.process([data, data], out);
+      for (let j = 0; j < count; j++) {
+        raw.push(data[j]);
+        heard.push(out[0][j]);
+        const expected = data[j] * (frames === 0 ? (j + 1) / count : 1) * 0.5 * (through ? 10 ** (-3 / 20) : 1);
+        assert.ok(Math.abs(out[0][j] - expected) < 1e-6);
+      }
+      frames += count;
+    }
+    assert.deepEqual(recorded(0), raw);
+    assert.deepEqual(recorded(1), raw);
+    assert.equal(heard.length, 416);
+    assert.ok(events.some((e) => e.type === 'finished' && !e.warning));
   }
 });

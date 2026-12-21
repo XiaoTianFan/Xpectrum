@@ -145,3 +145,82 @@ test('negative manual correction cannot synthesize missing pre-roll or extend th
   assert.equal(take.time + take.audio.duration, 1.1);
   assert.throws(() => new Recorder({ ...record, length: 0.01 }, info, { ...devices(), offsetMs: -30 }), /exceeds/);
 });
+
+test('a stalled UI or interrupted input retains complete pages and the committed partial quantum', async () => {
+  const { ConsoleProcessor } = await import('./processor');
+  const { buildPlan } = await import('./graph');
+  const { processTakes } = await import('./takes');
+  const { processAudioToSpectrogram } = await import('../audioEngine');
+  const capture = new Recorder({ ...record, backing: false }, info, devices(), true);
+  const pool = capture.reserve();
+  assert.ok(pool.length * PAGE_SIZE >= 8 * info.rate);
+  const processor = new ConsoleProcessor(info.rate, () => {
+    /* no messages serviced during capture */
+  });
+  processor.command({ type: 'load', plan: buildPlan(newProject(), new Map(), info.rate), bank: new Map() });
+  processor.command(structuredClone({ type: 'take', take: capture.take, pool }));
+  const length = 13 * PAGE_SIZE + 113;
+  const l = Float32Array.from({ length }, (_, i) => Math.sin(i * 0.123) * 1.3);
+  const r = Float32Array.from({ length }, (_, i) => Math.cos(i * 0.1345) * 0.5);
+  for (let start = 0; start < length; start += 128) {
+    const n = Math.min(128, length - start);
+    processor.process(
+      [l.subarray(start, start + n), r.subarray(start, start + n)],
+      [new Float32Array(n), new Float32Array(n)],
+    );
+  }
+  // No final 'finish' or page delivery. Simulate the processor going away.
+  const takes = capture.result();
+  assert.deepEqual(takes[1].audio.read(0), l);
+  assert.deepEqual(takes[1].audio.read(1), r);
+  const staged = await takes[1].growing.completed(takes[1].audio);
+  assert.ok(staged.frames > 0 && staged.frames <= takes[1].audio.length / 512);
+  const imports = await processTakes(takes, ignore);
+  const independent = await processAudioToSpectrogram(PcmAudio.fromChannels([l, r], info.rate));
+  assert.deepEqual(imports[1].audio.spectrogram, independent.spectrogram);
+});
+
+test('short punch reserves only required pages and a missing input quantum is disclosed', async () => {
+  const { ConsoleProcessor } = await import('./processor');
+  const { buildPlan } = await import('./graph');
+  for (const shared of [false, true]) {
+    const capture = new Recorder({ ...record, backing: false, length: 384 / info.rate }, info, devices(), shared);
+    const pool = capture.reserve();
+    assert.equal(pool.length, 1);
+    let warning = '';
+    const processor = new ConsoleProcessor(info.rate, (e) => {
+      if (e.type === 'page') capture.write(e.page, e.length);
+      if (e.type === 'finished') warning = e.warning;
+    });
+    processor.command({ type: 'load', plan: buildPlan(newProject(), new Map(), info.rate), bank: new Map() });
+    processor.command({ type: 'take', take: capture.take, pool });
+    for (const v of [1, 0, 2])
+      processor.process(v ? [new Float32Array(128).fill(v), new Float32Array(128)] : [], [
+        new Float32Array(128),
+        new Float32Array(128),
+      ]);
+    const take = capture.result()[0];
+    assert.equal(take.audio.length, 384);
+    assert.deepEqual(take.audio.read(0, 127, 130), Float32Array.of(1, ...new Float32Array(128), 2));
+    assert.match(warning, /128 missing frames/);
+  }
+});
+
+test('two arms on the same input share analysis and keep independent source and undo identities', async () => {
+  const { processTakes } = await import('./takes');
+  const capture = new Recorder(
+    { ...record, targets: [record.targets[0], { lane: 'clean', name: 'Clean', map: '0' }] },
+    info,
+    devices(),
+    false,
+  );
+  const page = capture.page();
+  page[0].fill(0.2);
+  capture.write(page, PAGE_SIZE);
+  const [a, b] = await processTakes(capture.result(), ignore);
+  assert.equal(a.audio.spectrogram, b.audio.spectrogram);
+  assert.notEqual(a.audio.audioBuffer, b.audio.audioBuffer);
+  assert.notEqual(a.audio.operation.id, b.audio.operation.id);
+  assert.equal(a.audio.sourceFileName, 'Voice.wav');
+  assert.equal(b.audio.sourceFileName, 'Clean.wav');
+});

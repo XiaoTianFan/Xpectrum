@@ -1,8 +1,18 @@
-import { compileKernel, loadKernel } from './kernel';
+import { compileKernel, loadKernel, type Kernel } from './kernel';
 import { BlockResult, JobFactory, processBlock } from './process';
 import type { WorkerReply } from './dsp.worker';
 
 let fallback: ReturnType<typeof loadKernel> | undefined;
+let tail: Kernel | undefined;
+
+// The last fraction of one recording page is cheaper than a worker
+// round trip on a warm SIMD engine. Share the synchronous workspace with
+// the pool fallback and never wait on compilation when stopping.
+export function prepareTail() {
+  if (fallback) return;
+  fallback = loadKernel();
+  void fallback.then(kernel => { if (kernel.mix) tail = kernel; }).catch(() => {});
+}
 
 class Lane {
   private worker?: Worker;
@@ -52,7 +62,8 @@ class Lane {
       try {
         const reply = await new Promise<WorkerReply | undefined>(resolve => {
           this.waiting.set(id, resolve);
-          worker.postMessage({ id, ...job }, job.wave ? [job.wave.bytes.buffer] : job.samples.map(s => s.buffer));
+          worker.postMessage({ id, ...job }, job.wave ? [job.wave.bytes.buffer] :
+            job.samples.map(s => s.buffer).filter(b => b instanceof ArrayBuffer));
         });
         if (reply && !('error' in reply)) {
           if (reply.recycled) this.recycled = reply.recycled;
@@ -84,6 +95,17 @@ let pending = Promise.resolve();
 export interface JobProgress {
   signal: AbortSignal;
   update: (fraction: number) => void;
+}
+
+export async function finishAnalysis(jobs: JobFactory[], progress?: JobProgress) {
+  if (!tail || jobs.length !== 1) return runJobs(jobs, progress);
+  progress?.signal.throwIfAborted();
+  const job = await jobs[0]();
+  if (job.end - job.start > 32 || job.gain || job.band || job.wave) return runJobs([() => job], progress);
+  progress?.signal.throwIfAborted();
+  const result = processBlock(tail, job);
+  progress?.update(1);
+  return result ? [result] : [];
 }
 
 export function runJobs(jobs: JobFactory[], progress?: JobProgress) {

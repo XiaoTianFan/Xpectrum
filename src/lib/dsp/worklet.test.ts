@@ -119,3 +119,65 @@ test('monitor gain is atomic on A/B, ramps on slider changes and reports post-ga
   render(1920);
   assert.deepEqual([...events.at(-1).peaks],[1.5,.75]);
 });
+
+test('resident Console audio crosses slab and loop edges, changes and undoes private pages without writing shared history', async () => {
+  const script = await readFile(new URL('../../../public/xpectrum-audio-worklet.js', import.meta.url), 'utf8');
+  const port = { onmessage: null, postMessage: () => {} };
+  let player;
+  runInNewContext(script, {
+    AudioWorkletProcessor: class { port = port; },
+    sampleRate: 48000,
+    registerProcessor: (_, ctor) => { player = new ctor(); },
+  });
+  const send = (data, transfer: ArrayBuffer[] = []) => port.onmessage({ data: structuredClone(data, { transfer }) });
+  const process = (n = 128) => {
+    const out = [new Float32Array(n), new Float32Array(n)];
+    player.process([], [out]);
+    return out;
+  };
+  const size = PAGE_SIZE * 8;
+  const length = size * 17 + 157;
+  const input = new Float32Array(new SharedArrayBuffer(length * 4));
+  for (let j = 0; j < length; j++) input[j] = (j % 497 - 227) / 512;
+  const original = PcmAudio.fromChannels([input, input], 48000);
+  const start = size - 7;
+  const patch = new Float32Array(15).fill(0.75);
+  const edit = original.withPatches([{ start, samples: [patch, null] }]);
+  const { needsPlaybackWindow } = await import('./playbackWindow');
+  assert.equal(needsPlaybackWindow(original), false);
+  assert.equal(needsPlaybackWindow(edit), false);
+  const initial = playbackUpdate(null, original);
+  assert.equal(initial.transfer.length, 0);
+  assert.equal(initial.message.type, 'load');
+  assert.equal(initial.message.pages.length, 18);
+  send(initial.message, initial.transfer);
+  const ranges = [{ start, end: start + 17, offset: 0 }, { start: length - 11, end: length, offset: 17 }];
+  send({ type: 'play', session: 1, ranges });
+  const sequence = [...input.slice(start, start + 17), ...input.slice(length - 11)];
+  const [loop] = process(151);
+  assert.ok(loop.every((v, i) => v === sequence[i % sequence.length]));
+  const delta = playbackUpdate(original, edit);
+  assert.equal(delta.transfer.length, 2);
+  send(delta.message, delta.transfer);
+  send({ type: 'play', session: 2, offsetSamples: start - 4 });
+  const [left, right] = process();
+  assert.deepEqual(left, edit.read(0, start - 4, 128));
+  assert.deepEqual(right, original.read(1, start - 4, 128));
+  assert.equal(edit.read(0, start, 1)[0], 0.75);
+  assert.notEqual(input[start], 0.75);
+  // Undo via an atomic comparison switch. Adopt the exact unread
+  // position and the new trim, even if the UI cursor is behind.
+  const undo = playbackUpdate(edit, original);
+  send({ ...undo.message, type: 'play', session: 3, continueSession: 2, offsetSamples: start, gain: 0.5 });
+  assert.deepEqual(process()[0], original.read(0, start + 124, 128).map(x => x * 0.5));
+  send({ type: 'play', session: 4, offsetSamples: length - 23 });
+  const [last] = process();
+  assert.deepEqual(last, original.read(0, length - 23, 128));
+  send({ type: 'play', session: 5, streamLength: 1000, blocks: [
+    { start: 0, channels: [new Float32Array(128).fill(-0.6)] },
+  ] });
+  assert.ok(process()[0].every(x => x === Math.fround(-0.6)));
+  const extensive = original.withPatches([{ start: 0, samples: [new Float32Array(size * 6), null] }]);
+  assert.equal(needsPlaybackWindow(extensive), true);
+  assert.equal(playbackUpdate(original, extensive).message.type, 'load');
+});
