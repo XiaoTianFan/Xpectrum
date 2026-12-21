@@ -211,6 +211,7 @@ async function runEffect(
             trace: data.trace,
             hum: data.hum,
             roomEvidence: data.roomEvidence,
+            breaths: data.breaths,
             noise: data.noise,
             listen: false,
           });

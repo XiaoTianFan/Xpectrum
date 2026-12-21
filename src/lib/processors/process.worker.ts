@@ -1,4 +1,4 @@
-import { debreath } from './debreath';
+import { debreath, type BreathCut } from './debreath';
 import { Measurements } from './measurements';
 import { PeakCache } from './peakCache';
 import { trackChanges } from './changes';
@@ -71,6 +71,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
   let { planes } = data;
   try {
     let roomEvidence: RoomEvidence;
+    let breaths: BreathCut[];
     let angles: number[], measured: number, wet: Float32Array[];
     let report: TargetReport, note: string, map: Point[], trace: Trace, hum: HumTrace, noise: NoiseReading[];
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
@@ -134,7 +135,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ trace, note } = deplosive(planes, rate, effect, progress, changes?.mark, cache));
         break;
       case 'debreath':
-        ({ trace, note } = debreath(
+        ({ breaths, note } = debreath(
           planes,
           rate,
           effect,
@@ -257,7 +258,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     const transfer = result.planes.map((x) => x.buffer);
     if (wet && wet !== planes) transfer.push(...wet.map((x) => x.buffer));
     self.postMessage(
-      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map, roomEvidence, wet },
+      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map, roomEvidence, breaths, wet },
       { transfer },
     );
   } catch (e) {

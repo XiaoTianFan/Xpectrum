@@ -4,9 +4,41 @@ import type { PlotProps } from '../EditorLayers';
 import { frequencyToNormalized } from '../../lib/spectrogramView';
 import { drawPeakEdits } from './peakEdits';
 import { fadeGain, type Fade } from '../../lib/processors/dynamics';
+import type { BreathCut, Debreath } from '../../lib/processors/debreath';
 import type { HumTrace } from '../../lib/processors/restore';
 import { fadeSpans } from '../../lib/processors/localEdit';
 import type { SelectionArea } from '../../store';
+
+// Paint the actual sample boundaries, including the two linked ramps.
+// A zoomed-out pixel retains the deepest cut that falls within its span.
+function drawBreaths(
+  ctx: CanvasRenderingContext2D,
+  breaths: BreathCut[],
+  opt: Debreath,
+  { audio, view }: Omit<PlotProps, 'size'>,
+  dpr: number,
+) {
+  const { width, height } = ctx.canvas;
+  const pane = height / audio.channels;
+  const first = view.startX * audio.audioBuffer.length;
+  const step = (view.endX - view.startX) * audio.audioBuffer.length / width;
+  const depth = opt.mode === 'gate' ? 1 : Math.min(1, opt.reduction / 24);
+  ctx.fillStyle = '#008369';
+  for (const { start, end, fade } of breaths) {
+    const lo = Math.max(0, Math.floor((start - first) / step));
+    const hi = Math.min(width, Math.ceil((end - first) / step));
+    for (let x = lo; x < hi; x++) {
+      const a = first + x * step;
+      const ramp = Math.max(0, Math.min(1, (a + step - start) / fade, (end - a) / fade));
+      const amount = fadeGain(ramp, 'smooth');
+      ctx.globalAlpha = (0.1 + 0.28 * depth) * amount;
+      ctx.fillRect(x, 0, 1, height);
+      ctx.globalAlpha = 0.95;
+      for (let c = 0; c < audio.channels; c++)
+        ctx.fillRect(x, c * pane, 1, (2 + 13 * depth * amount) * dpr);
+    }
+  }
+}
 
 function drawHum(
   ctx: CanvasRenderingContext2D,
@@ -102,7 +134,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
   const result =
     monitor?.kind === 'rendered' &&
     monitor.listen &&
-    (monitor.trace || (monitor.hum && spectrum) || monitor.effect.kind === 'fade')
+    (monitor.trace || monitor.breaths || (monitor.hum && spectrum) || monitor.effect.kind === 'fade')
       ? monitor
       : null;
   useEffect(() => {
@@ -113,6 +145,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
     const w = (canvas.width = Math.round(size.width * dpr));
     const h = (canvas.height = Math.round(size.height * dpr));
     const ctx = canvas.getContext('2d');
+    if (result.breaths && effect.kind === 'debreath') return drawBreaths(ctx, result.breaths, effect, { audio, view }, dpr);
     if (result.hum && effect.kind === 'dehum') return drawHum(ctx, result.hum, effect.harmonics, { audio, view }, dpr);
     if (effect.kind === 'fade') return drawFade(ctx, effect, selections ?? [], inverted, { audio, view }, dpr);
     if (!trace) return;
@@ -164,6 +197,7 @@ export function RepairLayer({ size, view, audio, range }: PlotProps & { range: n
   if (!result) return null;
   const label = {
     deess: 'Sibilance reduction',
+    debreath: 'Breath reduction',
     deplosive: 'Plosive reduction',
     dewind: 'Wind reduction',
     dereverb: 'Late reflection reduction',

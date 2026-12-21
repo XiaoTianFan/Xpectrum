@@ -37,15 +37,25 @@ test('De-breath keeps pitch, quiet gaps and bright fricatives intact across samp
     for (const kind of ['inhale', 'hiss', 'gap']) {
       const dry = example(rate, kind);
       const x = dry.slice();
-      const { trace } = debreath([x], rate, options, undefined, kernel);
+      const { breaths } = debreath([x], rate, options, undefined, kernel);
       if (kind !== 'inhale') {
         assert.deepEqual(x, dry, `${kind} at ${rate}`);
-        assert.ok(!trace.values.some(Boolean));
+        assert.deepEqual(breaths, []);
         continue;
       }
       const g = Math.pow(10, -options.reduction / 20);
       assert.equal(x[rate], Math.fround(dry[rate] * g));
-      assert.equal(trace.values[125], options.reduction);
+      assert.equal(breaths.length, 1);
+      const { start, end, fade } = breaths[0];
+      assert.ok(start + fade < rate && end - fade > rate);
+      assert.deepEqual(x.subarray(0, start + 1), dry.subarray(0, start + 1));
+      assert.deepEqual(x.subarray(end - 1), dry.subarray(end - 1));
+      for (const p of [Math.round(fade / 3), Math.round(fade * 2 / 3)]) {
+        const u = p / fade;
+        const scale = 1 - (1 - g) * u * u * (3 - 2 * u);
+        assert.equal(x[start + p], Math.fround(dry[start + p] * scale));
+        assert.equal(x[end - 1 - p], Math.fround(dry[end - 1 - p] * scale));
+      }
       for (let i = 0; i < x.length; i++) {
         if (Math.abs(i - rate) > 0.23 * rate) assert.equal(x[i], dry[i]);
         assert.ok(Math.abs(x[i]) <= Math.abs(dry[i]));

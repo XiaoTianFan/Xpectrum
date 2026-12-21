@@ -1,10 +1,12 @@
 import type { Kernel } from '../dsp/kernel';
 import { breathScores, breathStep } from './breathDetector';
-import type { Trace } from './dynamics';
+import { fadeGain } from './dynamics';
+import type { SampleSpan } from '../dsp/audition';
 import type { Measurements } from './measurements';
 import type { Mark } from './changes';
 import type { Progress } from './repair';
 
+export type BreathCut = SampleSpan & { fade: number };
 export type Debreath = {
   kind: 'debreath';
   sensitivity: number;
@@ -90,8 +92,7 @@ export function debreath(
   const step = breathStep * rate;
   const mute = opt.mode === 'gate';
   const gain = mute ? 0 : 10 ** (-opt.reduction / 20);
-  const depth = mute ? 60 : opt.reduction;
-  const trace: Trace = { step, scale: 24, values: new Float32Array(scan.scores.length) };
+  const breaths: BreathCut[] = [];
   const length = planes[0].length;
   let samples = 0;
   for (const region of regions) {
@@ -101,11 +102,11 @@ export function debreath(
     if (gain === 1 || end <= start) continue;
     samples += end - start;
     mark?.(start, end);
-    trace.values.fill(depth, region.start, region.end);
+    breaths.push({ start, end, fade });
     for (const x of planes) {
       for (let j = 0; j < fade; j++) {
         const t = j / fade;
-        const scale = 1 + (gain - 1) * t * t * (3 - 2 * t);
+        const scale = 1 + (gain - 1) * fadeGain(t, 'smooth');
         x[start + j] *= scale;
         x[end - j - 1] *= scale;
       }
@@ -117,5 +118,5 @@ export function debreath(
   const note = regions.length
     ? `${regions.length} ${regions.length === 1 ? 'breath' : 'breaths'} · ${(samples / rate).toFixed(2)} s ${mute ? 'gated' : 'attenuated'}`
     : 'No breaths detected. Try increasing sensitivity.';
-  return { trace, note };
+  return { breaths, note };
 }

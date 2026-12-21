@@ -1,6 +1,6 @@
 import { defaultMatch, type AmbienceMatch } from './ambienceMatch';
 import type { RoomEvidence } from './roomCurve';
-import type { Debreath } from './debreath';
+import type { Debreath, BreathCut } from './debreath';
 import type { ColorLayer } from './colorMix';
 import { defaultColoration, type Coloration } from './coloration';
 import { defaultDereverb, type Dereverb } from './envelope';
@@ -91,6 +91,7 @@ export type Rendered = {
   peak: number;
   overs?: number;
   trace?: Trace;
+  breaths?: BreathCut[];
   hum?: HumTrace;
   roomEvidence?: RoomEvidence;
   noise?: NoiseReading[];
