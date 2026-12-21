@@ -3,6 +3,7 @@ import { test, type TestContext } from 'node:test';
 import { useAppStore } from '../../store';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession, stopLiveInput } from '../audioSession';
 import { PcmAudio } from '../dsp/pcm';
+import { preparePlaybackModule } from '../playbackModule';
 import { toggleAudioPlayback } from '../useAudioPlayback';
 import { MeterEngine } from './engine';
 import { startCapture } from './live';
@@ -199,5 +200,43 @@ test('output startup failure relinquishes the media session for the next source'
   assert.equal(mode, 'auto');
   assert.equal(useAppStore.getState().isPlaying, false);
   assert.match(useAppStore.getState().processingWarning, /Playback failed/);
+  useAppStore.getState().closeAudioDocument();
+});
+
+test('first Play registers one local worklet during resume and quick pauses reuse it', async t => {
+  let finish: () => void;
+  const opening = new Promise<void>(resolve => { finish = resolve; });
+  const events: string[] = [];
+  replace(t, 'navigator', {});
+  replace(t, 'AudioContext', class {
+    sampleRate = 48000;
+    state = 'suspended';
+    audioWorklet = {
+      async addModule(url: string) {
+        assert.ok(url.startsWith('blob:'));
+        events.push('module');
+        await opening;
+      },
+    };
+    resume() { events.push('resume'); return opening; }
+    async close() { events.push('close'); }
+  });
+  preparePlaybackModule('/* bundled playback processor */');
+  file();
+  assert.deepEqual(events, []);
+  toggleAudioPlayback();
+  assert.deepEqual(events, ['resume', 'module']);
+  toggleAudioPlayback();
+  toggleAudioPlayback();
+  assert.deepEqual(events, ['resume', 'module', 'resume']);
+
+  // Drop the pending output before the asynchronous browser calls finish.
+  const stop = () => releaseAudioSession(stop);
+  claimAudioSession('capture', stop);
+  stop();
+  finish();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(events.at(-1), 'close');
+  assert.equal(useAppStore.getState().isPlaying, false);
   useAppStore.getState().closeAudioDocument();
 });

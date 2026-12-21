@@ -76,6 +76,15 @@ function unlockOutput(buffer: PcmAudio) {
     const context = getPlaybackContext(buffer);
     // Queue resume even if a fast pause has not finished suspending yet.
     const ready = resuming = context.resume();
+    // Start registering the already-local processor while the OS opens
+    // the device and React updates the transport. The graph below awaits
+    // the same promise and reports an error if playback is still requested.
+    if (context.audioWorklet && !playbackModule) {
+      playbackModule = registerPlaybackModule(context.audioWorklet);
+      // A pause or a switch to another rate may dispose this context
+      // before a graph is requested. Observe that rejection as well.
+      void playbackModule.catch(() => {});
+    }
     void ready.catch(error => {
       if (ready === resuming && useAppStore.getState().isPlaying) reportPlaybackError(error);
     }).finally(() => {
