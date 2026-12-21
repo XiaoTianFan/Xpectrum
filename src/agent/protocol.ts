@@ -22,7 +22,7 @@ export async function toolResult(
     const result = await call(name, input, { signal, onProgress });
     let structuredContent: object = result;
     const content: object[] = [];
-    if ((name === 'audio' || name === 'graph') && 'base64' in result) {
+    if ((name === 'audio' || name === 'graph') && 'base64' in result && typeof result.base64 === 'string') {
       const { base64: data, ...meta } = result as { base64: string; resource: Resource };
       structuredContent = meta;
       content.push({ type: name === 'audio' ? 'audio' : 'image', data, mimeType: meta.resource.mimeType });
@@ -50,8 +50,8 @@ const jsonrpc = '2.0';
 function error(id: string | number | null, code: number, message: string) {
   return { jsonrpc, id, error: { code, message } };
 }
-// Local client/server transport. Each page owns its request map. There is
-// no HTTP, socket, postMessage bridge or cross-origin command listener.
+// In-page transport. The optional paired tab uses its own capability checks
+// and request map in tabAccess before reaching the same typed tool handlers.
 export type Notify = (message: {
   jsonrpc: '2.0';
   method: 'notifications/progress';

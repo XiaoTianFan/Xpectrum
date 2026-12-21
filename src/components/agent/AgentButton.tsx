@@ -1,0 +1,44 @@
+import { lazy, Suspense, useState, useSyncExternalStore } from 'react';
+import { Bot } from 'lucide-react';
+import { snapshot, subscribe } from '../../agent/linkState';
+
+const Dialog = lazy(() => import('./AgentDialog'));
+
+export function AgentButton() {
+  const [open, setOpen] = useState(false);
+  const { phase, task, review, error } = useSyncExternalStore(subscribe, snapshot);
+  const online = phase === 'connected';
+  const label = review ? 'Review' : online ? 'Paired' : phase === 'idle' ? 'Agent' : 'Connecting';
+  return (
+    <>
+      <button
+        type="button"
+        className="agent-button"
+        aria-haspopup="dialog"
+        data-phase={phase}
+        data-review={!!review}
+        data-error={!!error}
+        title={
+          task
+            ? task.name + ' · ' + Math.round(task.progress * 100) + '%'
+            : review
+              ? 'Review agent preview'
+              : online
+                ? 'Manage agent access'
+                : 'Connect an agent'
+        }
+        aria-label={review ? 'Review agent preview' : online ? 'Manage agent connection' : 'Connect agent'}
+        onClick={() => setOpen(true)}
+      >
+        <Bot size={18} aria-hidden="true" />
+        <span>{label}</span>
+        {(online || error) && <i aria-hidden="true" />}
+      </button>
+      {open && (
+        <Suspense fallback={null}>
+          <Dialog close={() => setOpen(false)} />
+        </Suspense>
+      )}
+    </>
+  );
+}

@@ -1,10 +1,28 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
+import { gzipSync } from 'node:zlib';
+import { fileURLToPath } from 'node:url';
+import { buildSync } from 'esbuild';
 import { cacheName } from '../src/agent/offline';
 import type { Plugin } from 'vite';
-import { openapi, policy, version } from '../src/agent/spec';
+import { openapi, policy, version, tools, instructions } from '../src/agent/spec';
 
 export function agentBuild(): Plugin {
+  const schema = openapi();
+  // The portable client needs no package install. Embed the same schemas so
+  // local agents can discover tools before launching Chrome or pairing a tab.
+  const contract = gzipSync(JSON.stringify({ version, instructions, tools: tools(), openapi: schema }));
+  const helper = buildSync({
+    entryPoints: [fileURLToPath(new URL('./companion/main.mjs', import.meta.url))],
+    platform: 'node',
+    target: 'node22',
+    format: 'esm',
+    define: { XPECTRUM_CONTRACT: JSON.stringify(contract.toString('base64')) },
+    bundle: true,
+    write: false,
+    banner: { js: '#!/usr/bin/env node\n// Xpectrum local companion · MIT · https://github.com/XiaoTianFan/Xpectrum' },
+  }).outputFiles[0].text;
+  const checksum = createHash('sha256').update(helper).digest('hex');
   const manifest = JSON.stringify({
     name: 'Xpectrum',
     version,
@@ -14,11 +32,35 @@ export function agentBuild(): Plugin {
     ready: 'await window.xpectrum.ready',
     openapi: '/openapi.json',
     documentation: '/llms.txt',
-    transports: ['WebMCP', 'JavaScript', 'MCP over window.xpectrum.rpc', 'local fetch adapter'],
+    companion: {
+      url: '/agent/xpectrum.mjs',
+      sha256: checksum,
+      node: '>=22',
+      guide: '/agent/connect.txt',
+      checksum: '/agent/xpectrum.mjs.sha256',
+      batch: 'node xpectrum.mjs --batch --input <local-file> --output-dir <existing-folder>',
+      batchInput: 'JSON array on stdin with tool, args and optional save on each step.',
+      requires: { autonomous: 'Chrome or Chromium', collaboration: 'An open tab and approval on this computer' },
+      headless: 'node xpectrum.mjs --input <local-file>',
+      collaboration: 'node xpectrum.mjs --pair',
+      pairingTool: 'xpectrum_pair',
+      http: 'Use --serve for a private bearer-authenticated API on loopback only.',
+    },
+    transports: [
+      'WebMCP',
+      'JavaScript',
+      'MCP over window.xpectrum.rpc',
+      'local fetch adapter',
+      'companion stdio',
+      'companion loopback HTTP',
+    ],
   });
   const documents = {
-    'openapi.json': JSON.stringify(openapi()),
+    'openapi.json': JSON.stringify(schema),
     '.well-known/xpectrum.json': manifest,
+    'agent/connect.txt': readFileSync(new URL('../docs/CONNECT.md', import.meta.url), 'utf8'),
+    'agent/xpectrum.mjs': helper,
+    'agent/xpectrum.mjs.sha256': checksum + '  xpectrum.mjs\n',
   };
   return {
     name: 'xpectrum-agent-workspace',
@@ -27,7 +69,7 @@ export function agentBuild(): Plugin {
       server.middlewares.use((req, res, next) => {
         const path = req.url?.slice(1);
         if (!Object.hasOwn(documents, path)) return next();
-        res.setHeader('Content-Type', 'application/json');
+        res.setHeader('Content-Type', path.endsWith('.json') ? 'application/json' : 'text/plain');
         res.end(documents[path]);
       });
     },

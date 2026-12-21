@@ -4,6 +4,7 @@ import { Activity, AudioLines, SlidersVertical, FolderOpen, Video, X, ArrowUpRig
 import { useAppStore } from '../store';
 import { stopLiveInput } from '../lib/audioSession';
 import type { ImportedRecording } from '../lib/recordings';
+import { AgentButton } from './agent/AgentButton';
 import { RecordingBar } from './RecordingBar';
 import { AudioImportError, importRecording } from '../lib/importAudio';
 import { formatTime } from '../lib/spectrogramView';
@@ -93,8 +94,11 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
   return (
     <>
       <header className={'app-header' + (video ? ' has-video' : '')}>
-        <button className="wordmark" aria-label="About Xpectrum" aria-haspopup="dialog"
-          title="About Xpectrum" onClick={() => about.current?.showModal()}>Xpectrum</button>
+        <div className="app-brand">
+          <button className="wordmark" aria-label="About Xpectrum" aria-haspopup="dialog"
+            title="About Xpectrum" onClick={() => about.current?.showModal()}>Xpectrum</button>
+          <AgentButton />
+        </div>
         <nav aria-label="Workspace view" className="view-switch">
           <button aria-pressed={view === 'spectrogram'} onClick={() => switchView('spectrogram')}>
             <Activity size={19} />Editor

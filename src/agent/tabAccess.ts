@@ -1,0 +1,207 @@
+import { toolResult } from './protocol';
+import { isName, type Name } from './catalog';
+import { useAppStore } from '../store';
+import { resources, getBlob, base64, inlineLimit, release } from './resources';
+import { current, state } from './session';
+import { record, update, type Grant } from './linkState';
+
+// A pairing is a capability for editor commands, never for JavaScript or
+// arbitrary JSON-RPC. Additions to the tool catalog must be classified here.
+const levels = {
+  state: 'inspect',
+  effects: 'inspect',
+  features: 'inspect',
+  profiles: 'inspect',
+  measure: 'inspect',
+  meters: 'inspect',
+  samples: 'inspect',
+  graph: 'inspect',
+  analyze: 'inspect',
+  audio: 'inspect',
+  read: 'inspect',
+  release: 'inspect',
+  cancel: 'inspect',
+  select: 'preview',
+  find_similar: 'preview',
+  focus: 'preview',
+  preview: 'preview',
+  place: 'preview',
+  gain: 'preview',
+  discard: 'preview',
+  fingerprint: 'preview',
+  open: 'edit',
+  close: 'edit',
+  apply: 'edit',
+  match: 'edit',
+  history: 'edit',
+  separate: 'edit',
+  transport: 'edit',
+  export: 'edit',
+} satisfies Record<Name, Grant['access']>;
+const rank = { inspect: 0, preview: 1, edit: 2 };
+type Obj = Record<string, unknown>;
+type Id = string | number;
+export type Message = {
+  method: string;
+  id?: Id;
+  params?: { name?: string; arguments?: Obj; uri?: string; requestId?: Id; _meta?: { progressToken?: Id } };
+};
+type SendProgress = (event: object) => void;
+
+function minimum(name: Name, args: Obj) {
+  if (name === 'match' && (!args.action || args.action === 'inspect')) return 'inspect';
+  if (name === 'fingerprint' && args.action === 'detect') return 'inspect';
+  if (name === 'find_similar' && !args.add) return 'inspect';
+  return levels[name];
+}
+// Have clients discover the exact subset granted by the user before planning.
+// Some tools are usable with narrower arguments at a lower access level.
+export function capabilities(grant: Grant) {
+  const available = (Object.keys(levels) as Name[]).filter(
+    (name) => rank[levels[name]] <= rank[grant.access] && (grant.media || (name !== 'audio' && name !== 'export')),
+  );
+  const restricted = {
+    ...(grant.access !== 'edit' ? { match: { action: 'inspect' } } : {}),
+    ...(grant.access === 'inspect' ? { fingerprint: { action: 'detect' }, find_similar: { add: false } } : {}),
+  };
+  return { available, restricted };
+}
+function title(name: Name, args: Obj) {
+  if (name === 'preview') {
+    const kind = (args.effect as Obj)?.kind;
+    if (typeof kind === 'string') return 'Preview · ' + kind.slice(0, 35);
+  }
+  if (name === 'gain' && typeof args.gainDb === 'number') return 'Gain · ' + args.gainDb + ' dB';
+  return name[0].toUpperCase() + name.slice(1).replaceAll('_', ' ');
+}
+export function tabAccess(grant: Grant, signal: AbortSignal) {
+  const issued = new Set<string>();
+  const running = new Map<Id, AbortController>();
+  let ownedJob: string | undefined;
+  let generation = 0,
+    seen = 0;
+  const unsubscribe = useAppStore.subscribe((a, b) => {
+    if (
+      a.documentId !== b.documentId ||
+      a.activeRecording !== b.activeRecording ||
+      current(a) !== current(b) ||
+      a.selections !== b.selections ||
+      a.selectionInverted !== b.selectionInverted ||
+      a.recordings !== b.recordings
+    )
+      generation++;
+  });
+  signal.addEventListener(
+    'abort',
+    () => {
+      unsubscribe();
+      for (const op of running.values()) op.abort();
+      // Media handles from this grant cannot be reused by a later client.
+      // Keep the staged proposal available for the person in the editor.
+      for (const { id } of resources()) if (issued.has(id)) release(id);
+      issued.clear();
+    },
+    { once: true },
+  );
+
+  async function handle(m: Message, notify: SendProgress) {
+    const { method, id, params = {} } = m;
+    if (method === 'notifications/cancelled' && id === undefined) {
+      if (params.requestId !== undefined) running.get(params.requestId)?.abort();
+      return;
+    }
+    const response = (result: object) => ({ jsonrpc: '2.0', id, result });
+    const error = (code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
+    if (id === undefined || signal.aborted || running.has(id)) return error(-32600, 'Inactive or invalid request');
+    if (method === 'resources/list') {
+      return response({
+        resources: resources()
+          .filter((r) => issued.has(r.id))
+          .map(({ id: _, ...r }) => r),
+      });
+    }
+    if (method === 'resources/read') {
+      const r = resources().find((r) => r.uri === params.uri && issued.has(r.id));
+      if (!r) return error(-32002, 'That output is unavailable to this connection.');
+      if (r.size > inlineLimit) return error(-32602, 'Use xpectrum_read with the resource ID.');
+      return response({ contents: [{ uri: r.uri, mimeType: r.mimeType, blob: await base64(getBlob(r.id)) }] });
+    }
+    const name = params.name?.startsWith('xpectrum_') ? params.name.slice(9) : '';
+    if (method !== 'tools/call' || !isName(name)) return error(-32601, 'Unsupported operation');
+    const args = params.arguments ?? {};
+    const label = title(name, args);
+    const reject = (message: string, code = 'FORBIDDEN') => {
+      record(label + ' · ' + (code === 'FORBIDDEN' ? 'Denied' : 'State changed'), true);
+      return response({
+        isError: true,
+        content: [{ type: 'text', text: JSON.stringify({ error: { code, message } }) }],
+      });
+    };
+    const access = minimum(name, args);
+    if (rank[access] > rank[grant.access])
+      return reject('This connection requires ' + access + ' permission for ' + name + '.');
+    if ((name === 'audio' || name === 'export') && !grant.media)
+      return reject('The user has not enabled sharing clips or media exports.');
+    if ((name === 'read' || name === 'release') && !issued.has(String(args.id)))
+      return reject('Use only outputs generated by this connection.');
+    if (name === 'cancel' && (!ownedJob || args.jobId !== ownedJob))
+      return reject('Cannot cancel a task started outside this connection.');
+    if (access !== 'inspect' && seen !== generation)
+      return reject('The editor changed since your last command. Read state before continuing.', 'STALE_REVISION');
+    const atRequest = generation;
+    const controller = new AbortController();
+    running.set(id, controller);
+    const token = params._meta?.progressToken;
+    let task: string | undefined;
+    try {
+      const result = await toolResult(name, args, controller.signal, (p) => {
+        if (signal.aborted) return;
+        task = ownedJob = p.jobId;
+        update({ task: { name: label, progress: p.progress, phase: p.phase } });
+        if ((typeof token === 'string' || typeof token === 'number') && p.progress > 0 && p.progress < 1)
+          notify({
+            jsonrpc: '2.0',
+            method: 'notifications/progress',
+            params: { progressToken: token, progress: p.progress, total: 1, message: p.phase },
+          });
+      });
+      if (signal.aborted) return;
+      const failed = 'isError' in result && !!result.isError;
+      if (!failed) {
+        const data = result.structuredContent as Obj;
+        if (name === 'state') seen = atRequest;
+        else if (access !== 'inspect') seen = generation;
+        if (data?.resource) {
+          const keep = new Set(resources().map((r) => r.id));
+          for (const key of issued) if (!keep.has(key)) issued.delete(key);
+          issued.add((data.resource as { id: string }).id);
+        }
+        if (name === 'release') issued.delete(String(args.id));
+        if (data?.previewId && (name === 'preview' || name === 'gain' || name === 'place' || name === 'fingerprint')) {
+          const s = state();
+          const start = s.selection.regions[0]?.start ?? s.playback.seconds;
+          if (s.preview?.previewId === data.previewId)
+            update({
+              review: {
+                id: s.preview.previewId,
+                label,
+                start,
+                sourceLength: current().duration,
+                duration: s.preview.duration,
+              },
+            });
+        }
+      }
+      if (failed || !['state', 'read', 'release', 'profiles', 'features', 'effects'].includes(name))
+        record(label, failed);
+      return response(result);
+    } finally {
+      running.delete(id);
+      if (task && ownedJob === task) {
+        ownedJob = undefined;
+        if (!signal.aborted) update({ task: undefined });
+      }
+    }
+  }
+  return handle;
+}

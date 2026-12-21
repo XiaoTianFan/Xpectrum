@@ -123,6 +123,39 @@
   flex-shrink: 0;
   border-bottom: 1px solid var(--color-surface-border);
 }
+.app-brand { display:flex; align-items:center; gap:clamp(12px,1.55vw,26px); }
+.agent-button {
+  display:none;
+  align-items:center; justify-content:center;
+  gap:7px;
+  height:var(--header-control);
+  padding:0 11px;
+  font-size:13px; font-weight:700;
+  border:1px solid #c2beb7; border-radius:5px;
+  color:#494541;
+}
+@media (min-width:1024px) {
+  .agent-button { display:inline-flex; }
+}
+/* Revocation and review stay accessible if a paired desktop window narrows. */
+@media (max-width:1023px) {
+  .agent-button:not([data-phase=idle]), .agent-button[data-review=true] {
+    display:inline-flex; padding:0 6px; gap:3px; height:32px;
+  }
+  .agent-button span { display:none; }
+}
+@media (min-width:768px) and (max-width:1023px) {
+  .agent-button { display:inline-flex; padding:0 7px; }
+}
+@media (max-width:710px) {
+  .app-brand:has(.agent-button:not([data-phase=idle]), .agent-button[data-review=true]) { gap:5px; }
+}
+.agent-button:hover { color:var(--color-brand-blue); border-color:var(--color-brand-blue); }
+.agent-button[data-phase=connected] { color:#075b50; border-color:#729e96; background:#e9f2ee; }
+.agent-button i { width:7px; height:7px; border-radius:50%; background:#087d68; }
+.agent-button[data-error=true] i { background:#a94925; }
+.agent-button[data-review=true] { background:var(--color-brand-blue); color:white; border-color:var(--color-brand-blue); }
+.agent-button[data-review=true] i { background:white; }
 .wordmark {
   justify-self: start;
   cursor: pointer;

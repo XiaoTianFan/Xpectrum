@@ -2,7 +2,15 @@
 
 > Local audio editor, music analysis and metering. Use the top-level page in the browser. All commands run in its memory. The site accepts no HTTP editing requests.
 
-## Start
+## Choose a session
+
+- [Standalone Node helper](/agent/xpectrum.mjs) and [SHA-256](/agent/xpectrum.mjs.sha256). No checkout or package installation. Use Node 22+. See [connection guide](/agent/connect.txt) for exact MCP, batch and HTTP examples.
+- Existing recordings in a desktop tab require a local client on that computer. Launch `node xpectrum.mjs --pair` as an MCP stdio server. Call xpectrum_pair. Give the user only the XPT code to enter in Agent → This tab. Wait for approval, check xpectrum_pair with {"action":"status"}, then call xpectrum_state. Respect Inspect, Preview or Edit permissions and the separate media grant. Stop at the review stage in Preview mode. Never reload their tab.
+- Independent desktop or cloud session with installed Chrome or Chromium. Launch `node xpectrum.mjs --input FILE` for MCP, or `node xpectrum.mjs --batch --input FILE --output-dir DIR` with a JSON array of steps on stdin. Resolve approved paths in your own environment. The browser loads the deployed workspace and goes offline before opening files.
+- Add --serve to a paired or headless MCP launch command to use private loopback HTTP instead. Read the one-line startup JSON in a trusted local process. Keep its token private. Use its url and bearer token to read GET /openapi.json locally. Never forward ports or post recordings or commands to the public site.
+- If you already have permission to run JavaScript in the relevant page, use the API below. A URL alone cannot give you access to another browser's open recordings.
+
+## Start in a browser
 
 - [Local workspace](/agent/) prepares the editor, workers, codecs and models. In the current editor tab you can also use the same API without navigating away from open recordings.
 - [Discovery](/.well-known/xpectrum.json) lists the entry points.

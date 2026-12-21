@@ -20,7 +20,7 @@
     "bench:whole-track": "node --import tsx bench/whole-track.mjs",
     "bench:dsp": "node bench/serve.mjs",
     "agent:mcp": "node scripts/xpectrum-mcp.mjs",
-    "test:agent": "node --test scripts/agent.test.mjs"
+    "test:agent": "node --test --test-concurrency=1 scripts/agent.test.mjs scripts/companion.test.mjs"
   },
   "dependencies": {
     "@breezystack/lamejs": "1.2.7",
@@ -46,6 +46,7 @@
     "@types/express": "^4.17.21",
     "@types/node": "^22.14.0",
     "autoprefixer": "^10.4.21",
+    "esbuild": "0.27.7",
     "playwright-core": "1.66.1",
     "tailwindcss": "^4.1.14",
     "tsx": "^4.21.0",

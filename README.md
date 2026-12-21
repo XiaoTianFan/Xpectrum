@@ -8,7 +8,11 @@ The project is built as a client-side React application. Users can open an audio
 
 ## Local agent access
 
-The [agent workspace](https://xpectrum.xiaotianfanx.com/agent/) runs the editor in the browser with a local JavaScript interface, WebMCP discovery, an [OpenAPI contract](https://xpectrum.xiaotianfanx.com/openapi.json) and MCP tools. An agent can inspect the source, stage edits, compare WAV excerpts and calibrated plots, then apply or export the reviewed audio. The [agent guide](docs/AGENT.md) includes a fully offline stdio host.
+[Connect an agent](docs/CONNECT.md) using the [standalone helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) and Node 22+. No checkout or package installation is required.
+
+- **Shared tab** — launch `node xpectrum.mjs --pair` through a local MCP client. Ask it for `xpectrum_pair` and approve the code under **Agent → This tab** in the desktop editor. Choose Inspect, Preview or Edit. Listen to proposed edits before applying them or keeping a separate copy.
+- **Autonomous** — launch `node xpectrum.mjs --input take.wav` through MCP, or add `--batch` for JSON steps. A fresh Chrome or Chromium profile loads the deployed [agent workspace](https://xpectrum.xiaotianfanx.com/agent/) and takes the editor offline before opening your files.
+- **Other clients** — use `--serve` for a local bearer-authenticated HTTP adapter or use the page's JavaScript API, WebMCP registration and [OpenAPI contract](https://xpectrum.xiaotianfanx.com/openapi.json). The [tool reference](docs/AGENT.md) includes before/after media inspection and the offline host for developers.
 
 ## Features
 

@@ -1,0 +1,155 @@
+import { parseArgs } from 'node:util';
+import { createInterface } from 'node:readline';
+import { realpath, stat } from 'node:fs/promises';
+import { gunzipSync } from 'node:zlib';
+import { once } from 'node:events';
+import { startBrowser } from './headless.mjs';
+import { makeLink, loopback, check } from './link.mjs';
+import { createClient } from './client.mjs';
+
+const help = `Xpectrum · deployed audio editor
+  node xpectrum.mjs [--input FILE ...] [--output-dir DIR]          MCP over stdio
+  node xpectrum.mjs --pair                                      MCP to an open tab
+  node xpectrum.mjs --serve [--pair]                            Private loopback HTTP
+  node xpectrum.mjs --batch --input FILE --output-dir DIR        JSON steps on stdin
+Node 22+. Autonomous modes start installed Chrome or Chromium. Set XPECTRUM_CHROMIUM
+to select the executable. A new session uses the deployed site and a fresh profile.
+Repeat --input for multiple files. No filesystem tools beyond the paths granted.
+--pair uses a single-use code. Ask the MCP client to call xpectrum_pair, or start
+--pair --serve to print the connection information. Never share bearer tokens.
+Batch example: [{"tool":"measure"},{"tool":"graph","save":"review.png"}]`;
+const write = (value) => {
+  if (value !== undefined) process.stdout.write(JSON.stringify(value) + '\n');
+};
+async function stdio(client, signal) {
+  const input = createInterface({ input: process.stdin, crlfDelay: Infinity, signal });
+  const jobs = new Set();
+  async function handle(line) {
+    let request;
+    try {
+      request = JSON.parse(line);
+    } catch {
+      write({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'Invalid JSON' } });
+      return;
+    }
+    try {
+      write(await client.rpc(request));
+    } catch (e) {
+      if (request?.id !== undefined)
+        write({ jsonrpc: '2.0', id: request.id, error: { code: -32603, message: e.message } });
+    }
+  }
+  for await (const line of input) {
+    const job = handle(line);
+    jobs.add(job);
+    job.then(
+      () => jobs.delete(job),
+      () => jobs.delete(job),
+    );
+  }
+  await Promise.allSettled(jobs);
+}
+async function batch(client) {
+  const input = [];
+  for await (const data of process.stdin) input.push(data);
+  const steps = JSON.parse(Buffer.concat(input).toString());
+  check(Array.isArray(steps) && steps.length, 'Expected a JSON array of steps.');
+  let last;
+  const results = [];
+  for (const { tool, args = {}, save } of steps) {
+    if (args.previewId === '$preview') {
+      check(last, 'No preview to reference.');
+      args.previewId = last;
+    }
+    if (save && (tool === 'audio' || tool === 'graph')) args.inline = false;
+    const result = await client.call(tool, args);
+    if (result.previewId) last = result.previewId;
+    if (tool === 'discard' || tool === 'apply') last = undefined;
+    const saved = save ? await client.save(result.resource?.id, save) : undefined;
+    results.push({ tool, result, saved });
+  }
+  write(results);
+}
+async function main() {
+  const { values: options } = parseArgs({
+    options: {
+      help: { type: 'boolean', short: 'h' },
+      input: { type: 'string', multiple: true, default: [] },
+      'output-dir': { type: 'string' },
+      pair: { type: 'boolean' },
+      serve: { type: 'boolean' },
+      batch: { type: 'boolean' },
+    },
+  });
+  if (options.help) {
+    console.log(help);
+    return;
+  }
+  check(Number(process.versions.node.split('.')[0]) >= 22, 'Use Node 22 or newer.');
+  check(!(options.batch && (options.pair || options.serve)), 'Use --batch by itself with headless inputs.');
+  check(!(options.pair && options.input.length), 'In --pair mode the user opens files in the existing editor.');
+  const dir = options['output-dir'] && (await realpath(options['output-dir']));
+  if (dir) check((await stat(dir)).isDirectory(), 'Choose an existing output directory.');
+  const origin = process.env.XPECTRUM_DEV_ORIGIN || 'https://xpectrum.xiaotianfanx.com';
+  check(
+    origin === 'https://xpectrum.xiaotianfanx.com' || /^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(origin),
+    'Expected the deployed site or a local test build.',
+  );
+  const contract = JSON.parse(gunzipSync(Buffer.from(XPECTRUM_CONTRACT, 'base64')).toString());
+  const controller = new AbortController();
+  const { signal } = controller;
+  const stop = () => controller.abort();
+  process.once('SIGTERM', stop);
+  process.once('SIGINT', stop);
+  process.stdout.once('error', stop);
+  const notify = (m) => {
+    if (
+      !options.serve &&
+      !options.batch &&
+      m?.params?.progress > 0 &&
+      m.params.progress < m.params.total &&
+      client.acceptsProgress(m.params.progressToken)
+    )
+      write(m);
+  };
+  const link = options.pair ? makeLink({ origin, notify }) : null;
+  // Answer initialization and discovery immediately. An empty MCP connection
+  // never downloads a model or opens the user's files.
+  let browser, started;
+  const start = () =>
+    (started ??= (async () => {
+      try {
+        browser = await startBrowser({ origin, files: options.input, notify, signal });
+        return browser;
+      } catch (e) {
+        started = undefined;
+        throw e;
+      }
+    })());
+  const editor = link ?? {
+    rpc: async (m) => (await start()).rpc(m),
+    get ready() {
+      return browser?.ready;
+    },
+  };
+  const client = createClient({ editor, contract, link, dir });
+  let server;
+  try {
+    if (options.serve && !link) await start();
+    if (link || options.serve) server = await loopback(link, options.serve ? client.http : null);
+    if (link) signal.addEventListener('abort', () => link.close(), { once: true });
+    if (options.serve) {
+      const { url, token } = server;
+      write({ url, token, ...(link ? link.pair() : { connected: true, ...browser.ready }) });
+      if (!signal.aborted) await once(signal, 'abort');
+    } else if (options.batch) await batch(client);
+    else await stdio(client, signal);
+  } finally {
+    server?.close();
+    await browser?.close();
+  }
+}
+main().catch((e) => {
+  console.error(JSON.stringify({ error: { code: e.code ?? 'FAILED', message: e.message } }));
+  process.exitCode = 1;
+});

@@ -1,6 +1,6 @@
 # Working with Xpectrum locally
 
-An agent can use the editor in the user's tab or start an isolated copy over MCP stdio. Both run Xpectrum's actual importers, processors, analysis, undo stack and encoders. Changes stay in memory until someone saves the output. There is no HTTP API for uploading recordings or issuing editing commands.
+Use the [connection guide](CONNECT.md) to set up a desktop or cloud agent without a checkout. The [standalone helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) supports both a fresh browser and an existing editor tab. All transports run Xpectrum's importers, processors, analysis, undo stack and encoders. Changes stay in memory until someone saves the output. The public site only serves static files.
 
 ## In a browser
 
@@ -156,7 +156,13 @@ const result = await response.json()
 
 Use `GET /v1/resources/{id}` through the same adapter for binary output. Calls reject other origins and unknown paths.
 
-### Local MCP stdio
+### Deployed helper
+
+For a new headless session, launch `node /path/to/xpectrum.mjs --input take.wav` as an MCP stdio server. For a tab already open on the same computer, launch `node /path/to/xpectrum.mjs --pair`. Use `xpectrum_pair` to get a code, wait for the user to approve it under **Agent → This tab**, then check `{"action":"status"}`. Read `state` before editing, after user changes and on `STALE_REVISION`. Commands can return `FORBIDDEN` when the user chose limited access. User review and undo work in the same tab. No paired session can read another session's output handles.
+
+The helper also accepts JSON batches with `--batch` and exposes a bearer-authenticated loopback HTTP adapter with `--serve`. A running local HTTP adapter has its own `/openapi.json` with the loopback address, security scheme and enabled companion operations. See [setup and examples](CONNECT.md).
+
+### Offline MCP stdio from a source checkout
 
 Use a local checkout, Node.js 22 or newer and Chrome or Chromium. The host discovers common browser locations. Set `XPECTRUM_CHROMIUM` to an executable path if needed.
 

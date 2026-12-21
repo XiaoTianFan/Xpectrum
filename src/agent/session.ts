@@ -9,6 +9,7 @@ import { playbackDb } from '../lib/loudnessMatch';
 import type { Args } from './catalog';
 import { get, check, status, lockEditor, type Job } from './jobs';
 import { describeRegion } from './regions';
+import { clearInvalidReview } from './linkState';
 
 export const current = (s = get()) => s.audioHistory[s.currentHistoryIndex];
 export function active() {
@@ -40,7 +41,10 @@ function same(source: AudioHistoryState, context: Context, s = get()) {
 }
 // Never keep closed takes alive, even if an agent disconnects without discarding.
 useAppStore.subscribe((s) => {
-  if (staged && !same(staged.source, staged, s)) staged = undefined;
+  if (staged && !same(staged.source, staged, s)) {
+    staged = undefined;
+    clearInvalidReview();
+  }
 });
 
 function requireStage(id?: string) {
@@ -74,6 +78,7 @@ export async function stage(job: Job, render: (source: AudioHistoryState) => Pro
   job.signal.throwIfAborted();
   check(same(source, s), 'Audio or selection changed during rendering.', 'STALE_REVISION');
   staged = { ...result, activeRecording, selections, selectionInverted, documentId, id: crypto.randomUUID(), source };
+  clearInvalidReview(staged.id);
   return { ...previewInfo(staged), report: staged.report };
 }
 export function apply({ previewId: id, copyName }: Args<'apply'>) {
@@ -99,6 +104,7 @@ export function apply({ previewId: id, copyName }: Args<'apply'>) {
 export function discard(id: string) {
   requireStage(id);
   staged = undefined;
+  clearInvalidReview();
   return { discarded: id };
 }
 

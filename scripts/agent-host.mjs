@@ -47,6 +47,9 @@ export async function staticFiles() {
   for (const name of [
     'index.html',
     'agent/index.html',
+    'agent/xpectrum.mjs',
+    'agent/connect.txt',
+    'agent/xpectrum.mjs.sha256',
     'xpectrum-audio-worklet.js',
     'xpectrum.svg',
     'llms.txt',
