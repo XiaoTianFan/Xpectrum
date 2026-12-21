@@ -21,7 +21,7 @@ The slider at the bottom changes only the waveform and spectrogram opacities. Ve
 
 ## Loudness
 
-**LUFS-I** in the summary strip is the integrated loudness of the full edited recording for the chosen input. Expand **Track summary** to find **Integrated LUFS**. The analysis uses the same ITU-R BS.1770 K-weighting and channel power sum as Metering. The integrated calculation uses 400 ms blocks with 75% overlap, a −70 LUFS absolute gate and a relative gate 10 LU below the absolute-gated mean. The Setup gate does not affect LUFS.
+**LUFS-I** in the summary strip is the integrated loudness of the full edited recording for the chosen input. Expand **Track summary** to find **Integrated LUFS**. The analysis uses the same ITU-R BS.1770 K-weighting and channel power sum as Meters. The integrated calculation uses 400 ms blocks with 75% overlap, a −70 LUFS absolute gate and a relative gate 10 LU below the absolute-gated mean. The Setup gate does not affect LUFS.
 
 Choose **Momentary LUFS** for the preceding 400 ms or **Short-term LUFS** for the preceding 3 seconds. Both detail lanes show the most recent complete window, updated every 100 ms. The initial stretch before a complete window and windows with zero energy are blank. A dash in the summary means no complete block passed the gate.
 

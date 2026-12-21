@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Download, FolderOpen, FolderSync, Headphones, Mic, Save, SlidersVertical } from 'lucide-react';
+import { Download, FilePlus, FolderOpen, FolderSync, Headphones, Mic, Save, SlidersVertical } from 'lucide-react';
 import { ExportDialog } from '../ExportDialog';
 import { encodePcmWav } from '../../lib/exportAudio';
 import { MASTER, timecode, type Project } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
 import { mixRate, useTransport } from '../../lib/console/transport';
-import { useStudio, onConsole, openSession, popup, saveSession, mixdown } from '../../lib/console/actions';
+import { useStudio, onConsole, newSession, openSession, popup, saveSession, mixdown } from '../../lib/console/actions';
 import { Dialog, Popover } from './Controls';
 import AudioSetup from './AudioSetup';
 import './dialogs.css';
@@ -93,6 +93,7 @@ function Mixdown() {
 
 function SaveSession() {
   const [title, rename] = useState(useConsole((s) => s.title));
+  const [template, setTemplate] = useState(false);
   return (
     <Dialog
       title="Save session"
@@ -103,9 +104,13 @@ function SaveSession() {
           <button className="utility-button" onClick={close}>
             Cancel
           </button>
-          <button className="utility-button primary" disabled={!title.trim()} onClick={() => saveSession(title.trim())}>
+          <button
+            className="utility-button primary"
+            disabled={!title.trim()}
+            onClick={() => saveSession(title.trim(), template)}
+          >
             <Download size={16} />
-            Save session
+            {template ? 'Save template' : 'Save session'}
           </button>
         </>
       }
@@ -114,9 +119,14 @@ function SaveSession() {
         Session name
         <input type="text" maxLength={120} value={title} onChange={(e) => rename(e.target.value)} />
       </label>
+      <label>
+        <input type="checkbox" checked={template} onChange={(e) => setTemplate(e.target.checked)} />
+        Mixer template only
+      </label>
       <p className="studio-note">
-        The local .xpectrum file includes your arrangement, mixer and current audio in 32-bit float. Video, device
-        access and undo history stay in this tab.
+        {template
+          ? 'Keep channel names, input assignments, routing, effects and tempo. Audio, clips, automation and markers are excluded. Open the template with Open session.'
+          : 'The local .xpectrum file includes your arrangement, mixer and current audio in 32-bit float. Video, device access and undo history stay in this tab.'}
       </p>
     </Dialog>
   );
@@ -213,6 +223,10 @@ export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputEle
           <button onClick={() => popup('save')}>
             <Save />
             Save session
+          </button>
+          <button onClick={newSession}>
+            <FilePlus />
+            New session
           </button>
         </Popover>
       )}

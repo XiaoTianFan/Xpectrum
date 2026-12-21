@@ -148,14 +148,37 @@ function sizeOf(header: Header) {
   return header.documents.reduce((n, d) => n + 4 * d.frames * d.channels, 0);
 }
 
+// A reusable recording setup has no dependency on the original audio,
+// including any rendered bus returns. Keep the live rack on every strip.
+export function mixerTemplate(project: Project): Project {
+  return {
+    ...project,
+    clips: [],
+    markers: [],
+    range: null,
+    loop: false,
+    tracks: project.tracks.map(({ source, edited, ...t }) => ({
+      ...t,
+      live: false,
+      solo: false,
+      mix: { ...t.mix, curves: { gain: [], pan: [] } },
+    })),
+  };
+}
+
 export async function archive(
   project: Project,
   library: Library,
   title: string,
   signal: AbortSignal,
   step: (p: number) => void,
+  template = false,
 ) {
   if (!littleEndian) throw new Error('This device cannot write the session sample format.');
+  if (template) {
+    project = mixerTemplate(project);
+    library = new Map();
+  }
   const documents = Array.from(library.values(), ({ id, name, version, print, buffer: b }) => ({
     id,
     name,

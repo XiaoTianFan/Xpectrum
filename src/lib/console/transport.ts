@@ -71,6 +71,12 @@ export const transport = useTransport.getState;
 export const recordingPhase = (phase: Phase) => ['recording', 'stopping', 'saving'].includes(phase);
 export const levels = new Map<string, { left: number; right: number; over: boolean }>();
 export const recordingPeaks = new Map<string, LivePeaks>();
+useConsole.subscribe((s, prev) => {
+  if (prev.library.size && !s.library.size) levels.clear();
+  if (s.project.tracks === prev.project.tracks || levels.size <= s.project.tracks.length) return;
+  const active = new Set(s.project.tracks.map((t) => t.id));
+  for (const id of levels.keys()) if (!active.has(id)) levels.delete(id);
+});
 export const clearClips = (id: string) => {
   const v = levels.get(id);
   if (v) v.over = false;

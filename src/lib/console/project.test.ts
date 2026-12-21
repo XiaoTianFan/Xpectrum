@@ -25,6 +25,42 @@ function example() {
   return { project, library, planes, source, group, aux };
 }
 
+test('a mixer template keeps the live routing and assignments without printing audio or the old timeline', async () => {
+  const { project, library, source, group } = example();
+  source.input = '1';
+  source.solo = true;
+  source.mix.curves.gain = [{ time: 2, value: 2 }];
+  group.mix.fx.mid = -4;
+  group.edited = newTrack('bus', 1).mix;
+  project.loop = true;
+  project.bpm = 142;
+  project.range = { start: 1, end: 2 };
+  project.markers = [{ name: 'Private marker', time: 1.5, id: crypto.randomUUID() }];
+  const blob = await archive(project, library, 'Studio', signal, ignore, true);
+  const bytes = await blob.arrayBuffer();
+  assert.equal(bytes.byteLength, 12 + new DataView(bytes).getUint32(8, true));
+  assert.doesNotMatch(new TextDecoder().decode(bytes), /Strings\.wav|Private marker/);
+  const { project: saved, imports } = await readArchive(blob, signal, ignore);
+  assert.deepEqual(imports, []);
+  assert.deepEqual(saved.clips, []);
+  assert.equal(saved.loop, false);
+  assert.equal(saved.range, null);
+  assert.equal(saved.bpm, 142);
+  const [voice, bus] = saved.tracks;
+  assert.equal(voice.armed, true);
+  assert.equal(voice.input, '1');
+  assert.equal(voice.source, undefined);
+  assert.equal(voice.solo, false);
+  assert.deepEqual(voice.mix.curves.gain, []);
+  assert.deepEqual(voice.sends, source.sends);
+  assert.equal(voice.output, bus.id);
+  assert.equal(bus.mix.fx.mid, -4);
+  assert.equal(bus.edited, undefined);
+  assert.equal(source.mix.curves.gain.length, 1);
+  assert.equal(source.solo, true);
+  assert.equal(library.size, 1);
+});
+
 test('session preserves raw float planes and routing with no history or device details', async () => {
   const { project, library, planes, source } = example();
   const bytes = await (await archive(project, library, 'Prélude', signal, ignore)).arrayBuffer();

@@ -1,7 +1,7 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { ChevronDown, Headphones, Layers, X, ListX } from 'lucide-react';
 import { useAppStore } from '../store';
-import { closeSource, showSource } from '../lib/console/actions';
+import { closeSource, newSession, showSource } from '../lib/console/actions';
 import { OutputTabs } from './console/OutputTabs';
 import { gainLabel } from '../lib/playbackGain';
 import { formatTime } from '../lib/spectrogramView';
@@ -38,9 +38,7 @@ export function RecordingBar({ metering }: { metering: boolean }) {
   if (!files.length || (metering && files.length < 2)) return null;
 
   const close = closeSource;
-  const closeAll = () => {
-    if (window.confirm('Close all recordings and discard any unsaved edits?')) useAppStore.getState().closeAll();
-  };
+  const closeAll = newSession;
   return (
     <div className={'recording-bar' + (metering ? ' with-comparison' : '')}>
       <button type="button" title="View recordings and full filenames" aria-label="View recordings"

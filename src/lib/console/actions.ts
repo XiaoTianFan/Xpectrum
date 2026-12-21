@@ -3,9 +3,9 @@ import { useAppStore, type AudioHistoryState } from '../../store';
 import { stopLiveInput } from '../audioSession';
 import { selectRecording } from '../useAudioPlayback';
 import { buildPlan, revisionOf } from './graph';
-import { MASTER, printFor, type Project } from './model';
+import { MASTER, newProject, printFor, type Project } from './model';
 import { session, change, setSession, restoreProject } from './session';
-import { mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
+import { levels, mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
 import { renderChannel } from './prepare';
 import { analyze } from './documents';
 
@@ -179,18 +179,36 @@ export async function mixdown(channel: string, rate: number, range: boolean, tai
   });
 }
 
-export function saveSession(title: string) {
+export function newSession() {
+  const s = useAppStore.getState();
+  if (s.isProcessing || recordingPhase(transport().phase)) return;
+  if (
+    (session().dirty || s.recordings.length || session().project.tracks.length > 1) &&
+    !window.confirm('Close all recordings and clear the Console? Save the session first to keep your work.')
+  )
+    return;
+  stopLiveInput();
+  stopConsole();
+  s.closeAll();
+  levels.clear();
+  restoreProject(newProject(), 'Session');
+  seek(0);
+  popup(null);
+}
+
+export function saveSession(title: string, template = false) {
   const { project, library } = session();
   return task('Saving session', async (signal, step) => {
     const { archive } = await import('./project');
-    const blob = await archive(project, library, title, signal, step);
+    const blob = await archive(project, library, title, signal, step, template);
     signal.throwIfAborted();
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = title.replace(/[<>:"/\\|?*]/g, '-') + '.xpectrum';
+    link.download = title.replace(/[<>:"/\\|?*]/g, '-') + (template ? ' - Mixer.xpectrum' : '.xpectrum');
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
-    setSession({ dirty: false, title });
+    if (!template && session().project === project && session().library === library)
+      setSession({ dirty: false, title });
   });
 }
 export async function openSession(file: File) {
@@ -206,6 +224,7 @@ export async function openSession(file: File) {
     const s = useAppStore.getState();
     s.setIsProcessing(false);
     s.closeAll();
+    levels.clear();
     s.openFiles(imports);
     restoreProject(project, title);
     seek(0);

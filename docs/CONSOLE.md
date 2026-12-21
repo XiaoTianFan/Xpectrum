@@ -61,6 +61,10 @@ The first applied edit feeds that document into the channel in place of the live
 
 **Open → Save session** downloads a local `.xpectrum` project. It includes current audio, edits, output documents, clips, timing, automation and mixer settings. **Open session** reopens it. The file excludes video pictures, undo history, permission grants and device IDs. It is a snapshot of the current audio, so keep your original media. There is no automatic cloud save.
 
+For a repeating setup, check **Mixer template only**. This saves the named channels, input assignments, armed lanes, live inserts, sends, faders and tempo in a separate `.xpectrum` file. It leaves out recordings, edited returns, clips, automation, solos, markers and loop ranges. Open it with **Open session** and check Audio I/O before the next take. A template never requests microphone access. Save the full session separately to keep the audio.
+
+Closing a recording removes its clips. Armed tracks, manually created lanes, buses, aux channels and the Master setup remain available even after closing the last source. Choose **Open → New session** or **Close all** to clear the arrangement and mixer together.
+
 Use **Mixdown** to render Master or an individual channel. Select the timeline or ruler range, render rate and effect tail. Current mutes and solos apply. A selected range includes the prior processing history up to its start and ends at its boundary. The export dialog controls format, bit depth and dither. A 32-bit float WAV preserves overs. Reduce level before fixed-point export if necessary.
 
 ## Implementation and verification

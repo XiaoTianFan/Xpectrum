@@ -125,14 +125,14 @@ export function placeClip(clip: Clip, label = 'Add clip') {
 }
 export function restoreProject(project: Project, title: string) {
   const s = session();
-  setSession({ ...initial(), ...reconcile(project, s.library, initial()), title });
+  const empty = initial();
+  setSession({ ...empty, ...reconcile(project, s.library, empty), title }, true);
 }
 export function syncSources(app: AppState) {
   const s = session();
-  if (!app.recordings.length) {
-    if (s.library.size) setSession(initial(), true);
-    return;
-  }
+  // Closing the last file should leave the independent mixer intact. A
+  // session can have armed lanes, returns and routing with no audio at all.
+  if (!app.recordings.length && !s.library.size) return;
   const library: Library = new Map();
   let project = s.project;
   let changed = false;
@@ -201,13 +201,25 @@ export function syncSources(app: AppState) {
         project = { ...project, clips: project.clips.filter((c) => c.source !== old.id) };
         for (const t of project.tracks)
           if (t.source === old.id) {
-            project = project.clips.some((c) => c.track === t.id)
-              ? changeTrack(project, t.id, { source: undefined })
-              : removeTrack(project, t.id);
+            project =
+              t.armed || project.clips.some((c) => c.track === t.id)
+                ? changeTrack(project, t.id, { source: undefined })
+                : removeTrack(project, t.id);
           }
       }
     }
   if (!changed) return;
+  if (!library.size) {
+    // A plain Editor-only session can be discarded without prompting on
+    // the next navigation. Clear every reference to the closed documents.
+    const empty = initial();
+    const reusable = project.tracks.length > 1 || JSON.stringify(project) !== JSON.stringify(empty.project);
+    setSession(
+      reusable ? { ...empty, ...reconcile(project, library, empty), title: s.title, dirty: true } : empty,
+      true,
+    );
+    return;
+  }
   // An overdub on multiple armed lanes is one undo step. Removing its
   // placements never closes the captured documents in the Editor.
   const remember = added && (dirty || s.library.size || s.before.length);

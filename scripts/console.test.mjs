@@ -138,6 +138,53 @@ test('Open, check, cancel, retry and record into Editor on a touch screen', asyn
   assert.equal(await page.evaluate(() => window.requests.length), 3);
 });
 
+test('closing the last file keeps a recording setup and its audio-free template can capture another take', async (t) => {
+  const { page, button, load, download, save, states } = await workspace(t);
+  await load(file('Lead'));
+  await button('Bus').click();
+  await button('Aux').click();
+  await button('Arm Lead').click();
+  await page.getByLabel('Output · Lead', { exact: true }).selectOption({ label: 'Bus 1' });
+  await button('Open another').click();
+  await button('Save session').click();
+  await page.getByLabel('Mixer template only').check();
+  const template = await download('Save template');
+  assert.equal(template.length, 12 + template.readUInt32LE(8));
+  assert.equal(await page.locator('.audio-clip').count(), 1);
+  await button('Editor').click();
+  await button('Close current recording').click();
+  await button('Console').click();
+  await button('Arm Lead').waitFor();
+  assert.equal(await page.locator('.channel-strip').count(), 4);
+  assert.equal(await page.locator('.audio-clip').count(), 0);
+  await button('Open').click();
+  await button('New session').click();
+  assert.equal(await page.locator('.channel-strip').count(), 1);
+  await page.getByLabel('Open Xpectrum session').setInputFiles({
+    name: 'Tracking.xpectrum',
+    mimeType: 'application/octet-stream',
+    buffer: template,
+  });
+  await button('Arm Lead').waitFor();
+  assert.equal(await button('Arm Lead').getAttribute('aria-pressed'), 'true');
+  assert.equal(await page.locator('.channel-strip').count(), 4);
+  assert.equal(await page.locator('.audio-clip').count(), 0);
+  assert.deepEqual(await states(), []);
+  await button('Record').click();
+  await button('Start recording').click();
+  await button('Finish recording').waitFor();
+  await page.waitForFunction(() => document.querySelector('.take-status')?.textContent?.startsWith('0:01'));
+  await button('Stop and keep').click();
+  await button('Record').waitFor();
+  const { documents, project } = await save();
+  assert.deepEqual(await states(), ['ended']);
+  assert.equal(documents.length, 1);
+  assert.equal(project.tracks.length, 4);
+  assert.equal(project.clips.length, 1);
+  assert.equal(project.clips[0].track, project.tracks[0].id);
+  assert.equal(project.tracks[0].output, project.tracks[1].id);
+});
+
 test('Meters can inspect a live take without opening a second stream or turning on monitoring', async (t) => {
   const { page, button, states } = await workspace(t);
   await page.evaluate(() => {

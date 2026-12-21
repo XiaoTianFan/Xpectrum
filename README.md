@@ -175,7 +175,7 @@ The waveform makes room for peaks above 0 dBFS during preview and after applying
 
 Double-click or double-tap a parameter in **Edit** to restore its individual default. This works on sliders, values, EQ bands and the amount dial. A pitch point returns to zero offset, a stretch curve point to 100%, and a stretch pin returns toward its original timing within the limits of adjacent pins. Playback speed resets to 1× and the layer blend resets to the center.
 
-In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. The tools process the current recording or the video's decoded audio mix. Spectral Repair targets drawn regions. Time stretch always uses the whole track. Selections still control looping and Solo. Changing a parameter automatically previews the effect in playback. Toggle **Preview** to compare with the original. Opening a tool never starts playback by itself. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Metering never commits audio. Each open recording keeps its own settings.
+In **Editor → Edit**, find **Whole track**. On a phone, first tap **Tools**. The tools process the current recording or the video's decoded audio mix. Spectral Repair targets drawn regions. Time stretch always uses the whole track. Selections still control looping and Solo. Changing a parameter automatically previews the effect in playback. Toggle **Preview** to compare with the original. Opening a tool never starts playback by itself. Preview is temporary. **Apply** creates one undoable edit, redraws both layers and updates the audio used for export. Closing a preview, changing takes or moving to Meters never commits audio. Each open recording keeps its own settings.
 
 ### Equalizer
 
@@ -322,7 +322,7 @@ Double-click or double-tap either playback slider’s thumb to reset the current
 
 Use the speaker slider to match takes by ear. Each recording starts at 0 dB (unity). The bottom stop mutes playback and the upper limit is +12 dB. Tap the dB value for a larger slider, 0.1 dB adjustments and **Reset to 0 dB**. The headphones menu lists the saved levels. Settings stay with each open take and alternate video soundtrack in the current session. Edits and Undo preserve the playback gain.
 
-For example, if A measures −14 LUFS and B measures −18 LUFS, try setting A to −4 dB and keeping B at 0 dB. Reducing the louder take preserves headroom. Playback gain leaves the file, exports, analysis and Metering comparisons unchanged.
+For example, if A measures −14 LUFS and B measures −18 LUFS, try setting A to −4 dB and keeping B at 0 dB. Reducing the louder take preserves headroom. Playback gain leaves the file, exports, analysis and comparisons in Meters unchanged.
 
 The thin bars at the right of **Editor** show sample peaks in dBFS after playback gain, Solo, Invert and speed changes. Hover or press and hold for exact values. A line holds recent peaks and a red light warns when the signal exceeds full scale. Lower the slider if that happens. The reading precedes hardware volume and any clipping at the device.
 
