@@ -3,7 +3,7 @@ import { HistoryButtons } from '../EditorHistory';
 import { neutralTime } from '../../lib/processors/warp';
 import { levelLimits } from '../../lib/analysis/levelOverlay';
 import { parameterReset } from '../parameterReset';
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowUpRight, AudioLines, Gauge, Headphones, ChevronDown } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { coefficients } from '../../lib/processors/eq';
@@ -28,7 +28,7 @@ import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
   Scaling, Orbit, Layers, SlidersVertical, Mic, Blend, RadioTower, ListFilter,
-  Trees,
+  Trees, Cloud,
   Bandage,
   Speech,
   Wind,
@@ -43,6 +43,8 @@ import {
   FoldHorizontal,
 } from 'lucide-react';
 import './tools.css';
+
+const StreamingControls=lazy(()=>import('./Streaming'));
 
 const toolGroups = [
   {
@@ -88,6 +90,7 @@ const toolGroups = [
       ['stems', Layers],
     ],
   },
+  {label:'Listening and emulation',tools:[['streaming',Cloud]]},
 ] as const;
 
 function TargetControls({ value }: { value: Target }) {
@@ -236,6 +239,7 @@ export function TrackTools({ close }: { close: () => void }) {
   const actions = (
     <div className="fx-actions">
       {prepared?.note && <p className="fx-listening">{prepared.note}</p>}
+      {prepared?.delivery && !prepared.buffer.streaming && <Removed audio={audio} prepared={prepared} />}
       {prepared && ['repair', 'denoise', 'declick', 'dehum', 'deess', 'debreath', 'deplosive', 'dewind', 'dereverb', 'clipper', 'declip'].includes(page) && (
         <Removed audio={audio} prepared={prepared} />
       )}
@@ -309,6 +313,10 @@ export function TrackTools({ close }: { close: () => void }) {
                 <ColorationControls value={effect} rate={rate} />
               ) : effect.kind === 'dewind' || effect.kind === 'dereverb' || effect.kind === 'debreath' ? (
                 <Cleanup value={effect} learning={listening && !auto.error} />
+              ) : effect.kind==='streaming'? (
+                <Suspense fallback={<p>Loading streaming presets…</p>}>
+                  <StreamingControls value={effect} rate={rate} preview={prepared} pending={auto.pending} percent={auto.percent}/>
+                </Suspense>
               ) : effect.kind === 'mixing' ? (
                 <Mixing value={effect} rate={rate} mono={audio.numberOfChannels === 1} />
               ) : effect.kind === 'deplosive' ||
@@ -363,7 +371,7 @@ export function TrackTools({ close }: { close: () => void }) {
       </div>
       {!modal && (hasEQ || listening || error) && actions}
       {toolGroups.map((group) => (
-        <div key={group.label} role="group" aria-label={group.label} className="fx-buttons fx-grid">
+        <div key={group.label} role="group" aria-label={group.label} className={'fx-buttons fx-grid'+(group.label==='Listening and emulation'?' listen-main':'')}>
           {group.tools.map(([kind, Icon]) => (
             <button key={kind} disabled={unavailable} onClick={() => setProcessorPanel(kind)}>
               <Icon size={15} />

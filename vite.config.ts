@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { stemAssets } from './dsp/stem-assets.mjs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
@@ -12,7 +13,18 @@ const isolation = {
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
-    plugins: [react(), tailwindcss(), stemAssets()],
+    plugins: [react(), tailwindcss(), stemAssets(), {
+      name: 'codec-source',
+      generateBundle() {
+        for (const name of ['roundtrip.c', 'build.sh', 'README.md']) {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'codec-source/' + name + '.txt',
+            source: readFileSync(new URL('./dsp/listening/' + name, import.meta.url)),
+          });
+        }
+      },
+    }],
     worker: {
       format: 'es',
       plugins: () => [{

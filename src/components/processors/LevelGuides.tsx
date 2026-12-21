@@ -13,7 +13,8 @@ import {
 function activeLevel(s: AppState) {
   const tool = s.processorPanel;
   if (!tool || !(tool in levelLimits) || (tool === 'gate' && !s.gatePreview)) return null;
-  return s.trackTools[tool as LevelEffect['kind']];
+  const effect = s.trackTools[tool as LevelEffect['kind']];
+  return levelGuide(effect) ? effect : null;
 }
 
 export type LevelDrag = {

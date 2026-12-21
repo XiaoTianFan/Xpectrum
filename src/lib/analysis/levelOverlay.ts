@@ -9,13 +9,14 @@ export const levelLimits = {
   gate: { min: -96, max: 0, step: 0.1 },
   clipper: { min: -24, max: 0, step: 0.1 },
   normalize: {min:-48,max:0,step:.1},
+  streaming: { min: -12, max: 0, step: 0.1 },
   loudness: { min: -12, max: 0, step: 0.1 },
 };
 export type LevelEffect = Extract<Effect, { kind: keyof typeof levelLimits }>;
 
 export function withLevel(effect: LevelEffect, db: number): LevelEffect {
   if(effect.kind==='normalize')return {...effect,target:db};
-  return effect.kind === 'clipper' || effect.kind === 'loudness'
+  return effect.kind === 'streaming' || effect.kind === 'clipper' || effect.kind === 'loudness'
     ? { ...effect, ceiling: db }
     : { ...effect, threshold: db };
 }
@@ -34,6 +35,10 @@ export function levelGuide(effect: Effect | null) {
       return { name: 'Ceiling', db: effect.ceiling, unit: effect.truePeak ? 'dBTP' : 'dBFS' };
     case 'normalize':
       return {name:'Target peak',db:effect.target,unit:effect.truePeak?'dBTP':'dBFS'};
+    case 'streaming':
+      if (effect.policy === 'match') return { name: 'Boost ceiling', db: effect.ceiling, unit: 'dBTP' };
+      if (effect.policy === 'limit') return { name: 'Limiter ceiling', db: effect.ceiling, unit: 'dBFS' };
+      return null;
     case 'loudness':
       return { name: 'True peak ceiling', db: effect.ceiling, unit: 'dBTP' };
     default:

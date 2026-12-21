@@ -1,3 +1,4 @@
+import { deliver } from '../listening/delivery';
 import { matchMix, type AmbienceMatch } from './ambienceMatch';
 import type { RoomProfile } from './roomCurve';
 import type { Dereverb } from './envelope';
@@ -128,7 +129,9 @@ async function runEffect(
     }
   }
   const decode = effect.kind === 'phase' && effect.source !== false && sourceChannels(audio);
-  const source = decode ? await decode({ signal, update: (p) => progress(0.2 * p) }) : audio;
+  const delivery = effect.kind === 'streaming'
+    ? await deliver(audio,effect,{signal,update:p=>progress(.87*p)}) : undefined;
+  const source = delivery?.decoded ?? (decode ? await decode({ signal, update: (p) => progress(0.2 * p) }) : audio);
   signal.throwIfAborted();
   if (
     source.length !== audio.length ||
@@ -167,7 +170,7 @@ async function runEffect(
         reject(new Error('Audio processor unavailable. Try a shorter recording or reload the app.'));
       worker.onmessage = ({ data }) => {
         try {
-          if (data.progress !== undefined) return progress(decode ? 0.2 + 0.8 * data.progress : data.progress);
+          if (data.progress !== undefined) return progress(delivery ? .87 + .13*data.progress : decode ? 0.2 + 0.8 * data.progress : data.progress);
           if (data.error) return reject(new Error(data.error));
           if (data.balance !== undefined) {
             balances.set(audio, data.balance);
@@ -213,6 +216,8 @@ async function runEffect(
             effect,
             angles: data.angles,
             report: data.report,
+            playback: data.playback,
+            delivery,
             map: data.map,
             note: data.note,
             peak: data.peak,
@@ -237,6 +242,7 @@ async function runEffect(
           kernel,
           rate: audio.sampleRate,
           sourceId: revision(audio),
+          original: delivery?.before,
           balance: effect.kind === 'mixing' ? balances.get(audio) : undefined,
           room: effect.kind === 'dereverb' ? learnedRoom(audio, effect.scope) : undefined,
           effect: settings,

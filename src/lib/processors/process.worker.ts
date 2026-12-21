@@ -1,3 +1,5 @@
+import { applyPlayback, type PlaybackReport } from '../listening/streamLevels';
+import type { Levels } from './target';
 import { debreath, type BreathCut } from './debreath';
 import { Measurements } from './measurements';
 import { PeakCache } from './peakCache';
@@ -39,6 +41,7 @@ type Job = {
   plan?: LocalEdit;
   measured?: number;
   balance?: number;
+  original?: Levels;
   room?: RoomProfile;
   kernel?: WebAssembly.Module | null;
 };
@@ -71,6 +74,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
   };
   let { planes } = data;
   try {
+    let playback: PlaybackReport;
     let roomEvidence: RoomEvidence;
     let breaths: BreathCut[];
     let angles: number[], measured: number, wet: Float32Array[];
@@ -96,6 +100,9 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         if (effect.trim) ({ planes, map, note } = trimGate(planes, rate, envelope, effect));
         break;
       }
+      case 'streaming':
+        playback = applyPlayback(planes, rate, effect, data.original, await detectorBank(), progress);
+        break;
       case 'mixing': {
         let delta = data.balance;
         if (effect.match === 'track' && delta === undefined) {
@@ -266,7 +273,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     const transfer = result.planes.map((x) => x.buffer);
     if (wet && wet !== planes) transfer.push(...wet.map((x) => x.buffer));
     self.postMessage(
-      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map, roomEvidence, breaths, wet },
+      { ...result, peak, overs, angles, measured, trace, hum, noise, report, playback, note, map, roomEvidence, breaths, wet },
       { transfer },
     );
   } catch (e) {

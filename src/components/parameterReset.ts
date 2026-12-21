@@ -3,6 +3,11 @@ import type { MouseEvent, PointerEvent } from 'react';
 type Tap = { x: number; y: number; time: number; pointer: number };
 const touches = new WeakMap<Element, { start?: Tap; last?: Tap }>();
 
+// Selecting an item separates two taps on the same picker trigger.
+export function finishParameterTap(element: Element) {
+  touches.delete(element);
+}
+
 // Native ranges and Safari don't consistently emit dblclick for touch.
 // Observe in capture without taking pointer capture from the slider/knob.
 // Key by rendered control so rerenders survive, but taps on two controls

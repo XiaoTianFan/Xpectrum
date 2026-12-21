@@ -124,3 +124,28 @@ test('a large multi-page transfer can be cancelled and never detaches source or 
   }
   assert.equal(pcm.read(0, PAGE_SIZE, 1)[0], PAGE_SIZE / 1024);
 });
+
+test('a shared encoding survives a delayed gain change but yields to a different codec', async () => {
+ const signals:AbortSignal[]=[];
+ const job=shareRender<object,string,object>((a,b)=>a===b,(_,__,task)=>new Promise((_,reject)=>{
+   signals.push(task.signal);
+   task.signal.addEventListener('abort',()=>reject(task.signal.reason),{once:true});
+ }),true,100);
+ const source={}, start=async (codec:string)=>{
+   const controller=listener();
+   const check=assert.rejects(job(source,codec,controller),{name:'AbortError'});
+   await Promise.resolve();
+   controller.abort();
+   await check;
+ };
+ await start('opus');
+ await new Promise(resolve=>setTimeout(resolve,10));
+ await start('opus');
+ assert.equal(signals.length,1);
+ assert.ok(!signals[0].aborted);
+ await start('aac');
+ assert.equal(signals.length,2);
+ assert.ok(signals[0].aborted);
+ await new Promise(resolve=>setTimeout(resolve,130));
+ assert.ok(signals[1].aborted);
+});

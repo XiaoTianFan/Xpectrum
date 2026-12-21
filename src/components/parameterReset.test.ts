@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as tick } from 'node:timers/promises';
 import type { PointerEvent } from 'react';
-import { parameterReset } from './parameterReset';
+import { parameterReset, finishParameterTap } from './parameterReset';
 
 function gesture() {
   const control = { isConnected: true, closest: () => null };
@@ -55,4 +55,13 @@ test('drag, cancellation, delayed taps and disconnected controls cannot reset an
   g.control.isConnected = false;
   await tick(5);
   assert.equal(g.calls(), 0);
+});
+
+test('choosing one option and reopening the choice is not a double tap', async () => {
+  const menu = gesture();
+  menu.tap(100);
+  finishParameterTap(menu.event(200).currentTarget);
+  menu.tap(320);
+  await tick(5);
+  assert.equal(menu.calls(), 0);
 });

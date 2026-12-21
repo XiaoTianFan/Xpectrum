@@ -408,3 +408,5 @@ body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
 .room-bands { display:flex; font-size:10px; color:#635f59; text-align:center; border-top:1px solid #dedbd4; padding-top:4px; }
 .room-bands span { flex:1; }
 .room-bands b { display:block; color:#08766a; font-size:12px; }
+.fx-tools .listen-main {margin-top:5px;}
+.fx-tools .listen-main > button:first-child {grid-column:1/-1;}

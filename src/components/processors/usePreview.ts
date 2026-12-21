@@ -1,3 +1,5 @@
+import { sameEncoding } from '../../lib/listening/stream';
+import { deliveryPrefix } from '../../lib/listening/delivery';
 import { colorBlend } from '../../lib/processors/colorMix';
 import { compileStretch } from '../../lib/dsp/stretch';
 import { useEffect, useState } from 'react';
@@ -145,11 +147,41 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
       setPending(!live);
       void quick().catch(() => {}); // The full worker remains the fallback.
     }
+    let prefix:ReturnType<typeof deliveryPrefix>;
+    let unsubscribe:(()=>void)|undefined;
+    // While a long conversion runs, start playing its completed prefix.
+    // Loops, time alignment and arbitrary-rate reads can jump far ahead.
+    const cached = effect.kind==='streaming' && current?.kind==='rendered' && current.effect.kind==='streaming' &&
+      sameEncoding(current.effect,effect) ? current.delivery : undefined;
+    const early = () => {
+      if(effect.kind!=='streaming' || !valid() || ready || audio.duration<6)return;
+      const s=useAppStore.getState();
+      prefix ??= deliveryPrefix(audio,effect,cached);
+      if (!prefix) return;
+      const m=s.monitor;
+      const active=m?.kind==='rendered' && m.buffer===prefix.buffer;
+      const end=prefix.partial.through;
+      const enough=end===audio.length || end>=audio.length*s.playheadProgress/100+2*audio.sampleRate;
+      if(!enough || s.isLooping || s.speed!==1 || s.alignmentPreview || s.alignment){
+        if(active) {prefix=undefined;setMonitor(null);}
+      }else if(!active) {
+        setMonitor({kind:'rendered',effect,buffer:prefix.buffer,listen:true,peak:0,delivery:prefix.cached});
+      }
+    };
     const finish = async () => {
       try {
         if (!valid()) return;
+        if (effect.kind==='streaming' && !ready) {
+          // Don't keep an abandoned, unfinished reader during a new encode.
+          if (current?.kind==='rendered' && current.buffer.streaming && !cached) setMonitor(null);
+          early();
+          unsubscribe=useAppStore.subscribe((s,old)=>{
+            if (s.playheadProgress!==old.playheadProgress || s.speed!==old.speed || s.isLooping!==old.isLooping) early();
+          });
+        }
         let lastUpdate = performance.now() + 250;
         ready ??= await processEffect(audio, effect, signal, (amount) => {
+          if(effect.kind==='streaming')early();
           const now = performance.now();
           if (now - lastUpdate > 100 && valid()) {
             setPercent(Math.min(99, Math.round(amount * 100)));
@@ -157,6 +189,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
           }
         });
         if (!valid()) return;
+        unsubscribe?.();
         setPending(false);
         if (live) {
           setMonitor({ kind: 'live', overs: ready.overs, peak: ready.peak });
@@ -168,6 +201,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
           (result.changed ||
             timed ||
             effect.kind === 'coloration' ||
+            effect.kind === 'streaming' ||
             effect.kind === 'stems' ||
             (effect.kind === 'mixing' && effect.delay)) &&
           !result.spectrum
@@ -184,10 +218,11 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
             setMonitor({ ...active, spectrum: analysis.spectrogram });
         }
       } catch (e) {
+        unsubscribe?.();
         if (!valid()) return;
         setPending(false);
         const m = useAppStore.getState().monitor;
-        if (!live && !(m?.kind === 'rendered' && m.effect === effect)) setMonitor(null);
+        if (!live && !(m?.kind === 'rendered' && m.effect === effect && (effect.kind !== 'streaming' || !m.buffer.streaming))) setMonitor(null);
         setError(e instanceof Error ? e.message : 'Unable to update preview.');
       }
     };
@@ -208,6 +243,7 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
         );
     return () => {
       clearTimeout(timer);
+      unsubscribe?.();
       controller.abort();
     };
   }, [audio, committed, effect, listen, bypass, selections, inverted, moving, armed]);

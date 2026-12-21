@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
-import { parameterReset } from '../parameterReset';
+import { finishParameterTap, parameterReset } from '../parameterReset';
 import { useAppStore } from '../../store';
 
 // A native picker takes over the screen on the first tap. Keep the
@@ -12,6 +12,7 @@ export function Choice<T extends string | number>({ name, value, neutral, option
   const host = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const choose = (next: T) => {
+    finishParameterTap(trigger.current);
     if (next !== value) change(next);
     setOpen(false);
     trigger.current?.focus({ preventScroll: true });

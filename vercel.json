@@ -1,5 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
+  "rewrites": [
+    { "source": "/codec-source/ffmpeg-7.1.4.tar.xz", "destination": "https://ffmpeg.org/releases/ffmpeg-7.1.4.tar.xz" },
+    { "source": "/codec-source/lame_3.100.orig.tar.gz", "destination": "https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz" }
+  ],
   "headers": [
     {
       "source": "/(.*)",

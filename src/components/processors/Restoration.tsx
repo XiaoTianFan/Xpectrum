@@ -12,6 +12,7 @@ export const titles: Record<Panel, string> = {
   gate: 'Noise gate',
   stems: 'Stem separation',
   mixing: 'Mixing',
+  streaming: 'Streaming Preview',
   deplosive: 'De-plosive',
   debreath: 'De-breath',
   dereverb: 'De-reverb',
@@ -61,7 +62,7 @@ export function Removed({ prepared, audio }: { prepared: Rendered; audio: PcmAud
       let difference = prepared.difference;
       if (!difference) {
         wait(true);
-        difference = await differenceAudio(audio, buffer, effect.kind === 'declip', controller.signal);
+        difference = await differenceAudio(audio, prepared.delivery?.decoded ?? buffer, effect.kind === 'declip', controller.signal);
       }
       const state = useAppStore.getState();
       const current = state.monitor;
@@ -81,7 +82,7 @@ export function Removed({ prepared, audio }: { prepared: Rendered; audio: PcmAud
     <>
       <label className="gate-check">
         <input type="checkbox" checked={pressed || waiting} aria-busy={waiting} onChange={toggle} />
-        {effect.kind === 'declip' ? 'Listen to restored signal only' : 'Listen to removed signal only'}
+        {prepared.delivery ? 'Listen to codec difference only' : effect.kind === 'declip' ? 'Listen to restored signal only' : 'Listen to removed signal only'}
       </label>
       {error && <p className="fx-caution" role="alert">{error}</p>}
     </>

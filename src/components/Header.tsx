@@ -146,6 +146,9 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
           <h2 id="about-title">About Xpectrum</h2>
           <p>Explore sound in a waveform or spectrogram, repair recordings, and compare mixes with live meters.</p>
           <p>Audio and video files are processed locally in your browser.</p>
+          <a href="/third-party-notices.txt" target="_blank" rel="noopener noreferrer">
+            Credits and licenses <ArrowUpRight size={16} aria-hidden="true" />
+          </a>
           <a href="https://xiaotianfanx.com/" target="_blank" rel="noopener noreferrer">
             About the author · xiaotianfanx.com <ArrowUpRight size={16} aria-hidden="true" />
           </a>

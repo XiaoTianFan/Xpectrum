@@ -1,3 +1,6 @@
+import { defaultStreaming, type Streaming } from '../listening/stream';
+import type { Delivery } from '../listening/delivery';
+import type { PlaybackReport } from '../listening/streamLevels';
 import { defaultMatch, type AmbienceMatch } from './ambienceMatch';
 import type { RoomEvidence } from './roomCurve';
 import type { Debreath, BreathCut } from './debreath';
@@ -33,6 +36,7 @@ export type Effect =
   | Pitch
   | Stretch
   | Mixing
+  | Streaming
   | Debreath
   | AmbienceMatch
   | Deplosive
@@ -54,6 +58,7 @@ export const toolsFor = (rate: number): Tools => ({
   stems: flatMix(),
   gate: defaultGate,
   mixing: defaultMixing,
+  streaming: defaultStreaming,
   ambience: defaultMatch,
   deplosive: defaultDeplosive,
   debreath: { kind: 'debreath', sensitivity: 50, mode: 'attenuate', reduction: 12, fade: 18 },
@@ -88,6 +93,8 @@ export type Rendered = {
   effect: Effect;
   angles?: number[];
   report?: TargetReport;
+  delivery?: Delivery;
+  playback?: PlaybackReport;
   peak: number;
   overs?: number;
   trace?: Trace;
