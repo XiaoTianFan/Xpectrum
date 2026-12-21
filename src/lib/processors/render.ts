@@ -1,4 +1,6 @@
 import { matchMix, type AmbienceMatch } from './ambienceMatch';
+import type { RoomProfile } from './roomCurve';
+import type { Dereverb } from './envelope';
 import type { Texture } from './roomTexture';
 import { colorLayer, colorBlend } from './colorMix';
 import { installChanges } from './changes';
@@ -30,6 +32,18 @@ function revision(audio: PcmAudio) {
   if (!revisions.has(audio)) revisions.set(audio, ++serial);
   return revisions.get(audio);
 }
+// Keep one whole-track and one selected-time print per immutable
+// revision. A stale result cannot be reused for a different time range.
+const rooms = new WeakMap<
+  PcmAudio,
+  { track?: RoomProfile; selected?: { scope: Dereverb['scope']; profile: RoomProfile } }
+>();
+export function learnedRoom(audio: PcmAudio, scope: Dereverb['scope']) {
+  const known = rooms.get(audio);
+  if (!scope) return known?.track;
+  return known?.selected?.scope === scope ? known.selected.profile : undefined;
+}
+
 const prints = new WeakMap<PcmAudio, Float64Array[]>();
 const observers = new Set<() => void>();
 export function onProfile(notify: () => void) {
@@ -151,6 +165,15 @@ async function runEffect(
         try {
           if (data.progress !== undefined) return progress(decode ? 0.2 + 0.8 * data.progress : data.progress);
           if (data.error) return reject(new Error(data.error));
+          if (data.room && effect.kind === 'dereverb') {
+            const scope = effect.scope;
+            rooms.set(audio, {
+              ...rooms.get(audio),
+              ...(scope ? { selected: { scope, profile: data.room } } : { track: data.room }),
+            });
+            observers.forEach((fn) => fn());
+            return;
+          }
           if (data.print) {
             prints.set(audio, data.print);
             observers.forEach((fn) => fn());
@@ -187,6 +210,7 @@ async function runEffect(
             overs: data.overs,
             trace: data.trace,
             hum: data.hum,
+            roomEvidence: data.roomEvidence,
             noise: data.noise,
             listen: false,
           });
@@ -203,6 +227,7 @@ async function runEffect(
           kernel,
           rate: audio.sampleRate,
           sourceId: revision(audio),
+          room: effect.kind === 'dereverb' ? learnedRoom(audio, effect.scope) : undefined,
           effect: settings,
           measured: peaks.get(audio)?.[mode] ?? (mode === 'sample' ? cachedLevels(audio)?.peak : undefined),
           plan,

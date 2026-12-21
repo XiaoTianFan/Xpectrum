@@ -96,6 +96,8 @@ function identify(
   const trust = new Float32Array(bins),
     evidence = new Float32Array(bins);
   let supported = 0;
+  let estimated = 0,
+    observed = 0;
   const power = new Float64Array(length),
     weight = new Float64Array(length);
   for (let k = 0; k < bins; k++) {
@@ -199,6 +201,12 @@ function identify(
       shared = Math.hypot(projectionR, projectionI) / dry;
     const late = Math.sqrt(emphasis / weighted);
     directSound[k] = unit((shared - 0.26) / 0.24) * unit((strength - 0.4) / 0.19);
+    // A long decay does not imply a loud tail. Measure predictable
+    // amplitude in well-observed bins and discount sustained pitches.
+    if (k >= 4 && k < bins * 0.8) {
+      estimated += Math.min(0.2, strength) * (1 - directSound[k]);
+      observed++;
+    }
     evidence[k] = unit((late - 0.125) / 0.14) * unit((0.32 - shared) / 0.18) * (0.3 + 0.7 * diffuse);
     trust[k] =
       sparse *
@@ -251,7 +259,7 @@ function identify(
       evidence[k] = Math.max(evidence[k], echo);
     }
   }
-  return { coefficients, trust, evidence, supported, directSound };
+  return { coefficients, trust, evidence, supported, directSound, predicted: estimated / Math.max(1, observed) };
 }
 
 // Limit the predictive pass to the frequencies resolved by a compact
@@ -262,6 +270,7 @@ export function roomPrediction(
   opt: Dereverb,
   kernel: Kernel,
   progress: Progress,
+  learned = false,
 ) {
   const spacing = roomSpacing(rate);
   const bins = Math.min(BINS / spacing, Math.ceil((10800 * WINDOW_SIZE) / (rate * spacing)));
@@ -277,12 +286,21 @@ export function roomPrediction(
   // late-field model too. Sparse recordings leave the envelope fallback
   // intact. Raising sensitivity lets the user override this protection.
   const direct = 1 - unit((evidence.reduce((a, b) => a + b, 0) / bins - 0.14) / 0.27);
+  const weight = unit((model.predicted - 0.085) / 0.07) * (1 - direct);
+  const gentle = unit((0.098 - model.predicted) / 0.043);
+  const sensitivity = learned
+    ? opt.sensitivity + weight * (100 - opt.sensitivity) * 0.69 - gentle * Math.min(17, opt.sensitivity * 0.38)
+    : opt.sensitivity;
+  const protection = learned
+    ? 1 - 0.9 * unit((0.06 - model.predicted) / 0.032) * (1 - unit((opt.sensitivity - 55) / 35))
+    : 1;
   const confidence =
-    1 - 0.93 * direct * unit((supported / bins - 0.05) / 0.16) * (1 - 0.75 * unit((opt.sensitivity - 55) / 45));
+    protection *
+    (1 - 0.93 * direct * unit((supported / bins - 0.05) / 0.16) * (1 - 0.75 * unit((sensitivity - 55) / 45)));
   for (let k = 0; k < bins; k++) trust[k] *= confidence;
 
   const floor = 10 ** (-opt.reduction / 20);
-  const amount = ((1 - floor) / 0.75) * (0.45 + opt.sensitivity / 100);
+  const amount = ((1 - floor) / 0.75) * (0.45 + sensitivity / 100);
   const capacity = lag + (taps - 1) * stride;
   const history = planes.map(() =>
     Array.from({ length: capacity }, () => ({ r: new Float32Array(bins), i: new Float32Array(bins) })),
@@ -344,5 +362,5 @@ export function roomPrediction(
     }
     pos = (pos + 1) % capacity;
   }
-  return { apply, bins, re, im };
+  return { apply, bins, re, im, sensitivity, weight, weak: model.predicted < 0.06 };
 }

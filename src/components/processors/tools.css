@@ -402,3 +402,9 @@ body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
 .room-profile figcaption span:last-child { color:var(--ink); }
 .room-profile svg { display:block; width:100%; color:#08766a; }
 .room-profile text { font-size:10px; fill:#635f59; font-weight:500; }
+.room-response figcaption { padding-inline:3px; font-weight:750; font-size:12px; }
+.room-response figcaption span:last-child { font-size:11px; }
+.room-tap { color:#9c441b; font-size:11px; padding:2px 3px; }
+.room-bands { display:flex; font-size:10px; color:#635f59; text-align:center; border-top:1px solid #dedbd4; padding-top:4px; }
+.room-bands span { flex:1; }
+.room-bands b { display:block; color:#08766a; font-size:12px; }

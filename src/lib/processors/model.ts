@@ -1,4 +1,5 @@
 import { defaultMatch, type AmbienceMatch } from './ambienceMatch';
+import type { RoomEvidence } from './roomCurve';
 import type { Debreath } from './debreath';
 import type { ColorLayer } from './colorMix';
 import { defaultColoration, type Coloration } from './coloration';
@@ -91,6 +92,7 @@ export type Rendered = {
   overs?: number;
   trace?: Trace;
   hum?: HumTrace;
+  roomEvidence?: RoomEvidence;
   noise?: NoiseReading[];
   spectrum?: Spectrogram;
   changed?: SampleSpan[];

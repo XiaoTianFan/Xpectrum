@@ -1,6 +1,7 @@
 import { fft, inverseFft } from '../fft';
 import { BINS, HOP_SIZE, WINDOW_SIZE, type Kernel } from '../dsp/kernel';
 import { Frames, batchSize } from './frames';
+import type { Reflection } from './roomCurve';
 import type { Dereverb } from './envelope';
 import { roomSpacing } from './roomPrediction';
 import type { Progress } from './repair';
@@ -182,6 +183,7 @@ export function cancelReflection(
   opt: Dereverb,
   kernel: Kernel,
   progress: Progress,
+  found?: (tap: Reflection) => void,
 ) {
   const delay = findDelay(planes, rate, opt);
   if (!delay) return;
@@ -205,6 +207,11 @@ export function cancelReflection(
   for (let i = 0; i <= BINS; i++) max = Math.max(max, re[i] * re[i] + im[i] * im[i]);
   const scale = Math.min(1, 0.75 / Math.sqrt(max));
   for (let j = 0; j < taps.length; j++) taps[j] *= scale;
+  if (found) {
+    let at = 0;
+    for (let j = 1; j < taps.length; j++) if (Math.abs(taps[j]) > Math.abs(taps[at])) at = j;
+    found({ ms: ((delay - radius + at) * 1000) / rate, db: 20 * Math.log10(Math.max(1e-9, Math.abs(taps[at]))) });
+  }
   taps.reverse();
   const d = delay + radius;
   return planes.map((x, c) => {

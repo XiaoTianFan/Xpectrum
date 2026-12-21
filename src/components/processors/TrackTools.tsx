@@ -308,7 +308,7 @@ export function TrackTools({ close }: { close: () => void }) {
               ) : effect.kind === 'coloration' ? (
                 <ColorationControls value={effect} rate={rate} />
               ) : effect.kind === 'dewind' || effect.kind === 'dereverb' || effect.kind === 'debreath' ? (
-                <Cleanup value={effect} />
+                <Cleanup value={effect} learning={listening && !auto.error} />
               ) : effect.kind === 'mixing' ? (
                 <Mixing value={effect} rate={rate} mono={audio.numberOfChannels === 1} />
               ) : effect.kind === 'deplosive' ||

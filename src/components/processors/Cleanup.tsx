@@ -1,9 +1,16 @@
 import { parameterReset } from '../parameterReset';
 import type { Tools } from '../../lib/processors/model';
 import { useAppStore } from '../../store';
+import { RoomControls } from './RoomControls';
 import { Slider } from './Controls';
 
-export function Cleanup({ value: v }: { value: Tools['dereverb' | 'dewind' | 'debreath'] }) {
+export function Cleanup({
+  value: v,
+  learning,
+}: {
+  learning: boolean;
+  value: Tools['dereverb' | 'dewind' | 'debreath'];
+}) {
   const { setEffect } = useAppStore.getState();
   const defaults = useAppStore.getInitialState().trackTools;
   if (v.kind === 'debreath') {
@@ -58,6 +65,7 @@ export function Cleanup({ value: v }: { value: Tools['dereverb' | 'dewind' | 'de
   const neutral = defaults[v.kind];
   return (
     <>
+      {v.kind === 'dereverb' && <RoomControls value={v} learning={learning} />}
       <Slider
         name="Reduction"
         min={0}
@@ -77,33 +85,7 @@ export function Cleanup({ value: v }: { value: Tools['dereverb' | 'dewind' | 'de
         neutral={neutral.sensitivity}
         change={(sensitivity) => setEffect({ ...v, sensitivity })}
       />
-      {v.kind === 'dereverb' ? (
-        <>
-          <Slider
-            name="Room decay (RT60)"
-            min={150}
-            max={4000}
-            step={10}
-            log
-            unit="ms"
-            value={v.decay}
-            neutral={defaults.dereverb.decay}
-            change={(decay) => setEffect({ ...v, decay })}
-          />
-          <Slider
-            name="Keep early sound"
-            min={15}
-            max={150}
-            unit="ms"
-            value={v.early}
-            neutral={defaults.dereverb.early}
-            change={(early) => setEffect({ ...v, early })}
-          />
-          <p>
-            Match the decay to the room. Increase early sound to keep more of each attack. Teal marks reduced tails.
-          </p>
-        </>
-      ) : (
+      {v.kind === 'dewind' && (
         <>
           <Slider
             name="Frequency limit"

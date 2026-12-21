@@ -93,9 +93,67 @@ recover information uniquely once it has been clipped or overwritten.
 | De-plosive | Measures short low-frequency bursts in a decimated detector, checks for repeating hits, then processes the affected windows. | A single kick drum may resemble a mic bump. |
 | De-breath | A [local temporal classifier](../dsp/breath/README.md) identifies likely breaths in context. A cached analysis drives linked fades and edits only inside accepted events. | Quiet singing and fricatives can trigger false detections. Monitor the removed signal before gating. |
 | De-wind | Separates infrasonic pressure from broader gusts. Local periodicity and phase coherence protect steady notes while a time-varying low-frequency gain suppresses the rumble. | Wind can overload the microphone. Removing rumble cannot undo the resulting nonlinear distortion. |
-| De-reverb | Checks a candidate discrete reflection across eight passages and the available channels before attempting a bounded inverse. A regularized delayed complex predictor and linked spectral tail suppression handle the diffuse field. | This works best with a consistent room. A changing space or dense sustained chord can defeat the prediction. |
+| De-reverb | Learns octave decay times and checks a candidate discrete reflection across eight passages and the available channels before attempting a bounded inverse. A regularized delayed complex predictor and linked spectral tail suppression handle the diffuse field. | This works best with a consistent room. A changing space or dense sustained chord can defeat the prediction. |
 | Ambience Match | Learns a linked noise spectrum and steady tones from quiet windows in another open recording. Static estimates a stationary background. Dynamic resynthesizes a sequence of local spectra. | It adds a bed to the entire destination. A source with loud interruptions or faint speech can color the generated texture. |
 | Spectral Repair | Uses local time bounds, the selected spectral mask and directional context. A short full-band gap can use two-sided prediction. Longer gaps can use nearby cycles, waveform matches or spectral continuation. | Long, unique transients have no reliable substitute. Compare the directions before committing. |
+
+### Learning the room
+
+Opening De-reverb starts a worker scan over up to four eight-second
+passages of the current audio revision. A short file is scanned in full.
+Selection learns from the time spans the user marks. No fit crosses a gap.
+The editor keeps the most recent selection profile and the track profile
+with that audio revision. Switching Auto back on restores the track estimate.
+Both Auto and Selection process the entire recording.
+
+With an isolated attack, Xpectrum checks for a quiet lead-in, isolates its
+tail from later attacks and fits the slope of noise-compensated reverse
+integrated energy over a 20 dB drop. Gray strokes show peaks actually
+observed around that attack. Otherwise, the learner looks for straight
+declines in log energy across overlapping windows of 54–2,300 ms. It
+combines the strongest cluster of slopes across octave bands and a
+broadband channel. Weak or missing bands fall back toward the common
+estimate. There is no attempt to infer the exact room phase from speech.
+The teal line shows a relative, modeled decay envelope. A verified echo
+gets a separate marker with its delay and level.
+
+The global estimate sets the decay and a protected early interval. A
+Gaussian smoother blends the individual estimates on a log-frequency
+axis. The same smoothed values feed the plot and the linked tail filter.
+An independent check measures predictable delayed energy, discounts
+sustained tones and scales both detector sensitivity and tail hold. This
+helps prevent a dry voice from driving strong attenuation. Manual uses
+one decay time and the previous detector settings. The UI warns about
+weak support and can fall back to manual values when a fit fails.
+
+#### Room evaluation
+
+Run `python bench/room-profile.py /path/to/real_rirs_isotropic_noises /path/to/test`
+with NumPy, SciPy and the usual Node dependencies. Use the measured
+responses from [OpenSLR 28](https://www.openslr.org/28/) and the 455
+[LibriTTS-R speech test clips](../dsp/breath/README.md#rebuilding-the-weights).
+The script convolves clean speech with the first channel of each response
+at 16 kHz. Only the reverberant audio goes to the estimator and renderer.
+The independent reference uses a noise-compensated T20 fit in at least
+two of the 500, 1,000 and 2,000 Hz octaves. The median absolute error
+excludes cases missing either a reference or an estimate.
+
+| Responses | Valid pairs | Median RT60 error | Manual | Auto | Auto improved over manual |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| AIR, used for development | 105 / 107 | 112 ms | 1.82 dB | 2.33 dB | 100 / 107 |
+| RVB2014 and RWCP, additional validation | 139 / 218 | 34 ms | 1.20 dB | 1.36 dB | 162 / 218 |
+
+Manual and Auto show mean reduction of squared error in dB over **all**
+cases relative to the untreated input. The target keeps the first 44 ms
+of the response, including the direct sound. The score depends on this
+choice and does not measure listening preference. Short, dry responses
+can have too little late energy for a reliable fit. Faint tails in large
+rooms can be underestimated. Manual may perform better on such files.
+
+For CPU timing use `ONLY=De-reverb npm run bench:whole-track -- 20 5`.
+One Node 24 run on the development Linux host with stereo 48 kHz audio
+took 34 ms to learn the profile and 251 ms for the full Auto path, medians
+of five runs. These timings exclude worker startup, copies and drawing.
 
 ### Ambience Match
 
@@ -534,6 +592,9 @@ not establish certification or equivalence to any other product.
   discusses packet loss concealment. The
   [NARA-WPE paper](https://groups.uni-paderborn.de/nt/pubs/2018/ITG_2018_Drude_Paper.pdf)
   describes weighted prediction error for dereverberation.
+  [Erkelens and Heusdens](https://www.isca-archive.org/interspeech_2011/erkelens11_interspeech.html)
+  discuss frequency-dependent late decay. [Xiao et al.](https://www.isca-archive.org/interspeech_2015/xiao15c_interspeech.html)
+  discuss estimating reverberation from distributions of decay rates.
 - [Driedger and Müller](https://www.audiolabs-erlangen.de/content/resources/MIR/TSMtoolbox/2014_DriedgerMueller_TSM-Toolbox_DAFX.pdf)
   explain time-scale modification, including WSOLA.
   [Průša and Holighaus](https://arxiv.org/abs/2202.07382) discuss

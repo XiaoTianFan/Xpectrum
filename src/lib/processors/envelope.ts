@@ -1,12 +1,31 @@
 import { BINS, HOP_SIZE, WINDOW_SIZE, javascriptKernel, type Kernel } from '../dsp/kernel';
 import type { Progress } from './repair';
 import { batchSize, Frames } from './frames';
+import type { SampleSpan } from '../dsp/audition';
+import { roomSettings, roomBands, decayAt, type RoomProfile, type Reflection } from './roomCurve';
 import { roomPrediction, roomSpacing } from './roomPrediction';
 import { cancelReflection, mixReflection } from './reflection';
 import type { Trace } from './dynamics';
 
-export type Dereverb = { kind: 'dereverb'; reduction: number; decay: number; early: number; sensitivity: number };
-export const defaultDereverb: Dereverb = { kind: 'dereverb', reduction: 12, decay: 800, early: 40, sensitivity: 55 };
+export type Dereverb = {
+  kind: 'dereverb';
+  reduction: number;
+  decay: number;
+  early: number;
+  sensitivity: number;
+  smoothing: number;
+  mode: 'auto' | 'adjusted' | 'manual';
+  scope?: SampleSpan[];
+};
+export const defaultDereverb: Dereverb = {
+  kind: 'dereverb',
+  reduction: 12,
+  decay: 800,
+  early: 40,
+  sensitivity: 55,
+  smoothing: 45,
+  mode: 'auto',
+};
 
 type Designer = (hz: number[], frameMs: number) => (power: Float64Array, gain: Float64Array) => void;
 
@@ -125,10 +144,13 @@ function reshape(
 export function dereverb(
   input: Float32Array[],
   rate: number,
-  opt: Dereverb,
+  settings: Dereverb,
   progress: Progress,
   kernel: Kernel = javascriptKernel(),
+  profile?: RoomProfile,
 ) {
+  const opt = roomSettings(settings, profile);
+  const bands = profile?.decay && opt.mode !== 'manual' ? roomBands(profile, opt) : null;
   const hop = HOP_SIZE / roomSpacing(rate);
   const trace: Trace = {
     step: hop,
@@ -143,17 +165,20 @@ export function dereverb(
     const last = new Float64Array(hz.length);
     const smooth = new Float64Array(hz.length);
     const cut = new Float64Array(hz.length);
-    const decay = 10 ** ((-6 * ms) / opt.decay);
+    // The linked detector compares energy at two different times. Allow
+    // a longer hold where the predictor independently confirms late energy.
+    const scale = bands ? 1 + 0.4 * (prediction?.weight ?? 0) : 1;
+    const decay = hz.map((f) => 10 ** ((-6 * ms) / (bands ? decayAt(bands, f) * scale : opt.decay)));
     const close = 1 - Math.exp(-ms / 16);
     const follow = 1 - Math.exp(-ms / 18);
     const open = 1 - Math.exp(-ms / 13);
-    const threshold = 10 ** ((4.2 - 0.04 * opt.sensitivity) / 10);
+    const threshold = 10 ** ((4.2 - 0.04 * (prediction?.sensitivity ?? opt.sensitivity)) / 10);
     let pos = 0;
     return (power, gain) => {
       const delayed = history[pos];
       for (let j = 0; j < hz.length; j++) {
         const e = power[j] + 0.35 * ((power[j - 1] ?? 0) + (power[j + 1] ?? 0));
-        tail[j] = Math.max(delayed[j], decay * tail[j]);
+        tail[j] = Math.max(delayed[j], decay[j] * tail[j]);
         // Blend instantaneous and smoothed power so individual FFT
         // fluctuations do not open holes in held notes and room tone.
         delayed[j] = (smooth[j] + e) / 2;
@@ -168,9 +193,19 @@ export function dereverb(
       pos = (pos + 1) % delay;
     };
   };
-  const direct = cancelReflection(input, rate, opt, kernel, (n) => progress(0.09 * n));
+  let reflection: Reflection;
+  const direct = cancelReflection(
+    input,
+    rate,
+    opt,
+    kernel,
+    (n) => progress(0.09 * n),
+    (tap) => {
+      reflection = tap;
+    },
+  );
   const work = direct ?? input;
-  const prediction = roomPrediction(work, rate, opt, kernel, (n) => progress(0.09 + n * 0.33));
+  const prediction = roomPrediction(work, rate, opt, kernel, (n) => progress(0.09 + n * 0.33), !!bands);
   const planes = reshape(
     work,
     rate,
@@ -187,7 +222,8 @@ export function dereverb(
   const note = count
     ? ((count * hop) / rate).toFixed(2) + ' s with at least 1 dB reduction'
     : 'No strong late reflections detected.';
-  return { planes, trace, note };
+  const weak = !!prediction?.weak && !direct && !profile?.measured;
+  return { planes, trace, note, roomEvidence: { tap: reflection, weak } };
 }
 
 function matchFormantEnergy(gains: Float64Array, bins: Float64Array) {

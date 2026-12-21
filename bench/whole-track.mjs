@@ -21,6 +21,7 @@ import { deplosive } from '../src/lib/processors/deplosive.ts';
 import { learnTexture } from '../src/lib/processors/roomTexture.ts';
 import { matchMix, roomInput } from '../src/lib/processors/ambienceMatch.ts';
 import { debreath } from '../src/lib/processors/debreath.ts';
+import { learnRoom } from '../src/lib/processors/roomProfile.ts';
 import { dereverb } from '../src/lib/processors/envelope.ts';
 import { retime } from '../src/lib/processors/retime.ts';
 import { colorBands, colorize } from '../src/lib/processors/coloration.ts';
@@ -149,7 +150,9 @@ const cases = {
   'De-breath': (x) => debreath(x, rate, d.debreath, noop, fft),
   'De-plosive': (x) => deplosive(x, rate, d.deplosive, noop),
   'De-wind': (x) => dewind(x, rate, d.dewind, noop),
-  'De-reverb': (x) => dereverb(x, rate, d.dereverb, noop, fft),
+  'De-reverb manual': (x) => dereverb(x, rate, d.dereverb, noop, fft),
+  'De-reverb learn': (x) => learnRoom(x, rate, fft),
+  'De-reverb auto': (x) => dereverb(x, rate, d.dereverb, noop, fft, learnRoom(x, rate, fft)),
   'Ambience Match': async (x) => {
     const signal = new AbortController().signal;
     const bed = learnTexture(await roomInput(PcmAudio.fromChannels(x, rate), [span], -10, pcm, signal));

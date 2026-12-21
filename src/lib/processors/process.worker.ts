@@ -5,6 +5,8 @@ import { trackChanges } from './changes';
 import { fadeSpans, localSpans, type LocalEdit } from './localEdit';
 import { loadKernel } from '../dsp/kernel';
 import { colorize } from './coloration';
+import { learnRoom } from './roomProfile';
+import type { RoomProfile, RoomEvidence } from './roomCurve';
 import { dereverb } from './envelope';
 import { dewind } from './dewind';
 import { mixChannels } from './mixing';
@@ -36,6 +38,7 @@ type Job = {
   span: SampleSpan;
   plan?: LocalEdit;
   measured?: number;
+  room?: RoomProfile;
   kernel?: WebAssembly.Module | null;
 };
 
@@ -67,6 +70,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
   };
   let { planes } = data;
   try {
+    let roomEvidence: RoomEvidence;
     let angles: number[], measured: number, wet: Float32Array[];
     let report: TargetReport, note: string, map: Point[], trace: Trace, hum: HumTrace, noise: NoiseReading[];
     const partial = (c: number) => (n: number) => progress((c + n) / planes.length);
@@ -106,9 +110,23 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
           },
         );
         break;
-      case 'dereverb':
-        ({ planes, trace, note } = dereverb(planes, rate, effect, progress, await fftWorkspace(data.kernel)));
+      case 'dereverb': {
+        const fft = await fftWorkspace(data.kernel);
+        let room = data.room;
+        if (!room) {
+          room = learnRoom(planes, rate, fft, effect.scope);
+          self.postMessage({ room });
+        }
+        ({ planes, trace, note, roomEvidence } = dereverb(
+          planes,
+          rate,
+          effect,
+          (n) => progress(0.08 + n * 0.92),
+          fft,
+          room,
+        ));
         break;
+      }
       case 'dewind':
         ({ trace, note } = dewind(planes, rate, effect, progress, changes?.mark, cache));
         break;
@@ -116,7 +134,15 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
         ({ trace, note } = deplosive(planes, rate, effect, progress, changes?.mark, cache));
         break;
       case 'debreath':
-        ({ trace, note } = debreath(planes, rate, effect, progress, await fftWorkspace(data.kernel), changes.mark, cache));
+        ({ trace, note } = debreath(
+          planes,
+          rate,
+          effect,
+          progress,
+          await fftWorkspace(data.kernel),
+          changes.mark,
+          cache,
+        ));
         break;
       case 'deess':
         trace = deess(planes, rate, effect, changes?.mark, cache);
@@ -231,7 +257,7 @@ self.onmessage = async ({ data }: MessageEvent<Job>) => {
     const transfer = result.planes.map((x) => x.buffer);
     if (wet && wet !== planes) transfer.push(...wet.map((x) => x.buffer));
     self.postMessage(
-      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map, wet },
+      { ...result, peak, overs, angles, measured, trace, hum, noise, report, note, map, roomEvidence, wet },
       { transfer },
     );
   } catch (e) {
