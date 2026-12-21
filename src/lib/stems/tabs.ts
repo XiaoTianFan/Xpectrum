@@ -12,6 +12,7 @@ export async function openStemTabs(
   postGain: boolean,
   signal: AbortSignal,
   progress: (value: number) => void,
+  requirePanel = true,
 ) {
   const state = useAppStore.getState();
   const source = state.audioHistory[state.currentHistoryIndex];
@@ -56,8 +57,7 @@ export async function openStemTabs(
     if (
       state.documentId !== now.documentId ||
       source !== now.audioHistory[now.currentHistoryIndex] ||
-      now.processorPanel !== 'stems' ||
-      now.trackTools.stems !== mix
+      (requirePanel && (now.processorPanel !== 'stems' || now.trackTools.stems !== mix))
     )
       throw Error('The recording changed. Try again.');
     state.openFiles(staged);

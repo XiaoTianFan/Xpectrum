@@ -1,4 +1,4 @@
-import { ChannelStrategy, SelectionArea, useAppStore } from '../store';
+import { type AudioHistoryState, ChannelStrategy, SelectionArea, useAppStore } from '../store';
 import { editAudio } from './audioEngine';
 
 export interface ApplyGainEditOptions {
@@ -19,17 +19,9 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
   store.setProcessingWarning(null);
   try {
     const { hardness } = store;
-    const edit = await editAudio(current, { floating:true, selections, gainDb, hardness, channelStrategy, inverted: options.inverted });
-    if (!edit) return false;
-
-    const { audioBuffer, spectrogram, ...metadata } = edit;
-    store.pushAudioHistory({
-      ...current, audioBuffer, spectrogram,
-      operation: {
-        id: crypto.randomUUID(), type: 'gain', createdAt: Date.now(),
-        gainDb, hardness, channelStrategy, selectionCount: selections.length, ...metadata,
-      },
-    }, { preserveSelections });
+    const audio = await gainRevision(current, selections, gainDb, hardness, channelStrategy, options.inverted);
+    if (!audio) return false;
+    store.pushAudioHistory(audio, { preserveSelections });
 
     return true;
   } catch (error) {
@@ -39,4 +31,37 @@ export async function applyGainEdit(options: ApplyGainEditOptions): Promise<bool
   } finally {
     store.setIsProcessing(false);
   }
+}
+
+export async function gainRevision(
+  current: AudioHistoryState,
+  selections: SelectionArea[],
+  gainDb: number,
+  hardness: number,
+  channelStrategy: ChannelStrategy,
+  inverted = false,
+  progress?: import('./dsp/pool').JobProgress,
+): Promise<AudioHistoryState | null> {
+  const edit = await editAudio(
+    current,
+    { floating: true, selections, gainDb, hardness, channelStrategy, inverted },
+    progress,
+  );
+  if (!edit) return null;
+  const { audioBuffer, spectrogram, ...metadata } = edit;
+  return {
+    ...current,
+    audioBuffer,
+    spectrogram,
+    operation: {
+      id: crypto.randomUUID(),
+      type: 'gain',
+      createdAt: Date.now(),
+      gainDb,
+      hardness,
+      channelStrategy,
+      selectionCount: selections.length,
+      ...metadata,
+    },
+  };
 }

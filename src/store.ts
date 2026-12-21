@@ -347,7 +347,8 @@ export const useAppStore = create<AppState>((set) => ({
     let trackTools=state.trackTools;
     if (warp && audioState.operation?.type==='stretch') {
       const before=state.trackTools.stretch;
-      const after=rebaseStretch(before,warp,audioState.duration);
+      const applied=audioState.operation.effect;
+      const after = rebaseStretch(applied?.kind === 'stretch' ? applied : before, warp, audioState.duration);
       audioState={...audioState,operation:{...audioState.operation,anchors:{before,after}}};
       trackTools={...trackTools,stretch:after};
     }

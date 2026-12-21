@@ -5,7 +5,7 @@ import { FingerprintJob, FingerprintResult, processFingerprint } from './dsp/fin
 import { compileKernel, loadKernel } from './dsp/kernel';
 import { PcmAudio } from './dsp/pcm';
 
-async function fingerprintJob(state: AudioHistoryState, config: FingerprintConfig, embed: boolean) {
+async function fingerprintJob(state: AudioHistoryState, config: FingerprintConfig, embed: boolean, signal?: AbortSignal) {
   const makeJob = (): FingerprintJob => ({
     frames: state.frames,
     sampleRate: state.sampleRate,
@@ -14,11 +14,15 @@ async function fingerprintJob(state: AudioHistoryState, config: FingerprintConfi
     embed,
   });
   const module = await compileKernel();
+  signal?.throwIfAborted();
   let worker: Worker | undefined;
+  let cancel: (() => void) | undefined;
   let response: { result?: FingerprintResult; error?: string } | null = null;
   try {
     worker = new Worker(new URL('./dsp/fingerprint.worker.ts', import.meta.url), { type: 'module' });
     response = await new Promise<typeof response>(resolve => {
+      cancel = () => resolve(null);
+      signal?.addEventListener('abort', cancel, { once: true });
       worker.onmessage = e => resolve(e.data);
       worker.onerror = worker.onmessageerror = () => resolve(null);
       const job = makeJob();
@@ -28,11 +32,61 @@ async function fingerprintJob(state: AudioHistoryState, config: FingerprintConfi
     // A browser may block the worker or structured cloning of the module.
     // Recreate the job below from immutable PCM, never from a transferred view.
   } finally {
+    if (cancel) signal?.removeEventListener('abort', cancel);
     worker?.terminate();
   }
+  signal?.throwIfAborted();
   if (response?.error) throw new Error(response.error);
   if (response?.result) return response.result;
   return processFingerprint(await loadKernel(module), makeJob());
+}
+
+export async function detectRevision(currentState: AudioHistoryState, fingerprint: FingerprintConfig, token: string, signal?: AbortSignal) {
+  const detectConfig = configFromPublicDetectorToken(fingerprint, token);
+  return (await fingerprintJob(currentState, detectConfig, false, signal)).detection;
+}
+
+export async function fingerprintRevision(
+  currentState: AudioHistoryState, fingerprint: FingerprintConfig, job?: import('./dsp/pool').JobProgress,
+) {
+  const publicDetectorToken = await createPublicDetectorToken(fingerprint);
+  const embedConfig = {
+    ...fingerprint,
+    publicDetectorToken,
+  };
+  const tokenProfile = readPublicDetectorToken(publicDetectorToken);
+  const { detection: verification, edit } = await fingerprintJob(currentState, embedConfig, true, job?.signal);
+  job?.signal.throwIfAborted();
+  if (!edit) return { verification, publicDetectorToken, audio: null, edit };
+  const pcm = PcmAudio.fromChannels(edit.samples, currentState.sampleRate);
+  const analysis = await processAudioToSpectrogram(pcm, job);
+  const audio: AudioHistoryState = {
+    sourceFileName: currentState.sourceFileName,
+    sourceDepth: currentState.sourceDepth,
+    timeMap: currentState.timeMap,
+    ...analysis,
+    operation: {
+      id: crypto.randomUUID(),
+      type: 'watermark-embed',
+      createdAt: Date.now(),
+      watermarkPayload: embedConfig.payload,
+      watermarkStrength: embedConfig.strength,
+      watermarkFrequencyBand: {
+        minHz: embedConfig.minFrequency,
+        maxHz: embedConfig.maxFrequency,
+      },
+      watermarkRedundancy: embedConfig.redundancy,
+      watermarkBandProfile: tokenProfile.bandProfile,
+      watermarkKeyId: tokenProfile.keyId,
+      watermarkVerificationStatus: verification.status,
+      watermarkCarriers: edit.carriersUsed,
+      dirtyFrameRange: edit.dirtyFrameRange,
+      dirtyBinRange: edit.dirtyBinRange,
+      clippedSamples: edit.clippedSamples,
+    },
+  };
+
+  return { verification, publicDetectorToken, audio, edit };
 }
 
 export async function embedFingerprintWatermark(): Promise<boolean> {
@@ -65,13 +119,7 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
   setDetectionResult(null);
 
   try {
-    const publicDetectorToken = await createPublicDetectorToken(fingerprint);
-    const embedConfig = {
-      ...fingerprint,
-      publicDetectorToken,
-    };
-    const tokenProfile = readPublicDetectorToken(publicDetectorToken);
-    const { detection: verification, edit } = await fingerprintJob(currentState, embedConfig, true);
+    const { publicDetectorToken, verification, audio, edit } = await fingerprintRevision(currentState, fingerprint);
     if (!edit) {
       setDetectionResult(verification);
       setProcessingWarning(
@@ -80,33 +128,7 @@ export async function embedFingerprintWatermark(): Promise<boolean> {
       return false;
     }
 
-    const pcm = PcmAudio.fromChannels(edit.samples, currentState.sampleRate);
-    const analysis = await processAudioToSpectrogram(pcm);
-    pushAudioHistory({
-      sourceFileName: currentState.sourceFileName,
-      sourceDepth: currentState.sourceDepth,
-      ...analysis,
-      operation: {
-        id: crypto.randomUUID(),
-        type: 'watermark-embed',
-        createdAt: Date.now(),
-        watermarkPayload: embedConfig.payload,
-        watermarkStrength: embedConfig.strength,
-        watermarkFrequencyBand: {
-          minHz: embedConfig.minFrequency,
-          maxHz: embedConfig.maxFrequency,
-        },
-        watermarkRedundancy: embedConfig.redundancy,
-        watermarkBandProfile: tokenProfile.bandProfile,
-        watermarkKeyId: tokenProfile.keyId,
-        watermarkVerificationStatus: verification.status,
-        watermarkCarriers: edit.carriersUsed,
-        dirtyFrameRange: edit.dirtyFrameRange,
-        dirtyBinRange: edit.dirtyBinRange,
-        clippedSamples: edit.clippedSamples,
-      },
-    });
-
+    pushAudioHistory(audio);
     setFingerprintPublicDetectorToken(publicDetectorToken);
     setDetectionResult({
       status: 'embedded',
@@ -163,8 +185,7 @@ export async function detectFingerprintWatermark(): Promise<boolean> {
   setDetectionResult(null);
 
   try {
-    const detectConfig = configFromPublicDetectorToken(fingerprint, fingerprint.publicDetectorToken);
-    const { detection: result } = await fingerprintJob(currentState, detectConfig, false);
+    const result = await detectRevision(currentState, fingerprint, fingerprint.publicDetectorToken);
 
     setDetectionResult(result);
     return result.status === 'detected' || result.status === 'weak';

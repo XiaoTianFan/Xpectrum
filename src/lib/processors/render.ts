@@ -320,41 +320,49 @@ export async function applyEffect(
           : await processEffect(source.audioBuffer, effect, signal, update);
     check();
     progress(0.75);
-    const { buffer, spectrum } = result;
-    const analysis = spectrum
-      ? {
-          audioBuffer: buffer,
-          duration: buffer.duration,
-          spectrogram: spectrum,
-          frames: spectrum.frames,
-          channels: buffer.numberOfChannels,
-        }
-      : await analyzeEffect(
-          result,
-          {
-            signal,
-            update: (n) => progress(0.75 + 0.25 * n),
-          },
-          source,
-        );
+    const audio = await effectRevision(source, result, signal, progress);
     check();
-    state.pushAudioHistory(
-      {
-        ...source,
-        ...analysis,
-        timeMap: result.map ? joinWarps(source.timeMap, result.map) : source.timeMap,
-        operation: {
-          type: effect.kind,
-          id: crypto.randomUUID(),
-          createdAt: Date.now(),
-          effect,
-          report: result.report,
-          clippedSamples: result.overs,
-        },
-      },
-      { preserveSelections: true, warp: result.map },
-    );
+    state.pushAudioHistory(audio, { preserveSelections: true, warp: result.map });
   } finally {
     state.setIsProcessing(false);
   }
+}
+
+// Both interactive Apply and agent preview materialize this exact revision.
+// Preparing the spectrogram here makes committing an inspected render atomic.
+export async function effectRevision(
+  source: AudioHistoryState, result: Rendered, signal: AbortSignal, progress: (n: number) => void,
+): Promise<AudioHistoryState> {
+  const effect = result.effect;
+  const { buffer, spectrum } = result;
+  const analysis = spectrum
+    ? {
+        audioBuffer: buffer,
+        duration: buffer.duration,
+        spectrogram: spectrum,
+        frames: spectrum.frames,
+        channels: buffer.numberOfChannels,
+      }
+    : await analyzeEffect(
+        result,
+        {
+          signal,
+          update: (n) => progress(0.75 + 0.25 * n),
+        },
+        source,
+      );
+  signal.throwIfAborted();
+  return {
+    ...source,
+    ...analysis,
+    timeMap: result.map ? joinWarps(source.timeMap, result.map) : source.timeMap,
+    operation: {
+      type: effect.kind,
+      id: crypto.randomUUID(),
+      createdAt: Date.now(),
+      effect,
+      report: result.report,
+      clippedSamples: result.overs,
+    },
+  };
 }

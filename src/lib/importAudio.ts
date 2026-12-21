@@ -159,6 +159,19 @@ export async function openMedia(file: File, phase: Phase, track?: number) {
   return { ...media, analysis };
 }
 
+// A picker and a local automation client create the same undoable document.
+export async function importRecording(file: File, phase: Phase, track?: number): Promise<import('./recordings').ImportedRecording> {
+  const { analysis, sourceDepth, tracks, video } = await openMedia(file, phase, track);
+  const sourceFileName = tracks && tracks.labels.length > 1
+    ? file.name.replace(/(\.[^.]*)?$/, ' - track ' + (tracks.selected + 1) + '$1')
+    : file.name;
+  return {
+    audio: { sourceFileName, sourceDepth, ...analysis,
+      operation: { id: crypto.randomUUID(), type: 'load', createdAt: Date.now() } },
+    tracks, video,
+  };
+}
+
 export async function decodeMediaFile(file: File, progress?: JobProgress, track?: number, phase?: Phase) {
   const result = await decode(file, progress, track, false, phase);
   if(result.pcm.sourcePeaks){

@@ -149,10 +149,10 @@ export async function reduceBand(source: PcmAudio, band: BandCut, progress?: Job
     duration: source.duration, sampleRate: source.sampleRate, channels: source.numberOfChannels };
 }
 
-export async function editAudio(state: AudioHistoryState, gain: Gain) {
+export async function editAudio(state: AudioHistoryState, gain: Gain, progress?: JobProgress) {
   if (gain.channelStrategy === 'right' && state.channels < 2) return null;
   const spans = gain.inverted ? [{ start: 0, end: state.frames }] : editSpans(gain.selections, state.frames);
-  const blocks = await processSpans(state.audioBuffer, spans, gain);
+  const blocks = await processSpans(state.audioBuffer, spans, gain, progress);
   if (!blocks.length) return null;
 
   const audioBuffer = state.audioBuffer.withPatches(blocks.map(block => block.patch!));

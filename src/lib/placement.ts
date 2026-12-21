@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import { useAppStore, type AppState } from '../store';
+import { useAppStore, type AudioHistoryState, type AppState } from '../store';
 import { refreshRegions } from './audioEngine';
 import { extent, place, region, type DropMode, type PickMode, type Placement, type Region } from './dsp/region';
 import { renderRegion } from './dsp/regionRender';
@@ -114,34 +114,13 @@ export async function commitPlacement(drop: DropMode, repeat = false) {
     };
   }
   if (!p || (!p.offset && !p.bins && p.clip.audio === target)) return false;
-  const { clip, mode, offset } = p;
-  const { before, after, start } = extent(p, target);
   s.setIsProcessing(true);
   s.setProcessingWarning(null);
   try {
-    const audio = await renderRegion(p, drop, undefined, target);
-    const ranges = clip.spans.map((span) => ({ start: span.start + offset, end: span.end + offset }));
-    if (mode === 'move') ranges.push(...clip.spans);
-    const result = await refreshRegions(source, audio, ranges);
+    const { audio, options } = await placementRevision(source, p, drop);
     if (current(useAppStore.getState()) !== source) return false;
-    const shift = before / source.sampleRate;
-    const timeMap =
-      before || after
-        ? joinWarps(source.timeMap, [
-            { x: 0, y: shift },
-            { x: source.duration, y: source.duration + shift },
-          ])
-        : source.timeMap;
-    s.pushAudioHistory(
-      {
-        ...source,
-        ...result,
-        timeMap,
-        operation: { id: crypto.randomUUID(), type: mode, createdAt: Date.now(), selectionCount: clip.shapes.length },
-      },
-      { placedAt: start + before },
-    );
-    clipboard = clip;
+    s.pushAudioHistory(audio, options);
+    clipboard = p.clip;
     return true;
   } catch (error) {
     console.error('Selection placement failed', error);
@@ -198,4 +177,33 @@ export function placementKey(e: KeyboardEvent) {
   } else return false;
   e.preventDefault();
   return true;
+}
+
+export async function placementRevision(
+  source: AudioHistoryState, p: Placement, drop: DropMode, job?: import('./dsp/pool').JobProgress,
+) {
+  const target = source.audioBuffer;
+  const { clip, mode, offset } = p;
+  const { before, after, start } = extent(p, target);
+  const audio = await renderRegion(p, drop, undefined, target);
+  const ranges = clip.spans.map((span) => ({ start: span.start + offset, end: span.end + offset }));
+  if (mode === 'move') ranges.push(...clip.spans);
+  const result = await refreshRegions(source, audio, ranges, job);
+  const shift = before / source.sampleRate;
+  const timeMap =
+    before || after
+      ? joinWarps(source.timeMap, [
+          { x: 0, y: shift },
+          { x: source.duration, y: source.duration + shift },
+        ])
+      : source.timeMap;
+  return {
+    audio: {
+      ...source,
+      ...result,
+      timeMap,
+      operation: { id: crypto.randomUUID(), type: mode, createdAt: Date.now(), selectionCount: clip.shapes.length },
+    },
+    options: { placedAt: start + before },
+  };
 }

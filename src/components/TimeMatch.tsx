@@ -12,24 +12,7 @@ import { seekPlaybackToProgress, selectRecording, toggleAudioPlayback } from '..
 import { matchTimeline } from '../lib/processors/matchTimeline';
 import { MatchActions } from './MatchActions';
 import { MatchWaveforms } from './MatchWaveforms';
-import type { PcmAudio } from '../lib/dsp/pcm';
-
-function send(worker: Worker, audio: PcmAudio, reference: boolean, options: Search) {
-  // Use the more energetic channel. Summing polarity-inverted stereo
-  // into a mono buffer would erase exactly the signal we need to match.
-  let best = 0,
-    ch = 0;
-  audio.planes.forEach((pages, c) => {
-    let energy = 0;
-    for (const page of pages) for (let i = 0; i < page.length; i += 17) energy += page[i] ** 2;
-    if (energy > best) {
-      best = energy;
-      ch = c;
-    }
-  });
-  const x = audio.read(ch);
-  worker.postMessage({ reference, options, audio: { x, rate: audio.sampleRate } }, [x.buffer]);
-}
+import { sendTake } from '../lib/processors/sendTake';
 
 const ms = (s: number) => (s > 0 ? '+' : '') + (s * 1000).toFixed(1) + ' ms';
 
@@ -200,7 +183,7 @@ export function TimeMatch({ close }: { close: () => void }) {
         if (queue.length) {
           update(files.length - queue.length);
           try {
-            send(worker, buffer(queue[0].id), false, options);
+            sendTake(worker, buffer(queue[0].id), false, options);
           } catch {
             fail();
           }
@@ -210,8 +193,8 @@ export function TimeMatch({ close }: { close: () => void }) {
           update(0);
         }
       };
-      send(worker, buffer(reference), true, options);
-      send(worker, buffer(queue[0].id), false, options);
+      sendTake(worker, buffer(reference), true, options);
+      sendTake(worker, buffer(queue[0].id), false, options);
     } catch {
       fail();
     }

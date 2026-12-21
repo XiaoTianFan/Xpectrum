@@ -5,7 +5,7 @@ import { useAppStore } from '../store';
 import { stopLiveInput } from '../lib/audioSession';
 import type { ImportedRecording } from '../lib/recordings';
 import { RecordingBar } from './RecordingBar';
-import { AudioImportError, openMedia } from '../lib/importAudio';
+import { AudioImportError, importRecording } from '../lib/importAudio';
 import { formatTime } from '../lib/spectrogramView';
 
 export type View = 'spectrogram' | 'metering';
@@ -69,16 +69,9 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
           return { signal, update: (part: number) => setProgress(step + ' · ' + Math.round(part * 100) + '%') };
         };
         try {
-          const { analysis, sourceDepth, tracks: next, video: picture } = await openMedia(file, phase, track);
+          const result = await importRecording(file, phase, track);
           if (signal.aborted) return;
-          const sourceFileName = next && next.labels.length > 1
-            ? file.name.replace(/(\.[^.]*)?$/, ' - track ' + (next.selected + 1) + '$1')
-            : file.name;
-          results.push({
-            audio: { sourceFileName, sourceDepth, ...analysis,
-              operation: { id: crypto.randomUUID(), type: 'load', createdAt: Date.now() } },
-            tracks: next, video: picture,
-          });
+          results.push(result);
         } catch (error) {
           if (signal.aborted) return;
           const reason = error instanceof AudioImportError ? error.message :
