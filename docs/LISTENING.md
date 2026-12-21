@@ -7,6 +7,11 @@ and keeps an undo point. The transport's per-track listening gain is separate.
 For reliable comparisons first reset it to 0 dB. Nothing is submitted to a
 streaming service.
 
+On a phone, open **Tools** and scroll to the last three buttons in **Whole track**.
+Long lists open at the current choice. With a keyboard, type the start of
+a name or use the arrow keys, Home and End. Enter selects, Escape closes,
+and double-clicking or double-tapping a field restores its default.
+
 ## Streaming Preview
 
 Start from a service and quality tier or choose Custom. All values can be

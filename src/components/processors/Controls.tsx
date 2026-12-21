@@ -1,16 +1,27 @@
-import { useEffect, useRef, useState, type PointerEvent } from 'react';
+import { positionOptions } from './optionMenu';
+import { useLayoutEffect, useEffect, useRef, useState, type PointerEvent } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { finishParameterTap, parameterReset } from '../parameterReset';
 import { useAppStore } from '../../store';
 
 // A native picker takes over the screen on the first tap. Keep the
 // value in place so that the second tap still reaches the same control.
-export function Choice<T extends string | number>({ name, value, neutral, options, change }: {
-  name: string; value: T; neutral: T; options: [T, string][]; change: (next: T) => void;
+export function Choice<T extends string | number>({ name, value, neutral, options, change, floating }: {
+  floating?: boolean; name: string; value: T; neutral: T; options: [T, string][]; change: (next: T) => void;
 }) {
   const [open, setOpen] = useState(false);
   const host = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  // On touch, a synthesized click can follow the reset and reopen the
+  // picker. Ignore that click, without delaying a new pointer or keyboard.
+  const justReset = useRef(false);
+  const search = useRef({ text: '', at: 0 });
+  useLayoutEffect(() => {
+    if (!open || !floating) return;
+    search.current.text = '';
+    return positionOptions(list.current, trigger.current);
+  }, [open, floating]);
   const choose = (next: T) => {
     finishParameterTap(trigger.current);
     if (next !== value) change(next);
@@ -33,6 +44,24 @@ export function Choice<T extends string | number>({ name, value, neutral, option
       e.preventDefault();
       e.stopPropagation();
       choose(value);
+    } else if (open && floating && !e.metaKey && !e.ctrlKey && !e.altKey &&
+        (e.key === 'Home' || e.key === 'End' || /^[a-z0-9]$/i.test(e.key))) {
+      e.preventDefault();
+      e.stopPropagation();
+      const items = Array.from<HTMLButtonElement>(list.current.querySelectorAll('[data-option]'));
+      const query = search.current;
+      if (e.key === 'Home' || e.key === 'End') {
+        query.text = '';
+        items[e.key === 'Home' ? 0 : items.length - 1]?.focus();
+      } else {
+        const key = e.key.toLowerCase();
+        query.text = (e.timeStamp - query.at > 800 ? '' : query.text) + key;
+        query.at = e.timeStamp;
+        const find = () => items.find(i => i.textContent.toLowerCase().startsWith(query.text));
+        const match = find();
+        if (!match) query.text = key;
+        (match ?? find())?.focus();
+      }
     } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       const items = Array.from<HTMLButtonElement>(host.current.querySelectorAll<HTMLButtonElement>('[data-option]'));
@@ -46,9 +75,11 @@ export function Choice<T extends string | number>({ name, value, neutral, option
     }
   }}>
     <button ref={trigger} aria-label={name + ', ' + label} aria-expanded={open}
-      title="Double-click or double-tap to reset" {...parameterReset(() => choose(neutral))}
-      onClick={() => setOpen(!open)}><span>{label}</span><ChevronDown size={14}/></button>
-    {open && <div role="group" aria-label={name}>
+      title="Double-click or double-tap to reset"
+      {...parameterReset(() => { justReset.current = true; choose(neutral); })}
+      onPointerDown={() => { justReset.current = false; }}
+      onClick={e => { if (!e.detail || !justReset.current) setOpen(!open); }}><span>{label}</span><ChevronDown size={14}/></button>
+    {open && <div ref={list} role="group" aria-label={name}>
       {options.map(([key, text]) => <button key={key} data-option="" aria-pressed={key === value}
         onClick={() => choose(key)}>{text}</button>)}
     </div>}

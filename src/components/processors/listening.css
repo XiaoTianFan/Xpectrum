@@ -6,6 +6,11 @@
 }
 .listen-pick .fx-choice [role=group] {left:auto; right:0; width:max-content; max-width:calc(100% + 65px);}
 .listen-pick .fx-choice [data-option] {white-space:normal;}
+.listen-pick .fx-choice [role=group][popover] {
+  position:fixed; margin:0; inset:auto; overscroll-behavior:contain;
+  color:inherit; font:inherit;
+}
+.listen-pick .fx-choice [data-option]:focus-visible {outline:2px solid var(--ink); outline-offset:-2px;}
 .listen-plot {background:#fcfbf9; border:1px solid var(--line); border-radius:6px; padding:7px 4px 4px;}
 .listen-plot figcaption,.listen-values {display:flex; align-items:center; justify-content:center; gap:9px; font-size:11px; min-height:16px;}
 .listen-plot figcaption {font-weight:750; flex-wrap:wrap; column-gap:9px; row-gap:2px;}

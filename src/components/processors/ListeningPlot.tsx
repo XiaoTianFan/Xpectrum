@@ -21,7 +21,7 @@ export function Pick<T extends number | string>({
   return (
     <div className="listen-pick">
       <span>{name}</span>
-      <Choice name={name} options={choices} value={value} neutral={neutral} change={onChange} />
+      <Choice floating name={name} options={choices} value={value} neutral={neutral} change={onChange} />
     </div>
   );
 }
