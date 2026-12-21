@@ -5,6 +5,7 @@ import playbackScript from '../public/xpectrum-audio-worklet.js?raw';
 import { preparePlaybackModule } from './lib/playbackModule';
 import { warmUpDsp } from './lib/audioEngine';
 import './index.css';
+import './agent/boot';
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

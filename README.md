@@ -6,6 +6,10 @@ The project is built as a client-side React application. Users can open an audio
 
 > Status: early v1 prototype. Core editing and watermarking workflows are being actively developed, and some DSP architecture is still evolving.
 
+## Local agent access
+
+The [agent workspace](https://xpectrum.xiaotianfanx.com/agent/) runs the editor in the browser with a local JavaScript interface, WebMCP discovery, an [OpenAPI contract](https://xpectrum.xiaotianfanx.com/openapi.json) and MCP tools. An agent can inspect the source, stage edits, compare WAV excerpts and calibrated plots, then apply or export the reviewed audio. The [agent guide](docs/AGENT.md) includes a fully offline stdio host.
+
 ## Features
 
 - [Editor with a waveform blend control and music analysis](#editor-and-analysis) for the active recording

@@ -1,3 +1,4 @@
+import { agentBuild } from './scripts/agent-build';
 import { readFileSync } from 'node:fs';
 import { stemAssets } from './dsp/stem-assets.mjs';
 import tailwindcss from '@tailwindcss/vite';
@@ -13,7 +14,7 @@ const isolation = {
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
-    plugins: [react(), tailwindcss(), stemAssets(), {
+    plugins: [react(), tailwindcss(), stemAssets(), agentBuild(), {
       name: 'codec-source',
       generateBundle() {
         for (const name of ['roundtrip.c', 'build.sh', 'README.md']) {
