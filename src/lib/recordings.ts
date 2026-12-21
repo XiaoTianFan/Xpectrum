@@ -91,6 +91,11 @@ export function openRecordings(state: AppState, inputs: ImportedRecording[], mod
       parked: i ? documentFor(state, input) : undefined,
     });
   });
+  if (mode === 'append' && state.processorPanel === 'ambience') {
+    const pair = state.trackTools.ambience;
+    doc.trackTools = {...doc.trackTools, ambience: pair.target === -1 ? {...pair, target: activeRecording} : pair};
+    return { ...fresh, ...doc, fingerprint: state.fingerprint, recordings, activeRecording, comparison: [], processorPanel: state.processorPanel };
+  }
   return { ...fresh, ...doc, fingerprint: state.fingerprint, recordings, activeRecording, comparison: [] };
 }
 
@@ -131,6 +136,9 @@ export function switchRecording(state: AppState, id: number, closing = false): P
   const loopOverride = state.isLooping ? mappedLoop(state, from, to, convert) : null;
   const isLooping = loopOverride !== null && (!loopOverride.length || loopOverride.some(r => r.startX < 1 && r.endX>0));
   const pastEnd = seconds >= to.duration && !isLooping;
+  // The Ambience Match page owns a cross-document A/B pair. Carry just
+  // those controls. Selections, audio, and every other tool stay local.
+  const keepPair = !closing && state.processorPanel === 'ambience';
   return {
     ...(closing && (recordings.length < 2 || state.loudnessMatch?.reference === state.activeRecording)
       ? { loudnessMatch: null, matchDialogOpen: false } : {}),
@@ -138,7 +146,8 @@ export function switchRecording(state: AppState, id: number, closing = false): P
       ? null : {...state.alignment, offsets:Object.fromEntries(Object.entries(state.alignment.offsets)
         .filter(([key])=>Number(key)!==state.activeRecording))}} : {}),
     ...doc, fingerprint: {...state.fingerprint, ...doc.fingerprint}, recordings, activeRecording: id, comparison: comparison.length > 1 ? comparison : [],
-    monitor: null, gatePreview: false, findingSimilar:false, processorPanel: null,
+    monitor: null, gatePreview: false, findingSimilar:false, processorPanel: keepPair ? 'ambience' : null,
+    ...(keepPair && { trackTools: { ...doc.trackTools, ambience: state.trackTools.ambience } }),
     documentId: state.documentId + 1, playheadProgress: Math.min(100, seconds / to.duration * 100),
     isPlaying: state.isPlaying && !pastEnd, isLooping, loopOverride: isLooping ? loopOverride : null,
     audition: null,

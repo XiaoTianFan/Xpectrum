@@ -18,6 +18,8 @@ import * as patches from '../src/lib/processors/repair.ts';
 import { denoise, dehum, declick } from '../src/lib/processors/restore.ts';
 import { dewind } from '../src/lib/processors/dewind.ts';
 import { deplosive } from '../src/lib/processors/deplosive.ts';
+import { learnTexture } from '../src/lib/processors/roomTexture.ts';
+import { matchMix, roomInput } from '../src/lib/processors/ambienceMatch.ts';
 import { debreath } from '../src/lib/processors/debreath.ts';
 import { dereverb } from '../src/lib/processors/envelope.ts';
 import { retime } from '../src/lib/processors/retime.ts';
@@ -148,6 +150,11 @@ const cases = {
   'De-plosive': (x) => deplosive(x, rate, d.deplosive, noop),
   'De-wind': (x) => dewind(x, rate, d.dewind, noop),
   'De-reverb': (x) => dereverb(x, rate, d.dereverb, noop, fft),
+  'Ambience Match': async (x) => {
+    const signal = new AbortController().signal;
+    const bed = learnTexture(await roomInput(PcmAudio.fromChannels(x, rate), [span], -10, pcm, signal));
+    return matchMix(pcm, bed, { ...d.ambience, mode: 'dynamic' }).render({ signal, update: noop });
+  },
   'Spectral Repair': (x) => repairChannels(x, rate, d.repair, region, noop, fft),
   'Spectral patch': (x) => repairChannels(x, rate, d.repair, patch, noop, fft),
   'Pitch shift': (x) => edit(x, { ...d.pitch, semitones: 3 }),

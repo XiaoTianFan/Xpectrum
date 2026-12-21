@@ -1,6 +1,6 @@
 # Browser performance
 
-For the 23 editor tools, see [whole-track processing and benchmarks](WHOLE-TRACK.md).
+For the 24 editor tools, see [whole-track processing and benchmarks](WHOLE-TRACK.md).
 
 The largest speedup is in editing a small region of a long recording. The
 previous gain command copied the complex spectrum for the full document,

@@ -25,6 +25,7 @@ export const titles: Record<Panel, string> = {
   fade: 'Fade',
   image: 'Stereo image',
   loudness: 'Loudness',
+  ambience: 'Ambience Match',
   repair: 'Spectral Repair',
   denoise: 'De-noise',
   declick: 'De-click',

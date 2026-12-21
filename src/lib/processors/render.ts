@@ -1,3 +1,5 @@
+import { matchMix, type AmbienceMatch } from './ambienceMatch';
+import type { Texture } from './roomTexture';
 import { colorLayer, colorBlend } from './colorMix';
 import { installChanges } from './changes';
 import { cachedStretch, compileStretch } from '../dsp/stretch';
@@ -58,6 +60,18 @@ export function processEffect(audio: PcmAudio, effect: Effect, signal: AbortSign
   return render(audio, { effect, region, separation }, { signal, update: progress });
 }
 
+// Key by the temporary texture, so a document cannot hold a generated
+// noise bank after the tool closes. Apply can join a settling preview.
+export const renderAmbience = shareRender<Texture, { audio: PcmAudio; effect: AmbienceMatch }, Rendered>(
+  (a, b) => a.audio === b.audio && a.effect === b.effect,
+  async (texture, { audio, effect }, job) => ({
+    kind: 'rendered',
+    effect,
+    listen: false,
+    ...(await matchMix(audio, texture, effect).render(job)),
+  }),
+);
+
 type PartialAnalysis = { source: AudioHistoryState; changed: Rendered['changed'] };
 const analyze = shareRender(
   () => true,
@@ -81,6 +95,7 @@ async function runEffect(
   { effect, region }: Request,
   { signal, update: progress }: JobProgress,
 ): Promise<Rendered> {
+  if (effect.kind === 'ambience') throw Error('Learn the source background first.');
   if (effect.kind === 'stems') {
     const data = separated(audio, effect.model);
     if (!data) throw Error('Separate this version of the recording first.');
@@ -210,10 +225,24 @@ async function runEffect(
   }
 }
 
-export async function applyEffect(effect: Effect, signal: AbortSignal, progress: (n: number) => void) {
+export async function applyEffect(
+  effect: Effect,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+  texture?: Texture,
+) {
   const state = useAppStore.getState();
   const source = state.audioHistory[state.currentHistoryIndex];
   if (!source || state.isProcessing) return;
+  if (
+    effect.kind === 'ambience' &&
+    (!texture ||
+      effect.source === effect.target ||
+      state.activeRecording !== effect.target ||
+      !state.recordings.some((r) => r.id === effect.source) ||
+      state.trackTools.ambience !== effect)
+  )
+    throw Error('Choose a different destination and let the source finish learning.');
   state.setIsProcessing(true);
   state.setProcessingWarning(null);
   const check = () => {
@@ -231,10 +260,13 @@ export async function applyEffect(effect: Effect, signal: AbortSignal, progress:
     }
   };
   try {
+    const update = (n: number) => progress(n * 0.75);
     const result =
       state.monitor?.kind === 'rendered' && !state.monitor.buffer.streaming && state.monitor.effect === effect
         ? state.monitor
-        : await processEffect(source.audioBuffer, effect, signal, (n) => progress(n * 0.75));
+        : effect.kind === 'ambience'
+          ? await renderAmbience(texture, { audio: source.audioBuffer, effect }, { signal, update })
+          : await processEffect(source.audioBuffer, effect, signal, update);
     check();
     progress(0.75);
     const { buffer, spectrum } = result;

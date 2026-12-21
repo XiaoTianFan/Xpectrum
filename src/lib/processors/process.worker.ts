@@ -31,7 +31,7 @@ type Job = {
   sourceId?: number;
   planes: Float32Array[];
   rate: number;
-  effect: Exclude<Effect, { kind: 'stems' }>;
+  effect: Exclude<Effect, { kind: 'stems' | 'ambience' }>;
   region: Region;
   span: SampleSpan;
   plan?: LocalEdit;

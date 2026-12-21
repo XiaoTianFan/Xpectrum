@@ -393,3 +393,12 @@ body:has(dialog.eq-dialog[open]) #tools-panel .editor-history { display:none; }
 .color-stage > div button[aria-expanded=true] svg { transform:rotate(180deg); }
 .color-stage fieldset { padding:9px; border-top:1px solid var(--line); }
 .color-stage fieldset:disabled { opacity:.6; }
+
+.room-pair { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:6px 8px; font-size:12px; }
+.room-pair .fx-choice > button { background:white; border:1px solid var(--line); border-radius:5px; min-height:36px; padding:5px 7px; }
+.room-pair [data-option] { overflow-wrap:anywhere; }
+.room-profile { padding:7px 6px 4px; background:#fbfaf8; border:1px solid var(--line); border-radius:5px; }
+.room-profile figcaption { display:flex; justify-content:space-between; flex-wrap:wrap; gap:3px; font-size:11px; }
+.room-profile figcaption span:last-child { color:var(--ink); }
+.room-profile svg { display:block; width:100%; color:#08766a; }
+.room-profile text { font-size:10px; fill:#635f59; font-weight:500; }

@@ -1,3 +1,4 @@
+import { defaultMatch, type AmbienceMatch } from './ambienceMatch';
 import type { Debreath } from './debreath';
 import type { ColorLayer } from './colorMix';
 import { defaultColoration, type Coloration } from './coloration';
@@ -32,6 +33,7 @@ export type Effect =
   | Stretch
   | Mixing
   | Debreath
+  | AmbienceMatch
   | Deplosive
   | Dereverb
   | Dewind
@@ -51,6 +53,7 @@ export const toolsFor = (rate: number): Tools => ({
   stems: flatMix(),
   gate: defaultGate,
   mixing: defaultMixing,
+  ambience: defaultMatch,
   deplosive: defaultDeplosive,
   debreath: { kind: 'debreath', sensitivity: 50, mode: 'attenuate', reduction: 12, fade: 18 },
   dereverb: defaultDereverb,

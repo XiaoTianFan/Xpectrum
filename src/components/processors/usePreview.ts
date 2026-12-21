@@ -52,6 +52,9 @@ export function usePreview(committed: Effect, audio: PcmAudio, disabled: boolean
   const [bypass, setBypass] = useState<Effect>(null);
   const listen = armed && (!disabled || moving) && bypass !== effect;
   useEffect(() => {
+    // The cross-recording preview follows its destination, even while the
+    // source is focused. Its own controller owns both the learner and monitor.
+    if (effect.kind === 'ambience') return;
     if (effect.kind === 'pitch' || (effect.kind === 'stretch' && effect.preserve && effect.algorithm === 'music'))
       void compileStretch().catch(() => {});
     const { setMonitor } = useAppStore.getState();

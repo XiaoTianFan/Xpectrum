@@ -12,6 +12,8 @@ import { StemControls } from './Stems';
 import { separated, useSeparation } from '../../lib/stems/session';
 import { LevelPhase } from './LevelPhase';
 import { ColorationControls } from './Coloration';
+import type { Texture } from '../../lib/processors/roomTexture';
+import { AmbienceControls } from './AmbienceControls';
 import { Cleanup } from './Cleanup';
 import { neutralColoration } from '../../lib/processors/coloration';
 import { Mixing } from './Mixing';
@@ -26,6 +28,7 @@ import { Restoration, Removed, titles } from './Restoration';
 import { TimeTools } from './TimeTools';
 import {
   Scaling, Orbit, Layers, SlidersVertical, Mic, Blend, RadioTower, ListFilter,
+  Trees,
   Bandage,
   Speech,
   Wind,
@@ -65,6 +68,7 @@ const toolGroups = [
       ['deplosive', Mic],
       ['dewind', Wind],
       ['dereverb', RadioTower],
+      ['ambience', Trees],
       ['repair', Bandage],
     ],
   },
@@ -204,13 +208,14 @@ export function TrackTools({ close }: { close: () => void }) {
   const title = page ? titles[page] : 'EQ';
   const action =
     page === 'stems' ? 'mix' : page === 'gate' ? 'gate' : page === 'loudness' ? 'loudness' : page ? 'edit' : 'EQ';
-  const apply = async () => {
+  const apply = async (texture?: Texture) => {
     if (task.current) return;
     const controller = (task.current = new AbortController());
     setProgress(0);
     setError('');
     try {
-      await applyEffect(effect, controller.signal, (n) => setProgress(Math.round(n * 100)));
+      if (effect.kind === 'ambience') useAppStore.getState().switchRecording(effect.target);
+      await applyEffect(effect, controller.signal, (n) => setProgress(Math.round(n * 100)), texture);
       if (!controller.signal.aborted) {
         arm(false);
         setModal(false);
@@ -251,12 +256,12 @@ export function TrackTools({ close }: { close: () => void }) {
           <button disabled={disabled} aria-pressed={listening} onClick={preview} aria-label={'Preview ' + title}>
             <Headphones size={15} /> Preview
           </button>
-          <button className="fx-apply" disabled={disabled || (page === 'debreath' && prepared?.changed?.length === 0)} onClick={apply}>
+          <button className="fx-apply" disabled={disabled || (page === 'debreath' && prepared?.changed?.length === 0)} onClick={() => apply()}>
             Apply {action}
           </button>
         </div>
       )}
-      {listening && !auto.error && (
+      {page !== 'ambience' && listening && !auto.error && (
         <p className="fx-listening">
           {prepared?.removed
             ? 'Difference only · Apply keeps the processed audio.'
@@ -284,12 +289,14 @@ export function TrackTools({ close }: { close: () => void }) {
           </button>
           <h3>{title}</h3>
           <HistoryButtons />
-          <span>{page === 'repair' || (page === 'fade' && selected) ? 'Selection' : 'Whole track'}</span>
+          <span>{page === 'ambience' ? '' : page === 'repair' || (page === 'fade' && selected) ? 'Selection' : 'Whole track'}</span>
           <button className="fx-icon dock-close" aria-label="Close panel" onClick={close}>
             <ChevronDown size={18} />
           </button>
         </header>
-        {effect.kind === 'stems' ? (
+        {effect.kind === 'ambience' ? (
+          <AmbienceControls value={effect} apply={apply} working={working} actions={actions} error={error} />
+        ) : effect.kind === 'stems' ? (
           <StemControls audio={audio} mix={effect} actions={actions} close={close} />
         ) : effect.kind === 'pitch' || effect.kind === 'stretch' ? (
           <TimeTools value={effect} audio={audio} actions={actions} busy={processing} />

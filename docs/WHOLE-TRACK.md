@@ -1,6 +1,6 @@
 # Whole-track processing
 
-Xpectrum has 23 editor tools including EQ. This note covers their signal paths,
+Xpectrum has 24 editor tools including EQ. This note covers their signal paths,
 quality checks and trade-offs. [Browser performance](PERFORMANCE.md) covers
 spectrogram tiles and local spectral edits. [Stem separation](STEM-SEPARATION.md)
 covers the models and their distribution.
@@ -24,7 +24,7 @@ covers the models and their distribution.
   states or local peak estimates under explicit byte limits. A different
   source or an incompatible setting forces a new calculation.
 - Fade and Spectral Repair can send bounded windows with context to the worker.
-  De-click, De-clip, De-ess, De-plosive, De-wind and the gate can also return
+  De-click, De-clip, De-ess, De-breath, De-plosive, De-wind and the gate can also return
   sparse edits. The renderer tracks sample writes independently of the visual
   overlay. It shares unchanged pages with history and refreshes every
   overlapping analysis frame. Long or fragmented changes use a full render.
@@ -94,7 +94,45 @@ recover information uniquely once it has been clipped or overwritten.
 | De-breath | A [local temporal classifier](../dsp/breath/README.md) identifies likely breaths in context. A cached analysis drives linked fades and edits only inside accepted events. | Quiet singing and fricatives can trigger false detections. Monitor the removed signal before gating. |
 | De-wind | Separates infrasonic pressure from broader gusts. Local periodicity and phase coherence protect steady notes while a time-varying low-frequency gain suppresses the rumble. | Wind can overload the microphone. Removing rumble cannot undo the resulting nonlinear distortion. |
 | De-reverb | Checks a candidate discrete reflection across eight passages and the available channels before attempting a bounded inverse. A regularized delayed complex predictor and linked spectral tail suppression handle the diffuse field. | This works best with a consistent room. A changing space or dense sustained chord can defeat the prediction. |
+| Ambience Match | Learns a linked noise spectrum and steady tones from quiet windows in another open recording. Static estimates a stationary background. Dynamic resynthesizes a sequence of local spectra. | It adds a bed to the entire destination. A source with loud interruptions or faint speech can color the generated texture. |
 | Spectral Repair | Uses local time bounds, the selected spectral mask and directional context. A short full-band gap can use two-sided prediction. Longer gaps can use nearby cycles, waveform matches or spectral continuation. | Long, unique transients have no reliable substitute. Compare the directions before committing. |
+
+### Ambience Match
+
+The source scan uses the time extents of selected regions, including disjoint
+intervals. It treats each interval as full bandwidth. Use a continuous excerpt
+of at least 60 ms, preferably several seconds. A sparse scan over the available
+time finds candidates. At most 96 windows and 786,432 samples per channel
+reach the worker. It rejects loud subwindows using both channel levels.
+A robust estimate from the quieter windows limits isolated spectral outliers.
+Stable narrow lines get continuous phase oscillators. The residual uses
+new phases with the measured stereo cross spectrum. Frequency-bin power is
+integrated onto the destination grid and frequencies beyond Nyquist drop out.
+
+Static uses one common spectrum across all synthesized grains. Dynamic
+follows local spectra and blends them with the stationary bed in power.
+Randomness changes the probability of jumping between textures. Absolute
+sample position and the variation seed fix the sequence through seeks, loops
+and Apply. The preview and the final render use the same page reader. The
+app uses its editor mix for multichannel input. Only the source and destination
+IDs and settings go into parameter history.
+
+To reproduce a field check, run
+`node --import tsx bench/ambience.mjs /path/to/ESC-50/audio/*-16.wav`.
+The test uses all 40 five-second [ESC-50 wind recordings](https://github.com/karolpiczak/ESC-50).
+Each source is scaled to 0.002 RMS, with a −25 dBFS learning threshold,
+unity gain and, for Dynamic, 100% movement and 0% randomness. Values below
+are medians across recordings. Spectral error is the mean absolute difference
+in normalized band levels for 18 log-spaced bands from 35 Hz to 17 kHz,
+excluding bands more than 40 dB below the strongest. Variation measures the
+standard deviation of 100 ms levels. This check describes background texture
+and says little about how well foreground dialogue is excluded.
+
+| Signal | Spectral error | Level change | Variation |
+| --- | ---: | ---: | ---: |
+| Reference | — | — | 2.06 dB |
+| Static | 0.89 dB | −1.92 dB | 0.74 dB |
+| Dynamic | 0.32 dB | −0.09 dB | 1.85 dB |
 
 ### How peaks and gaps are reconstructed
 

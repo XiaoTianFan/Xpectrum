@@ -1,3 +1,4 @@
+import { matchPair } from './lib/processors/ambienceMatch';
 import { editorDuration } from './lib/processors/mixing';
 import { defaultSimilarity, type Similarity } from './lib/similarity';
 import { appendRevision, beginGesture, change, emptyHistory, finishGesture, regionState, travel, type EditorHistory } from './lib/editorHistory';
@@ -253,7 +254,10 @@ export const useAppStore = create<AppState>((set) => ({
   gatePreview: false,
   monitor: null,
   setMonitor: monitor => set({ monitor }),
-  setProcessorPanel: processorPanel => set({ processorPanel, findingSimilar:false, gatePreview: processorPanel === 'gate', monitor: null }),
+  setProcessorPanel: processorPanel => set(s => ({
+    processorPanel, findingSimilar:false, gatePreview: processorPanel === 'gate', monitor: null,
+    ...(processorPanel === 'ambience' && {trackTools: {...s.trackTools, ambience: matchPair(s)}}),
+  })),
   setGatePreview: gatePreview => set(s => change(s, { gatePreview })),
   setEffect: effect => set(s => change(s, {
     trackTools: { ...s.trackTools, [effect.kind]: effect },
