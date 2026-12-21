@@ -36,12 +36,12 @@ function wav(seconds = 2, level = 1, rate = 48000) {
   }
   return audio;
 }
-async function session(t) {
+async function session(t, notify) {
   const folder = await mkdtemp(join(tmpdir(), 'xpectrum-'));
   t.after(() => rm(folder, { force: true, recursive: true }));
   const inputs = [join(folder, 'tone.wav'), join(folder, 'quiet.wav')];
   await Promise.all(inputs.map((f, i) => writeFile(f, wav(2, i ? 0.4 : 1))));
-  const host = await openHost(inputs);
+  const host = await openHost(inputs, notify);
   t.after(() => host.close());
   let id = 0;
   const rpc = (method, params = {}) => host.rpc({ jsonrpc: '2.0', id: ++id, method, params });
@@ -550,6 +550,27 @@ test('a long stereo overview retains narrow high frequencies at the measured lev
   assert.ok(Math.abs(metrics.peak + 6.0206) < 0.01);
   // At -6 dBFS on a -80 to 0 dB scale, red should be around 19/255.
   for (const red of metrics.line) assert.ok(Math.abs(red - 19) < 3, JSON.stringify(metrics));
+});
+
+test('the stdio bridge delivers progress in order before completing each request', async (t) => {
+  const events = [];
+  const { rpc } = await session(t, async (message) => {
+    // Simulate a slow bridge. A client discards its token on receipt of the reply.
+    if (!message.params.progress) await new Promise((done) => setTimeout(done, 25));
+    events.push([message.params.progressToken, message.params.progress]);
+  });
+  for (const token of [0, 'second']) {
+    const { result } = await rpc('tools/call', {
+      name: 'xpectrum_select',
+      arguments: { regions: [rectangle] },
+      _meta: { progressToken: token },
+    });
+    assert.ok(!result.isError);
+    assert.deepEqual(events.splice(0), [
+      [token, 0],
+      [token, 1],
+    ]);
+  }
 });
 
 test('MCP progress tokens, busy responses and cancellation leave the audio unchanged', async (t) => {

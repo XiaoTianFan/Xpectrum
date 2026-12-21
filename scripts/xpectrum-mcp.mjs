@@ -16,7 +16,13 @@ async function serve() {
   const send = (message) => {
     if (message !== undefined) process.stdout.write(JSON.stringify(message) + '\n');
   };
-  const host = openHost(files, send);
+  const host = openHost(files, (event) => {
+    // The request and reply already signal start and completion. Only put
+    // intermediate work on the pipe. A redundant final notification batched
+    // with the reply can reach the MCP client after it retires the token.
+    const { progress, total } = event.params;
+    if (progress > 0 && progress < total) send(event);
+  });
   async function reply(line) {
     let message;
     try {

@@ -86,7 +86,7 @@ export async function openHost(files = [], notify) {
     const page = await context.newPage();
     if (notify)
       await page.exposeFunction('reportXpectrumProgress', (message) => {
-        if (message?.jsonrpc === '2.0' && message.method === 'notifications/progress') notify(message);
+        if (message?.jsonrpc === '2.0' && message.method === 'notifications/progress') return notify(message);
       });
     await page.goto(origin + '/agent/');
     await page.waitForFunction(() => window.xpectrum !== undefined);
@@ -109,7 +109,20 @@ export async function openHost(files = [], notify) {
       });
     }
     return {
-      rpc: (message) => page.evaluate((m) => window.xpectrum.rpc(m, window.reportXpectrumProgress), message),
+      rpc: (message) =>
+        page.evaluate(async (m) => {
+          const send = window.reportXpectrumProgress;
+          if (!send) return window.xpectrum.rpc(m);
+          // Each browser-to-host call is asynchronous. Drain this request's
+          // notifications before the client retires its progress token, while
+          // leaving other requests (especially cancellation) independent.
+          let delivered = Promise.resolve();
+          const result = await window.xpectrum.rpc(m, (event) => {
+            delivered = delivered.then(() => send(event)).catch(() => {});
+          });
+          await delivered;
+          return result;
+        }, message),
       close: () => browser.close(),
     };
   } catch (error) {
