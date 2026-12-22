@@ -8,6 +8,7 @@ import { session, useConsole } from './session';
 import {
   connectHardware,
   constraints,
+  awaitAudioDevice,
   createOutput,
   currentDevice,
   describe,
@@ -21,12 +22,17 @@ import {
 } from './devices';
 import { prepareAhead, prepareBank, transferBank } from './prepare';
 import { stageMedia } from './bank';
+import { stageWarps } from './warpAudio';
 import { Recorder, processTakes, type PendingTake, type RecordOptions } from './takes';
 import type { MeterEngine } from '../metering/engine';
 import type { Bank, Planes } from './render';
 import type { Event, Command } from './processor';
 import { LivePeaks } from './peaks';
 import { probe, roundTrip } from './latency';
+import { shouldReturn } from '../pauseMode';
+import { displayRack, subscribeRack } from './rackMeter';
+import type { MidiGesture } from './instrument';
+import { maxTime } from './model';
 
 // Fetch the self-contained worklet at idle without creating an audio
 // context, requesting a device, or changing the operating system route.
@@ -68,6 +74,7 @@ export type Phase =
   | 'saving';
 type State = {
   phase: Phase;
+  midi: boolean;
   seconds: number;
   volume: number;
   rate: number;
@@ -85,6 +92,7 @@ type State = {
 };
 export const useTransport = create<State>(() => ({
   phase: 'idle',
+  midi: false,
   seconds: 0,
   volume: 0,
   rate: 0,
@@ -164,6 +172,10 @@ function backingProject(project: Project, library: Library, options?: RecordOpti
 }
 
 class Driver {
+  private detachRack?: () => void;
+  private midiSerial = 0;
+  private queued: Extract<Command, { type: 'midi' }>[] = [];
+  private landed = new Map<number, (time: number) => void>();
   private detachMeter?: () => void;
   private stopAhead?: () => void;
   private controller = new AbortController();
@@ -190,7 +202,29 @@ class Driver {
   private measured?: (input: Float32Array) => void;
   private change: () => void;
   private serial = 0;
-  constructor(readonly capture: boolean) {}
+  private playOrigin = 0;
+  constructor(
+    readonly capture: boolean,
+    readonly midi = false,
+    private readonly audition?: Project,
+  ) {}
+
+  private playable(plan: Plan): Plan {
+    // An empty arrangement can record notes. The worklet keeps a stable
+    // sample clock even as the take grows past the current end of audio.
+    return this.midi ? { ...plan, loop: false, frames: samples(maxTime, plan.rate) } : plan;
+  }
+  note(track: string, event: MidiGesture, landed?: (time: number) => void) {
+    if (this.disposed || this.capture || this.parked) return false;
+    const preparing = transport().phase === 'preparing';
+    if (transport().phase !== 'playing' && !(this.midi && preparing)) return false;
+    const token = landed ? ++this.midiSerial : undefined;
+    if (landed) this.landed.set(token, landed);
+    const cmd: Extract<Command, { type: 'midi' }> = { type: 'midi', track, event, token };
+    if (preparing) this.queued.push(cmd);
+    else this.post(cmd);
+    return true;
+  }
 
   private post(cmd: Command, buffers: Transferable[] = []) {
     if (cmd.type === 'play' || cmd.type === 'pause' || cmd.type === 'resume' || cmd.type === 'seek')
@@ -274,6 +308,9 @@ class Driver {
     this.change?.();
     this.stopAhead?.();
     this.detachMeter?.();
+    this.detachRack?.();
+    this.landed.clear();
+    this.queued.length = 0;
     window.clearTimeout(this.timer);
     stopMedia(this.stream);
     if (this.node) {
@@ -295,6 +332,7 @@ class Driver {
       recordingPeaks.clear();
       set({
         phase: nextPhase,
+        midi: false,
         recording: null,
         monitoring: false,
         captured: 0,
@@ -381,7 +419,7 @@ class Driver {
   async start(prefs: DeviceConfig, options?: RecordOptions, monitor = 0, maps?: string[]) {
     this.prefs = prefs;
 
-    set({ phase: this.capture ? 'checking' : 'preparing', progress: 0, error: '', info: null });
+    set({ phase: this.capture ? 'checking' : 'preparing', midi: this.midi, progress: 0, error: '', info: null });
     warn(null);
     claimAudioSession(this.capture ? 'capture' : 'playback', this.interrupt);
     try {
@@ -392,9 +430,11 @@ class Driver {
       // Device activation happens inside the original user gesture. No
       // microphone permission is requested on load, open, or normal Play.
       const { tracks, clips } = session().project;
-      const prime = (!this.capture || options?.backing) && (tracks.length >= 12 || clips.length >= 512);
+      const prime =
+        (!this.capture || options?.backing) &&
+        (tracks.length >= 12 || clips.length >= 512 || tracks.some((t) => t.instrument));
       const ready = resumeOutput(ctx);
-      const suspended = prime ? ctx.suspend().catch(() => {}) : undefined;
+      const suspended = prime ? awaitAudioDevice(ctx.suspend().catch(() => {})) : undefined;
       const [, , , mix] = await Promise.all([
         ready,
         register(ctx.audioWorklet),
@@ -421,6 +461,7 @@ class Driver {
       }
       this.volume(transport().volume);
       connectHardware(node, ctx);
+      this.detachRack = subscribeRack((target) => this.post({ type: 'inspect', target }));
       this.setTap();
       if (prime && ctx.state === 'suspended') {
         // A large backing mix must be ready before the first monitored
@@ -429,7 +470,7 @@ class Driver {
         this.install(mix, options ? samples(options.origin, mix.plan.rate) : this.firstFrame(mix.plan));
         await this.primed();
         if (this.disposed) return;
-        await ctx.resume();
+        await awaitAudioDevice(ctx.resume());
         if (this.disposed) return;
       }
       if (input) {
@@ -466,8 +507,8 @@ class Driver {
     const { signal } = this.controller;
     const { library, project } = session();
     const backing = !this.capture || options.backing;
-    const p = backingProject(project, library, options);
-    const plan = sessionPlan(p, library, this.ctx.sampleRate);
+    const p = this.audition ?? backingProject(project, library, options);
+    const plan = this.playable(sessionPlan(p, library, this.ctx.sampleRate));
     const bank = await prepareBank(plan, library, signal, (progress) => {
       if (!this.disposed && progress < 1) set({ progress });
     });
@@ -524,6 +565,7 @@ class Driver {
         this.interrupt();
         return;
       }
+      if (this.audition) return;
       if (now.project === prev.project || !backing) return;
       // While stopped, coalesce every control edit into the revision
       // sent at the next Play. Changing actual media still releases I/O.
@@ -533,7 +575,8 @@ class Driver {
       // still being prepared, update() coalesces to the latest revision.
       void this.update().catch(this.fail);
     });
-    if (backing && (session().project !== project || session().library !== library)) await this.update();
+    if (!this.audition && backing && (session().project !== project || session().library !== library))
+      await this.update();
   }
 
   private async update() {
@@ -546,15 +589,28 @@ class Driver {
       do {
         this.pendingMix = false;
         const { project, library } = session();
-        const plan = sessionPlan(backingProject(project, library, transport().recording), library, this.ctx.sampleRate);
+        const plan = this.playable(
+          sessionPlan(backingProject(project, library, transport().recording), library, this.ctx.sampleRate),
+        );
+        if (plan === this.plan) continue;
         const delta = planChanges(plan, this.plan);
         let additions: Bank;
         if ([...neededMedia(delta)].some((id) => !this.bank.has(id))) {
           additions = await prepareBank(plan, library, this.controller.signal, () => {}, this.bank);
           if (this.disposed) return;
+          if (this.pendingMix && session().project !== project) continue;
           for (const [id, value] of additions) this.bank.set(id, value);
         }
-        this.post({ type: 'mix', plan: delta, additions }, additions ? transferBank(additions) : []);
+        let drop: number[];
+        if (delta.channels.some((c) => c.voices) || delta.order) {
+          const needed = neededMedia(plan);
+          for (const id of this.bank.keys())
+            if (id < 0 && !needed.has(id)) {
+              (drop ??= []).push(id);
+              this.bank.delete(id);
+            }
+        }
+        this.post({ type: 'mix', plan: delta, additions, drop }, additions ? transferBank(additions) : []);
         this.plan = plan;
       } while (this.pendingMix && !this.disposed);
     } finally {
@@ -570,7 +626,10 @@ class Driver {
   }
   private playPlan(plan: Plan) {
     const frame = this.firstFrame(plan);
+    this.playOrigin = frame;
     this.post({ type: 'play', frame });
+    for (const cmd of this.queued) this.post(cmd);
+    this.queued.length = 0;
     set({ phase: 'playing', progress: 0, seconds: frame / plan.rate });
   }
   // Stop rewinds. Keep a playback-only graph suspended briefly for a
@@ -578,7 +637,8 @@ class Driver {
   // dispose it immediately. A microphone is never parked.
   rewind() {
     if (this.parked) return true;
-    if (this.capture || !this.plan || this.updating || !['playing', 'paused'].includes(transport().phase)) return false;
+    if (this.capture || this.midi || !this.plan || this.updating || !['playing', 'paused'].includes(transport().phase))
+      return false;
     this.parked = true;
     this.reportOutput();
     this.post({ type: 'pause' });
@@ -615,6 +675,7 @@ class Driver {
     try {
       await resumeOutput(this.ctx);
       if (!this.disposed && !this.parked) {
+        this.playOrigin = this.firstFrame(this.plan);
         this.post({ type: 'resume' });
         set({ phase: 'playing' });
       }
@@ -623,9 +684,23 @@ class Driver {
     }
   }
   pause() {
+    if (this.midi) {
+      const origin = this.playOrigin / this.ctx.sampleRate;
+      this.release();
+      if (shouldReturn()) seek(origin);
+      return;
+    }
     this.reportOutput();
-    this.post({ type: 'pause' });
-    set({ phase: 'paused' });
+    if (shouldReturn() && this.plan && !this.capture) {
+      // Seek and pause under one serial. A late worklet clock cannot
+      // overwrite the returned cursor, including at the end of the song.
+      const frame = Math.min(this.playOrigin, this.plan.frames);
+      this.post({ type: 'seek', frame, playing: false });
+      set({ phase: 'paused', seconds: frame / this.plan.rate });
+    } else {
+      this.post({ type: 'pause' });
+      set({ phase: 'paused' });
+    }
     silenceLevels();
     void this.ctx.suspend().catch(this.fail);
   }
@@ -683,6 +758,10 @@ class Driver {
   private onmessage(data: Event) {
     if (this.disposed) return;
     switch (data.type) {
+      case 'midi':
+        this.landed.get(data.token)?.(data.frame / this.ctx.sampleRate);
+        this.landed.delete(data.token);
+        break;
       case 'loaded':
         this.order = data.order;
         this.graphReady?.();
@@ -692,6 +771,7 @@ class Driver {
         break;
       case 'clock': {
         if (this.parked || data.serial !== this.serial) break;
+        if (data.scope) displayRack(data.scope);
         const rate = this.ctx.sampleRate;
         if (this.capture && data.channels && data.channels !== this.capturedInput) {
           this.capturedInput = data.channels;
@@ -782,11 +862,27 @@ class Driver {
 export function stageConsole() {
   const { project, library } = session();
   if (!library.size || current) return;
-  return stageMedia(sessionPlan(project, library, 48000), library, () => !!current || library !== session().library);
+  const plan = sessionPlan(project, library, 48000);
+  const busy = () => !!current || library !== session().library;
+  const clear = stageMedia(plan, library, busy);
+  const cancel = stageWarps(plan, library, () => busy() || project.clips !== session().project.clips);
+  return () => {
+    clear();
+    cancel?.();
+  };
 }
 
+export function playInstrument(trackId: string, event: MidiGesture, landed?: (seconds: number) => void): boolean {
+  return !!current?.note(trackId, event, landed);
+}
+export function beginMidiTake() {
+  if (useAppStore.getState().isProcessing || current?.capture || transport().midi) return;
+  current?.release();
+  current = new Driver(false, true);
+  void current.start(devices());
+}
 export function toggleConsole() {
-  if (useAppStore.getState().isProcessing || !session().duration) return;
+  if (useAppStore.getState().isProcessing || (!session().duration && !transport().midi)) return;
   const { phase } = transport();
   if (phase === 'playing') current?.pause();
   else if (phase === 'paused' && current) void current.resume();
@@ -798,8 +894,17 @@ export function toggleConsole() {
     void current.start(devices());
   }
 }
+// A transient Match audition goes through the normal playback graph, but
+// never publishes its speculative clip edits to Session, autosave or undo.
+export function auditionConsole(project: Project, at: number) {
+  if (useAppStore.getState().isProcessing || recordingPhase(transport().phase) || transport().midi) return;
+  current?.release();
+  seek(at);
+  current = new Driver(false, false, project);
+  void current.start(devices());
+}
 export function seek(seconds: number) {
-  if (recordingPhase(transport().phase)) return;
+  if (recordingPhase(transport().phase) || transport().midi) return;
   const position = Math.max(0, seconds);
   set({ seconds: position });
   current?.seek(position);
@@ -852,7 +957,7 @@ export function mixRate() {
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => current?.interrupt());
   window.addEventListener('beforeunload', (e) => {
-    if (recordingPhase(transport().phase) || session().dirty || transport().recovery.length) {
+    if (transport().midi || recordingPhase(transport().phase) || session().dirty || transport().recovery.length) {
       e.preventDefault();
       e.returnValue = true;
     }

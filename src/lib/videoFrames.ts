@@ -7,14 +7,14 @@ import { useAppStore } from '../store';
 // A backward cut can take several ticks to decode from the previous keyframe.
 // Keep small snapshots for the first few audio ticks after each loop cut.
 // Never hold a decoder surface. Eight 384px thumbnails cost at most 4.5 MiB.
-function loopPreview(ctx: CanvasRenderingContext2D) {
+function loopPreview(ctx: CanvasRenderingContext2D, looping: () => boolean) {
   const { canvas } = ctx;
   const scale = Math.min(1, 384 / Math.max(canvas.width, canvas.height));
   const cache: { time: number; image: HTMLCanvasElement }[] = [];
   let entry = -Infinity, spacing = .05;
   return {
     jump(time: number, speed: number) {
-      entry = useAppStore.getState().isLooping ? time : -Infinity;
+      entry = looping() ? time : -Infinity;
       spacing = .05 * Math.max(1, speed);
     },
     remember(time: number) {
@@ -49,6 +49,7 @@ function loopPreview(ctx: CanvasRenderingContext2D) {
 export async function followVideoFrames(
   canvas: HTMLCanvasElement, source: VideoSource, signal: AbortSignal,
   ready: (ratio: number) => void, unavailable: () => void,
+  follow = followCursor, looping = () => useAppStore.getState().isLooping,
 ) {
   const head = new DataView(await source.file.slice(0, 65536).arrayBuffer());
   signal.throwIfAborted();
@@ -74,7 +75,7 @@ export async function followVideoFrames(
     canvas.height = Math.max(1, Math.round(height * scale));
     const ctx = canvas.getContext('2d');
     const sink = new VideoSampleSink(track);
-    const preview = loopPreview(ctx);
+    const preview = loopPreview(ctx, looping);
     signal.throwIfAborted();
     let target = 0, current = -Infinity, end = -Infinity;
     let revision = 0, decodedRevision = -1;
@@ -136,7 +137,7 @@ export async function followVideoFrames(
         busy = false;
       }
     };
-    stop = followCursor((seconds, moving, jump, speed) => {
+    stop = follow((seconds, moving, jump, speed) => {
       if (jump) revision++;
       const last = (source.videoEnd ?? Infinity) - source.offset - .001;
       target = Math.max(first, Math.min(last, seconds) + source.audioStart);

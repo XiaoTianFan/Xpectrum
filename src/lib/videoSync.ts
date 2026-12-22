@@ -67,6 +67,7 @@ export function mediaTime(seconds: number, offset: number, duration: number) {
 export function followNativeVideo(
   video: HTMLVideoElement, source: VideoSource,
   ready: (ratio: number) => void, fallback: () => void,
+  follow = followCursor,
 ) {
   let disposed = false;
   let stepping = false;
@@ -166,7 +167,7 @@ export function followNativeVideo(
   video.addEventListener('loadeddata', loaded);
   video.addEventListener('seeked', seeked);
   video.src = url;
-  const stop = followCursor((seconds, moving, jump, speed) => {
+  const stop = follow((seconds, moving, jump, speed) => {
     rate = speed;
     pendingJump ||= jump || moving !== playing;
     if (moving !== playing) lastSeek = -1;
@@ -205,6 +206,7 @@ export function followNativeVideo(
 export function followMotionJpeg(
   canvas: HTMLCanvasElement, source: VideoSource,
   ready: (ratio: number) => void, unavailable: () => void,
+  follow = followCursor,
 ) {
   const { frames, rate } = source.jpeg!;
   const ctx = canvas.getContext('2d', { alpha: false });
@@ -240,8 +242,8 @@ export function followMotionJpeg(
       busy = false;
     }
   };
-  const stop = followCursor(seconds => {
-    target = Math.min(frames.length - 2, Math.floor(seconds * rate) * 2);
+  const stop = follow(seconds => {
+    target = Math.max(0, Math.min(frames.length - 2, Math.floor((seconds + source.offset) * rate) * 2));
     if (!document.hidden && !disposed) void draw();
   });
   return () => {

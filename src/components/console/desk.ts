@@ -1,21 +1,34 @@
+import { splitRegion, pasteRegion, type TrackRegion } from '../../lib/console/regions';
+import type { InsertId } from '../../lib/console/rack';
 import { create } from 'zustand';
 import { useAppStore } from '../../store';
 import { clamp, clipLength, maxTime, newClip, snapped, splitClip, type Clip } from '../../lib/console/model';
 import { commit, history, insertTrack, placeClip, session, setSession, useConsole } from '../../lib/console/session';
 import { popup } from '../../lib/console/actions';
 import { recordingPhase, seek, transport } from '../../lib/console/transport';
+import { toggleMidiTake } from '../../lib/console/midiPerformance';
 
 export type Pane = 'both' | 'timeline' | 'mixer';
+export type ViewMode = 'arrange' | 'automation' | 'stretch';
+import type { DrawTool } from '../../lib/console/curveEdit';
+export type Region = TrackRegion;
 export type InspectorSection = 'Channel' | 'Sends' | 'Inserts' | 'Automation';
 type Desk = {
   pane: Pane;
+  bottom: 'mixer' | 'piano';
+  viewMode: ViewMode;
+  drawTool: DrawTool;
+  rowHeight?: number;
+  regionTool: boolean;
+  reveal?: string;
+  matching?: boolean;
   ratio: number;
   zoom: number;
   offset: number;
   follow: boolean;
   grid: 'time' | 'bars';
   showOutputs: boolean;
-  inspector?: { id: string; section: InspectorSection };
+  inspector?: { id: string; section: InspectorSection; insert?: InsertId };
   detail?: string;
   selectedMarker?: string;
   dense: boolean;
@@ -24,21 +37,40 @@ type Desk = {
 };
 export const useDesk = create<Desk>(() => ({
   pane: 'both',
+  bottom: 'mixer',
+  viewMode: 'arrange',
+  drawTool: 'point',
+  regionTool: false,
   ratio: 0.4,
   zoom: 1,
   offset: 0,
   follow: true,
   grid: 'time',
-  showOutputs: false,
+  showOutputs: true,
   dense: false,
   multiple: false,
   loopDialog: false,
 }));
 export const desk = useDesk.getState;
 export const adjust = useDesk.setState;
-export function inspect(id: string, section: InspectorSection = 'Channel') {
+export function automate(id: string, parameter = 'gain') {
+  setSession((s) => ({ track: id, automation: { ...s.automation, [id]: parameter } }));
+  adjust({
+    inspector: undefined,
+    viewMode: 'automation',
+    reveal: id,
+    pane: desk().pane === 'mixer' ? 'both' : desk().pane,
+    regionTool: false,
+  });
+}
+export function showPiano(id: string) {
+  setSession({ track: id, selected: [] });
+  const small = document.querySelector('.desk-panels')?.clientHeight < 345;
+  adjust({ bottom: 'piano', pane: small || desk().pane === 'mixer' ? 'mixer' : 'both' });
+}
+export function inspect(id: string, section: InspectorSection = 'Channel', insert?: InsertId) {
   setSession({ track: id });
-  adjust({ inspector: { id, section } });
+  adjust({ inspector: { id, section, insert } });
 }
 export function focusClip(clip: Clip, detail = false) {
   setSession({ track: clip.track, selected: [clip.id] });
@@ -47,6 +79,7 @@ export function focusClip(clip: Clip, detail = false) {
 export function insertSource(source: number) {
   const s = session();
   const lane = s.project.tracks.find((t) => t.id === s.track && t.kind === 'audio') ?? insertTrack('audio');
+  if (!lane) return;
   placeClip(newClip(lane.id, source, snapped(transport().seconds, s.project)));
 }
 export function zoom(next: number) {
@@ -104,9 +137,48 @@ export function moveGroup(original: Clip[], anchor: Clip, time: number, lane?: s
   setSession({ track: changes.get(anchor.id).track });
 }
 
-export function clipAction(action: 'split' | 'delete' | 'copy' | 'duplicate' | 'paste' | 'cut' | 'mute') {
-  const s = session(),
-    items = action === 'paste' ? s.clipboard : selectedClips();
+type Action = 'split' | 'delete' | 'copy' | 'duplicate' | 'paste' | 'cut' | 'mute';
+function regionAction(action: Action) {
+  const s = session();
+  const { region } = s;
+  if (!region && action !== 'paste') return;
+  try {
+    const selection =
+      action === 'paste'
+        ? undefined
+        : splitRegion(
+            s.project,
+            s.library,
+            region,
+            action === 'split' ? 'split' : action === 'delete' || action === 'cut' ? 'delete' : 'copy',
+          );
+    const copy = selection?.copy ?? s.clipboard;
+    if (!copy || Array.isArray(copy) || (!copy.clips.length && !copy.notes.size)) return;
+    if (action === 'copy' || action === 'cut') setSession({ clipboard: copy });
+    if (action === 'copy') return;
+    if (action === 'paste' || action === 'duplicate') {
+      const at = action === 'paste' ? snapped(transport().seconds, s.project) : region.end;
+      const result = pasteRegion(s.project, s.library, copy, at, action === 'paste' ? s.track : undefined);
+      commit(action === 'paste' ? 'Paste region' : 'Duplicate region', () => result.project);
+      setSession({ track: result.region.tracks[0], selected: result.selected });
+      setSession({ region: result.region });
+    } else if (selection) {
+      commit(
+        action === 'split' ? 'Split region' : action === 'cut' ? 'Cut region' : 'Delete region',
+        () => selection.project,
+      );
+      setSession({ selected: selection.selected });
+      setSession({ region: undefined });
+      adjust({ regionTool: false });
+    }
+  } catch (e) {
+    useAppStore.getState().setProcessingWarning((e as Error).message);
+  }
+}
+export function clipAction(action: Action) {
+  const s = session();
+  if (action === 'paste' ? !Array.isArray(s.clipboard) : s.region && action !== 'mute') return regionAction(action);
+  const items = action === 'paste' && Array.isArray(s.clipboard) ? s.clipboard : selectedClips();
   if (!items?.length) return;
   const ids = new Set(items.map((c) => c.id));
   const plural = items.length > 1 ? ' clips' : ' clip';
@@ -114,6 +186,7 @@ export function clipAction(action: 'split' | 'delete' | 'copy' | 'duplicate' | '
   if (action === 'delete' || action === 'cut')
     commit('Remove' + plural, (p) => ({ ...p, clips: p.clips.filter((c) => !ids.has(c.id)) }));
   if (action === 'duplicate' || action === 'paste') {
+    setSession({ region: undefined });
     const tracks = new Set(s.project.tracks.filter((t) => t.kind === 'audio').map((t) => t.id));
     const first = Math.min(...items.map((c) => c.start));
     const end = Math.max(...items.map((c) => c.start + clipLength(c, s.library)));
@@ -163,8 +236,10 @@ export function shortcuts(e: KeyboardEvent) {
   const at = transport().seconds;
   if (mod && key === 'z') history(e.shiftKey ? 1 : -1);
   else if (mod && key === 'y') history(1);
-  else if (mod && key === 'a') setSession({ selected: s.project.clips.map((c) => c.id) });
-  else if (mod && key === 'd') clipAction('duplicate');
+  else if (mod && key === 'a') {
+    setSession({ region: undefined });
+    setSession({ selected: s.project.clips.map((c) => c.id) });
+  } else if (mod && key === 'd') clipAction('duplicate');
   else if (mod && key === 's') popup('save');
   else if (mod && key === 'c') clipAction('copy');
   else if (mod && key === 'x') clipAction('cut');
@@ -172,14 +247,22 @@ export function shortcuts(e: KeyboardEvent) {
   else if ((mod && key === 'e') || (!mod && key === 's')) clipAction('split');
   else if (mod || e.altKey) return;
   else if (key === 'delete' || key === 'backspace') clipAction('delete');
-  else if (key === 'r') popup('record');
-  else if (key === 'm') marker();
+  else if (key === 'r') {
+    const track = s.project.tracks.find((t) => t.id === s.track);
+    if (!e.repeat) {
+      if (track?.instrument) {
+        if (!transport().midi) showPiano(track.id);
+        toggleMidiTake(track);
+      } else popup('record');
+    }
+  } else if (key === 'm') marker();
   else if (key === 'l') commit('Toggle loop', (p) => ({ ...p, loop: !p.loop }));
   else if (key === 'home') seek(0);
   else if (key === 'end') seek(s.duration);
   else if (key === 'escape') {
     setSession({ selected: [] });
-    adjust({ multiple: false });
+    setSession({ region: undefined });
+    adjust({ multiple: false, regionTool: false });
   } else if (key === 'enter' && c) focusClip(c, true);
   else if (key === '=' || key === '+') zoom(desk().zoom * 2);
   else if (key === '-') zoom(desk().zoom / 2);

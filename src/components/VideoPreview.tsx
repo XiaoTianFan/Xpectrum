@@ -3,16 +3,24 @@ import { type KeyboardEvent, type PointerEvent, useEffect, useLayoutEffect, useM
 import { GripHorizontal, VideoOff, X } from 'lucide-react';
 import { useAppStore } from '../store';
 import type { VideoSource } from '../lib/importAudio';
-import { followMotionJpeg, followNativeVideo, loopsToVideoEnd } from '../lib/videoSync';
+import { type followCursor, followMotionJpeg, followNativeVideo, loopsToVideoEnd } from '../lib/videoSync';
+import { consoleCursor, consoleLooping } from '../lib/console/videoClock';
+import { enableVideo } from '../lib/console/video';
+import { timecode } from '../lib/console/model';
+import { commit, useConsole } from '../lib/console/session';
+import { useTransport } from '../lib/console/transport';
 import { initialPlacement, placeVideo, videoRect, type VideoArea, type VideoPlacement } from '../lib/videoLayout';
 import './videoPreview.css';
 
 type Handle = 'move' | 'left' | 'right';
 type Gesture = { handle: Handle; x: number; y: number; distance: number; box: ReturnType<typeof videoRect> };
 type Point = { x: number; y: number };
+// Keep the ruler and all picture lanes exposed when entering Console.
+const consolePlacement: VideoPlacement = { x: 1, y: 1 };
 
-function Picture({ source, onRatio, framesFirst }: {
+function Picture({ source, onRatio, framesFirst, follow }: {
   source: VideoSource; onRatio: (ratio: number) => void; framesFirst: boolean;
+  follow?: typeof followCursor;
 }) {
   const media = useRef<HTMLVideoElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -27,7 +35,7 @@ function Picture({ source, onRatio, framesFirst }: {
       setStatus('frames');
     };
     if (source.jpeg && typeof createImageBitmap === 'function') {
-      return followMotionJpeg(canvas.current, source, frameReady, failed);
+      return followMotionJpeg(canvas.current, source, frameReady, failed, follow);
     }
     let stop: (() => void) | undefined;
     // Try each decoder at most once. Some Safari versions support a
@@ -42,13 +50,13 @@ function Picture({ source, onRatio, framesFirst }: {
         if (framesFirst) return failed();
         setStatus('loading');
         frames();
-      });
+      }, follow);
     };
     const frames = () => {
       const fallback = framesFirst ? native : failed;
       void import('../lib/videoFrames').then(module => {
         if (signal.aborted) return;
-        return module.followVideoFrames(canvas.current, source, signal, frameReady, fallback);
+        return module.followVideoFrames(canvas.current, source, signal, frameReady, fallback, follow, follow ? consoleLooping : undefined);
       }).catch(fallback);
     };
     if (framesFirst) frames();
@@ -57,7 +65,7 @@ function Picture({ source, onRatio, framesFirst }: {
       controller.abort();
       stop?.();
     };
-  }, [source, onRatio, framesFirst]);
+  }, [source, onRatio, framesFirst, follow]);
 
   return <>
     <video ref={media} muted playsInline disablePictureInPicture disableRemotePlayback preload="auto"
@@ -72,7 +80,29 @@ function Picture({ source, onRatio, framesFirst }: {
   </>;
 }
 
-export default function VideoPreview({ source, metering }: { source: VideoSource; metering: boolean }) {
+export default function VideoPreview({ source, metering, consoleMode }: {
+  source?: VideoSource; metering: boolean; consoleMode?: boolean;
+}) {
+  return consoleMode ? <ConsolePicture metering={metering} /> : <EditorPicture source={source} metering={metering} />;
+}
+
+function ConsolePicture({ metering }: { metering: boolean }) {
+  const lane = useConsole(s => s.project.videos?.find(v => v.enabled));
+  const id = lane?.source;
+  const source = useConsole(s => s.library.get(id)?.video);
+  const follow = useMemo(() => consoleCursor(id), [id]);
+  const framesFirst = useConsole(s => !!lane && typeof VideoDecoder !== 'undefined' && s.project.loop &&
+    (s.project.range?.end ?? Infinity) >= lane.start + lane.length - .15);
+  return <PictureWindow source={source} id={id} visible={!!source} metering={metering} follow={follow} framesFirst={framesFirst} />;
+}
+
+function ClipBoundary() {
+  const lane = useConsole(s => s.project.videos?.find(v => v.enabled));
+  const outside = useTransport(s => !lane ? 0 : s.seconds < lane.start ? -1 : s.seconds >= lane.start + lane.length ? 1 : 0);
+  return outside ? <span className="picture-boundary">{outside < 0 ? 'Video starts at ' + timecode(lane.start, true) : 'End of video'}</span> : null;
+}
+
+function EditorPicture({ source, metering }: { source: VideoSource; metering: boolean }) {
   const visible = useAppStore(s => s.videoVisible);
   const id = useAppStore(s => s.documentId);
   const audio = useAppStore(s => s.audioHistory[s.currentHistoryIndex]);
@@ -81,12 +111,19 @@ export default function VideoPreview({ source, metering }: { source: VideoSource
   const gainPreview = useAppStore(s => !!s.audition && s.previewGainEdges);
   const framesFirst = useMemo(() => typeof VideoDecoder !== 'undefined' && loopsToVideoEnd(source, audio, loop, audition, gainPreview),
     [source, audio, loop, audition, gainPreview]);
+  return <PictureWindow source={source} id={id} visible={visible} metering={metering} framesFirst={framesFirst} />;
+}
+
+function PictureWindow({ source, id, visible, metering, framesFirst, follow }: {
+  source: VideoSource; id: number; visible: boolean; metering: boolean; framesFirst: boolean; follow?: typeof followCursor;
+}) {
   const backdrop = useRef<HTMLDivElement>(null);
   const pointers = useRef(new Map<number, Point>());
   const gesture = useRef<Gesture | null>(null);
   const [ratio, setRatio] = useState(16 / 9);
   const [size, setSize] = useState({ width: 0, height: 0 });
-  const [placement, setPlacement] = useState(initialPlacement);
+  const home = follow ? consolePlacement : initialPlacement;
+  const [placement, setPlacement] = useState(home);
   useLayoutEffect(() => {
     if (!visible) return;
     const layer = backdrop.current;
@@ -104,8 +141,13 @@ export default function VideoPreview({ source, metering }: { source: VideoSource
 
   const area: VideoArea = { ...size, ratio };
   const box = videoRect(area, placement);
-  const reset = () => setPlacement(initialPlacement);
+  const reset = () => setPlacement(home);
   const hide = () => {
+    if (follow) {
+      commit('Hide video', p => enableVideo(p));
+      document.querySelector<HTMLButtonElement>(`[data-video-lane="${id}"] .video-head`)?.focus({ preventScroll: true });
+      return;
+    }
     useAppStore.getState().setVideoVisible(false);
     document.querySelector<HTMLButtonElement>('.video-toggle')?.focus({ preventScroll: true });
   };
@@ -158,12 +200,13 @@ export default function VideoPreview({ source, metering }: { source: VideoSource
     event.stopPropagation();
   };
   return (
-    <div className={'picture-layer' + (metering ? ' over-meters' : '')} ref={backdrop}>
+    <div className={'picture-layer' + (metering ? ' over-meters' : follow ? ' over-console' : '')} ref={backdrop}>
       <section key={id} className="picture-window" role="region" aria-label="Video preview"
         style={{ width: box.width, height: box.height, transform: `translate3d(${box.left}px,${box.top}px,0)` }}
         onPointerDown={start} onPointerMove={move} onPointerUp={finish}
         onPointerCancel={finish} onLostPointerCapture={finish}>
-        <Picture source={source} onRatio={setRatio} framesFirst={framesFirst} />
+        <Picture source={source} onRatio={setRatio} framesFirst={framesFirst} follow={follow} />
+        {follow && <ClipBoundary />}
         <button className="picture-drag" aria-label="Move video" onKeyDown={e => key(e, 'move')}
           title="Drag to move · Double-click to reset" onDoubleClick={reset}>
           <GripHorizontal size={19} />

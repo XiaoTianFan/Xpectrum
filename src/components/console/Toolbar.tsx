@@ -1,36 +1,33 @@
+import { lazy, Suspense } from 'react';
+import { AddTracks } from './AddTracks';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import {
   AudioLines,
+  AudioWaveform,
   BookmarkPlus,
-  Cable,
   ChevronDown,
   ClipboardPaste,
   Copy,
   Ellipsis,
-  FilePlus,
-  FolderOpen,
   Gauge,
-  GitMerge,
   Headphones,
   LayoutPanelTop,
   ListChecks,
   Minus,
   Plus,
   Redo2,
-  Save,
   Scissors,
   Trash2,
   Undo2,
-  Mic,
   type LucideIcon,
 } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { clipLength } from '../../lib/console/model';
-import { commit, history, insertTrack, useConsole } from '../../lib/console/session';
+import { commit, history, useConsole } from '../../lib/console/session';
 import { popup } from '../../lib/console/actions';
-import { useTransport } from '../../lib/console/transport';
+import { stopConsole, useTransport } from '../../lib/console/transport';
 import { Popover, NumberField } from './Controls';
-import { adjust, clipAction, marker, useDesk, zoom, insertSource } from './desk';
+import { adjust, clipAction, marker, useDesk, zoom } from './desk';
 
 export function Action({
   label,
@@ -61,98 +58,6 @@ export function Action({
     </button>
   );
 }
-function AddTrack() {
-  const [anchor, set] = useState<DOMRect>();
-  const library = useConsole((s) => s.library);
-  const add = (type: 'audio' | 'aux' | 'bus') => {
-    insertTrack(type);
-    set(undefined);
-  };
-  return (
-    <>
-      <button
-        className="desk-button"
-        aria-haspopup="dialog"
-        onClick={(e) => set(e.currentTarget.getBoundingClientRect())}
-      >
-        <Plus size={17} />
-        Add track
-        <ChevronDown size={15} />
-      </button>
-      {anchor && (
-        <Popover title="Add track" anchor={anchor} close={() => set(undefined)}>
-          <button onClick={() => add('audio')}>
-            <AudioLines />
-            Audio track
-          </button>
-          <button onClick={() => add('bus')}>
-            <GitMerge />
-            Bus
-          </button>
-          <button onClick={() => add('aux')}>
-            <Cable />
-            Aux
-          </button>
-          <hr />
-          <button
-            onClick={() => {
-              set(undefined);
-              popup('record');
-            }}
-          >
-            <Mic />
-            Record audio <kbd>R</kbd>
-          </button>
-          <button
-            onClick={() => {
-              set(undefined);
-              openFilePicker();
-            }}
-          >
-            <FolderOpen />
-            Open files
-          </button>
-          <button
-            onClick={() => {
-              set(undefined);
-              popup('save');
-            }}
-          >
-            <Save />
-            Save session <kbd>⌘ S</kbd>
-          </button>
-          {!!library.size && (
-            <>
-              <hr />
-              <small className="menu-group">Place at playhead</small>
-            </>
-          )}
-          {Array.from(library.values())
-            .filter((s) => !s.print)
-            .map((s) => (
-              <button
-                key={s.id}
-                className="menu-document"
-                title={s.name}
-                onClick={() => {
-                  insertSource(s.id);
-                  set(undefined);
-                }}
-              >
-                <FilePlus />
-                <span>{s.name}</span>
-              </button>
-            ))}
-        </Popover>
-      )}
-    </>
-  );
-}
-
-function openFilePicker() {
-  (document.getElementById('workspace-file-input') as HTMLInputElement)?.click();
-}
-
 function Tempo() {
   const bpm = useConsole((s) => s.project.bpm);
   const beats = useConsole((s) => s.project.beats);
@@ -208,6 +113,7 @@ function Tempo() {
 
 function Split() {
   const ids = useConsole((s) => s.selected);
+  const region = useConsole((s) => s.region);
   const clips = useConsole((s) => s.project.clips);
   const selected = useMemo(() => {
     const keys = new Set(ids);
@@ -217,16 +123,25 @@ function Split() {
   const canSplit = useTransport((s) =>
     selected.some((c) => s.seconds > c.start && s.seconds < c.start + clipLength(c, lib)),
   );
-  return <Action label="Split at playhead (S)" icon={Scissors} disabled={!canSplit} run={() => clipAction('split')} />;
+  return (
+    <Action
+      label={region ? 'Split at region edges (S)' : 'Split at playhead (S)'}
+      icon={Scissors}
+      disabled={!canSplit && !region}
+      run={() => clipAction('split')}
+    />
+  );
 }
-const narrow = matchMedia('(max-width:1090px)');
+const narrow = matchMedia('(max-width:1180px)');
 const onNarrow = (refresh: () => void) => {
   narrow.addEventListener('change', refresh);
   return () => narrow.removeEventListener('change', refresh);
 };
 function More() {
   const [anchor, set] = useState<DOMRect>();
+  const region = useConsole((s) => s.region);
   const selected = useConsole((s) => s.selected[0]);
+  const canEdit = !!selected || !!region;
   const clipboard = useConsole((s) => s.clipboard);
   const snap = useConsole((s) => s.project.snap);
   const scale = useDesk((s) => s.zoom);
@@ -272,25 +187,25 @@ function More() {
             <AudioLines />
             Clip settings
           </button>
-          <button disabled={!selected} onClick={() => act(() => clipAction('split'))}>
+          <button disabled={!canEdit} onClick={() => act(() => clipAction('split'))}>
             <Scissors />
-            Split at playhead
+            {region ? 'Split at edges' : 'Split at playhead'}
           </button>
-          <button disabled={!selected} onClick={() => act(() => clipAction('duplicate'))}>
+          <button disabled={!canEdit} onClick={() => act(() => clipAction('duplicate'))}>
             <Copy />
-            Duplicate clip
+            Duplicate {region ? 'region' : 'clip'}
           </button>
-          <button disabled={!selected} onClick={() => act(() => clipAction('copy'))}>
+          <button disabled={!canEdit} onClick={() => act(() => clipAction('copy'))}>
             <Copy />
-            Copy clip
+            Copy {region ? 'region' : 'clip'}
           </button>
           <button disabled={!clipboard} onClick={() => act(() => clipAction('paste'))}>
             <ClipboardPaste />
             Paste at playhead
           </button>
-          <button disabled={!selected} onClick={() => act(() => clipAction('delete'))}>
+          <button disabled={!canEdit} onClick={() => act(() => clipAction('delete'))}>
             <Trash2 />
-            Delete clip
+            Delete {region ? 'region' : 'clip'}
           </button>
           <hr />
           <button onClick={() => act(marker)}>
@@ -312,13 +227,25 @@ function More() {
     </>
   );
 }
+const ConsoleMatch = lazy(() => import('./ConsoleMatch').then((m) => ({ default: m.ConsoleMatch })));
 export function Toolbar() {
+  const matching = useDesk((s) => s.matching);
+  const clipsForMatch = useConsole((s) => s.project.clips);
+  const mediaForMatch = useConsole((s) => s.library);
+  const canMatch = useMemo(() => {
+    let count = 0;
+    for (const c of clipsForMatch) if (clipLength(c, mediaForMatch) > 0 && ++count === 2) return true;
+    return false;
+  }, [clipsForMatch, mediaForMatch]);
+  const recording = useTransport((s) => !!s.recording || s.midi);
   const multiple = useDesk((s) => s.multiple);
   const count = useConsole((s) => s.selected.length);
   const compact = useSyncExternalStore(onNarrow, () => narrow.matches);
   const before = useConsole((s) => s.before.at(-1));
   const after = useConsole((s) => s.after.at(-1));
+  const region = useConsole((s) => s.region);
   const selected = useConsole((s) => s.selected[0]);
+  const canEdit = !!selected || !!region;
   const clipboard = useConsole((s) => s.clipboard);
   const snap = useConsole((s) => s.project.snap);
   const busy = useAppStore((s) => s.isProcessing);
@@ -327,7 +254,26 @@ export function Toolbar() {
   const pane = useDesk((s) => s.pane);
   return (
     <fieldset disabled={busy} className="desk-toolbar" aria-label="Console tools">
-      <AddTrack />
+      <AddTracks />
+      <button
+        type="button"
+        title="Match clips"
+        aria-label="Match"
+        className="desk-button match-launch"
+        disabled={!canMatch || recording}
+        onClick={() => {
+          stopConsole();
+          adjust({ matching: true });
+        }}
+      >
+        <AudioWaveform size={17} />
+        <span>Match</span>
+      </button>
+      {matching && (
+        <Suspense fallback={null}>
+          <ConsoleMatch />
+        </Suspense>
+      )}
       <b />
       <Action
         label={'Undo' + (before ? ' · ' + before.label : '')}
@@ -360,9 +306,19 @@ export function Toolbar() {
         <>
           <b />
           <Split />
-          <Action label="Duplicate clip" icon={Copy} disabled={!selected} run={() => clipAction('duplicate')} />
+          <Action
+            label={region ? 'Duplicate region' : 'Duplicate clip'}
+            icon={Copy}
+            disabled={!canEdit}
+            run={() => clipAction('duplicate')}
+          />
           {clipboard && <Action label="Paste at playhead" icon={ClipboardPaste} run={() => clipAction('paste')} />}
-          <Action label="Delete clip" icon={Trash2} disabled={!selected} run={() => clipAction('delete')} />
+          <Action
+            label={region ? 'Delete region' : 'Delete clip'}
+            icon={Trash2}
+            disabled={!canEdit}
+            run={() => clipAction('delete')}
+          />
           <Action label="Add marker (M)" icon={BookmarkPlus} run={marker} />
           <b />
           <label className="desk-button snap-button">

@@ -120,7 +120,7 @@ export function liveRevision(id: string) {
 // Render the same post-fader signal that feeds the next bus. On the first
 // applied edit the graph swaps upstream routes for this document. Undoing
 // back to the source automatically restores live routing.
-export async function editOutput(id: string, refresh = false) {
+export async function editOutput(id: string, refresh = false, stayInConsole = false) {
   const app = useAppStore.getState();
   if (app.isProcessing) return;
   const { project, library, duration } = session();
@@ -128,8 +128,14 @@ export async function editOutput(id: string, refresh = false) {
   if (!channel || channel.kind === 'audio') return;
   const old = printFor(channel, library);
   const doc = old && (app.recordings.find((r) => r.id === old.id)?.parked ?? app);
-  const keep = old && (doc.audioHistory.length > 1 || old.print.edited || old.version !== old.print.base);
+  const keep =
+    old &&
+    (doc.audioHistory.length > 1 ||
+      old.print.edited ||
+      old.version !== old.print.base ||
+      (!!channel.warp && !channel.instrument));
   if (old && !refresh && (keep || !duration || old.print.revision === liveRevision(id))) {
+    if (stayInConsole) return;
     selectRecording(old.id);
     if (useStudio.getState().view !== 'spectrogram') set({ view: 'spectrogram', consoleMeters: false });
     stopConsole();
@@ -154,8 +160,13 @@ export async function editOutput(id: string, refresh = false) {
     app.setIsProcessing(false);
     if (old) app.switchRecording(old.id);
     app.openFiles([{ audio, consolePrint: { track: id, base: audio.operation.id, revision } }], !!old);
-    if (channel.edited || channel.live) change(id, { edited: undefined, live: false }, 'Refresh live mix');
-    set({ view: 'spectrogram', consoleMeters: false });
+    if (channel.edited || channel.live || (channel.warp && !channel.instrument))
+      change(
+        id,
+        { edited: undefined, live: false, ...(!channel.instrument && { warp: undefined }) },
+        'Refresh live mix',
+      );
+    if (!stayInConsole) set({ view: 'spectrogram', consoleMeters: false });
   });
 }
 

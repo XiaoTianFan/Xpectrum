@@ -115,13 +115,33 @@ export function describe(ctx: AudioContext, track?: MediaStreamTrack): RouteInfo
   });
 }
 
+// With no output device some engines leave resume() pending, including
+// after successfully starting and suspending the context to prime a mix.
+// Limit only device activation, never a permission request or a render.
+export async function awaitAudioDevice(operation: Promise<unknown>) {
+  let timer: ReturnType<typeof setTimeout>;
+  try {
+    await Promise.race([
+      operation,
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(
+          () => reject(new Error('Audio output did not start. Check your device in Audio I/O and try again.')),
+          8000,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function resumeOutput(ctx: RoutedContext) {
   const prefs = owner.get(ctx) ?? config;
   // Issue resume synchronously in the click. Never reroute a failed explicit
   // sink to speakers. Connect only after the permission and routing checks.
   const ready = ctx.resume();
   const sink = prefs.output && ctx.sinkId !== prefs.output ? ctx.setSinkId(prefs.output) : undefined;
-  await Promise.all([ready, sink]);
+  await awaitAudioDevice(Promise.all([ready, sink]));
   describe(ctx);
   if (prefs.outputPair + 2 > last.maxOutput) throw new Error('This output pair is unavailable. Check Audio I/O.');
 }

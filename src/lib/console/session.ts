@@ -1,6 +1,9 @@
+import type { RegionCopy, TrackRegion } from './regions';
 import { create } from 'zustand';
 import { useAppStore, type AppState } from '../../store';
 import { sessionPlan } from './graph';
+import { newInstrument } from './instrument';
+import { addVideo, removeVideo } from './video';
 import {
   MASTER,
   addTrack,
@@ -21,7 +24,7 @@ import {
   type Automation,
 } from './model';
 
-type Focus = { track: string; selected: string[] };
+type Focus = { track: string; selected: string[]; region?: TrackRegion };
 type Entry = Focus & { project: Project; label: string };
 type ConsoleState = Focus & {
   project: Project;
@@ -30,7 +33,7 @@ type ConsoleState = Focus & {
   before: Entry[];
   after: Entry[];
   gesture?: string;
-  clipboard: Clip[] | null;
+  clipboard: Clip[] | RegionCopy | null;
   automation: Record<string, Automation>;
   listen: string;
   title: string;
@@ -44,6 +47,7 @@ function initial(): ConsoleState {
     before: [],
     after: [],
     track: MASTER,
+    region: undefined,
     selected: [],
     clipboard: null,
     automation: {},
@@ -65,6 +69,7 @@ function reconcile(project: Project, library: Library, s: ConsoleState, focus: F
     library,
     duration: plan.frames / plan.rate,
     track: exists(focus.track) ? focus.track : MASTER,
+    region: focus.region?.tracks.every(exists) ? focus.region : undefined,
     selected: ids ? focus.selected.filter((id) => ids.has(id)) : focus.selected,
     listen: exists(s.listen) ? s.listen : MASTER,
   };
@@ -79,7 +84,7 @@ export function commit(label: string, update: (p: Project) => Project, gesture?:
   const before =
     gesture && gesture === s.gesture
       ? s.before
-      : [...s.before.slice(-79), { project: s.project, selected: s.selected, track: s.track, label }];
+      : [...s.before.slice(-79), { project: s.project, selected: s.selected, track: s.track, region: s.region, label }];
   setSession({ ...reconcile(project, s.library, s), gesture, before, after: [], dirty: true });
 }
 export function finishChange() {
@@ -91,7 +96,7 @@ export function history(step: -1 | 1) {
   const queue = undo ? s.before : s.after;
   const next = queue.at(-1);
   if (!next) return;
-  const entry = { project: s.project, selected: s.selected, track: s.track, label: next.label };
+  const entry = { project: s.project, selected: s.selected, track: s.track, region: s.region, label: next.label };
   setSession({
     ...reconcile(next.project, s.library, s, next),
     before: undo ? queue.slice(0, -1) : [...s.before, entry],
@@ -111,13 +116,44 @@ export function mix(id: string, delta: Partial<Strip>, gesture?: string) {
   change(id, editedSource(t, library) ? { edited: next } : { mix: next }, 'Adjust ' + t.name, gesture);
 }
 export function updateClip(id: string, patch: Partial<Clip>, gesture?: string) {
+  if ('fadeIn' in patch && !('fadeInPhase' in patch)) patch = { ...patch, fadeInPhase: undefined };
+  if ('fadeOut' in patch && !('fadeOutPhase' in patch)) patch = { ...patch, fadeOutPhase: undefined };
   commit('Edit clip', (p) => ({ ...p, clips: p.clips.map((c) => (c.id === id ? { ...c, ...patch } : c)) }), gesture);
 }
 export function insertTrack(kind: Exclude<Track['kind'], 'master'>) {
-  const track = newTrack(kind, session().project.tracks.filter((t) => t.kind === kind).length + 1);
-  commit('Add ' + kind, (p) => addTrack(p, track));
-  setSession({ track: track.id, selected: [] });
-  return track;
+  return insertTracks(kind, 1)[0];
+}
+
+// A batch is one operation even when it creates several independent patches.
+export function insertTracks(
+  kind: Exclude<Track['kind'], 'master'>,
+  count: number,
+  channels?: 1 | 2,
+  name = '',
+  preset?: string,
+) {
+  const { tracks } = session().project;
+  if (!Number.isInteger(count) || count < 1 || count > 64 || tracks.length + count > 512) return [];
+  const used = new Set(tracks.map((t) => t.name));
+  let index = tracks.filter((t) => t.kind === kind).length;
+  const stem = name.trim().slice(0, 480);
+  const items = Array.from({ length: count }, (_, i) => {
+    const track = newTrack(kind, ++index);
+    const base = stem || track.name.replace(/ \d+$/, '');
+    let suffix = stem ? i + 1 : index;
+    if (stem) track.name = count === 1 ? stem : stem + ' ' + suffix;
+    while (used.has(track.name)) track.name = base + ' ' + ++suffix;
+    used.add(track.name);
+    if (channels) {
+      track.channels = channels;
+      if (kind === 'audio') track.input = channels === 1 ? '0' : 'auto';
+    }
+    if (kind === 'instrument' && preset) track.instrument = newInstrument(preset);
+    return track;
+  });
+  commit(count === 1 ? 'Add ' + kind : 'Add ' + count + ' ' + kind + ' tracks', (p) => items.reduce(addTrack, p));
+  setSession({ track: items[0].id, selected: [], region: undefined });
+  return items;
 }
 export function placeClip(clip: Clip, label = 'Add clip') {
   commit(label, (p) => ({ ...p, clips: [...p.clips, clip] }));
@@ -126,7 +162,12 @@ export function placeClip(clip: Clip, label = 'Add clip') {
 export function restoreProject(project: Project, title: string) {
   const s = session();
   const empty = initial();
-  setSession({ ...empty, ...reconcile(project, s.library, empty), title }, true);
+  // Start with an actual take in focus, so its timing/piano controls
+  // are accessible without first changing a pin or adding a point.
+  const first = project.tracks.find((t) => t.kind === 'audio' || t.kind === 'instrument') ?? project.tracks[0];
+  const clip = project.clips.find((c) => c.track === first.id);
+  const focus = { track: first.id, selected: clip ? [clip.id] : [] };
+  setSession({ ...empty, ...reconcile(project, s.library, empty, focus), title }, true);
 }
 export function syncSources(app: AppState) {
   const s = session();
@@ -146,7 +187,11 @@ export function syncSources(app: AppState) {
     const audio = doc.audioHistory[doc.currentHistoryIndex];
     if (!audio) continue;
     const old = s.library.get(id);
-    if (old && old.buffer === audio.audioBuffer && old.print === print && old.name === name) {
+    const picture = print ? undefined : (doc.video ?? undefined);
+    // Alternate soundtracks can start at different packet timestamps.
+    // Keep the independent picture's original clock, clip and thumbnails.
+    const video = picture && picture.file === old?.video?.file ? old.video : picture;
+    if (old && old.buffer === audio.audioBuffer && old.print === print && old.name === name && old.video === video) {
       library.set(id, old);
       continue;
     }
@@ -155,11 +200,18 @@ export function syncSources(app: AppState) {
       id,
       name,
       color,
+      video,
       buffer: audio.audioBuffer,
       version: audio.operation?.id ?? crypto.randomUUID(),
       print,
     };
     library.set(id, media);
+    if (old?.video && old.video !== video) {
+      project = removeVideo(project, id);
+      closed = true;
+    }
+    if (video && old?.video !== video)
+      project = addVideo(project, id, video, audio.audioBuffer.duration, placement?.time ?? 0);
     if (!old && !print) {
       const lane = project.tracks.find((t) => t.kind === 'audio' && t.id === placement?.lane);
       const track = lane ?? newTrack('audio', id + 1, stripExtension(name), color, id);
@@ -195,9 +247,15 @@ export function syncSources(app: AppState) {
       changed = true;
       if (old.print) {
         const t = project.tracks.find((t) => t.id === old.print.track);
-        if (t) project = changeTrack(project, t.id, { edited: undefined, live: false });
+        if (t)
+          project = changeTrack(project, t.id, {
+            edited: undefined,
+            live: false,
+            ...(!t.instrument && { warp: undefined }),
+          });
       } else {
         closed = true;
+        project = removeVideo(project, old.id);
         project = { ...project, clips: project.clips.filter((c) => c.source !== old.id) };
         for (const t of project.tracks)
           if (t.source === old.id) {
@@ -237,6 +295,7 @@ export function syncSources(app: AppState) {
                 project: s.project,
                 selected: s.selected,
                 track: s.track,
+                region: s.region,
                 label: recorded ? 'Record take' : 'Add files',
               },
             ],
@@ -252,6 +311,7 @@ useAppStore.subscribe((now, prev) => {
   if (
     now.recordings !== prev.recordings ||
     now.audioHistory !== prev.audioHistory ||
+    now.video !== prev.video ||
     now.currentHistoryIndex !== prev.currentHistoryIndex
   )
     syncSources(now);

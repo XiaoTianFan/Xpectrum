@@ -1,7 +1,8 @@
 import { memo, useEffect, useRef } from 'react';
 import { peakColumns } from '../../lib/analysis/waveform';
 import type { PcmAudio } from '../../lib/dsp/pcm';
-import { clamp, dbToGain } from '../../lib/console/model';
+import { clamp, dbToGain, warpWindow, type ClipWarp, type FadePhase } from '../../lib/console/model';
+import { makeWarp, mapTime } from '../../lib/processors/warp';
 
 // A frame budget for the entire timeline, including simultaneous resizes
 // and zooms. A per-clip budget multiplies a 3 ms task by the track count.
@@ -27,6 +28,7 @@ function queue(draw: Draw) {
 // without changing its source window does not rescan the waveform.
 export const Waveform = memo(function Waveform({
   audio,
+  warp,
   offset,
   duration,
   from,
@@ -36,8 +38,11 @@ export const Waveform = memo(function Waveform({
   gain,
   fadeIn,
   fadeOut,
+  fadeInPhase,
+  fadeOutPhase,
 }: {
   audio: PcmAudio;
+  warp?: ClipWarp;
   offset: number;
   duration: number;
   from: number;
@@ -47,6 +52,8 @@ export const Waveform = memo(function Waveform({
   gain: number;
   fadeIn: number;
   fadeOut: number;
+  fadeInPhase?: FadePhase;
+  fadeOutPhase?: FadePhase;
 }) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
@@ -61,11 +68,22 @@ export const Waveform = memo(function Waveform({
       const start = from / scale,
         stop = Math.min(duration, to / scale);
       if (stop <= start || !audio.length) return;
+      const slice = warp && warpWindow(warp, audio);
+      if (slice && !slice.count) return;
+      const timeline = slice ? slice.output / slice.rate : audio.duration;
+      const map = slice && makeWarp(warp, { start: 0, end: slice.count }, slice.rate, slice.count);
       const view = {
-        startX: clamp((offset + start) / audio.duration, 0, 1),
-        endX: clamp((offset + stop) / audio.duration, 0, 1),
+        startX: clamp((offset + start) / timeline, 0, 1),
+        endX: clamp((offset + stop) / timeline, 0, 1),
       };
-      const columns = peakColumns(audio, view, w);
+      const columns = peakColumns(
+        audio,
+        view,
+        w,
+        slice
+          ? (x) => clamp((slice.start + mapTime(map, x * timeline, true) * slice.rate) / audio.length, 0, 1)
+          : undefined,
+      );
       const factor = dbToGain(gain) * h * 0.49;
       let ctx: CanvasRenderingContext2D;
       job = (deadline) => {
@@ -83,8 +101,13 @@ export const Waveform = memo(function Waveform({
           for (let i = 0; i < lows.length; i++) {
             const time = start + ((x + i) * (stop - start)) / w;
             let k = factor;
-            if (time < fadeIn) k *= Math.sin((0.5 * Math.PI * time) / fadeIn);
-            if (duration - time < fadeOut) k *= Math.sin((0.5 * Math.PI * (duration - time)) / fadeOut);
+            if (time < fadeIn)
+              k *= Math.sin((0.5 * Math.PI * (time + (fadeInPhase?.elapsed ?? 0))) / (fadeInPhase?.duration ?? fadeIn));
+            if (duration - time < fadeOut)
+              k *= Math.sin(
+                (0.5 * Math.PI * (duration - time + (fadeOutPhase?.elapsed ?? 0))) /
+                  (fadeOutPhase?.duration ?? fadeOut),
+              );
             const y0 = Math.min(0, lows[i]) * k,
               y1 = Math.max(0, highs[i]) * k;
             ctx.fillRect(x + i, h / 2 - y1, 1, Math.max(pixel * 0.65, y1 - y0));
@@ -115,6 +138,6 @@ export const Waveform = memo(function Waveform({
       size.disconnect();
       observer.disconnect();
     };
-  }, [audio, offset, duration, from, to, scale, color, gain, fadeIn, fadeOut]);
+  }, [audio, warp, offset, duration, from, to, scale, color, gain, fadeIn, fadeOut, fadeInPhase, fadeOutPhase]);
   return <canvas ref={ref} width={0} height={0} style={{ left: from, width: to - from }} />;
 });

@@ -32,7 +32,7 @@ function description(match: Offset) {
   return change + (match.overlap ? ' · ' + match.overlap.toFixed(2) + ' s shared' : '');
 }
 
-function SearchFields({ options, set }: { options: Search; set: (values: Partial<Search>) => void }) {
+export function SearchFields({ options, set }: { options: Search; set: (values: Partial<Search>) => void }) {
   const [draft, setDraft] = useState<{ key: keyof Search; value: string }>(null);
   const field = (name: keyof Search, label: string, min: number, max: number, step = 1) => (
     <label>

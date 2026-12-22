@@ -9,13 +9,17 @@ import { pathToFileURL } from 'node:url';
 import { test } from 'node:test';
 import { archive } from '../src/lib/console/project.ts';
 import { newTrack, newClip, newProject } from '../src/lib/console/model.ts';
+import { addPin, movePin, newWarp } from '../src/lib/console/timing.ts';
 import { PcmAudio } from '../src/lib/dsp/pcm.ts';
 
 const { distribution } = await import(
   pathToFileURL(resolve(process.env.XPECTRUM_BASE || '.', 'scripts/agent-fixtures.mjs'))
 );
 const rate = 44100;
-const seconds = Number(process.env.SECONDS_PER_TRACK || 240);
+const stretch = process.argv.includes('--stretch');
+const seconds = Number(process.env.SECONDS_PER_TRACK || (stretch ? 30 : 240));
+const settle = Number(process.env.SETTLE_MS || (stretch ? 1500 : 400));
+assert.ok(Number.isInteger(settle) && settle >= 0 && settle <= 60000);
 const runs = Number(process.env.TRIALS || 3);
 assert.ok(seconds >= 5 && seconds <= 900 && Number.isInteger(seconds));
 assert.ok(runs >= 1 && runs <= 30 && Number.isInteger(runs));
@@ -28,7 +32,9 @@ async function session(file) {
     const track = newTrack('audio', i + 1, 'Probe ' + (i + 1), undefined, i);
     track.mix.gain = -15;
     p.tracks.unshift(track);
-    p.clips.push(newClip(track.id, i, 0));
+    const clip = newClip(track.id, i, 0);
+    if (stretch) clip.warp = movePin(addPin(newWarp(0, seconds), 0.41).edit, 1, seconds * (0.47 - 0.006 * i));
+    p.clips.push(clip);
     const samples = new Float32Array(rate * seconds);
     for (let j = 0; j < rate; j++) samples[j] = Math.cos((2 * Math.PI * j * (169 + 37 * i)) / rate) * 0.3;
     for (let j = 1; j < seconds; j++) samples.copyWithin(j * rate, 0, rate);
@@ -126,7 +132,7 @@ async function trial(browser, url, file) {
     });
     await page.getByLabel('Open Xpectrum session').setInputFiles(file);
     await page.locator('.channel-strip').nth(4).waitFor();
-    await page.waitForTimeout(400);
+    await page.waitForTimeout(settle);
     for (let i = 0; i < 3; i++) {
       await button('Play').click();
       await page.waitForFunction((n) => metrics.sounds.length > n, i);
@@ -169,7 +175,16 @@ test('measure browser Console playback and range render', async (t) => {
   await session(file);
   const { browser, url } = await distribution(t);
   const rows = [];
-  console.log(browser.version(), '4 × ' + seconds + ' s mono at 44.1 kHz → 48 kHz. Times in ms');
+  console.log(
+    browser.version(),
+    '4 × ' +
+      seconds +
+      ' s mono at 44.1 kHz → 48 kHz' +
+      (stretch ? ' with stretch pins' : '') +
+      '. Play after ' +
+      settle +
+      ' ms. Times in ms',
+  );
   for (let i = 0; i < runs; i++) {
     const data = await trial(browser, url, file);
     console.log(JSON.stringify(data));

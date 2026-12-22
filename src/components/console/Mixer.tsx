@@ -1,25 +1,28 @@
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronUp,
   GitMerge,
+  Layers,
   Maximize2,
   Minimize2,
   PanelLeftClose,
   PanelLeftOpen,
   Pencil,
-  Plus,
+  Spline,
   SlidersHorizontal,
+  SlidersVertical,
 } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { parameterReset } from '../parameterReset';
 import { canRoute } from '../../lib/console/graph';
-import { change, finishChange, insertTrack, mix, setSession, useConsole } from '../../lib/console/session';
+import { change, finishChange, mix, setSession, useConsole } from '../../lib/console/session';
 import {
   clamp,
   dB,
   editedSource,
   faderLabel,
+  valueAt,
   mutedDb,
   stripFor,
   type Strip,
@@ -31,6 +34,12 @@ import { adjust, inspect, useDesk } from './desk';
 import { drag } from './Controls';
 import { MuteSolo } from './Timeline';
 import { Action } from './Toolbar';
+import { InsertSlots, SendStack } from './RackSlots';
+import { InstrumentPanel } from './PianoRoll';
+import { useMixerJump, useMixerScroll } from './useMixerScroll';
+import { schedule, watchMeter, useMixerTime } from './mixerClock';
+import './mixer.css';
+import { AddTracks } from './AddTracks';
 
 const scale = [-90, -60, -42, -30, -24, -18, -12, -6, 0, 6, 12];
 function height(db: number) {
@@ -44,57 +53,15 @@ function decibel(h: number) {
   return Math.round(10 * (scale[i] + (h * 0.1 - i) * (scale[i + 1] - scale[i]))) / 10;
 }
 
-// There is one console clock. Coalesce its ticks into one paint for just
-// the visible strips. After playback stops, only the decay needs frames.
-type Paint = (now: number) => boolean;
-const painters = new Map<Element, Paint>();
-const visible = new Set<Paint>();
-let observer: IntersectionObserver,
-  unsubscribe: () => void,
-  frame = 0;
-function schedule() {
-  if (frame || !visible.size) return;
-  frame = requestAnimationFrame((now) => {
-    frame = 0;
-    let decay = false;
-    for (const paint of visible) if (paint(now)) decay = true;
-    if (decay) schedule();
-  });
-}
-function watchMeter(el: Element, paint: Paint) {
-  if (!painters.size) {
-    observer = new IntersectionObserver((entries) => {
-      for (const entry of entries) {
-        const draw = painters.get(entry.target);
-        if (draw) {
-          if (entry.isIntersecting) visible.add(draw);
-          else visible.delete(draw);
-        }
-      }
-      schedule();
-    });
-    unsubscribe = useTransport.subscribe(schedule);
-  }
-  painters.set(el, paint);
-  observer.observe(el);
-  return () => {
-    observer.unobserve(el);
-    painters.delete(el);
-    visible.delete(paint);
-    if (!painters.size) {
-      observer.disconnect();
-      unsubscribe();
-      cancelAnimationFrame(frame);
-      frame = 0;
-    }
-  };
-}
 function Meters({ id, name }: { id: string; name: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   const recording = useTransport((s) => !!s.recording?.targets.some((t) => t.lane === id));
   useEffect(() => {
     const el = ref.current;
     const [left, right] = el.querySelectorAll('i');
+    const readout = el.querySelector('output');
+    let held = -Infinity,
+      holdUntil = 0;
     let last = 0,
       l = -1,
       r = -1,
@@ -110,6 +77,19 @@ function Meters({ id, name }: { id: string; name: string }) {
       if (nextL !== l) left.style.transform = 'scaleY(' + nextL / 100 + ')';
       if (nextR !== r) right.style.transform = 'scaleY(' + nextR / 100 + ')';
       if (!!v?.over !== (el.dataset.over === 'true')) el.dataset.over = String(!!v?.over);
+      if (el.dataset.reset) {
+        held = -Infinity;
+        readout.value = '−∞';
+        delete el.dataset.reset;
+      }
+      const level = dB(Math.max(v?.left ?? 0, v?.right ?? 0));
+      // Hold for a second, and leave the last peak readable after Stop.
+      if (level > held || (now >= holdUntil && level > mutedDb)) {
+        held = level;
+        holdUntil = now + 1000;
+        const value = faderLabel(level);
+        if (readout.value !== value) readout.value = value;
+      }
       if (v && Math.max(v.left, v.right) > 0 && now - peak > 180) {
         el.title =
           (recording ? 'Input · ' : '') +
@@ -117,7 +97,7 @@ function Meters({ id, name }: { id: string; name: string }) {
           faderLabel(dB(v.left)) +
           ' · R ' +
           faderLabel(dB(v.right)) +
-          ' dBFS · Click to clear clip indicator';
+          ' dBFS · Click to clear peak and clip indicator';
         peak = now;
       }
       l = nextL;
@@ -128,14 +108,18 @@ function Meters({ id, name }: { id: string; name: string }) {
   return (
     <button
       ref={ref}
-      title="Clear clip indicator"
+      title="Peak dBFS · Click to clear"
       className="strip-meters"
       aria-label={'Clear clipping · ' + name}
       onClick={() => {
+        ref.current.dataset.reset = 'true';
         clearClips(id);
         schedule();
       }}
     >
+      <output aria-label={'Peak dBFS · ' + name} aria-live="off">
+        −∞
+      </output>
       <span>
         <i />
       </span>
@@ -149,19 +133,24 @@ function Meters({ id, name }: { id: string; name: string }) {
 const position = (pan: number) => (pan === 0 ? 'Center' : (pan < 0 ? 'L ' : 'R ') + Math.abs(pan));
 function Pan({ t, strip }: { t: Track; strip: Strip }) {
   const [active, set] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  const moving = !!strip.curves.pan.length;
+  const time = useMixerTime(moving, ref);
+  const effective = clamp(strip.pan + valueAt(strip.curves.pan, time, 0), -100, 100);
   const update = (pan: number) => mix(t.id, { pan: clamp(Math.round(pan), -100, 100) }, 'pan' + t.id);
   return (
     <div className="pan-control">
       <span>L</span>
       <button
         className="pan-dial"
+        ref={ref}
         role="slider"
         aria-label={'Pan ' + t.name}
         aria-valuemin={-100}
         aria-valuemax={100}
         aria-valuenow={strip.pan}
         aria-valuetext={position(strip.pan)}
-        title={position(strip.pan) + ' · Drag to pan'}
+        title={position(strip.pan) + (moving ? ' · Automated ' + position(Math.round(effective)) : ' · Drag to pan')}
         {...parameterReset(() => {
           update(0);
           finishChange();
@@ -191,6 +180,13 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
         }}
       >
         <i style={{ transform: 'rotate(' + strip.pan * 1.38 + 'deg)' }} />
+        {moving && (
+          <span
+            className="moving-pan"
+            aria-hidden="true"
+            style={{ transform: 'rotate(' + effective * 1.38 + 'deg)' }}
+          />
+        )}
       </button>
       <span>R</span>
       {(active || strip.pan !== 0) && <output>{position(strip.pan)}</output>}
@@ -201,6 +197,11 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
 function Fader({ t, strip }: { t: Track; strip: Strip }) {
   const [edit, setEdit] = useState(false);
   const label = faderLabel(strip.gain) + ' dB';
+  const ref = useRef<HTMLDivElement>(null);
+  const moving = !!strip.curves.gain.length;
+  const time = useMixerTime(moving, ref);
+  const trim = valueAt(strip.curves.gain, time, 0);
+  const effective = strip.gain <= mutedDb || trim <= mutedDb ? mutedDb : strip.gain + trim;
   function change(db: number) {
     mix(t.id, { gain: db }, 'gain' + t.id);
   }
@@ -214,7 +215,8 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
             </span>
           ))}
         </div>
-        <div className="volume-fader">
+        <div className="volume-fader" ref={ref}>
+          {moving && <span className="moving-gain" aria-hidden="true" style={{ bottom: height(effective) + '%' }} />}
           <input
             type="range"
             aria-orientation="vertical"
@@ -223,7 +225,7 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
             max={100}
             step={0.1}
             value={height(strip.gain)}
-            title={label}
+            title={moving ? label + ' · Automated ' + faderLabel(effective) + ' dB' : label}
             aria-valuetext={label}
             {...parameterReset(() => {
               change(0);
@@ -321,31 +323,44 @@ const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Trac
   const strip = stripFor(t, lib);
   const print = editedSource(t, lib);
   const master = t.kind === 'master';
-  const f = strip.fx;
-  const hasFx =
-    f.enabled && !!(f.bass || f.treble || f.mid || f.highpass || f.echo || f.room || f.ratio !== 1 || f.makeup);
-  const assigned = strip.curves.gain.length + strip.curves.pan.length > 0;
+  const assigned = Object.values(strip.curves).some((points) => points?.length);
+  const empty = useConsole((s) => s.duration <= 0);
   const input = useAppStore((s) => master && s.isProcessing);
   return (
     <section
       className={'channel-strip' + (master ? ' master-strip' : '') + (focused ? ' focused' : '')}
+      data-strip-id={t.id}
       aria-label={t.name + ' channel'}
       style={{ '--strip': t.color } as CSSProperties}
-      onPointerDown={() => setSession({ track: t.id })}
+      onPointerDown={(e) => {
+        // A touch swipe across the rack should only scroll the viewport.
+        if (!focused && (e.pointerType === 'mouse' || e.target.closest('input,select,[role=slider],[data-reorder]')))
+          setSession({ track: t.id });
+      }}
+      onClick={() => {
+        if (!focused) setSession({ track: t.id });
+      }}
     >
       <div className="strip-title">
         <button title={t.name + ' · Channel settings'} onClick={() => inspect(t.id)}>
           {t.name}
         </button>
-        <button
-          title="Insert effects"
-          aria-label={'Inserts · ' + t.name}
-          data-active={hasFx}
-          onClick={() => inspect(t.id, 'Inserts')}
-        >
+        <button title="Channel settings" aria-label={'Channel settings · ' + t.name} onClick={() => inspect(t.id)}>
           <SlidersHorizontal size={16} />
         </button>
       </div>
+      <div className="strip-patch">
+        {t.kind === 'instrument' ? (
+          <InstrumentPanel track={t} />
+        ) : (
+          <button onClick={() => inspect(t.id)}>
+            {t.channels === 1 ? 'Mono' : 'Stereo'} ·{' '}
+            {t.kind === 'audio' ? 'Audio' : t.kind === 'bus' ? 'Bus' : t.kind === 'aux' ? 'Aux' : 'Main'}
+          </button>
+        )}
+      </div>
+      <InsertSlots t={t} strip={strip} />
+      <SendStack t={t} tracks={tracks} strip={strip} />
       <div className="strip-route">
         {print ? (
           <button
@@ -353,7 +368,7 @@ const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Trac
             onClick={() => inspect(t.id)}
             title="This edit replaces live inputs. Choose a signal source."
           >
-            Edited
+            {t.warp && !t.instrument ? 'Stretched' : 'Edited'}
           </button>
         ) : (
           <span>Output</span>
@@ -385,43 +400,28 @@ const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Trac
         )}
       </div>
       <div className="strip-actions">
-        {master ? (
-          <button onClick={() => inspect(t.id)}>
-            <SlidersHorizontal size={13} />
-            Master
-          </button>
-        ) : (
-          <button aria-label={'Sends · ' + t.name} data-on={!!t.sends.length} onClick={() => inspect(t.id, 'Sends')}>
-            {t.sends.length ? (
-              <>
-                {t.sends.length} send{t.sends.length === 1 ? '' : 's'}
-              </>
-            ) : (
-              <>
-                <Plus size={14} />
-                Send
-              </>
-            )}
-          </button>
-        )}
-        {assigned && (
-          <button title="Automation" onClick={() => inspect(t.id, 'Automation')}>
-            A
-          </button>
-        )}
-        <EditButton t={t} source={source} print={!!print} empty={!lib.size} />
+        <MuteSolo track={t} />
+        <button
+          title="Automation points"
+          aria-label={'Automation · ' + t.name}
+          data-on={assigned}
+          onClick={() => inspect(t.id, 'Automation')}
+        >
+          <Spline size={14} />
+        </button>
+        <EditButton t={t} source={source} print={!!print} empty={empty} />
       </div>
       <Pan t={t} strip={strip} />
-      <MuteSolo track={t} />
       <Fader t={t} strip={strip} />
     </section>
   );
 });
 
-export function MixerHeader({ short }: { short: boolean }) {
+export function MixerHeader({ short, extra }: { short: boolean; extra?: ReactNode }) {
   const pane = useDesk((s) => s.pane);
   const dense = useDesk((s) => s.dense);
-  const busy = useAppStore((s) => s.isProcessing);
+  const { show, toTop, jump } = useMixerJump();
+  const destination = toTop ? 'Inserts' : 'Faders';
   return (
     <div className="mixer-header">
       <button
@@ -432,15 +432,20 @@ export function MixerHeader({ short }: { short: boolean }) {
       >
         {(short ? pane !== 'mixer' : pane === 'timeline') ? <ChevronUp size={18} /> : <ChevronDown size={18} />}Mixer
       </button>
-      <button className="desk-button" disabled={busy} onClick={() => insertTrack('bus')}>
-        <Plus size={14} />
-        Bus
-      </button>
-      <button className="desk-button" disabled={busy} onClick={() => insertTrack('aux')}>
-        <Plus size={14} />
-        Aux
-      </button>
+      {extra}
+      <AddTracks compact />
       <div />
+      {show && (
+        <button
+          className="desk-button mixer-jump"
+          onClick={jump}
+          title={'Jump to ' + destination.toLowerCase()}
+          aria-label={'Jump to ' + destination.toLowerCase()}
+        >
+          {toTop ? <Layers size={15} /> : <SlidersVertical size={15} />}
+          <span>{destination}</span>
+        </button>
+      )}
       <Action
         small
         label="Compact mixer"
@@ -460,7 +465,7 @@ export function MixerHeader({ short }: { short: boolean }) {
 export function Mixer() {
   const tracks = useConsole((s) => s.project.tracks);
   const [routing] = useState(createRoutingSelector);
-  const routes = useConsole(routing);
+  const routes = useConsole<Track[]>(routing);
   const clips = useConsole((s) => s.project.clips);
   const selected = useConsole((s) => s.selected[0]);
   // Find each strip's source once per clip change, outside fader gestures.
@@ -475,13 +480,19 @@ export function Mixer() {
   }, [clips, selected]);
   const dense = useDesk((s) => s.dense);
   const ref = useRef<HTMLDivElement>(null);
-  const previous = useRef(tracks.length);
-  useEffect(() => {
-    if (previous.current < tracks.length) ref.current.scrollLeft = ref.current.scrollWidth;
-    previous.current = tracks.length;
-  }, [tracks.length]);
+  useMixerScroll(ref);
+  const rows = routes.reduce((max, t) => Math.max(max, t.sends.length), 0);
+  const instruments = routes.some((t) => t.kind === 'instrument');
   return (
-    <div ref={ref} className={'mixer-scroll' + (dense ? ' compact' : '')} aria-label="Mixer">
+    <div
+      ref={ref}
+      className={'mixer-scroll studio-rack' + (dense ? ' compact' : '')}
+      data-instruments={instruments}
+      aria-label="Mixer"
+      role="region"
+      tabIndex={0}
+      style={{ '--send-rows': rows } as CSSProperties}
+    >
       {tracks.map((t) => (
         <ChannelStrip
           key={t.id}

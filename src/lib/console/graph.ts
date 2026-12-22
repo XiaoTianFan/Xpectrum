@@ -4,13 +4,16 @@ import {
   editedSource,
   newStrip,
   clipLength,
+  clipSourceDuration,
+  type ClipWarp,
   type Point,
   type Library,
   type Project,
   type Strip,
   type Track,
-  type Insert,
 } from './model';
+import { insertTail } from './rack';
+import { instrumentEnd, type InstrumentState } from './instrument';
 
 const destinations = (t: Track) => [t.output, ...t.sends.map((s) => s.to)].filter(Boolean);
 
@@ -19,7 +22,7 @@ const destinations = (t: Track) => [t.output, ...t.sends.map((s) => s.to)].filte
 export function canRoute(tracks: Track[], from: string, to: string) {
   if (!to || from === MASTER || from === to) return false;
   const target = tracks.find((t) => t.id === to);
-  if (!target || target.kind === 'audio') return false;
+  if (!target || target.kind === 'audio' || target.kind === 'instrument') return false;
   const pending = [to],
     seen = new Set<string>();
   while (pending.length) {
@@ -44,7 +47,8 @@ export function ordered(tracks: Track[]) {
     pending.add(t.id);
     for (const id of destinations(t)) {
       const target = tracksById.get(id);
-      if (!target || target.kind === 'audio') throw new Error('Missing bus or invalid output.');
+      if (!target || target.kind === 'audio' || target.kind === 'instrument')
+        throw new Error('Missing bus or invalid output.');
       visit(target);
     }
     pending.delete(t.id);
@@ -57,16 +61,22 @@ export function ordered(tracks: Track[]) {
 
 export type Voice = {
   source: number;
+  warped?: { document: number; edit: ClipWarp };
   first: number;
   last: number;
   delta: number;
   gain: number;
   fadeIn: number;
   fadeOut: number;
+  fadeInElapsed: number;
+  fadeOutElapsed: number;
 };
 export type Route = { target: string; level: number; pre: boolean };
 export type Channel = {
   id: string;
+  instrument?: InstrumentState;
+  mono?: boolean;
+  solo?: boolean;
   strip: Strip;
   voices: Voice[];
   routes: Route[];
@@ -91,10 +101,18 @@ export const samples = (time: number, rate: number) => {
   const frames = Math.round(Math.abs(time) * rate + 1e-5);
   return time < 0 && frames ? -frames : frames;
 };
-function tailOf(fx: Insert) {
-  if (!fx.enabled) return 0;
-  const taps = fx.feedback ? Math.ceil(Math.log(1e-4) / Math.log(fx.feedback / 100)) : 1;
-  return (fx.echo ? Math.min(30, (taps * fx.delayMs) / 1000) : 0) + (fx.room ? fx.decay * 1.4 : 0);
+// Warped sources are virtual. They share their render across split clips
+// and survive moves, trim, history and transport revisions. Their private
+// bank handles never appear in a saved document or a print revision.
+let nextVirtual = -1;
+const handles = new WeakMap<ClipWarp, Map<number, number>>();
+function sourceOf(document: number, edit?: ClipWarp) {
+  if (!edit) return { source: document };
+  const map = handles.get(edit) ?? new Map<number, number>();
+  const source = map.get(document) ?? nextVirtual--;
+  map.set(document, source);
+  handles.set(edit, map);
+  return { source, warped: { document, edit } };
 }
 export function neededMedia(plan: Plan | Revision) {
   const ids = new Set<number>();
@@ -114,20 +132,28 @@ function compileWindows(project: Project, lib: Library, rate: number) {
     // Use one absolute rounding origin for both halves of a split.
     const length = clipLength(clip, lib);
     if (length <= 0) continue;
-    const available = samples(source.buffer.duration, rate) - delta;
+    const available = samples(clipSourceDuration(clip, lib), rate) - delta;
     const last = clip.length === null ? available : Math.min(samples(clip.start + length, rate), available);
     if (last <= first) continue;
     dry = Math.max(dry, last);
     if (clip.muted) continue;
     const group = voices.get(clip.track) ?? [];
     group.push({
-      source: clip.source,
+      ...sourceOf(clip.source, clip.warp),
       first,
       last,
       delta,
       gain: dbToGain(clip.gain),
-      fadeIn: Math.min(last - first, samples(clip.fadeIn, rate)),
-      fadeOut: Math.min(last - first, samples(clip.fadeOut, rate)),
+      fadeIn: clip.fadeInPhase
+        ? samples(clip.fadeInPhase.duration, rate)
+        : Math.min(last - first, samples(clip.fadeIn, rate)),
+      fadeOut: clip.fadeOutPhase
+        ? samples(clip.fadeOutPhase.duration, rate)
+        : Math.min(last - first, samples(clip.fadeOut, rate)),
+      fadeInElapsed: clip.fadeInPhase ? Math.max(0, first - samples(clip.start - clip.fadeInPhase.elapsed, rate)) : 0,
+      fadeOutElapsed: clip.fadeOutPhase
+        ? Math.max(0, Math.min(available, samples(clip.start + length + clip.fadeOutPhase.elapsed, rate)) - last)
+        : 0,
     });
     voices.set(clip.track, group);
     ends.set(clip.track, Math.max(last, ends.get(clip.track) ?? 0));
@@ -137,7 +163,7 @@ function compileWindows(project: Project, lib: Library, rate: number) {
 
 // Keep one window set per sample rate for the active immutable arrangement.
 // Fader gestures and routing changes need neither PCM nor fresh clip lists.
-type SessionPlan = { project: Project; windows: ReturnType<typeof compileWindows>; plan: Plan };
+type SessionPlan = { project: Project; windows: ReturnType<typeof compileWindows>; audio: Plan; plan: Plan };
 const recent = new WeakMap<Library, Map<number, SessionPlan>>();
 export function sessionPlan(project: Project, lib: Library, rate: number) {
   let cache = recent.get(lib);
@@ -148,8 +174,24 @@ export function sessionPlan(project: Project, lib: Library, rate: number) {
   const prior = cache.get(rate);
   if (prior?.project === project) return prior.plan;
   const windows = prior?.windows.clips === project.clips ? prior.windows : compileWindows(project, lib, rate);
-  const plan = buildPlan(project, lib, rate, undefined, windows);
-  cache.set(rate, { project, windows, plan });
+  // Dragging a picture can generate a revision per pointer move. Reuse
+  // the audio graph, including all warp windows and insert states.
+  const pictureEdit =
+    prior &&
+    prior.project.videos !== project.videos &&
+    Object.keys(project).every((key) => key === 'videos' || project[key] === prior.project[key]);
+  const audio = pictureEdit ? prior.audio : buildPlan(project, lib, rate, undefined, windows);
+  // Allow silent picture tails in the transport. Audio-only renders from
+  // buildPlan retain the mix duration even while a video is enabled.
+  const picture = project.videos?.find((v) => v.enabled && lib.get(v.source)?.video);
+  const frames = Math.max(audio.frames, picture ? samples(picture.start + picture.length, rate) : 0);
+  let plan = audio;
+  if (pictureEdit && prior.plan.frames === frames) plan = prior.plan;
+  else if (frames > audio.frames) {
+    const end = project.range ? Math.min(frames, samples(project.range.end, rate)) : frames;
+    plan = { ...audio, frames, end, loop: project.loop && end > audio.start };
+  }
+  cache.set(rate, { project, windows, audio, plan });
   return plan;
 }
 
@@ -158,7 +200,10 @@ export function sessionPlan(project: Project, lib: Library, rate: number) {
 // with a fader value. Omission means "keep", an empty array means "clear".
 type StripDelta = Partial<Omit<Strip, 'curves'>> & { curves?: Partial<Strip['curves']> };
 type ChannelDelta = Pick<Channel, 'id'> &
-  Partial<Pick<Channel, 'voices' | 'routes' | 'muted'>> & { strip?: StripDelta };
+  Partial<Pick<Channel, 'voices' | 'routes' | 'muted' | 'mono' | 'solo'>> & {
+    strip?: StripDelta;
+    instrument?: Partial<InstrumentState>;
+  };
 export type Revision = Omit<Plan, 'channels'> & { channels: ChannelDelta[]; order?: string[] };
 const noClips: Voice[] = [];
 function sameRoutes(before: Route[], next: Route[]) {
@@ -186,6 +231,8 @@ function sameVoices(a: Voice[], b: Voice[]) {
       x.delta !== y.delta ||
       x.fadeIn !== y.fadeIn ||
       x.fadeOut !== y.fadeOut ||
+      x.fadeInElapsed !== y.fadeInElapsed ||
+      x.fadeOutElapsed !== y.fadeOutElapsed ||
       x.gain !== y.gain
     )
       return false;
@@ -205,11 +252,29 @@ export function planChanges(next: Plan, previous: Plan): Revision {
     }
     const voices = !sameVoices(c.voices, old.voices);
     const routes = !sameRoutes(old.routes, c.routes);
-    if (!voices && !routes && c.muted === old.muted && c.strip === old.strip) continue;
+    if (
+      !voices &&
+      !routes &&
+      c.muted === old.muted &&
+      c.strip === old.strip &&
+      c.mono === old.mono &&
+      c.solo === old.solo &&
+      c.instrument === old.instrument
+    )
+      continue;
     const delta: ChannelDelta = { id: c.id };
     if (voices) delta.voices = c.voices;
     if (routes) delta.routes = c.routes;
     if (c.muted !== old.muted) delta.muted = c.muted;
+    if (c.mono !== old.mono) delta.mono = c.mono;
+    if (c.solo !== old.solo) delta.solo = c.solo;
+    if (c.instrument !== old.instrument) {
+      if (c.instrument && old.instrument) {
+        delta.instrument = {};
+        if (c.instrument.patch !== old.instrument.patch) delta.instrument.patch = c.instrument.patch;
+        if (c.instrument.notes !== old.instrument.notes) delta.instrument.notes = c.instrument.notes;
+      } else delta.instrument = c.instrument;
+    }
     if (c.strip !== old.strip) {
       const a = old.strip,
         b = c.strip;
@@ -220,8 +285,8 @@ export function planChanges(next: Plan, previous: Plan): Revision {
       if (a.fx !== b.fx) strip.fx = b.fx;
       if (a.curves !== b.curves) {
         strip.curves = {};
-        if (a.curves.gain !== b.curves.gain) strip.curves.gain = b.curves.gain;
-        if (a.curves.pan !== b.curves.pan) strip.curves.pan = b.curves.pan;
+        for (const k in b.curves) if (a.curves[k] !== b.curves[k]) strip.curves[k] = b.curves[k];
+        for (const k in a.curves) if (!(k in b.curves)) strip.curves[k] = undefined;
       }
       delta.strip = strip;
     }
@@ -247,7 +312,14 @@ export function mergeChanges(previous: Plan, { order, channels: edits, ...timing
             curves: edit.strip.curves ? { ...old.strip.curves, ...edit.strip.curves } : old.strip.curves,
           }
         : old.strip;
-      channels[index] = { ...old, ...edit, strip };
+      if (edit.strip?.curves) for (const k in edit.strip.curves) if (!edit.strip.curves[k]) delete strip.curves[k];
+      const instrument =
+        'instrument' in edit
+          ? edit.instrument
+            ? ({ ...old.instrument, ...edit.instrument } as InstrumentState)
+            : undefined
+          : old.instrument;
+      channels[index] = { ...old, ...edit, strip, instrument };
     }
     index++;
   }
@@ -266,8 +338,9 @@ export function buildPlan(
   const sorted = ordered(project.tracks);
   const upstream = new Set(sorted.filter((t) => t.solo).map((t) => t.id));
   const downstream = new Set(upstream);
-  const solo = upstream.size > 0;
   const replace = new Map(sorted.map((t) => [t.id, t.id === liveTarget ? undefined : editedSource(t, lib)]));
+  const dynamic = sorted.some((t) => (replace.get(t.id) ? t.edited : t.mix)?.curves.solo?.length);
+  const solo = !dynamic && upstream.size > 0;
   for (const t of sorted) if (downstream.has(t.id)) for (const dest of destinations(t)) downstream.add(dest);
   for (let i = sorted.length - 1; i >= 0; i--) {
     const t = sorted[i];
@@ -279,21 +352,26 @@ export function buildPlan(
   for (const t of sorted) {
     const print = replace.get(t.id);
     const strip = print ? (t.edited ?? newStrip()) : t.mix;
+    const instrument = print ? undefined : t.instrument;
+    const warp = t.kind === 'instrument' ? undefined : t.warp;
     const incoming: Voice[] = print
       ? [
           {
-            source: print.id,
+            ...sourceOf(print.id, warp),
             first: 0,
-            last: samples(print.buffer.duration, rate),
+            last: samples(clipSourceDuration({ source: print.id, warp }, lib), rate),
             delta: 0,
             gain: 1,
             fadeIn: 0,
             fadeOut: 0,
+            fadeInElapsed: 0,
+            fadeOutElapsed: 0,
           },
         ]
       : (voices.get(t.id) ?? noClips);
     let end = print ? incoming[0].last : Math.max(ends.get(t.id) ?? 0, arrangement.ends.get(t.id) ?? 0);
-    if (end && project.tail === 'auto') end += samples(tailOf(strip.fx), rate);
+    if (instrument) end = Math.max(end, samples(instrumentEnd(instrument, strip.curves), rate));
+    if (end && project.tail === 'auto') end += samples(insertTail(strip), rate);
     ends.set(t.id, end);
     const routes: Route[] = [];
     const connect = (target: string, pre: boolean, level: number) => {
@@ -305,10 +383,13 @@ export function buildPlan(
     for (const send of t.sends) connect(send.to, send.pre, dbToGain(send.gain));
     channels.push({
       id: t.id,
+      instrument,
+      mono: t.channels === 1,
+      solo: dynamic ? t.solo : undefined,
       strip,
       voices: incoming,
       routes,
-      muted: t.mute || (solo && !upstream.has(t.id) && !downstream.has(t.id)),
+      muted: (!strip.curves.mute?.length && t.mute) || (solo && !upstream.has(t.id) && !downstream.has(t.id)),
     });
   }
   let frames = Math.max(dry, ends.get(MASTER) ?? 0);
@@ -333,6 +414,8 @@ export function buildPlan(
 // A return print does not need any dry or parallel path that cannot
 // reach it. Work backwards through the already topologically sorted graph.
 export function isolate(plan: Plan, id: string) {
+  // An automated solo on a parallel branch can silence this return.
+  if (plan.channels.some((c) => c.solo !== undefined)) return plan;
   const relevant = new Set([id]);
   const channels: Channel[] = [];
   for (let i = plan.channels.length - 1; i >= 0; i--) {
@@ -355,14 +438,21 @@ export function revisionOf(plan: Plan, lib: Library, id: string) {
   for (let i = plan.channels.length - 1; i >= 0; i--) {
     const ch = plan.channels[i];
     const routes = ch.routes.filter((r) => relevant.has(r.target));
-    if (!routes.length && !relevant.has(ch.id)) continue;
+    if (!routes.length && !relevant.has(ch.id) && ch.solo === undefined) continue;
     relevant.add(ch.id);
     keys.push([
       ch.id,
       ch.strip,
       ch.muted,
+      ch.solo,
+      ch.mono,
+      ch.instrument,
       routes,
-      ch.voices.map(({ source, ...window }) => [window, lib.get(source)?.version]),
+      ch.voices.map(({ source, warped, ...window }) => [
+        window,
+        lib.get(warped?.document ?? source)?.version,
+        warped?.edit,
+      ]),
     ]);
   }
   const text = JSON.stringify(keys);

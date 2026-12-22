@@ -9,10 +9,14 @@ import type { Library, Region } from './model';
 import { renderRange } from './render';
 import type { Bank, Planes } from './render';
 import { useConsole } from './session';
+import { releaseWarps, warpedVoices, withWarpedMedia } from './warpAudio';
 
 type Step = (progress: number) => void;
 useConsole.subscribe(({ library }, prev) => {
-  if (library !== prev.library) releaseClosed(library);
+  if (library !== prev.library) {
+    releaseClosed(library);
+    releaseWarps(library);
+  }
 });
 export { transferBank };
 
@@ -133,7 +137,7 @@ function work(
   });
 }
 
-export function prepareBank(
+export async function prepareBank(
   plan: Plan,
   library: Library,
   signal: AbortSignal,
@@ -141,7 +145,10 @@ export function prepareBank(
   loaded?: Bank,
   range?: Window,
 ) {
-  return buildBank(plan, library, signal, step, simd, loaded, range);
+  const work = warpedVoices(plan, loaded);
+  if (!work.size) return buildBank(plan, library, signal, step, simd, loaded, range);
+  const media = await withWarpedMedia(work, library, signal, (p) => step(p * 0.85));
+  return buildBank(plan, media, signal, (p) => step(0.85 + 0.15 * p), simd, loaded, range);
 }
 
 export async function renderChannel(

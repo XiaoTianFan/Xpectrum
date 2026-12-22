@@ -1,4 +1,4 @@
-import { useRef } from 'react';
+import { lazy, Suspense, useRef } from 'react';
 import { Pause, Play, Repeat, SkipBack, Square, Volume2, VolumeX } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { popup } from '../../lib/console/actions';
@@ -7,6 +7,9 @@ import { commit, useConsole } from '../../lib/console/session';
 import { recordingPhase, seek, setVolume, stopConsole, toggleConsole, useTransport } from '../../lib/console/transport';
 import { CueButton, discard, TakeStatus } from './AudioSetup';
 import { parameterReset } from '../parameterReset';
+import { PauseModeControl } from '../PauseModeControl';
+
+const MidiRecord = lazy(() => import('./PianoRoll').then((module) => ({ default: module.MidiRecord })));
 
 function Clock() {
   const duration = useConsole((s) => s.duration);
@@ -71,6 +74,8 @@ export function ConsoleTransport() {
   const phase = useTransport((s) => s.phase);
   const hasAudio = useConsole((s) => s.duration > 0);
   const loop = useConsole((s) => s.project.loop);
+  const track = useConsole((s) => s.project.tracks.find((t) => t.id === s.track && t.kind === 'instrument'));
+  const midi = useTransport((s) => s.midi);
   const processing = useAppStore((s) => s.isProcessing);
   const playing = phase === 'playing' || phase === 'preparing';
   const recording = phase === 'recording';
@@ -108,16 +113,28 @@ export function ConsoleTransport() {
         >
           <Square size={19} fill="currentColor" />
         </button>
-        <button
-          className="red-record"
-          aria-label={recording ? 'Finish recording' : finishing ? 'Finishing recording' : 'Record'}
-          title={recording ? 'Finish recording' : finishing ? 'Finishing recording' : 'Record audio'}
-          disabled={processing && !recording}
-          aria-pressed={recording}
-          onClick={() => (recording ? stopConsole() : popup('record'))}
-        >
-          <i />
-        </button>
+        {midi || (track && !recording && !finishing) ? (
+          <Suspense
+            fallback={
+              <button className="red-record" aria-label="Loading MIDI" disabled>
+                <i />
+              </button>
+            }
+          >
+            <MidiRecord track={track} />
+          </Suspense>
+        ) : (
+          <button
+            className="red-record"
+            aria-label={recording ? 'Finish recording' : finishing ? 'Finishing recording' : 'Record'}
+            title={recording ? 'Finish recording' : finishing ? 'Finishing recording' : 'Record audio'}
+            disabled={processing && !recording}
+            aria-pressed={recording}
+            onClick={() => (recording ? stopConsole() : popup('record'))}
+          >
+            <i />
+          </button>
+        )}
         {recording ? (
           <button className="studio-link" onClick={discard}>
             Discard
@@ -133,6 +150,7 @@ export function ConsoleTransport() {
             <Repeat size={22} />
           </button>
         )}
+        {!recording && !finishing && <PauseModeControl />}
       </div>
       <MonitorVolume />
     </footer>

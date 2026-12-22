@@ -35,11 +35,34 @@ For a measured correction, mute your speakers and disable direct and software mo
 
 Calibration follows the reported device, output pair, rate and buffer settings. When the browser reports a different route, overdubs revert to the latency estimate. If you use **System default**, measure again after changing the OS device. Some browsers keep reporting the same default identifier.
 
-## Arrange and mix
+## Start an arrangement
 
-Each new file gets a clip at zero. Drop a file on a lane to place it there, or drop several files to start separate tracks at the same time. Drag clips between lanes, drag their edges to trim, or double-click or double-tap for exact timing, source offset, gain and fades. Trim and split leave the Editor audio intact. An untrimmed end follows the source when an Editor operation changes its length.
+Choose **Add tracks** above the timeline or **+** in the mixer. Pick Audio, Instrument, Bus or Aux, mono or stereo, an optional name and a count from 1 to 64. A batch has independent channels and one undo step. An empty audio track is ready to record or receive a clip. You can also start with an empty session and play an instrument without opening a file.
 
-Use **Select multiple clips** on touch screens, or Ctrl/Cmd-click. Drag a group to preserve its spacing. Click the ruler to seek, drag to set a range, and drag an edge to refine it. Toggle Time/Bars, set tempo, adjust Snap and hold Shift to bypass snapping during a drag. Loop repeats the range or the full mix. Drag the divider or expand either pane. Small screens put additional actions in the overflow menu.
+- **Instrument** opens the [piano roll and synthesizer](CONSOLE-INSTRUMENTS.md). Play the on-screen keyboard or pads, type notes, connect a supported MIDI device or import a MIDI file. Record stores editable MIDI notes. The instrument feeds the same channel strip, effects, sends and mixdown as audio. Select the instrument to switch the lower pane between **Piano roll** and **Mixer**.
+- **Bus** groups channels. Set each source's Output to the bus. **Aux** receives a parallel signal from a send. Both have tracks in the timeline, as does Master. The router excludes feedback paths.
+- **Video** opens as a picture lane and a separate extracted audio track. Click the picture lane or its name to show or hide the floating picture. Choosing another video switches the one enabled preview. The picture follows Console playback, seeks and loops, including while checking the mix in Meters. Drag the picture clip or its edges to line up or trim video independently of the sound. Drag the floating viewer to move it and resize it from a corner. The viewer is muted.
+
+## Arrange, select and navigate
+
+Each newly opened file gets a clip at zero. Drop a file on a lane to place it there, or drop several files to start separate tracks at the same time. Drag clips between audio lanes, drag their edges to trim, or double-click or double-tap for exact timing, source offset, gain and fades. Trim and split leave the Editor audio intact. An untrimmed end follows the source when an Editor operation changes its length.
+
+| Gesture | Effect |
+| --- | --- |
+| Pinch along time, height or both axes | Zoom around the fingers and adjust track height |
+| Ctrl or Cmd + wheel | Zoom time at the pointer |
+| Shift + wheel, including Ctrl + Shift | Adjust track height |
+| Track height → Fit both axes | Reset zoom and automatic track sizing |
+| Drag on the ruler | Set the playback range. Drag its edges to refine it. Click to seek. |
+| Drag a clip immediately | Reposition the clip. Use **Select multiple clips** or Ctrl/Cmd-click to move a group. |
+| Hold still for two seconds on touch, then drag | Select a time region across one or more tracks |
+| **Select region** or Alt-drag in Arrange | Draw the same edit region with a mouse |
+
+The edit region and ruler range are independent. Drag the region edges or open its duration to enter exact times. Split at both edges, copy, cut, duplicate or delete the covered audio and MIDI. Paste at the playhead. A single-lane copy can go to another compatible lane. Use **Set playback loop to region** to copy the selection to the ruler explicitly.
+
+Toggle Time/Bars, set tempo, adjust Snap and hold Shift to bypass snapping during a drag. Loop repeats the ruler range or the full mix. Drag the divider or expand either pane. On small screens additional actions are in the overflow menu.
+
+Use **Playhead on pause** in the footer to choose **Stay at paused position** (default) or **Return to play start**. Editor and Console share this listening preference in the current browser. The latter returns to the point where the pass began, including after looping. Stop in Console still rewinds.
 
 | Action | Console shortcut |
 | --- | --- |
@@ -53,12 +76,27 @@ Use **Select multiple clips** on touch screens, or Ctrl/Cmd-click. Drag a group 
 | Seek to start or end, step | Home, End, Left/Right |
 | Zoom, save session | + or −, Ctrl/Cmd + S |
 
-- **Bus** groups tracks. Choose the bus under each channel's Output. **Aux** receives a parallel feed. Add a send and set its level. Both kinds can feed other returns. The router prevents cycles.
-- **Pre-fader** sends follow inserts and mute. **Post-fader** also follows gain and pan. Use a wet-only reverb or delay on an aux for shared effects. Use the sliders icon to adjust the low cut, three EQ bands, stereo-linked compressor, delay and reverb.
-- Drag the pan dial or fader. Click the dB value for numeric entry. You can also enter values for inserts, fades and sends. Double-click or double-tap a slider to reset it. M mutes, S solos. Click the meter to clear its overload indicator. The Master fader changes the mix. The footer volume changes listening level only.
-- Open channel settings and **Automation** to draw gain or pan changes. Drag points, Alt-click to delete one, or edit the list in settings. The static controls trim these curves. Use **Show output lanes** for bus, aux and Master automation.
+## Mix and automate
+
+Open the [mixer guide](CONSOLE-MIXER.md) for the channel strip, insert windows, meters and sends. Scroll across channels or down to the faders. A gesture locks to one axis. Tap the miniature EQ or an insert name for that processor's controls and live display. Drag a handle to rearrange the processing order. The number over each meter holds its sample peak. The Master fader changes the mix. Footer volume changes the listening level only.
+
+Choose **Automation** above the tracks. Use the selector on each lane to choose a parameter. Select another parameter to reveal its own curve. Dots in the selector mark lanes with data.
+
+- Gain and pan curves add to the strip settings. Other lanes set absolute values, including mute, solo where available, polarity, send levels and pre/post positions, insert controls and synth parameters. Switches and choices step at the point. Routing destinations, insert order, input assignment and arming are session settings.
+- Choose points to add or drag a breakpoint, pencil to draw, line to join two values, or eraser to remove points. Alt-click removes one point. Focus a point to move it with arrows or delete it. The ellipsis by the parameter opens the numeric editor. One continuous gesture is one undo step.
 - Switch from Console to **Meters** during playback to check Master or another strip. Select an armed input during recording. Coming from Editor retains the single-file and comparison workflow.
 - With Console open, enabled loudness, history, true peak, dynamics and cumulative meters continue measuring in the background. Switching to Meters reveals the accumulated readings. Changing the source starts a new measurement. Use Reset to measure a single pass.
+
+## Match clips and change timing
+
+With two or more audio clips, choose **Match** in Console. Selecting multiple clips first narrows the starting list. Pick a reference, include the clips you want and choose **Time alignment** or **Loudness**.
+
+- **Find matches** searches the audible source intervals. Choose a fixed offset or allow local stretching. Adjust the search limits and choose an alternate match if available. The waveforms show matched passages and stretch pins. Switch **Before** and **After**, listen together or choose one clip. **Align clips** moves matched clips and stores any new pins as a single undoable edit. When a lead-in would precede zero, the matched group moves later to preserve it. Unmatched clips retain their positions.
+- **Measure levels** compares integrated LUFS including clip gain, before fades, strip processing and automation. **Match clip gain** changes the selected clip gains. Both workflows keep the source recordings intact.
+
+Choose **Time stretch** and select a clip. Zoom in for close markers. In **Pins**, tap to add a marker, drag it to retime its surroundings, or drag the last handle to change duration. Double-tap an interior pin to remove it. In **Curve**, use the drawing tools to lengthen passages above the center line or shorten them below it. Open the percentage to choose **Music** for pitch preservation, **Rhythm** for attacks, or **Tape** to change pitch with speed. **Reset stretch** removes the timing edit.
+
+Audio clips render from their sources in a worker. MIDI tracks retime the notes and their expression. On a bus, aux or Master choose **Capture mix to stretch** to work from a snapshot of its routed sound. **Return to live routing** reconnects its inputs. The stretched snapshot remains available. The timing maps are saved with the session.
 
 ## Edit a bus, aux or Master
 
@@ -68,7 +106,7 @@ The first applied edit feeds that document into the channel in place of the live
 
 ## Save and export
 
-**Open → Save session** downloads a local `.xpectrum` project. It includes current audio, edits, output documents, clips, timing, automation and mixer settings. **Open session** reopens it. The file excludes video pictures, undo history, permission grants and device IDs. It is a snapshot of the current audio, so keep your original media. There is no automatic cloud save.
+**Open → Save session** downloads a local `.xpectrum` project. It includes current audio, edits, output documents, clips, timing, automation and mixer settings. **Open session** reopens it. MIDI notes, synth patches, picture placement and trim are included. The file excludes video pictures, undo history, permission grants and device IDs. Choose **Relink** on a video lane and select the original movie to restore its picture. It is a snapshot of the current audio, so keep your original media. There is no automatic cloud save.
 
 For a repeating setup, check **Mixer template only**. This saves the named channels, input assignments, armed lanes, live inserts, sends, faders and tempo in a separate `.xpectrum` file. It leaves out recordings, edited returns, clips, automation, solos, markers and loop ranges. Open it with **Open session** and check Audio I/O before the next take. A template never requests microphone access. Save the full session separately to keep the audio.
 
@@ -82,8 +120,10 @@ The [session](../src/lib/console/session.ts) references immutable Editor audio. 
 
 Recording reserves a bounded supply of writable pages. The worklet publishes completed frames and the Editor builds spectrogram tiles during the take. Isolated contexts share immutable PCM between Editor, Console and analysis. Other contexts transfer private copies so undo retains its source audio. Stop releases inputs immediately. The playback-only graph can stay suspended for 15 seconds to speed replay, including after fader adjustments.
 
-The [project reader](../src/lib/console/project.ts) validates a versioned header, channel references, routing and the exact PCM length before replacing the session. Run `npm run test:console` for deterministic sample tests. After `npm run build`, run `npm run test:console:browser` with Chromium available. `npm run bench:console` measures DSP time per block on the current CPU. Hardware round-trip latency needs a separate physical measurement.
+The [project reader](../src/lib/console/project.ts) validates a versioned header, channel references, routing and the exact PCM length before replacing the session. Run `npm run test:console` for deterministic sample tests. After `npm run build`, run `npm run test:console:browser` with Chromium available. `npm run bench:console` measures DSP time per block on the current CPU. Use `npm run bench:console -- --studio` for 8, 16 and 32 channels with the full insert chain, five simultaneous automation lanes per channel, a bus and a shared reverb send. It times 128-frame blocks at 48 kHz after a warm-up pass. Hardware round-trip latency needs a separate physical measurement.
 
 See the [performance audit](CONSOLE-PERFORMANCE.md) for the comparison with the first Console release, test fixtures and measurement limits.
 
 Design references include the W3C specifications for [capture and tracks](https://www.w3.org/TR/mediacapture-streams/), [Web Audio](https://www.w3.org/TR/webaudio-1.1/) and [output selection](https://www.w3.org/TR/audio-output/), [AudioWorklet design patterns](https://developer.chrome.com/blog/audio-worklet-design-pattern), [render quantum sizing](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletProcessor/process), [Ardour's signal routing](https://manual.ardour.org/signal-routing/) and [Audacity's loopback procedure](https://support.audacityteam.org/troubleshooting/solving-recording-problems/latency-compensation).
+
+The timeline interaction design also draws on [Pointer Events](https://www.w3.org/TR/pointerevents3/) and the Live manual's descriptions of [automation envelopes](https://www.ableton.com/en/live-manual/12/automation-and-editing-envelopes/) and [warp markers](https://www.ableton.com/en/live-manual/12/audio-clips-tempo-and-warping/).

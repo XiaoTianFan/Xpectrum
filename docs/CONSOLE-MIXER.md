@@ -1,0 +1,48 @@
+# Console mixer
+
+Each channel has a single ordered chain with an equalizer, compressor, delay and reverb. The same chain is used during Console playback, channel monitoring, rendering to Editor and mixdown. **Save session** retains the settings, order and automation with the project.
+
+## Mix a channel
+
+- Scroll horizontally to reach more channels or vertically to move between the inserts and faders. A touch gesture or trackpad scroll locks to one direction. Shift-wheel scrolls sideways. On a short mixer, **Jump to faders** and **Jump to inserts** switch ends without changing the horizontal position. The channel names stay visible. **Compact mixer** narrows the strips.
+- Click the channel name or settings icon to set the input, output and channel format. Mono averages left and right before the inserts. Stereo effects can still produce stereo output. **Record input** selects the channels captured from the interface separately.
+- Open an effect from its name or click the miniature EQ curve. The power button beside each name toggles that slot. A blue row indicates processing, and a struck-through name indicates bypass. Use **Bypass all** to compare the whole chain. **Play** inside an insert window auditions the Console mix. Changes are live. **Reset** restores the current insert's unautomated controls.
+- Drag a slot by its handle. A blue rule marks the destination. Alternatively, focus the handle and press the up or down arrow, or use the arrows at the top of the effect window. Signal flows from top to bottom on the strip and left to right in the window.
+- Use **+** next to **Sends** to choose a bus or aux, or to create an aux and feed it in one edit. Drag the send level on the strip and tap **Post** or **Pre** to change its position. Click **Sends** to enter exact levels, redirect or remove sends. The menu excludes the channel's direct output, duplicate routes and routes that could cause feedback.
+- The number above the channel meter is the higher of the left and right sample peaks in dBFS. It holds for a second and preserves the last reading after playback stops. Hover for individual levels or tap to clear the peak and overload indicator. Armed channels show input levels during audio recording. Use the True peak meter in **Meters** to check intersample peaks.
+
+For a shared effect, create an aux with the send menu and set the aux reverb or delay mix to 100%. Adjust the send from each track to control how much reaches the effect. Pre-fader sends follow inserts and mute. Post-fader sends also follow level and pan.
+
+## Read the insert windows
+
+The input and output readings come from the selected slot in the chain. If the compressor follows the EQ, the compressor input already includes the EQ. Amber shows input, green shows output and blue shows the configured response. During bypass the pre and post signals converge while the response remains available for editing.
+
+| Insert | Controls and display |
+| --- | --- |
+| Equalizer | Low and high cuts plus five bands. Choose a bell, shelf, cut or notch for each of the five. Drag a band horizontally for frequency, vertically for gain or Shift-drag for Q. On touch screens the Q control also accepts numeric entry. The blue curve uses the left dB scale. The live stereo spectra use the right dBFS scale. |
+| Compressor | The blue curve shows the steady output for each input level. Drag the threshold or enter an exact value. The moving point uses measured peaks. Attack and release can move it away from the static curve. GR is the linked detector's gain reduction before makeup and parallel mix. |
+| Delay | The left graph estimates the first five repeats from delay time, mix and feedback. High cut and ping-pong affect the actual sound. Beat buttons copy a duration at the displayed tempo. The dotted eighth is marked with a dot. |
+| Reverb | The solid line estimates the low-frequency decay after pre-delay and the first reflection. The dashed line estimates the faster decay near 6 kHz. Adjust length, damping, width and wet level, or start with Room, Chamber or Hall. |
+
+The delay and reverb windows both show the last three seconds of measured input and output peaks during active processing. Their left-hand diagrams describe the settings and are approximate. They do not measure an impulse response from the recording.
+
+## Automate a mix
+
+Choose **Automation** in the tracks area, use a curve icon beside a parameter, or use the strip's automation button. Insert controls, including individual band enable and shape, and each send's level and position have separate lanes. **Draw** opens that lane on the timeline. The point editor allows exact times and values, seeking, insertion at the playhead and removal. Clear the lane to restore manual control.
+
+Gain and pan automation offset the channel controls. Insert and send lanes set absolute values. Automated fields follow the playhead and are protected from manual changes, including preset changes. Switches and shapes hold the most recent value. Changing a send's destination removes the old destination's lanes. Routing and insert order are structural edits.
+
+## Processing and verification
+
+- The worklet and offline renderer share the [rack](../src/lib/console/inserts.ts). Neutral channels bypass its processing. Fixed EQ uses the Editor's low-latency biquads. Automated EQ uses a [state-variable implementation](../src/lib/console/rackFilter.ts) with the same fixed transfer functions. Unmodulated bands keep their coefficients when another band sweeps.
+- [Automation](../src/lib/console/rackMotion.ts) evaluates at exact point frames and at most 32 frames apart on continuous ramps. The processing grid follows the timeline independently of the callback size. EQ coefficients, mix gains and delay time interpolate inside a segment. Discrete insert switches and shape changes start a 3 ms transition at the point. Manual delay adjustment crossfades taps, while continuous time automation uses fractional reads and can create pitch motion.
+- The compressor has a stereo-linked peak detector, a quadratic knee and a smoothed log-gain envelope without look-ahead. The room uses four delays, orthogonal feedback and frequency-dependent loss. Session auto tails include pre-delay and use the upper envelope of automated delay and decay settings. The existing 30-second cap on delay tails still applies.
+- Only the visible [insert scope](../src/lib/console/rackMeter.ts) collects slot-level measurements. Only EQ requests raw audio windows. The display uses a 2,048-sample Hann window and mean channel power so opposite-polarity stereo signals remain visible. A packed complex FFT handles both channels together. Audio and analysis stay in the browser.
+- Run `npm run test:console` for DSP and routing tests. After a production build, run `node --test scripts/console-mixer.test.mjs` for the mouse and touch workflows. `npm run bench:console` measures the shared render kernel on the current machine. It does not measure driver latency.
+
+### References
+
+- [W3C Audio EQ Cookbook](https://www.w3.org/TR/audio-eq-cookbook/) for the normalized filter responses.
+- Giannoulis, Massberg and Reiss, [Digital Dynamic Range Compressor Design](https://www.aes.org/e-lib/browse.cfm?elib=16354) for gain computation and envelope behavior.
+- Julius O. Smith, [Feedback Delay Networks](https://www.dsprelated.com/freebooks/pasp/Feedback_Delay_Networks_FDN.html) for orthogonal feedback and decay.
+- [Web Audio API](https://www.w3.org/TR/webaudio-1.1/) and [Pointer Events](https://www.w3.org/TR/pointerevents3/) for rendering and input handling.

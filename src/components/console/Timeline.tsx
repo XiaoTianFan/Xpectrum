@@ -1,3 +1,4 @@
+import { StretchLane } from './StretchLane';
 import {
   memo,
   useCallback,
@@ -7,50 +8,39 @@ import {
   useState,
   type CSSProperties,
   type PointerEvent,
-  type RefObject,
 } from 'react';
 import { ChevronRight, Ellipsis, ListMusic, Maximize2, MousePointer2, SlidersVertical, X } from 'lucide-react';
 import {
   clipLength,
   clamp,
   editedSource,
-  snapped,
   stripFor,
+  snapped,
   timecode,
   trimClip,
-  withPoint,
-  type Automation,
   type Clip,
   type Library,
   type Project,
   type Track,
 } from '../../lib/console/model';
-import { change, commit, mix, session, setSession, updateClip, useConsole } from '../../lib/console/session';
+import { change, commit, session, setSession, updateClip, useConsole } from '../../lib/console/session';
 import { recordingPhase, seek, useTransport, transport, recordingPeaks } from '../../lib/console/transport';
 import { editOutput, showChooser, showSource } from '../../lib/console/actions';
 import { openMedia, type Drop } from '../../lib/console/files';
-import { useAppStore } from '../../store';
 import { adjust, desk, focusClip, inspect, moveGroup, selectClip, selectedClips, useDesk } from './desk';
 import { drag, useSize } from './Controls';
 import { Waveform } from './Waveform';
 import { Action } from './Toolbar';
 
-type Viewport = {
-  offset: number;
-  visible: number;
-  scale: number;
-  rail: number;
-  extent: number;
-  scroller: RefObject<HTMLDivElement>;
-};
+import { useTimelineGestures, toTime, editBlocked, type Viewport } from './timelineGestures';
+import { AutomationLane, ParameterPicker } from './AutomationLane';
+import { TimelineTools } from './TimelineTools';
+import { VideoLanes } from './VideoLanes';
+import { MidiLane } from './PianoRoll';
+import { automate, showPiano } from './desk';
+import { useMixerTime } from './mixerClock';
+import { toggleAt } from '../../lib/console/curveEdit';
 const gesture = 'timeline';
-const toTime = (e: { clientX: number }, view: Viewport) =>
-  clamp(
-    (e.clientX - view.scroller.current.getBoundingClientRect().left - view.rail + view.scroller.current.scrollLeft) /
-      view.scale,
-    0,
-    view.extent,
-  );
 function tickSpacing(scale: number, grid: string, bpm: number, beats: number) {
   const seconds = [
     0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200,
@@ -63,7 +53,6 @@ function tickSpacing(scale: number, grid: string, bpm: number, beats: number) {
   }
   return seconds.find((d) => d * scale >= (d < 1 ? 72 : 46)) ?? 86400;
 }
-const editBlocked = () => recordingPhase(transport().phase) || useAppStore.getState().isProcessing;
 
 function TimeRuler({ view, step, p }: { view: Viewport; step: number; p: Project }) {
   const grid = useDesk((s) => s.grid);
@@ -87,8 +76,8 @@ function TimeRuler({ view, step, p }: { view: Viewport; step: number; p: Project
         const range = { start: Math.min(t, other), end: Math.max(t, other) };
         if (range.end - range.start >= 0.001) commit('Set time range', (s) => ({ ...s, range }), gesture);
       },
-      () => {
-        if (!moved) seek(start);
+      (event) => {
+        if (!moved && event.type === 'pointerup') seek(start);
         setDrag(false);
       },
     );
@@ -205,67 +194,6 @@ function Playhead({ view }: { view: Viewport }) {
   return <div ref={ref} className="console-playhead" style={{ left: view.rail }} />;
 }
 
-const AutomationLane = memo(function AutomationLane({
-  track,
-  kind,
-  view,
-}: {
-  track: Track;
-  kind: Automation;
-  view: Viewport;
-}) {
-  const lib = useConsole((s) => s.library);
-  const strip = stripFor(track, lib);
-  const points = strip.curves[kind];
-  const lo = kind === 'gain' ? -60 : -100,
-    hi = kind === 'gain' ? 12 : 100;
-  const top = (v: number) => clamp(((hi - v) / (hi - lo)) * 100, 0, 100);
-  function begin(e: PointerEvent<HTMLDivElement>) {
-    if (editBlocked() || e.button !== 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const hit = Number((e.target as HTMLElement).dataset.point ?? -1);
-    const put = (event: { clientY: number; clientX: number; shiftKey: boolean }) => {
-      const time = snapped(toTime(event, view), session().project, event.shiftKey);
-      const v = clamp(hi - ((event.clientY - rect.top) / rect.height) * (hi - lo), lo, hi);
-      const value = Math.round(v * (kind === 'gain' ? 10 : 1)) / (kind === 'gain' ? 10 : 1);
-      const next = withPoint(points, { time, value }, hit);
-      mix(track.id, { curves: { ...strip.curves, [kind]: next } }, gesture);
-    };
-    if (e.altKey && hit >= 0) {
-      mix(track.id, { curves: { ...strip.curves, [kind]: points.filter((_, i) => i !== hit) } });
-      return;
-    }
-    put(e);
-    drag(e, put);
-  }
-  const w = view.extent * view.scale;
-  const path = [
-    '0,' + top(points[0]?.value ?? 0),
-    ...points.map((p) => p.time * view.scale + ',' + top(p.value)),
-    w + ',' + top(points.at(-1)?.value ?? 0),
-  ].join(' ');
-  return (
-    <div className="automation-lane" aria-label={kind + ' automation for ' + track.name} onPointerDown={begin}>
-      <span>{kind === 'gain' ? 'Gain · dB' : 'Pan'}</span>
-      <svg viewBox={'0 0 ' + w + ' 100'} preserveAspectRatio="none">
-        <polyline points={path} vectorEffect="non-scaling-stroke" />
-      </svg>
-      {points.map((p, i) => (
-        <button
-          key={i}
-          data-point={i}
-          aria-label={'Remove ' + kind + ' point ' + (i + 1)}
-          title={timecode(p.time, true) + ' · ' + p.value + ' · Alt-click to remove'}
-          style={{ left: p.time * view.scale, top: top(p.value) + '%' }}
-          onClick={(e) => {
-            if (!e.detail) mix(track.id, { curves: { ...strip.curves, [kind]: points.filter((_, j) => j !== i) } });
-          }}
-        />
-      ))}
-    </div>
-  );
-});
-
 // Present overlapping takes on their own rows. A short crossfade can
 // still share one row. The inspector can reach every clip even when a
 // pathological stack exceeds the number of rows we can sensibly draw.
@@ -318,6 +246,7 @@ function ClipBlock({
   if (!selected && (to <= 0 || from >= Math.max(width, 1))) return null;
   function begin(e: PointerEvent<HTMLDivElement>) {
     if (editBlocked() || e.button !== 0) return;
+    setSession({ region: undefined });
     const edge = (e.target as HTMLElement).dataset.trim as 'left' | 'right' | undefined;
     const extend = e.metaKey || e.ctrlKey || desk().multiple;
     if (!edge && (e.metaKey || e.ctrlKey)) {
@@ -337,7 +266,13 @@ function ClipBlock({
       e,
       (event) => {
         const dx = event.clientX + scroller.scrollLeft - origin;
-        if (!moving && Math.abs(dx) < 3 && Math.abs(event.clientY - y) < 5) return;
+        if (
+          !moving &&
+          (event.pointerType === 'touch'
+            ? Math.hypot(dx, event.clientY - y) <= 6
+            : Math.abs(dx) < 3 && Math.abs(event.clientY - y) < 5)
+        )
+          return;
         if (!moving) {
           moving = true;
           onDrag(true);
@@ -383,6 +318,7 @@ function ClipBlock({
       : {};
   return (
     <div
+      data-clip-id={clip.id}
       className={'audio-clip' + (selected ? ' selected' : '') + (clip.muted ? ' muted' : '')}
       style={{ left: x, width: Math.max(width, 4), '--clip-color': color, ...vertical } as CSSProperties}
       role="button"
@@ -403,6 +339,7 @@ function ClipBlock({
       {to > from && (
         <Waveform
           audio={source.buffer}
+          warp={clip.warp}
           offset={clip.offset}
           duration={length}
           from={from}
@@ -410,6 +347,8 @@ function ClipBlock({
           scale={scale}
           color={color}
           gain={clip.gain}
+          fadeInPhase={clip.fadeInPhase}
+          fadeOutPhase={clip.fadeOutPhase}
           fadeIn={Math.min(length, clip.fadeIn)}
           fadeOut={Math.min(length, clip.fadeOut)}
         />
@@ -477,22 +416,32 @@ const LaneClips = memo(function LaneClips({
 });
 
 export function MuteSolo({ track }: { track: Track }) {
+  const library = useConsole((s) => s.library);
+  const curves = stripFor(track, library).curves;
+  const ref = useRef<HTMLDivElement>(null);
+  const time = useMixerTime(!!(curves.mute?.length || curves.solo?.length), ref);
+  const active = (key: 'mute' | 'solo') => (curves[key]?.length ? toggleAt(curves[key], time, 0) === 1 : track[key]);
   return (
-    <div className="mute-solo">
+    <div ref={ref} className="mute-solo">
       <button
         aria-label={'Mute ' + track.name}
-        title="Mute"
-        aria-pressed={track.mute}
-        onClick={() => change(track.id, { mute: !track.mute }, 'Mute')}
+        title={curves.mute?.length ? 'Edit mute automation' : 'Mute'}
+        data-automated={!!curves.mute?.length}
+        aria-pressed={active('mute')}
+        onClick={() =>
+          curves.mute?.length ? automate(track.id, 'mute') : change(track.id, { mute: !track.mute }, 'Mute')
+        }
       >
         M
       </button>
       {track.kind !== 'master' && (
         <button
           aria-label={'Solo ' + track.name}
-          title="Solo · Shift for exclusive solo"
-          aria-pressed={track.solo}
+          title={curves.solo?.length ? 'Edit solo automation' : 'Solo · Shift for exclusive solo'}
+          data-automated={!!curves.solo?.length}
+          aria-pressed={active('solo')}
           onClick={(e) => {
+            if (curves.solo?.length) return automate(track.id, 'solo');
             if (e.shiftKey)
               commit('Exclusive solo', (p) => ({
                 ...p,
@@ -523,8 +472,9 @@ function ArmButton({ t }: { t: Track }) {
     </button>
   );
 }
-const TrackHeader = memo(function TrackHeader({ t, index }: { t: Track; index: number }) {
+const TrackHeader = memo(function TrackHeader({ t, index, visible }: { t: Track; index: number; visible: boolean }) {
   const selected = useConsole((s) => s.track === t.id);
+  const viewMode = useDesk((s) => s.viewMode);
   return (
     <div
       className={'track-head' + (selected ? ' focused' : '')}
@@ -533,9 +483,10 @@ const TrackHeader = memo(function TrackHeader({ t, index }: { t: Track; index: n
       <span>{index + 1}</span>
       <button
         className="track-name"
-        title={t.name + ' · Open in Editor'}
+        title={t.name + (t.instrument ? ' · Open piano roll' : ' · Open in Editor')}
         onClick={() => {
-          if (t.kind !== 'audio') void editOutput(t.id);
+          if (t.instrument) showPiano(t.id);
+          else if (t.kind !== 'audio') void editOutput(t.id);
           else {
             const s = session();
             const source =
@@ -549,11 +500,16 @@ const TrackHeader = memo(function TrackHeader({ t, index }: { t: Track; index: n
       >
         {t.name}
       </button>
-      <div className="lane-controls">
-        <MuteSolo track={t} />
-        {t.kind === 'audio' && <ArmButton t={t} />}
-        <Action small icon={Ellipsis} label={'Track settings · ' + t.name} run={() => inspect(t.id)} />
-      </div>
+      {visible &&
+        (viewMode === 'automation' ? (
+          <ParameterPicker track={t} />
+        ) : (
+          <div className="lane-controls">
+            <MuteSolo track={t} />
+            {t.kind === 'audio' && <ArmButton t={t} />}
+            <Action small icon={Ellipsis} label={'Track settings · ' + t.name} run={() => inspect(t.id)} />
+          </div>
+        ))}
     </div>
   );
 });
@@ -629,16 +585,31 @@ function LiveClip({ view, lane = '' }: { view: Viewport; lane?: string }) {
 
 export function Timeline() {
   const [scroller, { width, height }] = useSize<HTMLDivElement>();
+  // Keep every lane's geometry and name in the DOM for hit testing, focus,
+  // long-press selection and drag targets. Only paint the small window of
+  // visible canvases, plots and parameter lists plus a scroll margin.
+  const [pageTop, setPageTop] = useState(0);
+  const project = useConsole((s) => s.project);
+  const windowed = project.tracks.length > 16;
+  const focus = useConsole((s) => (windowed ? s.track : ''));
+  const updateTop = (el: HTMLElement) => {
+    const top = Math.floor(el.scrollTop / 128) * 128;
+    if (pageTop !== top) setPageTop(top);
+  };
+  useLayoutEffect(() => {
+    if (windowed && scroller.current) updateTop(scroller.current);
+  }, [windowed, scroller, height]);
   const [holding, hold] = useState<number | null>(null);
   const [drop, setDrop] = useState<Drop | null>(null);
-  const project = useConsole((s) => s.project);
+
   const lib = useConsole((s) => s.library);
   const { tracks: layers, endTime } = useMemo(() => clipRows(project.clips, lib), [project.clips, lib]);
+  const region = useConsole((s) => s.region);
   const automation = useConsole((s) => s.automation);
   const selected = useConsole((s) => s.selected);
   const active = useMemo(() => new Set(selected), [selected]);
   const duration = useConsole((s) => s.duration);
-  const { zoom, offset, grid, showOutputs, pane, follow } = useDesk();
+  const { zoom, offset, grid, showOutputs, pane, follow, viewMode, rowHeight: heightPref } = useDesk();
   const recording = useTransport((s) => s.recording);
   const inProgress = useTransport((s) => (s.recording ? Math.max(1, Math.ceil(s.seconds / 20)) * 20 : 0));
   const rail = width < 540 ? 138 : width < 900 ? 172 : Math.min(230, Math.max(194, Math.round(width * 0.136) + 10));
@@ -648,6 +619,7 @@ export function Timeline() {
   const extent = Math.max(
     duration || 30,
     endTime,
+    project.videos?.reduce((n, v) => Math.max(n, v.start + v.length), 0) ?? 0,
     project.range?.end ?? 0,
     project.markers.at(-1)?.time ?? 0,
     inProgress,
@@ -660,14 +632,28 @@ export function Timeline() {
   );
   const onDrag = useCallback((dragging: boolean) => hold(dragging ? scale : null), [scale]);
   const step = tickSpacing(scale, grid, project.bpm, project.beats);
-  const visibleTracks = project.tracks.filter((t) => t.kind === 'audio' || showOutputs || automation[t.id]);
-  const lanes = visibleTracks.length + (recording?.targets.some((t) => !t.lane) ? 1 : 0);
-  const rowHeight = clamp(
-    Math.floor((height - (width <= 540 ? 39 : 44)) / Math.max(1, lanes)),
-    width < 850 ? 56 : 51,
-    84,
+  const visibleTracks = project.tracks.filter(
+    (t) =>
+      t.kind === 'audio' ||
+      t.kind === 'instrument' ||
+      (showOutputs && project.tracks.length > 1) ||
+      viewMode !== 'arrange',
   );
-  const prior = useRef({ offset, scale: 0, zoom });
+  const lanes =
+    (project.videos?.length ?? 0) + visibleTracks.length + (recording?.targets.some((t) => !t.lane) ? 1 : 0);
+  // Keep the neutral stretch line and its handles in view even in a short
+  // landscape viewport or when the mixer divider is near the ruler.
+  const contentHeight = height - (width <= 540 ? 39 : 44);
+  const minimum =
+    viewMode === 'arrange'
+      ? width < 850
+        ? 56
+        : 51
+      : clamp(Math.floor(contentHeight), 68, viewMode === 'stretch' ? 100 : 80);
+  const rowHeight = heightPref
+    ? clamp(heightPref, minimum, 400)
+    : clamp(Math.floor(contentHeight / Math.max(1, lanes)), minimum, viewMode === 'arrange' ? 84 : 128);
+  useTimelineGestures(view, rowHeight, minimum, zoom);
   useLayoutEffect(() => {
     if (!recording || !height) return;
     const list = scroller.current;
@@ -681,179 +667,212 @@ export function Timeline() {
     if (lane.top < top || lane.height > area.bottom - top) list.scrollTop += lane.top - top;
     else if (lane.bottom > area.bottom) list.scrollTop += lane.bottom - area.bottom;
   }, [recording, height, scroller]);
-  useLayoutEffect(() => {
-    const el = scroller.current;
-    if (!el || visible <= 1) return;
-    const prev = prior.current;
-    if (zoom !== prev.zoom || !prev.scale) {
-      const seconds = transport().seconds,
-        relative = seconds * prev.scale - prev.offset;
-      const focus = relative >= 0 && relative <= visible ? relative : visible * 0.5;
-      el.scrollLeft = zoom === 1 ? 0 : !prev.scale ? offset : seconds * scale - focus;
-      if (offset !== el.scrollLeft) adjust({ offset: el.scrollLeft });
-    }
-    prior.current = { offset: el.scrollLeft, scale, zoom };
-  }, [visible, zoom, scale, offset, scroller]);
+  let top = 44 + (project.videos?.length ?? 0) * rowHeight;
+  const gridSize = { '--step': step * scale + 'px' } as CSSProperties;
   const vars = {
     '--rail': rail + 'px',
-    '--row': rowHeight + 'px',
-    '--step': step * scale + 'px',
     width: length + rail + 12,
   } as CSSProperties;
   return (
-    <section
-      ref={scroller}
-      aria-label="Timeline"
-      className="arrange-scroll"
-      onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('Files') || editBlocked()) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'copy';
-        const lane = (e.target as Element).closest<HTMLElement>('[data-audio-lane]')?.dataset.audioLane;
-        setDrop({
-          time: duration ? snapped(toTime(e, view), project, e.shiftKey) : 0,
-          lane: e.dataTransfer.items.length === 1 ? lane : undefined,
-        });
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null);
-      }}
-      onDrop={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setDrop(null);
-        if (!editBlocked()) void openMedia(Array.from(e.dataTransfer.files), undefined, drop);
-      }}
-      onScroll={(e) => {
-        if (e.currentTarget.scrollLeft !== desk().offset) adjust({ offset: e.currentTarget.scrollLeft });
-      }}
-    >
-      <div className={'arrange-content' + (rowHeight < 62 ? ' short-lanes' : '')} style={vars}>
-        <div className="ruler-row">
-          <div className="rail-tools">
-            {project.range ? (
-              <>
-                <button className="range-edit" onClick={() => adjust({ loopDialog: true })} title="Edit time range">
-                  {timecode(project.range.start)} – {timecode(project.range.end)}
-                </button>
-                <Action
-                  small
-                  label="Clear time range"
-                  icon={X}
-                  run={() => commit('Clear range', (p) => ({ ...p, range: null }))}
-                />
-              </>
-            ) : (
-              <>
-                <button
-                  onClick={() => adjust({ grid: grid === 'time' ? 'bars' : 'time' })}
-                  className="rail-time"
-                  title="Switch time and bar ruler"
-                >
-                  {grid === 'time' ? 'Time' : 'Bars'}
-                </button>
-                <Action
-                  small
-                  icon={MousePointer2}
-                  label="Follow playhead"
-                  active={follow}
-                  run={() => adjust({ follow: !follow })}
-                />
-                <Action
-                  small
-                  icon={SlidersVertical}
-                  label="Show output lanes"
-                  active={showOutputs}
-                  run={() => adjust({ showOutputs: !showOutputs })}
-                />
-              </>
-            )}
-            <Action
-              small
-              icon={Maximize2}
-              label={pane === 'timeline' ? 'Show mixer' : 'Expand timeline'}
-              run={() => adjust({ pane: pane === 'timeline' ? 'both' : 'timeline' })}
-            />
-          </div>
-          <TimeRuler view={view} step={step} p={project} />
-        </div>
-        <div className="lane-backdrop" />
-        {drop && (
-          <div className="drop-point" style={{ left: rail + drop.time * scale }}>
-            <span style={{ transform: drop.time * scale - offset > visible * 0.6 ? 'translateX(-100%)' : undefined }}>
-              {project.tracks.find((t) => t.id === drop.lane)?.name ?? 'New tracks'} · {timecode(drop.time, true)}
-            </span>
-          </div>
-        )}
-        {visibleTracks.map((t, i) => {
-          const layer = layers.get(t.id);
-          const rows = layer?.ends.length ?? 1;
-          const live = recording?.targets.some((v) => v.lane === t.id);
-          const edited = editedSource(t, lib);
-          return (
-            <div
-              key={t.id}
-              data-recording={live}
-              data-audio-lane={t.kind === 'audio' ? t.id : undefined}
-              className="arrange-row"
-              style={{ '--strip': t.color, height: Math.max(rowHeight, rows * 41) } as CSSProperties}
-            >
-              <TrackHeader t={t} index={i} />
-              <div
-                className="arrange-lane"
-                data-drop={!!drop?.lane && drop.lane === t.id}
-                onPointerDown={(e) => {
-                  if (editBlocked() || e.button !== 0) return;
-                  setSession({ selected: [], track: t.id });
-                  seek(snapped(toTime(e, view), project, e.shiftKey));
-                }}
-              >
-                {layer && (
-                  <LaneClips layer={layer} lib={lib} color={t.color} view={view} active={active} onDrag={onDrag} />
-                )}
-                {t.kind !== 'audio' && !automation[t.id] && (
-                  <button className="lane-label" onClick={() => inspect(t.id, 'Automation')}>
-                    {edited ? 'Edited output' : 'Live ' + t.kind} · Automation <ChevronRight size={14} />
+    <div className="timeline-area">
+      <TimelineTools height={rowHeight} minimum={minimum} />
+      <section
+        ref={scroller}
+        aria-label="Timeline"
+        className="arrange-scroll"
+        onDragOver={(e) => {
+          if (!e.dataTransfer.types.includes('Files') || editBlocked()) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = 'copy';
+          const lane = (e.target as Element).closest<HTMLElement>('[data-audio-lane]')?.dataset.audioLane;
+          setDrop({
+            time: duration ? snapped(toTime(e, view), project, e.shiftKey) : 0,
+            lane: e.dataTransfer.items.length === 1 ? lane : undefined,
+          });
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setDrop(null);
+        }}
+        onDrop={(e) => {
+          if (!e.dataTransfer.types.includes('Files')) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setDrop(null);
+          if (!editBlocked()) void openMedia(Array.from(e.dataTransfer.files), undefined, drop);
+        }}
+        onScroll={(e) => {
+          if (windowed) updateTop(e.currentTarget);
+          if (e.currentTarget.scrollLeft !== desk().offset) adjust({ offset: e.currentTarget.scrollLeft });
+        }}
+      >
+        <div className={'arrange-content' + (rowHeight < 62 ? ' short-lanes' : '')} style={vars}>
+          <div className="ruler-row" style={gridSize}>
+            <div className="rail-tools">
+              {project.range ? (
+                <>
+                  <button className="range-edit" onClick={() => adjust({ loopDialog: true })} title="Edit time range">
+                    {timecode(project.range.start)} – {timecode(project.range.end)}
                   </button>
-                )}
-                {automation[t.id] && <AutomationLane track={t} kind={automation[t.id]} view={view} />}
-                {live && <LiveClip view={view} lane={t.id} />}
+                  <Action
+                    small
+                    label="Clear time range"
+                    icon={X}
+                    run={() => commit('Clear range', (p) => ({ ...p, range: null }))}
+                  />
+                </>
+              ) : (
+                <>
+                  <button
+                    onClick={() => adjust({ grid: grid === 'time' ? 'bars' : 'time' })}
+                    className="rail-time"
+                    title="Switch time and bar ruler"
+                  >
+                    {grid === 'time' ? 'Time' : 'Bars'}
+                  </button>
+                  <Action
+                    small
+                    icon={MousePointer2}
+                    label="Follow playhead"
+                    active={follow}
+                    run={() => adjust({ follow: !follow })}
+                  />
+                  <Action
+                    small
+                    icon={SlidersVertical}
+                    label="Show output lanes"
+                    active={showOutputs}
+                    run={() => adjust({ showOutputs: !showOutputs })}
+                  />
+                </>
+              )}
+              <Action
+                small
+                icon={Maximize2}
+                label={pane === 'timeline' ? 'Show mixer' : 'Expand timeline'}
+                run={() => adjust({ pane: pane === 'timeline' ? 'both' : 'timeline' })}
+              />
+            </div>
+            <TimeRuler view={view} step={step} p={project} />
+          </div>
+          <div className="lane-backdrop" style={gridSize} />
+          {drop && (
+            <div className="drop-point" style={{ left: rail + drop.time * scale }}>
+              <span style={{ transform: drop.time * scale - offset > visible * 0.6 ? 'translateX(-100%)' : undefined }}>
+                {project.tracks.find((t) => t.id === drop.lane)?.name ?? 'New tracks'} · {timecode(drop.time, true)}
+              </span>
+            </div>
+          )}
+          <VideoLanes view={view} rowHeight={rowHeight} onDrag={onDrag} />
+          {visibleTracks.map((t, i) => {
+            const layer = layers.get(t.id);
+            const rows = layer?.ends.length ?? 1;
+            const live = recording?.targets.some((v) => v.lane === t.id);
+            const rowSize = Math.max(rowHeight, rows * 41);
+            const visibleRow =
+              !windowed || live || focus === t.id || (top + rowSize >= pageTop - 160 && top <= pageTop + height + 288);
+            top += rowSize;
+            const edited = editedSource(t, lib);
+            return (
+              <div
+                key={t.id}
+                data-track-id={t.id}
+                data-recording={live}
+                data-audio-lane={t.kind === 'audio' ? t.id : undefined}
+                className="arrange-row"
+                style={{ '--strip': t.color, height: rowSize } as CSSProperties}
+              >
+                <TrackHeader t={t} index={i} visible={visibleRow} />
+                <div
+                  className="arrange-lane"
+                  data-drop={!!drop?.lane && drop.lane === t.id}
+                  onPointerDown={(e) => {
+                    if (editBlocked() || e.button !== 0) return;
+                    setSession({ region: undefined, selected: [], track: t.id });
+                    seek(snapped(toTime(e, view), project, e.shiftKey));
+                  }}
+                >
+                  {visibleRow && (
+                    <>
+                      {layer && (
+                        <LaneClips
+                          layer={layer}
+                          lib={lib}
+                          color={t.color}
+                          view={view}
+                          active={active}
+                          onDrag={onDrag}
+                        />
+                      )}
+                      {t.instrument && (
+                        <MidiLane
+                          track={t}
+                          scale={view.scale}
+                          origin={offset / view.scale}
+                          width={visible}
+                          open={() => showPiano(t.id)}
+                        />
+                      )}
+                      {t.kind !== 'audio' && !t.instrument && viewMode === 'arrange' && (
+                        <button
+                          className="lane-label"
+                          onPointerDown={(e) => e.stopPropagation()}
+                          onClick={() => automate(t.id, automation[t.id])}
+                        >
+                          {edited ? 'Edited output' : 'Live ' + t.kind} · Automation <ChevronRight size={14} />
+                        </button>
+                      )}
+                      {viewMode === 'stretch' && (
+                        <StretchLane track={t} lib={lib} view={view} clips={layer?.clips} rows={rows} onDrag={onDrag} />
+                      )}
+                      {viewMode === 'automation' && <AutomationLane track={t} kind={automation[t.id]} view={view} />}
+                      {region?.tracks.includes(t.id) && (
+                        <div
+                          className="edit-region"
+                          style={{ left: region.start * scale, width: (region.end - region.start) * scale }}
+                        >
+                          <i data-region-edge="start" />
+                          <i data-region-edge="end" />
+                        </div>
+                      )}
+                      {live && <LiveClip view={view} lane={t.id} />}
+                    </>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {recording?.targets.some((t) => !t.lane) && (
+            <div className="arrange-row" data-recording style={{ height: rowHeight }}>
+              <div className="track-head capture-name">{recording.targets[0].name}</div>
+              <div className="arrange-lane">
+                <LiveClip view={view} />
               </div>
             </div>
-          );
-        })}
-        {recording?.targets.some((t) => !t.lane) && (
-          <div className="arrange-row" data-recording>
-            <div className="track-head capture-name">{recording.targets[0].name}</div>
-            <div className="arrange-lane">
-              <LiveClip view={view} />
+          )}
+          {!lanes && (
+            <div className="empty-arrangement">
+              <ListMusic size={28} />
+              <strong>Start a session</strong>
+              <button className="desk-button desk-primary" onClick={(e) => showChooser(e.currentTarget)}>
+                Open or record
+              </button>
             </div>
-          </div>
-        )}
-        {!lanes && (
-          <div className="empty-arrangement">
-            <ListMusic size={28} />
-            <strong>Start a session</strong>
-            <button className="desk-button desk-primary" onClick={(e) => showChooser(e.currentTarget)}>
-              Open or record
-            </button>
-          </div>
-        )}
-        {project.range && (
-          <div
-            className="time-range"
-            style={{
-              left: rail + project.range.start * scale,
-              width: (project.range.end - project.range.start) * scale,
-            }}
-          />
-        )}
-        {project.markers.map((m) => (
-          <i key={m.id} className="marker-line" style={{ left: rail + m.time * scale }} />
-        ))}
-        <Playhead view={view} />
-      </div>
-    </section>
+          )}
+          {project.range && (
+            <div
+              className="time-range"
+              style={{
+                left: rail + project.range.start * scale,
+                width: (project.range.end - project.range.start) * scale,
+              }}
+            />
+          )}
+          {project.markers.map((m) => (
+            <i key={m.id} className="marker-line" style={{ left: rail + m.time * scale }} />
+          ))}
+          <Playhead view={view} />
+        </div>
+      </section>
+    </div>
   );
 }

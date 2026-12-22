@@ -1,0 +1,210 @@
+import { useId, useState } from 'react';
+import { AudioLines, Cable, FilePlus, FolderOpen, GitMerge, Mic, Piano, Plus, Save } from 'lucide-react';
+import { insertTracks, useConsole } from '../../lib/console/session';
+import { instrumentPresets } from '../../lib/console/instrument';
+import { popup } from '../../lib/console/actions';
+import { adjust, desk, insertSource } from './desk';
+import { Dialog } from './Controls';
+
+const kinds = [
+  ['audio', 'Audio', AudioLines],
+  ['instrument', 'Instrument', Piano],
+  ['bus', 'Bus', GitMerge],
+  ['aux', 'Aux', Cable],
+] as const;
+const groups = Array.from(new Set(instrumentPresets.map((p) => p.group)));
+
+export function AddTracks({ compact = false }: { compact?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button
+        type="button"
+        className={compact ? 'desk-action' : 'desk-button'}
+        aria-label={compact ? 'Add mixer tracks' : 'Add tracks'}
+        title="Add tracks"
+        aria-haspopup="dialog"
+        onClick={() => setOpen(true)}
+      >
+        <Plus size={compact ? 19 : 17} />
+        {!compact && (
+          <span>
+            Add<span className="track-word"> tracks</span>
+          </span>
+        )}
+      </button>
+      {open && <TrackDialog close={() => setOpen(false)} />}
+    </>
+  );
+}
+
+function TrackDialog({ close }: { close: () => void }) {
+  const library = useConsole((s) => s.library);
+  const available = useConsole((s) => Math.min(64, 512 - s.project.tracks.length));
+  const [kind, setKind] = useState<(typeof kinds)[number][0]>('audio');
+  const [amount, setAmount] = useState('1');
+  const [channels, setChannels] = useState<1 | 2>(2);
+  const [name, setName] = useState('');
+  const [preset, setPreset] = useState(instrumentPresets[0].id);
+  const [source, select] = useState('');
+  const id = useId();
+  const items = Array.from(library.values()).filter((t) => !t.print);
+  const count = Number(amount);
+  const valid = Number.isInteger(count) && count >= 1 && count <= available;
+  const make = () => {
+    if (!valid) return;
+    const tracks = insertTracks(kind, count, channels, name, preset);
+    if (!tracks.length) return;
+    const piano = kind === 'instrument';
+    adjust({
+      bottom: piano ? 'piano' : 'mixer',
+      reveal: tracks[0].id,
+      pane: piano
+        ? desk().pane === 'mixer' || document.querySelector('.desk-panels')?.clientHeight < 345
+          ? 'mixer'
+          : 'both'
+        : desk().pane,
+    });
+    close();
+  };
+  return (
+    <Dialog
+      title="Add tracks"
+      icon={<Plus />}
+      className="track-dialog"
+      close={close}
+      footer={
+        <>
+          <button className="desk-button" type="button" onClick={close}>
+            Cancel
+          </button>
+          <button className="desk-button desk-primary" type="submit" form={id} disabled={!valid}>
+            Add {valid ? count : ''} {count === 1 ? 'track' : 'tracks'}
+          </button>
+        </>
+      }
+    >
+      <form
+        id={id}
+        onSubmit={(event) => {
+          event.preventDefault();
+          make();
+        }}
+      >
+        <div role="group" aria-label="Track type" className="track-kinds">
+          {kinds.map(([k, label, Icon]) => (
+            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
+              <Icon size={23} strokeWidth={1.7} />
+              {label}
+            </button>
+          ))}
+        </div>
+        <div className="track-options">
+          <label>
+            Number of tracks
+            <input
+              type="number"
+              min={1}
+              max={available}
+              step={1}
+              value={amount}
+              onChange={(e) => setAmount(e.target.value)}
+            />
+          </label>
+          <label>
+            Channels
+            <select value={channels} onChange={(e) => setChannels(+e.target.value === 1 ? 1 : 2)}>
+              <option value={1}>Mono</option>
+              <option value={2}>Stereo</option>
+            </select>
+          </label>
+        </div>
+        {kind === 'instrument' && (
+          <label>
+            Instrument preset
+            <select value={preset} onChange={(e) => setPreset(e.target.value)}>
+              {groups.map((g) => (
+                <optgroup key={g} label={g}>
+                  {instrumentPresets
+                    .filter((p) => p.group === g)
+                    .map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name}
+                      </option>
+                    ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          Track name
+          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automatic" maxLength={200} />
+        </label>
+        {!valid && (
+          <span role="alert">
+            {available > 0
+              ? 'Enter a whole number from 1 to ' + available + '.'
+              : 'This session has reached 512 tracks.'}
+          </span>
+        )}
+      </form>
+      <div className="track-files">
+        <button
+          className="desk-button"
+          onClick={() => {
+            close();
+            (document.getElementById('workspace-file-input') as HTMLInputElement)?.click();
+          }}
+        >
+          <FolderOpen size={16} />
+          Open files
+        </button>
+        <button
+          className="desk-button"
+          aria-label="Record audio"
+          onClick={() => {
+            close();
+            popup('record');
+          }}
+        >
+          <Mic size={16} />
+          Record
+        </button>
+        <button
+          className="desk-button"
+          onClick={() => {
+            close();
+            popup('save');
+          }}
+        >
+          <Save size={16} />
+          Save session
+        </button>
+      </div>
+      {!!items.length && (
+        <div className="track-source">
+          <select aria-label="Source to place" value={source} onChange={(e) => select(e.target.value)}>
+            <option value="">Open recordings</option>
+            {items.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+          <button
+            className="desk-button"
+            disabled={!source}
+            onClick={() => {
+              insertSource(+source);
+              close();
+            }}
+          >
+            <FilePlus size={16} />
+            Place at playhead
+          </button>
+        </div>
+      )}
+    </Dialog>
+  );
+}

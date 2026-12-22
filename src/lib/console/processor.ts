@@ -2,6 +2,8 @@ import { type Plan, type Revision, mergeChanges } from './graph';
 import { Mixer, type Planes, type Bank, type MonitorRoute, type LiveInput } from './render';
 import type { MeterPacket } from '../metering/feed';
 import type { Probe } from './latency';
+import type { MidiGesture } from './instrument';
+import { RackScope, type RackReading, type RackTarget } from './rackMeter';
 
 export type Take = {
   // Timeline samples, lead-in length, round-trip correction and punch
@@ -17,7 +19,9 @@ export type Take = {
 };
 export type Command =
   | { type: 'load'; bank: Bank; plan: Plan; prime?: number }
-  | { type: 'mix'; plan: Revision; additions?: Bank }
+  | { type: 'mix'; plan: Revision; additions?: Bank; drop?: number[] }
+  | { type: 'midi'; track: string; event: MidiGesture; token?: number }
+  | { type: 'inspect'; target?: RackTarget }
   | { type: 'play'; frame: number; serial?: number }
   | { type: 'resume'; serial?: number }
   | { type: 'seek'; frame: number; serial?: number; playing?: boolean }
@@ -41,9 +45,11 @@ export type Clock = {
   input: Float32Array;
   channels: number;
   recordPeaks: Float32Array;
+  scope?: RackReading;
 };
 export type Event =
   | Clock
+  | { type: 'midi'; token: number; frame: number }
   | { type: 'loaded'; order: string[] }
   | { type: 'tap'; channel: string; block: Planes; end: boolean }
   | { type: 'meterGap' }
@@ -56,6 +62,7 @@ export type Event =
 // Background tabs throttle timers and drawing. This clock and the recording
 // writer advance exclusively on the audio thread, including loop wraps.
 export class ConsoleProcessor {
+  private readonly scope = new RackScope();
   mixer?: Mixer;
   private playing = false;
   private serial = 0;
@@ -105,6 +112,18 @@ export class ConsoleProcessor {
     // timeline. A late end-of-stream reply must not cancel a newer seek.
     if ('serial' in cmd) this.serial = cmd.serial;
     switch (cmd.type) {
+      case 'inspect':
+        this.scope.watch(cmd.target);
+        if (this.mixer) this.scope.attach(this.mixer.nodes);
+        break;
+      case 'midi': {
+        const synth = this.mixer?.nodes.get(cmd.track)?.synth;
+        if (this.playing && synth) {
+          synth.play(cmd.event);
+          if (cmd.token !== undefined) this.emit({ type: 'midi', token: cmd.token, frame: this.position });
+        }
+        break;
+      }
       case 'load':
       case 'mix': {
         const old = this.mixer?.channels;
@@ -122,8 +141,10 @@ export class ConsoleProcessor {
         } else if (this.mixer) {
           if (cmd.additions) for (const [id, planes] of cmd.additions) this.mixer.bank.set(id, planes);
           this.mixer.update(mergeChanges(this.mixer.plan, cmd.plan));
+          if (cmd.drop) for (const id of cmd.drop) this.mixer.bank.delete(id);
         }
         if (!this.mixer) return;
+        this.scope.attach(this.mixer.nodes);
         const next = this.mixer.channels;
         if (!old || next.length !== old.length || next.some((c, i) => old[i] !== c)) {
           this.peaks = new Float32Array(2 * next.length);
@@ -167,6 +188,11 @@ export class ConsoleProcessor {
         break;
       case 'pause':
         if (!this.capture) {
+          // Physical keys can be released while the device is suspended.
+          // Drop only live voices. Sequenced notes keep their phase on resume.
+          if (this.mixer)
+            for (const node of this.mixer.nodes.values())
+              node.synth?.play({ type: 'panic', id: '', pitch: 0, velocity: 0 });
           this.playing = false;
           this.flushTap();
           this.tick();
@@ -325,6 +351,7 @@ export class ConsoleProcessor {
       input: this.inputPeak,
       channels: this.channels,
       recordPeaks: this.recordPeaks,
+      scope: this.scope.read(),
     });
     this.inputPeak.fill(0);
     this.recordPeaks.fill(0);
@@ -442,6 +469,9 @@ export class ConsoleProcessor {
       while (index < n) {
         if (!take && plan.loop && this.position >= plan.end) this.position = plan.start;
         if (!take && this.position >= plan.frames) {
+          // A live trim or disabling the last picture can shorten the
+          // arrangement under the playhead. Park both clocks at the new end.
+          this.position = plan.frames;
           this.playing = false;
           this.flushTap(true);
           this.tick();

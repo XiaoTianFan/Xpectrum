@@ -14,6 +14,7 @@ export function sendTake(worker: Worker, audio: PcmAudio, reference: boolean, op
       ch = c;
     }
   });
-  const x = audio.read(ch);
+  const x = new Float32Array(audio.length);
+  audio.copyTo(x, 0, ch, 0, audio.length);
   worker.postMessage({ reference, options, audio: { x, rate: audio.sampleRate } }, [x.buffer]);
 }

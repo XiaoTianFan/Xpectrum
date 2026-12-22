@@ -1,5 +1,9 @@
-import { coefficients, type Band } from '../processors/eq';
-import { dbToGain, newStrip, type Insert } from './model';
+import { coefficients } from '../processors/eq';
+import { dbToGain, type Insert, type Strip } from './model';
+import { applied, eqFor, insertIds, isInsertParameter, resolveInsert, type ResolvedInsert } from './rack';
+import type { RackProbe } from './rackMeter';
+import { InsertAutomation } from './rackMotion';
+import { MovingEQ } from './rackFilter';
 
 type Samples = Float64Array;
 
@@ -11,7 +15,7 @@ class Filter {
   // Keep both independent delay chains in registers. Interleaving left
   // and right lets the CPU advance one channel during the other's feedback
   // dependency without changing the order of operations on either.
-  apply(other: Filter, left: Samples, right: Samples, count: number) {
+  apply(other: Filter, left: Samples, right: Samples, count: number, start = 0) {
     const coeff = this.values,
       a = coeff[0],
       b = coeff[1],
@@ -22,7 +26,7 @@ class Filter {
       y = this.y,
       u = other.x,
       v = other.y;
-    for (let i = 0; i < count; i++) {
+    for (let i = start; i < count; i++) {
       const l = left[i],
         r = right[i];
       const lo = l * a + x,
@@ -61,78 +65,140 @@ class Ramp {
       this.remaining = frames;
     }
   }
+  between(value: number, target: number, frames: number) {
+    this.value = value;
+    this.target = target;
+    this.remaining = target === value ? 0 : frames;
+    this.delta = frames ? (target - value) / frames : 0;
+  }
+  automate(value: number, target: number, frames: number, fade: number) {
+    if (fade > 0) this.between(this.value, target, fade);
+    else this.between(value, target, frames);
+  }
   next() {
+    const current = this.value;
     if (this.remaining) this.value = --this.remaining ? this.value + this.delta : this.target;
-    return this.value;
+    return current;
   }
 }
 
-class Echo {
+// A shared stereo delay implementation serves both the echo and the
+// reverb pre-delay. Continuous time automation interpolates fractional
+// samples. Manual time changes instead crossfade two taps without a pitch
+// sweep. No ring allocation, reindexing or filling during a seek.
+class Delay {
   private left: Float32Array;
   private right: Float32Array;
   private pos = 0;
   private valid = 0;
-  private quiet = 0;
-  private from = 0;
+  private prior = 0;
   private changing = 0;
   private transition = 0;
+  private delay = new Ramp();
+  l = 0;
+  r = 0;
   constructor(
-    rate: number,
-    private delay: number,
+    readonly size: number,
+    frames: number,
   ) {
-    // Reserve the maximum once when the delay is activated. Changing time
-    // crossfades two taps in this ring without truncating the echo history.
-    const size = Math.ceil(1.5 * rate);
     this.left = new Float32Array(size);
     this.right = new Float32Array(size);
+    this.delay.set(frames, 0);
   }
-  move(delay: number, transition: number) {
-    if (delay === this.delay) return;
-    this.from = this.delay;
+  move(frames: number, transition: number) {
+    if (frames === this.delay.value) return;
+    this.prior = Math.round(this.delay.value);
     this.changing = this.transition = transition;
-    this.delay = delay;
+    this.delay.set(frames, 0);
   }
-  reset(delay: number) {
-    // Invalidate the old ring in constant time. A scrub can emit many
-    // seeks in one callback, each with seconds of stereo delay per lane.
-    this.pos = this.valid = this.changing = this.quiet = 0;
-    this.delay = delay;
+  between(from: number, to: number, frames: number) {
+    this.changing = 0;
+    this.delay.between(from, to, frames);
+  }
+  reset() {
+    this.pos = this.valid = this.changing = 0;
+    this.delay.set(this.delay.target, 0);
+  }
+  read(l: number, r: number) {
+    const position = this.delay.next(),
+      a = Math.floor(position),
+      frac = position - a;
+    let j = this.pos - a;
+    if (j < 0) j += this.size;
+    let x = !a ? l : this.valid >= a ? this.left[j] : 0,
+      y = !a ? r : this.valid >= a ? this.right[j] : 0;
+    if (frac) {
+      const k = j ? j - 1 : this.size - 1;
+      x += ((this.valid > a ? this.left[k] : 0) - x) * frac;
+      y += ((this.valid > a ? this.right[k] : 0) - y) * frac;
+    }
+    if (this.changing) {
+      const prior = this.prior;
+      let k = this.pos - prior;
+      if (k < 0) k += this.size;
+      const t = this.changing-- / this.transition;
+      x += ((!prior ? l : this.valid >= prior ? this.left[k] : 0) - x) * t;
+      y += ((!prior ? r : this.valid >= prior ? this.right[k] : 0) - y) * t;
+    }
+    this.l = x;
+    this.r = y;
+  }
+  push(l: number, r: number) {
+    this.left[this.pos] = l;
+    this.right[this.pos] = r;
+    if (++this.pos === this.size) this.pos = 0;
+    if (this.valid < this.size) this.valid++;
+  }
+}
+
+class Echo {
+  readonly line: Delay;
+  private quiet = 0;
+  private x = 0;
+  private y = 0;
+  constructor(
+    private rate: number,
+    delay: number,
+  ) {
+    this.line = new Delay(Math.ceil(1.5 * rate) + 1, delay);
+  }
+  reset() {
+    this.quiet = this.x = this.y = 0;
+    this.line.reset();
   }
   get ringing() {
-    return this.changing || this.quiet < this.left.length;
+    return this.quiet < this.line.size;
   }
-  apply(l: Samples, r: Samples, n: number, mix: Ramp, feedback: number, gap: boolean) {
-    const left = this.left,
-      right = this.right;
+  apply(l: Samples, r: Samples, start: number, end: number, mix: Ramp, fx: ResolvedInsert, gap: boolean) {
     let quiet = gap ? this.quiet : 0;
-    let p = this.pos,
-      valid = this.valid;
-    for (let i = 0; i < n; i++) {
-      let a = p - this.delay;
-      if (a < 0) a += left.length;
-      let x = valid >= this.delay ? left[a] : 0,
-        y = valid >= this.delay ? right[a] : 0;
-      if (this.changing) {
-        let b = p - this.from;
-        if (b < 0) b += left.length;
-        const prior = this.changing-- / this.transition;
-        x += ((valid >= this.from ? left[b] : 0) - x) * prior;
-        y += ((valid >= this.from ? right[b] : 0) - y) * prior;
+    const feedback = fx.feedback * 0.01,
+      cross = fx.pingPong * 0.01;
+    const line = this.line;
+    const pole = fx.echoTone ? 1 - Math.exp((-2 * Math.PI * fx.echoTone) / this.rate) : 1;
+    let x = this.x,
+      y = this.y;
+    for (let i = start; i < end; i++) {
+      line.read(l[i], r[i]);
+      if (pole === 1) {
+        x = line.l;
+        y = line.r;
+      } else {
+        x += pole * (line.l - x);
+        y += pole * (line.r - y);
       }
-      left[p] = l[i] + x * feedback;
-      right[p] = r[i] + y * feedback;
-      // A silent output block does not mean the ring is empty. Keep
-      // history even for the longest selectable delay before idling.
-      if (gap) quiet = Math.abs(left[p]) + Math.abs(right[p]) < 1e-30 ? quiet + 1 : 0;
+      // The feedback matrix has spectral radius <= 1 over the range of
+      // the crossfeed control, even with mono or opposite-polarity input.
+      const a = l[i] + (x + (y - x) * cross) * feedback;
+      const b = r[i] + (y + (x - y) * cross) * feedback;
+      line.push(a, b);
+      if (gap) quiet = Math.abs(a) + Math.abs(b) + Math.abs(x) + Math.abs(y) < 1e-30 ? quiet + 1 : 0;
       const wet = mix.next();
       l[i] += (x - l[i]) * wet;
       r[i] += (y - r[i]) * wet;
-      if (++p === left.length) p = 0;
-      valid++;
     }
-    this.pos = p;
+    this.x = x;
+    this.y = y;
     this.quiet = quiet;
-    this.valid = Math.min(valid, left.length);
   }
 }
 
@@ -143,77 +209,144 @@ class Room {
   readonly lines: Float32Array[];
   readonly positions = new Uint32Array(4);
   readonly lows = new Float64Array(4);
-  readonly damping: number;
   readonly gains = new Float64Array(4);
   private quiet = 0;
+  private decay = 0;
+  private predelay?: Delay;
   constructor(
     private rate: number,
-    decay: number,
+    fx: ResolvedInsert,
+    automated: boolean,
   ) {
-    this.lines = [0.0297, 0.0371, 0.0411, 0.0437].map((s) => {
-      const length = Math.round(s * rate) | 1;
-
-      return new Float32Array(length);
-    });
-    this.setDecay(decay);
-    this.damping = 1 - Math.exp((-2 * Math.PI * 5500) / rate);
+    this.lines = [0.0297, 0.0371, 0.0411, 0.0437].map((s) => new Float32Array(Math.round(s * rate) | 1));
+    this.configure(fx, 0, automated);
   }
-  setDecay(decay: number) {
-    this.lines.forEach((line, i) => (this.gains[i] = 0.5 * 10 ** ((-3 * line.length) / this.rate / decay)));
+  configure(fx: ResolvedInsert, transition: number, automated: boolean) {
+    const n = Math.round((fx.predelay * this.rate) / 1000);
+    if (!this.predelay && (n || automated)) this.predelay = new Delay(Math.ceil(this.rate * 0.25) + 1, n);
+    this.predelay?.move(n, transition);
+    this.setDecay(fx.decay);
+  }
+  between(f: ResolvedInsert, g: ResolvedInsert, n: number) {
+    this.predelay?.between((this.rate * f.predelay) / 1000, (this.rate * g.predelay) / 1000, n);
+    this.setDecay(f.decay);
+  }
+  private setDecay(decay: number) {
+    if (decay === this.decay) return;
+    this.decay = decay;
+    for (let i = 0; i < 4; i++) this.gains[i] = 0.5 * 10 ** ((-3 * this.lines[i].length) / this.rate / decay);
   }
   reset() {
     this.quiet = 0;
+    this.predelay?.reset();
     this.positions.fill(0);
     this.lows.fill(0);
     for (let i = 0; i < 4; i++) this.lines[i].fill(0);
   }
   get ringing() {
-    return this.quiet < this.lines[3].length;
+    return this.quiet < Math.max(this.lines[3].length, this.predelay?.size ?? 0);
   }
-  apply(l: Samples, r: Samples, n: number, mix: Ramp, gap: boolean) {
+  apply(l: Samples, r: Samples, start: number, end: number, mix: Ramp, fx: ResolvedInsert, gap: boolean) {
     let quiet = gap ? this.quiet : 0;
     const lines = this.lines,
       p = this.positions,
       x = this.lows,
       g = this.gains;
-    for (let i = 0; i < n; i++) {
-      for (let j = 0; j < 4; j++) x[j] += this.damping * (lines[j][p[j]] - x[j]);
-      const a = x[0] + x[1],
-        b = x[0] - x[1],
-        c = x[2] + x[3],
-        d = x[2] - x[3];
-      lines[0][p[0]] = 0.5 * l[i] + g[0] * (a + c);
-      lines[1][p[1]] = 0.5 * r[i] + g[1] * (b + d);
-      lines[2][p[2]] = 0.5 * l[i] + g[2] * (a - c);
-      lines[3][p[3]] = -0.5 * r[i] + g[3] * (b - d);
+    const damping = 1 - Math.exp((-2 * Math.PI * fx.damping) / this.rate);
+    const width = (fx.roomWidth - 100) * 0.005;
+    const pre = this.predelay;
+    // Keep the four short, strongly coupled feedback paths in registers.
+    // Array stores within this loop otherwise force a reload on each tap.
+    const line0 = lines[0],
+      line1 = lines[1],
+      line2 = lines[2],
+      line3 = lines[3];
+    let i0 = p[0],
+      i1 = p[1],
+      i2 = p[2],
+      i3 = p[3];
+    let lo0 = x[0],
+      lo1 = x[1],
+      lo2 = x[2],
+      lo3 = x[3];
+    const g0 = g[0],
+      g1 = g[1],
+      g2 = g[2],
+      g3 = g[3];
+    for (let i = start; i < end; i++) {
+      let L = l[i],
+        R = r[i];
+      if (pre) {
+        pre.read(L, R);
+        pre.push(L, R);
+        L = pre.l;
+        R = pre.r;
+      }
+      lo0 += damping * (line0[i0] - lo0);
+      lo1 += damping * (line1[i1] - lo1);
+      lo2 += damping * (line2[i2] - lo2);
+      lo3 += damping * (line3[i3] - lo3);
+      const a = lo0 + lo1,
+        b = lo0 - lo1,
+        c = lo2 + lo3,
+        d = lo2 - lo3;
+      line0[i0] = 0.5 * L + g0 * (a + c);
+      line1[i1] = 0.5 * R + g1 * (b + d);
+      line2[i2] = 0.5 * L + g2 * (a - c);
+      line3[i3] = -0.5 * R + g3 * (b - d);
       if (gap) {
-        const state = Math.abs(a) + Math.abs(b) + Math.abs(c) + Math.abs(d);
+        const state = Math.abs(a) + Math.abs(b) + Math.abs(c) + Math.abs(d) + Math.abs(L) + Math.abs(R);
         quiet = state + Math.abs(l[i]) + Math.abs(r[i]) < 1e-30 ? quiet + 1 : 0;
       }
-      for (let j = 0; j < 4; j++) if (++p[j] === lines[j].length) p[j] = 0;
-      const wet = mix.next();
-      l[i] += ((b + c) * 0.5 - l[i]) * wet;
-      r[i] += ((a - d) * 0.5 - r[i]) * wet;
+      if (++i0 === line0.length) i0 = 0;
+      if (++i1 === line1.length) i1 = 0;
+      if (++i2 === line2.length) i2 = 0;
+      if (++i3 === line3.length) i3 = 0;
+      const wet = mix.next(),
+        u = (b + c) * 0.5,
+        v = (a - d) * 0.5,
+        side = (u - v) * width;
+      l[i] += (u + side - l[i]) * wet;
+      r[i] += (v - side - r[i]) * wet;
     }
+    p[0] = i0;
+    p[1] = i1;
+    p[2] = i2;
+    p[3] = i3;
+    x[0] = lo0;
+    x[1] = lo1;
+    x[2] = lo2;
+    x[3] = lo3;
     this.quiet = quiet;
   }
 }
 
-const bypass = newStrip().fx;
-export const hasInsert = (f: Insert) =>
-  !!(f.enabled && (f.highpass || f.bass || f.mid || f.treble || f.ratio > 1 || f.makeup || f.room || f.echo));
+const dbUnit = Math.LN10 / 20;
+const compMix = (f: ResolvedInsert) => (f.enabled && f.compressorOn ? f.blend * 0.01 : 0);
+const echoMix = (f: ResolvedInsert) => (f.enabled && f.echoOn ? f.echo * 0.01 : 0);
+const roomMix = (f: ResolvedInsert) => (f.enabled && f.reverbOn ? f.room * 0.01 : 0);
+const delayTime = (f: ResolvedInsert, rate: number) => Math.max(1, Math.round((f.delayMs * rate) / 1000));
+export function hasInsert(f: Insert, curves?: Strip['curves']) {
+  if (curves) for (const key in curves) if (curves[key]?.length && isInsertParameter(key)) return true;
+  for (let i = 0; i < insertIds.length; i++) if (applied(f, insertIds[i])) return true;
+  return false;
+}
 
 export class Rack {
   private left: Filter[] = [];
   private right: Filter[] = [];
   private echo?: Echo;
   private room?: Room;
-  private fx: Insert;
+  private fx: ResolvedInsert;
+  private active = false;
   private reduction = 0;
   private attack = 0;
   private release = 0;
+  private threshold = 0;
   private knee = 0;
+  private engage = 0;
   private makeup = new Ramp();
+  private blend = new Ramp();
   private echoMix = new Ramp();
   private roomMix = new Ramp();
   private morph = 0;
@@ -222,43 +355,51 @@ export class Rack {
   private a?: Samples;
   private b?: Samples;
   private readonly transition: number;
+  private motion?: InsertAutomation;
+  private movingEQ?: MovingEQ;
+  private goal?: ResolvedInsert;
+  private next = -Infinity;
+  probe?: RackProbe;
+  get observing() {
+    return !!this.probe;
+  }
 
-  constructor(private rate: number) {
+  constructor(readonly rate: number) {
     this.transition = Math.round(rate * 0.008);
   }
 
   reset() {
-    const fx = this.fx;
     this.morph = 0;
+    this.next = -Infinity;
     this.reduction = 0;
+    this.movingEQ?.reset();
     for (let i = 0; i < this.left.length; i++) {
       this.left[i].x = this.left[i].y = this.right[i].x = this.right[i].y = 0;
     }
     this.makeup.set(this.makeup.target, 0);
+    this.blend.set(this.blend.target, 0);
     this.echoMix.set(this.echoMix.target, 0);
     this.roomMix.set(this.roomMix.target, 0);
-    if (fx.echo) this.echo.reset(Math.max(1, Math.round((this.rate * fx.delayMs) / 1000)));
-    else this.echo = undefined;
-    if (fx.room) this.room.reset();
-    else this.room = undefined;
-    return hasInsert(fx);
+    if (!this.echoMix.target && !this.motion?.echo) this.echo = undefined;
+    if (!this.roomMix.target && !this.motion?.reverb) this.room = undefined;
+    this.echo?.reset();
+    this.room?.reset();
+    return this.active;
   }
-
-  configure(input: Insert, reset = false) {
-    const fx = input.enabled ? input : bypass;
-    const duration = reset ? 0 : this.transition;
-    this.fx = fx;
-    const bands: Band[] = [
-      { type: 'highpass', enabled: !!fx.highpass, hz: fx.highpass, gain: 0, q: Math.SQRT1_2 },
-      { type: 'lowShelf', enabled: true, hz: 130, gain: fx.bass, q: Math.SQRT1_2 },
-      { type: 'bell', enabled: true, hz: fx.midHz, gain: fx.mid, q: 1 },
-      { type: 'highShelf', enabled: true, hz: 6500, gain: fx.treble, q: Math.SQRT1_2 },
-    ];
-    const filters = coefficients({ kind: 'eq', phase: 'low', amount: 100, bands }, this.rate);
+  private configureEQ(f: ResolvedInsert, duration: number, curves?: Strip['curves']) {
+    if (this.motion?.eq) {
+      this.movingEQ ??= new MovingEQ();
+      this.movingEQ.configure(f, this.rate, curves);
+      this.morph = 0;
+      this.left = this.right = [];
+      return;
+    }
+    this.movingEQ = undefined;
+    const filters = applied(f, 'eq') ? coefficients(eqFor(f), this.rate) : [];
     const changed =
       filters.length !== this.left.length ||
       filters.some((values, i) => values.some((v, j) => v !== this.left[i].values[j]));
-    if (reset || changed) {
+    if (!duration || changed) {
       if (duration) {
         this.oldLeft = this.left;
         this.oldRight = this.right;
@@ -269,33 +410,55 @@ export class Rack {
       this.left = filters.map((c) => new Filter(c));
       this.right = filters.map((c) => new Filter(c));
     }
-    if (reset) this.reduction = 0;
-    this.attack = 1 - Math.exp(-1000 / (this.rate * fx.attack));
-    this.release = 1 - Math.exp(-1000 / (this.rate * fx.release));
-    this.knee = dbToGain(fx.threshold);
-    this.makeup.set(dbToGain(fx.makeup), duration);
-    this.echoMix.set(fx.echo * 0.01, duration);
-    this.roomMix.set(fx.room * 0.01, duration);
-    const delay = Math.max(1, Math.round((this.rate * fx.delayMs) / 1000));
-    if (reset) this.echo = this.room = undefined;
-    if (fx.echo) {
-      if (!this.echo) this.echo = new Echo(this.rate, delay);
-      else this.echo.move(delay, duration);
+  }
+  private dynamics(f: ResolvedInsert) {
+    this.attack = 1 - Math.exp(-1000 / (this.rate * f.attack));
+    this.release = 1 - Math.exp(-1000 / (this.rate * f.release));
+    this.threshold = dbToGain(f.threshold);
+    this.knee = f.knee * dbUnit * 0.5;
+    this.engage = this.threshold * Math.exp(-this.knee);
+  }
+  configure(input: Insert, reset = false, curves?: Strip['curves']) {
+    const f = (this.fx = resolveInsert(input));
+    const duration = reset ? 0 : this.transition;
+    this.active = hasInsert(input, curves);
+    const motion = curves && this.active ? new InsertAutomation(curves, this.rate) : undefined;
+    this.motion = motion?.active ? motion : undefined;
+    this.goal = this.motion ? { ...f } : undefined;
+    this.next = -Infinity;
+    this.configureEQ(f, duration, curves);
+    if (reset) {
+      this.reduction = 0;
+      this.movingEQ?.reset();
+      this.echo = this.room = undefined;
     }
-    if (fx.room) {
-      if (!this.room) this.room = new Room(this.rate, fx.decay);
-      else this.room.setDecay(fx.decay);
+    this.dynamics(f);
+    this.makeup.set(dbToGain(f.makeup), duration);
+    this.blend.set(compMix(f), duration);
+    this.echoMix.set(echoMix(f), duration);
+    this.roomMix.set(roomMix(f), duration);
+    if (this.echoMix.target || this.motion?.wetDelay || (this.motion?.echo && f.echo)) {
+      const delay = delayTime(f, this.rate);
+      if (!this.echo) this.echo = new Echo(this.rate, delay);
+      else this.echo.line.move(delay, duration);
+    }
+    if (this.roomMix.target || this.motion?.wetRoom || (this.motion?.reverb && f.room)) {
+      const preDelayMoves = !!curves?.['fx.predelay']?.length;
+      if (!this.room) this.room = new Room(this.rate, f, preDelayMoves);
+      else this.room.configure(f, duration, preDelayMoves);
     }
   }
+
   // Called only during gaps in a lane. Sleep once all filters, controls
-  // and delay lines have drained, never at an arbitrary timeout. The
-  // residual cutoff matches the biquad's denormal guard (−600 dB).
+  // and delay lines have drained, never at an arbitrary timeout.
   get ringing() {
     if (
       this.echo?.ringing ||
       this.room?.ringing ||
+      this.movingEQ?.ringing ||
       this.morph ||
       this.makeup.moving ||
+      this.blend.moving ||
       this.echoMix.moving ||
       this.roomMix.moving ||
       this.reduction > 1e-30
@@ -306,54 +469,144 @@ export class Rack {
     }
     return false;
   }
-  process(l: Samples, r: Samples, n: number, gap = false) {
-    const f = this.fx;
-    const transitioning = Math.min(n, this.morph);
+  private filter(l: Samples, r: Samples, start: number, end: number) {
+    if (this.movingEQ) {
+      this.movingEQ.apply(l, r, start, end);
+      return;
+    }
+    const transitioning = Math.min(end - start, this.morph);
     if (transitioning) {
       for (let j = 0; j < transitioning; j++) {
-        this.a[j] = l[j];
-        this.b[j] = r[j];
+        this.a[j] = l[start + j];
+        this.b[j] = r[start + j];
       }
-      for (let j = 0; j < this.oldLeft.length; j++) {
+      for (let j = 0; j < this.oldLeft.length; j++)
         this.oldLeft[j].apply(this.oldRight[j], this.a, this.b, transitioning);
-      }
     }
-    for (let j = 0; j < this.left.length; j++) {
-      this.left[j].apply(this.right[j], l, r, n);
-    }
+    for (let j = 0; j < this.left.length; j++) this.left[j].apply(this.right[j], l, r, end, start);
     for (let j = 0; j < transitioning; j++) {
       const prior = this.morph-- / this.transition;
-      l[j] += (this.a[j] - l[j]) * prior;
-      r[j] += (this.b[j] - r[j]) * prior;
+      l[start + j] += (this.a[j] - l[start + j]) * prior;
+      r[start + j] += (this.b[j] - r[start + j]) * prior;
     }
-    // Link the detector, so an off-centre transient cannot move the image.
-    // Zero look-ahead keeps a parallel dry bus phase-aligned.
+  }
+
+  // A stereo-linked, feed-forward detector. Use natural log gain in the
+  // envelope. A quadratic knee joins the two straight dB slopes with a
+  // continuous first derivative. No look-ahead or delay on parallel paths.
+  private compress(l: Samples, r: Samples, start: number, end: number) {
+    const f = this.fx;
+    const makeup = this.makeup,
+      blend = this.blend;
+    if (!blend.target && !blend.value) {
+      this.reduction = 0;
+      makeup.set(makeup.target, 0);
+      return;
+    }
     if (f.ratio > 1 || this.reduction > 1e-8) {
       const slope = 1 - 1 / f.ratio;
       let reduction = this.reduction;
-      for (let i = 0; i < n; i++) {
+      const knee = this.knee;
+      const full = blend.value === 1 && !blend.moving;
+      for (let i = start; i < end; i++) {
         const peak = Math.max(Math.abs(l[i]), Math.abs(r[i]));
-        const target = peak > this.knee ? slope * Math.log(peak / this.knee) : 0;
+        let target = 0;
+        if (peak > this.engage) {
+          const x = Math.log(peak / this.threshold);
+          target = slope * (knee && x < knee ? ((x + knee) * (x + knee)) / (4 * knee) : x);
+        }
         reduction += (target - reduction) * (target > reduction ? this.attack : this.release);
-        const gain = Math.exp(-reduction) * this.makeup.next();
-        l[i] *= gain;
-        r[i] *= gain;
+        const gain = Math.exp(-reduction) * makeup.next();
+        const amount = full ? gain : 1 + (gain - 1) * blend.next();
+        l[i] *= amount;
+        r[i] *= amount;
       }
       this.reduction = reduction;
-    } else if (this.makeup.value !== 1 || this.makeup.target !== 1) {
-      for (let i = 0; i < n; i++) {
-        const gain = this.makeup.next();
-        l[i] *= gain;
-        r[i] *= gain;
+    } else {
+      this.reduction = 0;
+      if (makeup.value !== 1 || makeup.target !== 1 || blend.moving) {
+        for (let i = start; i < end; i++) {
+          const gain = makeup.next(),
+            wet = blend.next();
+          const value = wet === 1 ? gain : 1 + (gain - 1) * wet;
+          l[i] *= value;
+          r[i] *= value;
+        }
       }
     }
-    if (this.echo) {
-      this.echo.apply(l, r, n, this.echoMix, f.feedback * 0.01, gap);
-      if (!f.echo && !this.echoMix.value) this.echo = undefined;
+  }
+
+  private run(l: Samples, r: Samples, start: number, end: number, gap: boolean) {
+    const probe = this.probe,
+      order = this.fx.order;
+    for (let k = 0; k < order.length; k++) {
+      const id = order[k],
+        watch = probe?.target.insert === id;
+      if (watch) probe.capture(l, r, start, end, false);
+      switch (id) {
+        case 'eq':
+          this.filter(l, r, start, end);
+          break;
+        case 'compressor':
+          this.compress(l, r, start, end);
+          break;
+        case 'echo':
+          if (this.echo) {
+            this.echo.apply(l, r, start, end, this.echoMix, this.fx, gap);
+            if (!this.echoMix.target && !this.echoMix.value && !this.motion?.echo) this.echo = undefined;
+          }
+          break;
+        case 'reverb':
+          if (this.room) {
+            this.room.apply(l, r, start, end, this.roomMix, this.fx, gap);
+            if (!this.roomMix.target && !this.roomMix.value && !this.motion?.reverb) this.room = undefined;
+          }
+          break;
+      }
+      if (watch)
+        probe.capture(
+          l,
+          r,
+          start,
+          end,
+          true,
+          id === 'compressor' ? this.reduction / dbUnit : 0,
+          this.motion ? this.fx : undefined,
+        );
     }
-    if (this.room) {
-      this.room.apply(l, r, n, this.roomMix, gap);
-      if (!f.room && !this.roomMix.value) this.room = undefined;
+  }
+  private move(frame: number) {
+    const f = this.fx,
+      to = this.goal,
+      m = this.motion;
+    const n = m.segment(frame, f, to, this.next === frame);
+    this.movingEQ?.segment(f, to, this.rate, n, m.fade.eq - frame, this.next === frame);
+    if (m.compressor) {
+      this.dynamics(f);
+      this.makeup.between(dbToGain(f.makeup), dbToGain(to.makeup), n);
+      this.blend.automate(compMix(f), compMix(to), n, m.fade.compressor - frame);
+    }
+    if (m.echo && this.echo) {
+      this.echoMix.automate(echoMix(f), echoMix(to), n, m.fade.echo - frame);
+      this.echo.line.between((f.delayMs * this.rate) / 1000, (to.delayMs * this.rate) / 1000, n);
+    }
+    if (m.reverb && this.room) {
+      this.roomMix.automate(roomMix(f), roomMix(to), n, m.fade.reverb - frame);
+      this.room.between(f, to, n);
+    }
+  }
+  process(l: Samples, r: Samples, n: number, gap = false, time = 0) {
+    if (!this.motion) {
+      this.run(l, r, 0, n, gap);
+      return;
+    }
+    let frame = time;
+    const stop = time + n;
+    while (frame < stop) {
+      if (this.next !== frame || frame >= this.motion.through) this.move(frame);
+      this.next = Math.min(stop, this.motion.through);
+      this.run(l, r, frame - time, this.next - time, gap);
+      frame = this.next;
     }
   }
 }

@@ -1,15 +1,22 @@
 // Times in the document are seconds. Only the render plan uses device frames.
 // A clip is a window on an Editor document. It never owns or modifies PCM.
 import type { PcmAudio } from '../dsp/pcm';
+import type { VideoSource } from '../importAudio';
+import type { VideoLane } from './video';
+import type { RackOptions } from './rack';
+import { newInstrument, type InstrumentState } from './instrument';
+import { stretchFrames, type Stretch } from '../processors/warp';
 
 export const MASTER = 'master';
 export const mutedDb = -90;
 export const maxTime = 24 * 3600;
 export const palette = ['#1545c0', '#cc3040', '#ad7200', '#008365', '#8245bb', '#078491', '#bb5414', '#ad387a'];
-export type Kind = 'audio' | 'bus' | 'aux' | 'master';
-export type Automation = 'gain' | 'pan';
+export type Kind = 'audio' | 'instrument' | 'bus' | 'aux' | 'master';
+// Stable parameter keys (including the target channel id for a send) keep
+// curves attached when slots, returns or tracks are reordered.
+export type Automation = string;
 export type Point = { time: number; value: number };
-export type Insert = {
+export type Insert = RackOptions & {
   enabled: boolean;
   highpass: number;
   bass: number;
@@ -35,9 +42,15 @@ export type Strip = {
   curves: Record<Automation, Point[]>;
 };
 export type Send = { to: string; gain: number; pre: boolean };
+// Source window in seconds. Once stretched, trims and cuts address the
+// virtual output and can share it without duplicating the source audio.
+export type ClipWarp = Stretch & { sourceStart: number; sourceLength: number };
 export type Track = {
   id: string;
   kind: Kind;
+  channels?: 1 | 2;
+  instrument?: InstrumentState;
+  warp?: ClipWarp;
   // Document that originally generated this lane. Other documents can
   // also be placed on the lane, e.g. another take recorded while armed.
   source?: number;
@@ -55,10 +68,12 @@ export type Track = {
   edited?: Strip;
   live: boolean;
 };
+export type FadePhase = { elapsed: number; duration: number };
 export type Clip = {
   id: string;
   track: string;
   source: number;
+  warp?: ClipWarp;
   start: number;
   offset: number;
   // Null follows the end of the current edit, including longer edits.
@@ -66,6 +81,10 @@ export type Clip = {
   gain: number;
   fadeIn: number;
   fadeOut: number;
+  // Slices expose the visible fade times to the inspector, but retain the
+  // parent envelope clock until the user draws a new fade at that edge.
+  fadeInPhase?: FadePhase;
+  fadeOutPhase?: FadePhase;
   muted: boolean;
 };
 export type Region = { start: number; end: number };
@@ -73,6 +92,7 @@ export type Marker = { id: string; name: string; time: number };
 export type Project = {
   tracks: Track[];
   clips: Clip[];
+  videos?: VideoLane[];
   bpm: number;
   beats: number;
   snap: number;
@@ -88,6 +108,7 @@ export type Media = {
   name: string;
   color: string;
   buffer: PcmAudio;
+  video?: VideoSource;
   version: string;
   print?: Print;
 };
@@ -142,7 +163,10 @@ export function newTrack(kind: Kind, n: number, name?: string, color?: string, s
     id: master ? MASTER : crypto.randomUUID(),
     kind,
     source,
-    name: name || (master ? 'Master' : { audio: 'Audio', bus: 'Bus', aux: 'Aux' }[kind] + ' ' + n),
+    ...(kind === 'instrument' && { instrument: newInstrument() }),
+    name:
+      name ||
+      (master ? 'Master' : { audio: 'Audio', instrument: 'Instrument', bus: 'Bus', aux: 'Aux' }[kind] + ' ' + n),
     color:
       color ||
       (master
@@ -191,7 +215,10 @@ export function newProject(): Project {
   };
 }
 export function addTrack(p: Project, t: Track) {
-  const index = p.tracks.findIndex((v) => v.kind === 'master' || (t.kind === 'audio' && v.kind !== 'audio'));
+  const input = t.kind === 'audio' || t.kind === 'instrument';
+  const index = p.tracks.findIndex(
+    (v) => v.kind === 'master' || (input && v.kind !== 'audio' && v.kind !== 'instrument'),
+  );
   return { ...p, tracks: [...p.tracks.slice(0, index), t, ...p.tracks.slice(index)] };
 }
 export function removeTrack(p: Project, id: string): Project {
@@ -201,15 +228,36 @@ export function removeTrack(p: Project, id: string): Project {
     clips: p.clips.filter((c) => c.track !== id),
     tracks: p.tracks
       .filter((t) => t.id !== id)
-      .map((t) => ({
-        ...t,
-        output: t.output === id ? MASTER : t.output,
-        sends: t.sends.filter((s) => s.to !== id),
-      })),
+      .map((t) =>
+        pruneSends({
+          ...t,
+          output: t.output === id ? MASTER : t.output,
+          sends: t.sends.filter((s) => s.to !== id),
+        }),
+      ),
   };
 }
+// A lane belongs to the destination, even if other sends change order.
+// Removing it must not leave a dangling reference in the session file.
+function pruneSends(t: Track): Track {
+  const keep = (strip: Strip) => {
+    const drop = Object.keys(strip.curves).filter(
+      (k) => k.startsWith('send.') && !t.sends.some((s) => k.startsWith('send.' + s.to + '.')),
+    );
+    if (!drop.length) return strip;
+    const curves = { ...strip.curves };
+    for (const k of drop) delete curves[k];
+    return { ...strip, curves };
+  };
+  return { ...t, mix: keep(t.mix), ...(t.edited && { edited: keep(t.edited) }) };
+}
 export function changeTrack(p: Project, id: string, delta: Partial<Track>): Project {
-  return { ...p, tracks: p.tracks.map((t) => (t.id === id ? { ...t, ...delta } : t)) };
+  return {
+    ...p,
+    tracks: p.tracks.map((t) =>
+      t.id === id ? (delta.sends ? pruneSends({ ...t, ...delta }) : { ...t, ...delta }) : t,
+    ),
+  };
 }
 export function printFor(t: Track, lib: Library) {
   if (t.kind === 'audio') return;
@@ -218,14 +266,51 @@ export function printFor(t: Track, lib: Library) {
 export function editedSource(t: Track, lib: Library) {
   if (t.live) return;
   const m = printFor(t, lib);
-  if (m && (m.print.edited || m.print.base !== m.version)) return m;
+  if (m && (m.print.edited || m.print.base !== m.version || (t.kind !== 'instrument' && t.warp))) return m;
 }
 export function stripFor(t: Track, lib: Library) {
   return editedSource(t, lib) ? (t.edited ?? newStrip()) : t.mix;
 }
-export function clipLength(clip: Clip, lib: Library) {
+export function warpWindow(warp: ClipWarp, buffer: PcmAudio) {
+  const rate = buffer.sampleRate;
+  const start = Math.min(buffer.length, Math.round(warp.sourceStart * rate));
+  const count = Math.max(0, Math.min(buffer.length - start, Math.round(warp.sourceLength * rate)));
+  const output = count ? stretchFrames(warp, count) : 0;
+  return { start, count, output, rate };
+}
+export function clipSourceDuration(clip: Pick<Clip, 'source' | 'warp'>, lib: Library) {
   const buffer = lib.get(clip.source)?.buffer;
-  return Math.max(0, Math.min(clip.length ?? Infinity, (buffer?.duration ?? 0) - clip.offset));
+  if (!buffer) return 0;
+  if (!clip.warp) return buffer.duration;
+  return warpWindow(clip.warp, buffer).output / buffer.sampleRate;
+}
+export function clipLength(clip: Clip, lib: Library) {
+  return Math.max(0, Math.min(clip.length ?? Infinity, clipSourceDuration(clip, lib) - clip.offset));
+}
+export function sliceClip(c: Clip, end: number, a: number, b: number, id: string): Clip {
+  const length = b - a;
+  function section(fade: number, clock: FadePhase | undefined, cut: number) {
+    const remaining = Math.max(0, Math.min(fade, end - c.start) - cut);
+    const visible = Math.min(length, remaining);
+    if (!visible || (!clock && !cut && remaining <= length)) return { visible };
+    return {
+      visible,
+      clock: { duration: clock?.duration ?? Math.min(fade, end - c.start), elapsed: (clock?.elapsed ?? 0) + cut },
+    };
+  }
+  const attack = section(c.fadeIn, c.fadeInPhase, a - c.start);
+  const release = section(c.fadeOut, c.fadeOutPhase, end - b);
+  return {
+    ...c,
+    id,
+    start: a,
+    offset: c.offset + (a - c.start),
+    length: b === end && c.length === null ? null : length,
+    fadeIn: attack.visible,
+    fadeOut: release.visible,
+    fadeInPhase: attack.clock,
+    fadeOutPhase: release.clock,
+  };
 }
 export function splitClip(p: Project, lib: Library, id: string, time: number) {
   const clip = p.clips.find((c) => c.id === id);
@@ -234,21 +319,12 @@ export function splitClip(p: Project, lib: Library, id: string, time: number) {
     second = clipLength(clip, lib) - first;
   if (first < 1 / lib.get(clip.source).buffer.sampleRate || second < 1 / lib.get(clip.source).buffer.sampleRate)
     return p;
-  const right = {
-    ...clip,
-    id: crypto.randomUUID(),
-    start: time,
-    offset: clip.offset + first,
-    length: clip.length === null ? null : second,
-    fadeIn: 0,
-    fadeOut: Math.min(clip.fadeOut, second),
-  };
+  const end = clip.start + clipLength(clip, lib);
+  const left = sliceClip(clip, end, clip.start, time, clip.id);
+  const right = sliceClip(clip, end, time, end, crypto.randomUUID());
   return {
     ...p,
-    clips: [
-      ...p.clips.map((c) => (c === clip ? { ...c, length: first, fadeIn: Math.min(c.fadeIn, first), fadeOut: 0 } : c)),
-      right,
-    ],
+    clips: [...p.clips.map((c) => (c === clip ? left : c)), right],
   };
 }
 export function trimClip(clip: Clip, lib: Library, edge: 'left' | 'right', time: number) {
@@ -264,7 +340,7 @@ export function trimClip(clip: Clip, lib: Library, edge: 'left' | 'right', time:
       length: clip.length === null ? null : end - start,
     };
   }
-  const available = buffer.duration - clip.offset;
+  const available = clipSourceDuration(clip, lib) - clip.offset;
   const length = clamp(time - clip.start, min, available);
   return { ...clip, length: length >= available ? null : length };
 }
@@ -296,22 +372,15 @@ export function punchLane(
     const left = start - c.start >= halfSample;
     if (left) {
       const overlap = Math.min(stop - start, fade);
-      const length = start - c.start + overlap;
-      clips.push({ ...c, length, fadeIn: Math.min(c.fadeIn, length), fadeOut: overlap });
+      const before = sliceClip(c, stop, c.start, start + overlap, c.id);
+      clips.push(overlap ? { ...before, fadeOut: overlap, fadeOutPhase: undefined } : before);
       if (!c.muted) fadeIn = Math.max(fadeIn, overlap);
     }
     if (stop - end >= halfSample) {
       const overlap = Math.min(end - c.start, fade);
       const at = end - overlap;
-      clips.push({
-        ...c,
-        id: left ? crypto.randomUUID() : c.id,
-        start: at,
-        offset: c.offset + (at - c.start),
-        length: c.length === null ? null : stop - at,
-        fadeIn: overlap,
-        fadeOut: Math.min(c.fadeOut, stop - at),
-      });
+      const after = sliceClip(c, stop, at, stop, left ? crypto.randomUUID() : c.id);
+      clips.push(overlap ? { ...after, fadeIn: overlap, fadeInPhase: undefined } : after);
       if (!c.muted) fadeOut = Math.max(fadeOut, overlap);
     }
   }

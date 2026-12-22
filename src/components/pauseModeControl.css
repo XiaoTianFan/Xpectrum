@@ -1,0 +1,98 @@
+.transport .pause-position {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  min-height: 42px;
+  border-radius: 7px;
+  color: #54504d;
+}
+.transport .pause-position:hover {
+  background: #e6e3de;
+}
+.transport .pause-position[data-mode='return'] {
+  color: var(--color-brand-blue);
+  background: #e0e6f6;
+}
+.pause-position-dialog {
+  width: min(330px, 94vw);
+}
+.transport .pause-position-dialog .pause-choice {
+  display: grid;
+  grid-template-columns: 24px 1fr 20px;
+  text-align: left;
+  gap: 10px;
+  align-items: center;
+  background: white;
+  border: 1px solid var(--color-surface-border);
+  width: 100%;
+  padding: 10px 12px;
+  margin-top: 5px;
+  line-height: 1.35;
+  font-size: 14px;
+  font-weight: 700;
+  border-radius: 6px;
+}
+.transport .pause-position-dialog .pause-choice[aria-pressed='true'] {
+  color: white;
+  border-color: var(--color-brand-blue);
+  background: var(--color-brand-blue);
+}
+@media (max-width: 460px), (min-width: 640px) and (max-width: 860px) {
+  .transport .transport-controls {
+    gap: 0;
+  }
+}
+@media (max-width: 359px), (max-height: 500px) and (min-width: 550px) and (max-width: 639px) {
+  .transport .transport-controls > button:not(.rounded-full) {
+    width: 36px;
+    min-width: 36px;
+  }
+  .console-transport .console-buttons > button:not(.blue-play) {
+    min-width: 36px;
+    width: 36px;
+  }
+  .console-transport .console-buttons > button.studio-link {
+    width: auto;
+  }
+}
+@media (max-width: 379px) {
+  .transport.console-transport {
+    padding-inline: 6px;
+    column-gap: 4px;
+  }
+  .console-transport .console-buttons {
+    gap: 0;
+  }
+  .console-transport .console-volume button {
+    min-width: 34px;
+  }
+}
+@media (min-width: 391px) and (max-width: 430px) {
+  .transport .volume-control {
+    flex-direction: column;
+    gap: 0;
+  }
+  .transport .volume-value {
+    flex-direction: row;
+    min-height: 22px;
+    gap: 3px;
+  }
+  .transport .volume-control > input {
+    height: 24px;
+    max-width: 100%;
+  }
+}
+@media (min-width: 550px) and (max-width: 575px) and (min-height: 501px) {
+  .transport.has-audition .volume-control {
+    flex-direction: column;
+    gap: 0;
+  }
+  .transport.has-audition .volume-value {
+    flex-direction: row;
+    min-height: 22px;
+  }
+  .transport.has-audition .volume-control > input {
+    height: 24px;
+    max-width: 100%;
+  }
+}

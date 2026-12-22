@@ -14,6 +14,12 @@ const file = (name, duration = 3, rate = 48000) => ({
   mimeType: 'audio/wav',
   buffer: wav(duration, 1, rate),
 });
+async function addTrack(button, kind) {
+  await button('Add tracks').click();
+  await button(kind).click();
+  await button('Add 1 track').click();
+}
+
 async function workspace(t, touch = false) {
   const { url, requests } = await distribution(t, false);
   const dir = await mkdtemp(join(tmpdir(), 'xpectrum-console-'));
@@ -141,8 +147,8 @@ test('Open, check, cancel, retry and record into Editor on a touch screen', asyn
 test('closing the last file keeps a recording setup and its audio-free template can capture another take', async (t) => {
   const { page, button, load, download, save, states } = await workspace(t);
   await load(file('Lead'));
-  await button('Bus').click();
-  await button('Aux').click();
+  await addTrack(button, 'Bus');
+  await addTrack(button, 'Aux');
   await button('Arm Lead').click();
   await page.getByLabel('Output · Lead', { exact: true }).selectOption({ label: 'Bus 1' });
   await button('Open another').click();
@@ -273,8 +279,8 @@ test('Editor return feeds a bus exactly once and the saved session can switch ba
   const { page, button, load, save, download } = await workspace(t);
   const input = file('Flute', 3.7);
   await load(input);
-  await button('Bus').click();
-  await button('Aux').click();
+  await addTrack(button, 'Bus');
+  await addTrack(button, 'Aux');
   await page.getByLabel('Output · Flute').selectOption({ label: 'Bus 1' });
   await button('Edit Bus 1 in Editor').click();
   await page.locator('.print-status').waitFor();
@@ -460,7 +466,7 @@ test('editing and live metering follow the active transport without microphone c
   assert.equal(await clips.count(), 3);
   await range();
   await button('Loop').click();
-  await button('Aux').click();
+  await addTrack(button, 'Aux');
   await button('Sends · Voice').click();
   await button('Add send').click();
   await button('Done').click();
@@ -498,11 +504,14 @@ test('group touch edits keep timing and automation values survive session save',
   await control.tap();
   await control.tap();
   await page.waitForFunction(() => document.querySelector('[aria-label="Low cut value"]').value === '0');
-  await button('Automation').tap();
+  await page.getByRole('dialog').getByRole('button', { name: 'Automation', exact: true }).tap();
   await button('Draw gain').tap();
-  await page.locator('.automation-lane').tap({ position: { x: 56, y: 26 } });
-  await button('Track settings · Voice').tap();
-  await button('Automation').tap();
+  await page
+    .locator('.automation-lane')
+    .first()
+    .tap({ position: { x: 56, y: 26 } });
+  await button('Channel settings · Voice').tap();
+  await page.getByRole('dialog').getByRole('button', { name: 'Automation', exact: true }).tap();
   for (const [label, value] of [
     ['Time of gain point 1', '2.125'],
     ['Value of gain point 1', '-4.5'],
@@ -806,4 +815,433 @@ test('mixed-rate playback matches the float mixdown even if the conversion helpe
   for (let offset = 0; offset < heard.length; offset += 4)
     peak = Math.max(peak, Math.abs(heard.readFloatLE(offset) - pcm.readFloatLE(offset)));
   assert.ok(peak < 1e-6, 'Live and offline paths differed by ' + peak);
+});
+
+test('batch tracks, output lanes and per-parameter automation edits share one history and survive reload', async (t) => {
+  const { page, button, load, save } = await workspace(t);
+  await load(file('Voice', 6));
+  await button('Add mixer tracks').click();
+  const form = page.getByRole('dialog', { name: 'Add tracks' });
+  await form.getByRole('button', { name: 'Audio', exact: true }).click();
+  await form.getByLabel('Number of tracks').fill('3');
+  await form.getByLabel('Channels').selectOption('1');
+  await form.getByLabel('Track name').fill('Room');
+  await button('Add 3 tracks').click();
+  const lanes = page.locator('[data-track-id]');
+  assert.equal(await lanes.count(), 5);
+  await page.keyboard.press('Control+z');
+  assert.equal(await lanes.count(), 2);
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal(await lanes.count(), 5);
+  await addTrack(button, 'Bus');
+  await addTrack(button, 'Aux');
+  assert.equal(await lanes.count(), 7);
+  await button('Automation').first().click();
+  const picker = page.getByLabel('Automation parameter · Aux 1');
+  await picker.selectOption('pan');
+  const lane = page.locator('[aria-label="pan automation for Aux 1"]');
+  await lane.scrollIntoViewIfNeeded();
+  const box = await lane.boundingBox();
+  const point = (a, b) => [box.x + box.width * a, box.y + box.height * b];
+  await button('Draw straight line').click();
+  await page.mouse.move(...point(0.1, 0.24));
+  await page.mouse.down();
+  await page.mouse.move(...point(0.54, 0.81), { steps: 7 });
+  await page.mouse.up();
+  const dots = lane.locator('[data-point]');
+  await dots.nth(1).waitFor();
+  assert.equal(await dots.count(), 2);
+  await page.keyboard.press('Control+z');
+  assert.equal(await dots.count(), 0);
+  await page.keyboard.press('Control+Shift+z');
+  await button('Add or move points').click();
+  const xy = await dots.first().boundingBox();
+  await page.mouse.move(xy.x + xy.width / 2, xy.y + xy.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(...point(0.18, 0.31), { steps: 4 });
+  await page.mouse.up();
+  await button('Draw freehand').click();
+  await page.mouse.move(...point(0.6, 0.27));
+  await page.mouse.down();
+  await page.mouse.move(...point(0.65, 0.7), { steps: 6 });
+  await page.mouse.move(...point(0.72, 0.36), { steps: 6 });
+  await page.mouse.up();
+  const curveCount = await dots.count();
+  assert.ok(curveCount > 3);
+  await button('Erase points').click();
+  await page.mouse.move(...point(0.57, 0.5));
+  await page.mouse.down();
+  await page.mouse.move(...point(0.79, 0.55), { steps: 6 });
+  await page.mouse.up();
+  assert.equal(await dots.count(), 2);
+  await page.keyboard.press('Control+z');
+  assert.equal(await dots.count(), curveCount);
+  const { project, data } = await save();
+  assert.deepEqual(
+    project.tracks.slice(1, 4).map((t) => [t.name, t.channels, t.input]),
+    [
+      ['Room 1', 1, '0'],
+      ['Room 2', 1, '0'],
+      ['Room 3', 1, '0'],
+    ],
+  );
+  const points = project.tracks.find((t) => t.kind === 'aux').mix.curves.pan;
+  assert.equal(points.length, curveCount);
+  assert.ok(points[0].time > 0.85 && points[0].time < 1.34);
+  assert.ok(points[0].value > points[1].value);
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({ name: 'Console.xpectrum', mimeType: 'application/octet-stream', buffer: data });
+  await page.locator('.import-progress').waitFor({ state: 'hidden' });
+  await button('Automation').first().click();
+  await picker.selectOption('pan');
+  await dots.nth(curveCount - 1).waitFor();
+  assert.equal(await dots.count(), curveCount);
+});
+
+test('touch region hold, independent ruler range, immediate clip moves, rollback on pinch and both zoom axes', async (t) => {
+  const { page: p, button: btn, load } = await workspace(t, true);
+  const wait = (ms) => p.waitForTimeout(ms);
+  await load(file('Voice', 8), file('Guide', 8));
+  await btn('Add tracks').waitFor();
+  const cdp = await p.context().newCDPSession(p);
+  const touch = (type, ...points) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type: 'touch' + type,
+      touchPoints: points.map(([x, y], id) => ({ id: id + 1, x, y })),
+    });
+  const lanes = p.locator('[data-track-id] .arrange-lane');
+  const r = await p.locator('.time-ruler').boundingBox();
+  await touch('Start', [r.x + r.width * 0.38, r.y + 20]);
+  await touch('Move', [r.x + r.width * 0.6, r.y + 20]);
+  await touch('End');
+  await wait(100);
+  const range = p.locator('.range-edit');
+  const old = await range.innerText();
+  const row = await lanes.nth(0).boundingBox();
+  const y2 = await lanes.nth(1).boundingBox();
+  const start = [row.x + row.width * 0.16, row.y + row.height * 0.5],
+    end = [row.x + row.width * 0.6, y2.y + y2.height * 0.64];
+  await touch('Start', start);
+  await wait(1400);
+  assert.equal(await p.locator('.edit-region').count(), 0);
+  await p.locator('.edit-region').first().waitFor({ timeout: 1800 });
+  await touch('Move', end);
+  await wait(100);
+  await touch('End');
+  await wait(80);
+  assert.equal(await p.locator('.edit-region').count(), 2);
+  assert.equal(await range.innerText(), old);
+  await btn('Region settings').click();
+  await btn('Split at edges').click();
+  await wait(120);
+  assert.equal(await p.locator('.audio-clip').count(), 6);
+  assert.equal(await range.innerText(), old);
+  await p.keyboard.press('Control+z');
+  await wait(120);
+  assert.equal(await p.locator('.audio-clip').count(), 2);
+  assert.equal(await p.locator('.edit-region').count(), 2);
+  const edges = await p.locator('.edit-region').first().boundingBox();
+  await p.keyboard.press('Control+d');
+  assert.equal(await p.locator('.audio-clip').count(), 4);
+  await p.keyboard.press('Control+z');
+  assert.deepEqual(await p.locator('.edit-region').first().boundingBox(), edges);
+  await btn('Clear region').tap();
+  await btn('Select region').tap();
+  await touch('Start', [row.x + 180, start[1]]);
+  await touch('Move', [row.x + 40, start[1]]);
+  await touch('End');
+  const leftEdge = p.locator('[data-region-edge=start]').first();
+  const rect = await p.locator('.edit-region').first().boundingBox();
+  const left = await leftEdge.boundingBox();
+  assert.ok(Math.abs(rect.width - 140) < 1);
+  await touch('Start', [left.x + 8, start[1]]);
+  await touch('Move', [row.x + 60, start[1]]);
+  await touch('End');
+  const resized = await p.locator('.edit-region').first().boundingBox();
+  assert.ok(Math.abs(rect.x + rect.width - resized.x - resized.width) < 1);
+  await btn('Clear region').tap();
+  const clip = p.locator('.audio-clip').first();
+  const original = await clip.boundingBox();
+  await touch('Start', [start[0] + 26, start[1]]);
+  await touch('Move', [start[0] + 46, start[1]]);
+  await touch('Move', [start[0] + 64, start[1]]);
+  await touch('End');
+  await wait(120);
+  const moved = await clip.boundingBox();
+  assert.ok(moved.x > original.x + 15);
+  assert.equal(await p.locator('.edit-region').count(), 0);
+  await p.keyboard.press('Control+z');
+  await wait(120);
+  const y = start[1];
+  await btn('Select region').tap();
+  await touch('Start', [row.x + 50, y], [row.x + 150, y]);
+  await touch('End');
+  assert.equal(await p.locator('.edit-region').count(), 0);
+  await btn('Select region').tap();
+  await touch('Start', [row.x + 60, y]);
+  await touch('Move', [row.x + 70, y + 1]);
+  await touch('Start', [row.x + 70, y + 1], [row.x + 135, y + 2]);
+  await touch('Move', [row.x + 24, y], [row.x + 207, y + 2]);
+  await touch('End');
+  await wait(250);
+  const after = await clip.boundingBox();
+  assert.ok(after.width > original.width * 2);
+  assert.equal(await clip.evaluate((n) => n.style.left), '0px');
+  await touch('Start', [row.x + 100, row.y + 28], [row.x + 104, row.y + 82]);
+  await touch('Move', [row.x + 100, row.y + 3], [row.x + 104, row.y + 124]);
+  await touch('End');
+  await wait(120);
+  const final = await clip.boundingBox();
+  assert.ok(final.height > after.height * 1.4);
+  await btn('Track height').click();
+  await btn('Fit both axes').click();
+  await p.keyboard.press('Escape');
+  await wait(150);
+  await p.mouse.move(row.x + 100, y);
+  await p.keyboard.down('Control');
+  await p.mouse.wheel(0, -100);
+  await p.keyboard.up('Control');
+  await wait(100);
+  const wide = await clip.boundingBox();
+  await p.keyboard.down('Control');
+  await p.keyboard.down('Shift');
+  await p.mouse.wheel(0, -100);
+  await p.keyboard.up('Shift');
+  await p.keyboard.up('Control');
+  await wait(100);
+  const tall = await clip.boundingBox();
+  assert.ok(wide.width > original.width * 1.25);
+  assert.ok(tall.height > wide.height * 1.18);
+  assert.equal(await range.innerText(), old);
+});
+
+test('interval pins, tape varispeed and hand-drawn time curves reach playback, print and restored timing', async (t) => {
+  const { page, button, load, save, download } = await workspace(t);
+  const source = file('Signal', 4);
+  // A short, unambiguous sound centered at 1.200 s.
+  source.buffer.fill(0, 44);
+  for (let i = 57600; i < 57760; i++) {
+    const x = Math.round(25000 * Math.sin((i - 57600) * 0.4));
+    source.buffer.writeInt16LE(x, 44 + i * 4);
+    source.buffer.writeInt16LE(x, 46 + i * 4);
+  }
+  await load(source);
+  await button('Time stretch').first().click();
+  const map = page.locator('.warp-map').first();
+  const box = await map.boundingBox();
+  const x = box.x + box.width * 0.3,
+    y = box.y + box.height / 2;
+  const move = async (x, y, a, b) => {
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(a, b, { steps: 12 });
+    await page.mouse.up();
+  };
+  await page.mouse.click(x, y);
+  await map.locator('[data-anchor="1"]').waitFor();
+  await move(x, y, x + box.width * 0.15, y);
+  assert.match(await map.locator('[data-anchor="1"]').getAttribute('title'), /0:01.80/);
+  await button('Stretch settings').click();
+  await page.getByLabel('Stretch algorithm').selectOption('tape');
+  await page.keyboard.press('Escape');
+  await button('Play').click();
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.09);
+  await button('Stop').click();
+  await button('Mixdown').click();
+  await page.getByLabel('Render rate').selectOption('48000');
+  await button('Render and export').click();
+  const rendered = await download('Export WAV');
+  await button('Done').click();
+  const pcm = rendered.subarray(rendered.indexOf('data', 36) + 8);
+  assert.equal(pcm.length, 48000 * 4 * 8);
+  let first = -1;
+  for (let i = 0; i < pcm.length; i += 8)
+    if (Math.abs(pcm.readFloatLE(i)) > 0.3) {
+      first = i / 8;
+      break;
+    }
+  assert.ok(Math.abs(first / 48000 - 1.8) < 0.008, 'rendered transient at ' + first / 48000);
+  await button('Curve').click();
+  await button('Draw freehand').click();
+  await move(x, y, x + box.width * 0.38, y - box.height * 0.27);
+  await map.locator('[data-anchor]').nth(3).waitFor();
+  const { data, project } = await save();
+  const timing = project.clips[0].warp;
+  assert.equal(timing.mode, 'curve');
+  assert.equal(timing.preserve, false);
+  assert.equal(timing.pins.length, 3);
+  assert.ok(timing.curve.length > 3);
+  await button('Reset stretch').click();
+  await button('Arrange').first().click();
+  // Opening a project in Arrange should prepare edited audio in the
+  // background. Joining the result on Play must not schedule a second job.
+  await page.evaluate(() => {
+    window.renderedClips = 0;
+    const post = Worker.prototype.postMessage;
+    Worker.prototype.postMessage = function (data, ...rest) {
+      if (data?.edit?.kind === 'stretch' && data.pages) {
+        window.renderedClips++;
+        this.addEventListener('message', (e) => {
+          if (e.data.pages) window.stretchReady = true;
+        });
+      }
+      return post.call(this, data, ...rest);
+    };
+  });
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({ name: 'Timing.xpectrum', mimeType: 'application/octet-stream', buffer: data });
+  await page.locator('.import-progress').waitFor({ state: 'hidden' });
+  await page.waitForFunction(() => window.stretchReady);
+  await button('Play').click();
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.09);
+  assert.equal(await page.evaluate(() => window.renderedClips), 1);
+  await button('Stop').click();
+  await button('Time stretch').first().click();
+  await map.locator('[data-anchor]').nth(3).waitFor();
+  await button('Pins').click();
+  assert.match(await map.locator('[data-anchor="1"]').getAttribute('title'), /0:01.80/);
+  await button('Capture mix to stretch').last().click();
+  await page.locator('.warp-map').nth(1).waitFor();
+  assert.equal(await page.locator('.warp-map').count(), 2);
+});
+
+function phrase(name, kind) {
+  const rate = 16000,
+    sec = kind ? 4.6 : 4,
+    w = file(name, sec, rate);
+  const tone = (t, f) => Math.sin(2 * Math.PI * t * f);
+  for (let i = 0; i < (w.buffer.length - 44) / 4; i++) {
+    const t = i / rate,
+      v = kind === 1 ? t - 0.33 : kind === 2 ? t - 0.33 + 0.041 * Math.sin((t - 0.33) * Math.PI) : t;
+    const j = Math.floor(v * 5),
+      f = [450, 1750, 3000, 840, 570, 2400, 360, 1350, 2650][(j * j + 3 * j + Math.floor(j / 3)) % 9],
+      pitch = kind === 2 ? 192 : 175;
+    const gain = Math.min(1, (v * 5 - j) * 12) * Math.exp(-(v * 5 - j) * (1.4 + (j % 3)));
+    const x =
+      v < 0 || v >= 4
+        ? 0
+        : gain *
+          (0.3 * tone(kind === 1 ? v : t, pitch) +
+            0.12 * tone(kind === 1 ? v : t, f + pitch * 0.07) +
+            0.15 * tone(kind === 1 ? v : t, 2 * f));
+    const n = Math.round(x * (kind ? 16000 : 32000));
+    w.buffer.writeInt16LE(n, 44 + i * 4);
+    w.buffer.writeInt16LE(n, 46 + i * 4);
+  }
+  return w;
+}
+test('Console Match aligns actual clips, auditions before and after, keeps the pre-roll and persists local stretch markers', async (t) => {
+  const { page: p, button: btn, load, save } = await workspace(t);
+  const wait = (ms) => p.waitForTimeout(ms);
+  const method = 2;
+  await load(phrase('Main', 0), phrase('Take', method));
+  await btn('Match').click();
+  await p.getByLabel('Reference clip').selectOption('1');
+  if (method === 2) await btn('Vocal takes').click();
+  await btn('Find matches').click();
+  await btn('Play preview').waitFor({ timeout: 8000 });
+  await btn('Play preview').click();
+  await btn('Pause preview').waitFor();
+  await wait(650);
+  await btn('Before').click();
+  await wait(300);
+  await btn('After').click();
+  await wait(200);
+  await btn('Pause preview').click();
+  await btn('Align clips').click();
+  await wait(220);
+  await btn('Match').click();
+  await btn('Loudness').click();
+  await p.getByLabel('Reference clip').selectOption('1');
+  await btn('Measure levels').click();
+  await btn('Play preview').waitFor({ timeout: 10000 });
+  await btn('Match clip gain').click();
+  await wait(150);
+  const { project: proj } = await save();
+  assert.ok(Math.abs(proj.clips[0].start - 0.33) < 0.05);
+  assert.equal(proj.clips[1].start, 0);
+  assert.ok(proj.clips[1].gain > 4.5);
+  assert.ok(proj.clips[1].warp.pins.length > 5);
+  await p.keyboard.press('Control+z');
+  await p.keyboard.press('Control+z');
+  const prev = (await save()).project;
+  assert.ok(prev.clips.every((c) => c.start === 0 && c.gain === 0 && !c.warp));
+});
+
+test('scrolling a large timeline keeps automation editable, restores points and selects across off-screen tracks', async (t) => {
+  const { page, button, load } = await workspace(t);
+  await load(file('Guide', 6));
+  await button('Add tracks').click();
+  const form = page.getByRole('dialog', { name: 'Add tracks' });
+  await form.getByRole('button', { name: 'Audio', exact: true }).click();
+  await form.getByLabel('Number of tracks').fill('32');
+  await button('Add 32 tracks').click();
+  await button('Automation').first().click();
+  const tracks = page.locator('[data-track-id]'),
+    bottom = tracks.nth(32);
+  assert.equal(await tracks.count(), 34);
+  await bottom.scrollIntoViewIfNeeded();
+  const select = bottom.locator('select');
+  await select.selectOption('mute');
+  const lane = bottom.locator('.automation-lane');
+  await lane.waitFor();
+  const { x, y, width, height } = await lane.boundingBox();
+  await page.mouse.click(x + width * 0.18, y + height * 0.75);
+  await page.mouse.click(x + width * 0.5, y + height * 0.28);
+  const points = lane.locator('[data-point]');
+  await points.nth(1).waitFor();
+  await tracks.first().scrollIntoViewIfNeeded();
+  await tracks.first().locator('.automation-lane').waitFor();
+  await bottom.scrollIntoViewIfNeeded();
+  await points.nth(1).waitFor();
+  await button('Arrange').first().click();
+  await page.getByLabel('Console position', { exact: true }).press('End');
+  const mute = bottom.locator('.mute-solo button').first();
+  await bottom.locator('.mute-solo button[aria-pressed=true]').first().waitFor();
+  await mute.click();
+  await select.waitFor();
+  assert.equal(await select.inputValue(), 'mute');
+  await button('Arrange').first().click();
+  await button('Select region').click();
+  await tracks.first().scrollIntoViewIfNeeded();
+  const frame = await page.locator('.arrange-scroll').boundingBox();
+  const row = await tracks.first().locator('.arrange-lane').boundingBox();
+  await page.mouse.move(row.x + 36, row.y + row.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(row.x + 174, frame.y + frame.height - 5, { steps: 4 });
+  await page.waitForFunction(() => {
+    const n = document.querySelector('.arrange-scroll');
+    return n.scrollHeight > n.clientHeight && n.scrollTop + n.clientHeight >= n.scrollHeight - 5;
+  });
+  await page.mouse.up();
+  await button('Region settings').click();
+  assert.equal(await page.locator('.region-tracks b').count(), 34);
+});
+
+test('a disconnected device cannot strand an instrument session during priming and playback can retry', async (t) => {
+  const { page, button, load } = await workspace(t);
+  await load(file('Guide', 3));
+  await addTrack(button, 'Instrument');
+  await page.locator('.midi-roll').waitFor();
+  await page.evaluate(() => {
+    const original = AudioContext.prototype.resume;
+    let calls = 0;
+    AudioContext.prototype.resume = function () {
+      // Simulate losing the output device after preloading the worklet.
+      if (++calls === 2) return new Promise(() => {});
+      return original.call(this);
+    };
+  });
+  await button('Play').click();
+  await page
+    .getByText(/Audio output did not start/)
+    .first()
+    .waitFor();
+  assert.equal(await page.locator('.arrange-row').count(), 3);
+  await button('Play').click();
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.2);
+  await button('Stop').click();
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
 });

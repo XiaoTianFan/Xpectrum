@@ -9,6 +9,7 @@ import { useAppStore } from './store';
 import { X } from 'lucide-react';
 import { useStudio, onConsole, navigate, showChooser, type View } from './lib/console/actions';
 import { toggleConsole } from './lib/console/transport';
+import { useConsole } from './lib/console/session';
 import { openMedia } from './lib/console/files';
 import { OutputStatus } from './components/console/OutputTabs';
 import { StudioDialogs } from './components/console/StudioDialogs';
@@ -47,6 +48,7 @@ export default function App() {
   const fileInput = useRef<HTMLInputElement>(null);
   const metering = view === 'metering';
   const video = useAppStore((state) => state.video);
+  const videoLanes = useConsole((s) => !!s.project.videos?.length);
   const docked = useAppStore((s) => s.processorPanel !== null || s.findingSimilar) && toolsOpen && editor;
   const analysis = useAppStore((s) => s.activeTab === 'analysis' && s.currentHistoryIndex >= 0) && toolsOpen && editor;
   const warning = useAppStore((state) => state.processingWarning);
@@ -133,9 +135,9 @@ export default function App() {
             <Metering active={metering} />
           </Suspense>
         )}
-        {video && !consoleMode && (
+        {(consoleMode ? videoLanes : video) && (
           <Suspense fallback={null}>
-            <VideoPreview source={video} metering={metering} />
+            <VideoPreview source={video} metering={metering} consoleMode={consoleMode} />
           </Suspense>
         )}
       </div>

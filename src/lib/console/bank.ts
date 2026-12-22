@@ -87,6 +87,7 @@ export function stageMedia(plan: Plan, library: Library, busy: () => boolean) {
   async function run() {
     let until = performance.now() + 3;
     for (const id of neededMedia(plan)) {
+      if (id < 0) continue; // A rendered time map has its own bounded cache.
       const audio = library.get(id).buffer;
       if (audio.streaming) continue;
       for (let i = 0; i * SLAB < audio.length; i++) {
@@ -187,7 +188,7 @@ export async function buildBank(
     const fill = indices ?? Array(count).keys();
     let i = 0;
     for (const index of fill) {
-      blocks[index] = slab(audio, index);
+      blocks[index] = id < 0 ? audio.planes.map((_, c) => readSlab(audio, index * SLAB, c)) : slab(audio, index);
       i++;
       if (performance.now() >= deadline) {
         step((done + i / (indices?.size ?? count)) / bank.size);

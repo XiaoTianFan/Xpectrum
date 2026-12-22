@@ -128,7 +128,7 @@ function SaveSession() {
       <p className="studio-note">
         {template
           ? 'Keep channel names, input assignments, routing, effects and tempo. Audio, clips, automation and markers are excluded. Open the template with Open session.'
-          : 'The local .xpectrum file includes your arrangement, mixer and current audio in 32-bit float. Video, device access and undo history stay in this tab.'}
+          : 'The local .xpectrum file includes your arrangement, mixer, video timing and current audio in 32-bit float. Relink original videos when reopening. Device access and undo history stay in this tab.'}
       </p>
     </Dialog>
   );

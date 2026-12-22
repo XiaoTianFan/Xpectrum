@@ -7,6 +7,10 @@ import type { ImportedRecording } from '../recordings';
 import { MASTER, maxTime, type Library, type Project } from './model';
 import { ordered } from './graph';
 import { analyze } from './documents';
+import { rackShape } from './rackSchema';
+import { instrumentSchema } from './instrumentSchema';
+import { validLane } from './automation';
+import { identifyVideos, videoLanesSchema } from './videoArchive';
 
 const signature = 'XPECTR01';
 const headerLimit = 8 * 1024 * 1024;
@@ -18,6 +22,40 @@ const label = z.string().min(1).max(512);
 const gain = real(-90, 12);
 const pan = real(-100, 100);
 const mixPercent = real(0, 100);
+const normalized = real(0, 1);
+const knots = (interval: boolean) =>
+  z
+    .array(z.object({ x: normalized, y: real(interval ? 0 : -1, 1) }))
+    .min(2)
+    .max(10000)
+    .refine(
+      (ps) =>
+        ps[0]?.x === 0 &&
+        ps.at(-1)?.x === 1 &&
+        (!interval || (ps[0]?.y === 0 && ps.at(-1)?.y === 1)) &&
+        ps.every((p, i) => !i || (p.x > ps[i - 1].x && (!interval || p.y > ps[i - 1].y))),
+    );
+const warp = z
+  .object({
+    kind: z.literal('stretch'),
+    mode: z.enum(['interval', 'curve']),
+    preserve: z.boolean(),
+    algorithm: z.enum(['rhythm', 'music']),
+    pins: knots(true),
+    curve: knots(false),
+    sourceStart: seconds,
+    sourceLength: real(1 / 96000, maxTime),
+    percent: real(12.5, 800),
+  })
+  .refine((w) =>
+    w.mode === 'curve'
+      ? w.percent >= 25 && w.percent <= 400
+      : w.pins.every((p, i, ps) => {
+          if (!i) return true;
+          const ratio = ((p.y - ps[i - 1].y) * w.percent) / (100 * (p.x - ps[i - 1].x));
+          return ratio >= 0.12499 && ratio <= 8.00001;
+        }),
+  );
 const points = (value: typeof pan) =>
   z
     .array(z.object({ time: seconds, value }))
@@ -27,29 +65,34 @@ const strip = z.object({
   gain,
   pan,
   invert: z.boolean(),
-  curves: z.object({ gain: points(gain), pan: points(pan) }),
-  fx: z.object({
-    enabled: z.boolean(),
-    highpass: real(0, 1000),
-    bass: real(-18, 18),
-    mid: real(-18, 18),
-    midHz: real(80, 16000),
-    treble: real(-18, 18),
-    threshold: real(-60, 0),
-    ratio: real(1, 20),
-    attack: real(0.1, 250),
-    release: real(5, 2000),
-    makeup: real(-12, 18),
-    delayMs: real(1, 1500),
-    feedback: real(0, 90),
-    echo: mixPercent,
-    room: mixPercent,
-    decay: real(0.1, 8),
-  }),
+  curves: z.object({ gain: points(gain), pan: points(pan) }).catchall(points(real(-100000, 100000))),
+  fx: z
+    .object({
+      enabled: z.boolean(),
+      highpass: real(0, 20000),
+      bass: real(-18, 18),
+      mid: real(-18, 18),
+      midHz: real(20, 20000),
+      treble: real(-18, 18),
+      threshold: real(-60, 0),
+      ratio: real(1, 20),
+      attack: real(0.1, 250),
+      release: real(5, 2000),
+      makeup: real(-12, 18),
+      delayMs: real(1, 1500),
+      feedback: real(0, 90),
+      echo: mixPercent,
+      room: mixPercent,
+      decay: real(0.1, 8),
+    })
+    .extend(rackShape),
 });
 const track = z.object({
   id: key,
-  kind: z.enum(['audio', 'aux', 'bus', 'master']),
+  kind: z.enum(['audio', 'instrument', 'aux', 'bus', 'master']),
+  channels: z.union([z.literal(1), z.literal(2)]).optional(),
+  instrument: instrumentSchema.optional(),
+  warp: warp.optional(),
   source: number.optional(),
   name: label,
   color: z.string().regex(/^(#[0-9a-fA-F]{6}|hsl\([0-9.]+, 66%, 36%\))$/),
@@ -63,16 +106,20 @@ const track = z.object({
   edited: strip.optional(),
   live: z.boolean(),
 });
+const fadePhase = z.object({ elapsed: seconds, duration: seconds.positive() }).refine((p) => p.elapsed < p.duration);
 const clip = z.object({
   id: z.uuid(),
   track: key,
   source: number,
+  warp: warp.optional(),
   start: seconds,
   offset: seconds,
   length: seconds.nullable(),
   gain,
   fadeIn: seconds,
   fadeOut: seconds,
+  fadeInPhase: fadePhase.optional(),
+  fadeOutPhase: fadePhase.optional(),
   muted: z.boolean(),
 });
 const schema = z.object({
@@ -80,6 +127,7 @@ const schema = z.object({
   project: z.object({
     tracks: z.array(track).min(1).max(512),
     clips: z.array(clip).max(50000),
+    videos: videoLanesSchema.optional(),
     bpm: real(20, 400),
     beats: z.int().min(1).max(16),
     snap: z.int().refine((n) => [0, 1, 2, 4, 8, 16, 32].includes(n)),
@@ -107,7 +155,7 @@ const schema = z.object({
     .max(512),
 });
 type Header = z.infer<typeof schema>;
-function validate(input: unknown) {
+export function validateSessionHeader(input: unknown) {
   const result = schema.safeParse(input);
   if (!result.success) throw new Error('Invalid session data. Check the file or try a newer Xpectrum version.');
   const { project: p, documents } = result.data;
@@ -123,6 +171,15 @@ function validate(input: unknown) {
     returns.some((id) => audio.has(id)) ||
     new Set(p.markers.map((m) => m.id)).size !== p.markers.length ||
     p.tracks.some((t) => t.kind !== 'audio' && (t.armed || t.source !== undefined)) ||
+    p.tracks.some(
+      (t) =>
+        (t.kind === 'instrument') !== !!t.instrument ||
+        (t.kind === 'audio' && t.warp) ||
+        (t.kind === 'master' && t.channels === 1) ||
+        [t.mix, t.edited].some(
+          (strip) => strip && Object.entries(strip.curves).some(([k, ps]) => !validLane(k, ps, t)),
+        ),
+    ) ||
     new Set(returns).size !== returns.length ||
     new Set(p.clips.map((c) => c.id)).size !== p.clips.length ||
     p.tracks.some((t) =>
@@ -135,11 +192,22 @@ function validate(input: unknown) {
           new Set(t.sends.map((s) => s.to)).size !== t.sends.length,
     ) ||
     p.clips.some((c) => !sources.has(c.source) || !audio.has(c.track)) ||
+    p.videos?.some((v) => !sources.has(v.source)) ||
     (p.range && p.range.end <= p.range.start)
   ) {
     throw new Error('Invalid channel or clip references in session.');
   }
   ordered(p.tracks);
+  // JSON duplicates the same warp for each fragment of a split. Intern
+  // equal recipes once on load so both playback and print use one render.
+  const recipes = new Map<string, z.infer<typeof warp>>();
+  for (const clip of p.clips)
+    if (clip.warp) {
+      const key = clip.source + '|' + JSON.stringify(clip.warp);
+      const prior = recipes.get(key);
+      if (prior) clip.warp = prior;
+      else recipes.set(key, clip.warp);
+    }
   return result.data;
 }
 
@@ -154,11 +222,13 @@ export function mixerTemplate(project: Project): Project {
   return {
     ...project,
     clips: [],
+    videos: undefined,
     markers: [],
     range: null,
     loop: false,
-    tracks: project.tracks.map(({ source, edited, ...t }) => ({
+    tracks: project.tracks.map(({ source, edited, warp, ...t }) => ({
       ...t,
+      ...(t.instrument && { instrument: { ...t.instrument, notes: [] } }),
       live: false,
       solo: false,
       mix: { ...t.mix, curves: { gain: [], pan: [] } },
@@ -188,7 +258,8 @@ export async function archive(
     channels: b.numberOfChannels,
     rate: b.sampleRate,
   }));
-  const header = validate({ title, project, documents });
+  const header = validateSessionHeader({ title, project, documents });
+  if (header.project.videos) await identifyVideos(header.project.videos, library, signal);
   const bytes = new TextEncoder().encode(JSON.stringify(header));
   if (bytes.length > headerLimit) throw new Error('The arrangement is too large to save.');
   const count = new Uint8Array(4);
@@ -230,7 +301,7 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
   } catch {
     throw new Error('The session header is damaged.');
   }
-  const header = validate(metadata);
+  const header = validateSessionHeader(metadata);
   signal.throwIfAborted();
   if (pos + sizeOf(header) !== file.size) throw new Error('The session is incomplete or damaged.');
   const { project, documents, title } = header;
@@ -270,6 +341,7 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
     imports.push({ audio, consolePrint: d.print });
   }
   for (const c of project.clips) c.source = ids.get(c.source);
+  for (const v of project.videos ?? []) v.source = ids.get(v.source);
   for (const t of project.tracks) if (t.source !== undefined) t.source = ids.get(t.source);
   return { title, project: project as Project, imports };
 }

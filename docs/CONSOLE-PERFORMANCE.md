@@ -54,6 +54,25 @@ Two-second sine probes at amplitude 0.85 exclude 100 ms at both ends. In the pas
 
 The 20 kHz tone changed in level by −0.000043 dB. All twelve probes stayed below −120 dB residual or alias, including nonstandard rate conversion. The scalar and accelerated outputs differed by less than 0.000001 full scale.
 
+## Automation, instruments and stretched clips
+
+The following measurements compare development builds of the expanded Console on one Linux host. The original release had no equivalent instrument or clip stretch engine.
+
+- **Mixer**. With 32 stereo tracks, seven EQ bands, compression, delay, room, five automation curves per channel and a shared reverb send, a 128-frame block at 48 kHz took 0.661 ms on average and 1.885 ms at the 99th percentile. The time budget per block is 2.667 ms.
+- **Instruments**. A 32-part synthesizer test with four-note chords, release tails, filter automation, EQ and compression improved from 1.148 to 0.920 ms on average. The 99th percentile dropped from 3.209 to 1.792 ms. Nine of 3,000 timed blocks still exceeded the budget, down from 44. These Node timings exclude the warm-up pass. They do not guarantee glitch-free live polyphony on a particular device. Reduce polyphony or print parts to audio if needed.
+- **Timeline**. In a 66-lane project, rendering only visible automation graphs reduced the median time per zoom input from 163 to 30 ms in a 1366 × 768 Chromium window. Arrange went from 52 to 25 ms.
+
+The stretch benchmark opens four 30-second mono clips at 44.1 kHz with different pin maps, then starts a 48 kHz transport 1.5 seconds after restore. Medians across three Chromium 156 trials are in milliseconds.
+
+| Operation | Prepare on demand | Prepare in the background |
+| --- | ---: | ---: |
+| Restore session | 207.53 | 271.81 |
+| Play to first nonzero worklet samples | 1,151.51 | 51.46 |
+| Repeat playback | 13.22 | 13.18 |
+| Range to export dialog | 55.83 | 70.97 |
+
+Preparing clips early moves computation into the time before Play. Starting immediately, loading larger sessions or using a slower device can still leave work to complete. The measurements exclude output buffering and hardware latency. The background jobs share work with playback and export, use bounded concurrency and release unused workers.
+
 ## Reproduce
 
 Use the same machine, browser and power settings for both builds. Install dependencies with `npm ci` and run `npm run build` in each checkout. Set `XPECTRUM_CHROMIUM` if the local Chromium executable is outside the standard locations. From the revised checkout run the following commands with `BASE` pointing to the built previous checkout.
@@ -67,6 +86,10 @@ npm run bench:console:conversion
 SECONDS_PER_TAKE=300 npm run bench:console:recording
 npm run bench:console
 (cd "$BASE" && npm run bench:console)
+npm run bench:console -- --studio
+npm run bench:console -- --synth
+npm run bench:console:browser -- --stretch
+SETTLE_MS=0 npm run bench:console:browser -- --stretch
 npm run bench:console:controls
 XPECTRUM_BASE="$BASE" npm run bench:console:controls
 SECONDS_PER_TRACK=240 TRIALS=5 npm run bench:console:browser

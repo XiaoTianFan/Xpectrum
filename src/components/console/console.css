@@ -241,9 +241,6 @@
     #f7f6f3;
   pointer-events: none;
 }
-.arrange-row {
-  height: var(--row);
-}
 .arrange-lane {
   min-width: 0;
   position: relative;

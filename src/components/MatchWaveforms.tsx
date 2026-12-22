@@ -5,7 +5,7 @@ import type { MatchLane, MatchTimeline } from '../lib/processors/matchTimeline';
 import { mapTime } from '../lib/processors/warp';
 import { seekPlaybackToProgress } from '../lib/useAudioPlayback';
 
-const Lane = memo(function Lane({
+export const MatchWaveformLane = memo(function Lane({
   lane,
   duration,
   color,
@@ -143,7 +143,7 @@ export function MatchWaveforms({ timeline }: { timeline: MatchTimeline }) {
           return (
             <div key={lane.id}>
               <b style={{ color: file.color }}>{file.label}</b>
-              <Lane lane={lane} duration={duration} color={file.color} label={file.label} />
+              <MatchWaveformLane lane={lane} duration={duration} color={file.color} label={file.label} />
             </div>
           );
         })}

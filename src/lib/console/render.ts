@@ -2,12 +2,24 @@ import { clamp, dbToGain, MASTER, mutedDb, type Point, type Region } from './mod
 import { curveFrames, samples, type Channel, type Plan, type Voice } from './graph';
 import { Readers, type Media, type Reader } from './source';
 import { Rack, hasInsert } from './inserts';
+import { Synth } from './synth';
+import { SoloGates, SwitchLane } from './switches';
+import type { Strip } from './model';
+import type { InstrumentState } from './instrument';
 
 export type Planes = Float32Array[];
 export type Bank = Map<number, Media>;
 export type MonitorRoute = { track: string; left: number; right: number };
 export type LiveInput = { routes: MonitorRoute[]; input: Planes; offset: number; gain: number; change: number };
-type Feed = { to: ChannelBuffer; pre: boolean; level: number; current: number };
+type Feed = {
+  to: ChannelBuffer;
+  pre: boolean;
+  level: number;
+  current: number;
+  curve?: Point[];
+  values?: Float64Array;
+  preLane?: SwitchLane;
+};
 type Windowed = Voice & { reader: Reader };
 
 // Unity centre, identical to Editor for both stereo and dual-mono.
@@ -25,8 +37,7 @@ export function renderRange(plan: Plan, range?: Region) {
 // signal leading up to the cut. Warm them without allocating output pages.
 export function needsPreroll(plan: Plan) {
   return plan.channels.some((c) => {
-    const f = c.strip.fx;
-    return f.enabled && (f.highpass || f.bass || f.mid || f.treble || f.ratio > 1 || f.room || f.echo);
+    return !!c.instrument || hasInsert(c.strip.fx, c.strip.curves);
   });
 }
 
@@ -34,8 +45,10 @@ export function warmInserts(mixer: Mixer, first: number, step: (n: number) => vo
   if (!first || !needsPreroll(mixer.plan)) return;
   const block = mixer.capacity;
   let earliest = first;
-  for (const channel of mixer.plan.channels)
+  for (const channel of mixer.plan.channels) {
+    if (channel.instrument) earliest = 0;
     for (const voice of channel.voices) earliest = Math.min(earliest, voice.first);
+  }
   for (let i = earliest - (earliest % block); i < first; i += block) {
     mixer.process(i, Math.min(block, first - i));
     if (i % (block * 64) === 0) step(i);
@@ -97,7 +110,14 @@ export class ChannelBuffer {
   readonly rack: Rack;
   peakL = 0;
   peakR = 0;
-  private rackKey = '';
+  private rackKey?: string;
+  private curves?: Strip['curves'];
+  private instrument?: InstrumentState;
+  synth?: Synth;
+  private mono = false;
+  private muteLane?: SwitchLane;
+  private polarity?: SwitchLane;
+  private soloFeeds?: Float32Array[];
   private voices: Windowed[] = [];
   private windows?: Voice[];
   private latestEnd = new Float64Array(0);
@@ -142,14 +162,32 @@ export class ChannelBuffer {
   configure(c: Channel, bank: Bank, map: Map<string, ChannelBuffer>, reset: boolean) {
     const m = c.strip;
     const key = JSON.stringify(m.fx);
-    if (reset || key !== this.rackKey) {
-      this.rack.configure(m.fx, reset);
+    if (reset || key !== this.rackKey || m.curves !== this.curves) {
+      this.rack.configure(m.fx, reset, m.curves);
       this.rackKey = key;
       const f = m.fx;
       // A live transition or a tail must always finish, including after
       // the last voice stops. Fresh, silent strips need no filter passes.
-      this.hasEffects = !reset || hasInsert(f);
+      this.hasEffects = !reset || hasInsert(f, m.curves);
       this.tail = !reset;
+    }
+    this.mono = !!c.mono;
+    if (this.instrument !== c.instrument || m.curves !== this.curves || reset) {
+      if (c.instrument) {
+        this.synth ??= new Synth(this.rate);
+        this.synth.configure(c.instrument, m.curves);
+        if (reset) this.synth.seek();
+      } else this.synth = undefined;
+      this.instrument = c.instrument;
+    }
+    if (m.curves !== this.curves || reset) {
+      const ramp = Math.round(this.rate * 0.002);
+      this.muteLane = m.curves.mute?.length
+        ? new SwitchLane(m.curves.mute, this.rate, this.left.length, ramp)
+        : undefined;
+      this.polarity = m.curves.invert?.length
+        ? new SwitchLane(m.curves.invert, this.rate, this.left.length, ramp)
+        : undefined;
     }
     if (this.windows !== c.voices) {
       this.windows = c.voices;
@@ -166,14 +204,31 @@ export class ChannelBuffer {
     }
     this.feeds = c.routes.map((r) => {
       const old = this.feeds.find((f) => f.to.id === r.target && f.pre === r.pre);
-      return { to: map.get(r.target), pre: r.pre, level: r.level, current: reset ? r.level : (old?.current ?? 0) };
+      const key = 'send.' + r.target;
+      const curve = m.curves[key + '.gain'];
+      const pre = m.curves[key + '.pre'];
+      const reuse = old && this.curves === m.curves;
+      return {
+        to: map.get(r.target),
+        pre: r.pre,
+        level: r.level,
+        current: reset ? r.level : (old?.current ?? 0),
+        curve: reuse ? old.curve : curve?.length ? curveFrames(curve, this.rate) : undefined,
+        values: curve?.length ? (old?.values ?? new Float64Array(this.left.length)) : undefined,
+        preLane: reuse
+          ? old.preLane
+          : pre?.length
+            ? new SwitchLane(pre, this.rate, this.left.length, Math.round(this.rate * 0.002))
+            : undefined,
+      };
     });
+    this.curves = m.curves;
     if (this.gainPoints !== m.curves.gain) this.gain = curveFrames((this.gainPoints = m.curves.gain), this.rate);
     if (this.panPoints !== m.curves.pan) this.pan = curveFrames((this.panPoints = m.curves.pan), this.rate);
     if (this.gain.length) this.gainValues ??= new Float64Array(this.left.length);
     if (this.pan.length) this.panValues ??= new Float64Array(this.left.length);
     this.position = m.pan;
-    this.baseGain = dbToGain(m.gain) * (m.invert ? -1 : 1);
+    this.baseGain = dbToGain(m.gain) * (m.invert && !this.polarity ? -1 : 1);
     this.leftTarget = this.baseGain * (this.pan.length ? 1 : side(m.pan));
     this.rightTarget = this.baseGain * (this.pan.length ? 1 : side(-m.pan));
     this.muteTarget = c.muted ? 0 : 1;
@@ -189,6 +244,7 @@ export class ChannelBuffer {
   }
   seek() {
     this.resetStrip();
+    this.synth?.seek();
     for (let i = 0; i < this.feeds.length; i++) this.feeds[i].current = this.feeds[i].level;
     if (this.hasEffects) this.hasEffects = this.rack.reset();
     this.tail = false;
@@ -197,11 +253,24 @@ export class ChannelBuffer {
   private send(pre: boolean, n: number, ramp: number) {
     for (let j = 0; j < this.feeds.length; j++) {
       const f = this.feeds[j];
-      if (f.pre !== pre || (!f.current && !f.level)) continue;
+      if ((!f.preLane && f.pre !== pre) || (!f.current && !f.level && !f.curve)) continue;
       f.to.dirty = n;
       const l = f.to.left,
         r = f.to.right;
       let value = f.current;
+      if (this.soloFeeds || f.curve || f.preLane) {
+        const gate = this.soloFeeds?.[j];
+        const step = ramp ? (f.level - value) / ramp : 0;
+        for (let i = 0; i < n; i++) {
+          if (i < ramp) value += step;
+          const tap = f.preLane ? (pre ? f.preLane.values[i] : 1 - f.preLane.values[i]) : 1;
+          const level = (f.values ? f.values[i] : value) * tap * (gate ? gate[i] : 1);
+          l[i] += this.left[i] * level;
+          r[i] += this.right[i] * level;
+        }
+        if (!f.preLane || !pre) f.current = n >= ramp ? f.level : value;
+        continue;
+      }
       if (!ramp) {
         for (let i = 0; i < n; i++) {
           l[i] += this.left[i] * value;
@@ -219,10 +288,10 @@ export class ChannelBuffer {
     }
   }
 
-  process(time: number, n: number) {
+  process(time: number, n: number, solo?: Float32Array, soloFeeds?: Float32Array[]) {
     const l = this.left,
       r = this.right;
-    if (!this.ramp && !this.mute && !this.hasEffects) {
+    if (!this.ramp && !this.mute && !this.hasEffects && !this.synth && !this.rack.observing) {
       this.clear();
       return;
     }
@@ -248,15 +317,15 @@ export class ChannelBuffer {
           right = reader.right;
         const delta = reader.offset - (pos - time);
         const until = pos + frames - time;
-        if (pos - v.first >= v.fadeIn && v.last - (pos + frames) >= v.fadeOut) {
+        if (pos - v.first + v.fadeInElapsed >= v.fadeIn && v.last - (pos + frames) + v.fadeOutElapsed >= v.fadeOut) {
           for (let i = pos - time; i < until; i++) {
             l[i] += left[i + delta] * v.gain;
             r[i] += right[i + delta] * v.gain;
           }
         } else {
           for (let i = pos - time; i < until; i++) {
-            const a = time + i - v.first,
-              b = v.last - time - i - 1;
+            const a = time + i - v.first + v.fadeInElapsed,
+              b = v.last - time - i - 1 + v.fadeOutElapsed;
             let gain = v.gain;
             if (a < v.fadeIn) gain *= Math.sin((Math.PI * 0.5 * a) / v.fadeIn);
             if (b < v.fadeOut) gain *= Math.sin((Math.PI * 0.5 * b) / v.fadeOut);
@@ -267,17 +336,40 @@ export class ChannelBuffer {
         pos += frames;
       }
     }
+    if (this.synth?.render(l, r, time, n)) this.dirty = n;
     const ramp = this.ramp;
     if (!this.dirty && !this.tail && !ramp) return;
-    if (this.hasEffects) {
+    if (this.mono) for (let i = 0; i < n; i++) l[i] = r[i] = 0.5 * (l[i] + r[i]);
+    if (this.hasEffects || this.rack.observing) {
       const gap = !this.dirty;
       this.dirty = n;
-      this.rack.process(l, r, n, gap);
-      this.tail = !gap || this.rack.ringing;
+      this.rack.process(l, r, n, gap, time);
+      this.tail = this.hasEffects && (!gap || this.rack.ringing);
     }
-    if (!ramp && !this.pan.length && this.mute === 1) {
+    this.soloFeeds = soloFeeds;
+    if (solo || this.muteLane) {
+      const mute = this.muteLane?.read(time, n);
+      for (let i = 0; i < n; i++) {
+        const value = (solo ? solo[i] : 1) * (mute ? 1 - mute[i] : 1);
+        l[i] *= value;
+        r[i] *= value;
+      }
+    }
+    for (let k = 0; k < this.feeds.length; k++) {
+      const f = this.feeds[k];
+      if (f.curve) automation(f.curve, f.values, time, n, true);
+      f.preLane?.read(time, n);
+    }
+    if (!ramp && !this.pan.length && !this.polarity && this.mute === 1) {
       const first = this.feeds[0];
-      const direct = this.feeds.length === 1 && !first.pre && first.current === 1 && first.level === 1;
+      const direct =
+        this.feeds.length === 1 &&
+        !soloFeeds &&
+        !first.pre &&
+        !first.preLane &&
+        !first.curve &&
+        first.current === 1 &&
+        first.level === 1;
       let lp = this.peakL,
         rp = this.peakR;
       const a = this.leftTrim,
@@ -324,6 +416,9 @@ export class ChannelBuffer {
       if (n >= ramp) this.mute = this.muteTarget;
     }
     this.send(true, n, ramp);
+    // Polarity belongs to the fader, after pre-fader sends. An automated
+    // value must route exactly like the same static setting.
+    const invert = this.polarity?.read(time, n);
     let lp = this.peakL,
       rp = this.peakR;
     if (this.gain.length) automation(this.gain, this.gainValues, time, n, true);
@@ -337,6 +432,11 @@ export class ChannelBuffer {
       }
       let left = this.leftTrim,
         right = this.rightTrim;
+      if (invert) {
+        const k = 1 - 2 * invert[i];
+        left *= k;
+        right *= k;
+      }
       if (this.gain.length) {
         const scale = this.gainValues[i];
         left *= scale;
@@ -370,6 +470,7 @@ export class Mixer {
   nodes = new Map<string, ChannelBuffer>();
   master: ChannelBuffer;
   private readonly readers: Readers;
+  private solos?: SoloGates;
   constructor(
     public plan: Plan,
     public bank: Bank,
@@ -386,6 +487,22 @@ export class Mixer {
     }
     const previous = this.plan;
     this.plan = plan;
+    if (plan.channels[0]?.solo === undefined) this.solos = undefined;
+    else if (
+      !this.solos ||
+      plan.channels.length !== previous.channels.length ||
+      plan.channels.some((c, i) => {
+        const old = previous.channels[i];
+        return (
+          c.id !== old.id ||
+          c.solo !== old.solo ||
+          c.strip.curves.solo !== old.strip.curves.solo ||
+          c.routes.length !== old.routes.length ||
+          c.routes.some((route, j) => route.target !== old.routes[j].target)
+        );
+      })
+    )
+      this.solos = new SoloGates(plan, this.capacity);
     if (
       !reset &&
       plan.channels.length === this.channels.length &&
@@ -430,6 +547,10 @@ export class Mixer {
           node.right[i] += right[live.offset + i] * gain;
         }
       }
-    for (let i = 0; i < channels.length; i++) channels[i].process(time, n);
+    const solos = this.solos;
+    if (solos) {
+      solos.read(time, n);
+      for (let i = 0; i < channels.length; i++) channels[i].process(time, n, solos.channels[i], solos.routes[i]);
+    } else for (let i = 0; i < channels.length; i++) channels[i].process(time, n);
   }
 }

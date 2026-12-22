@@ -2,7 +2,8 @@ import { connectHardware, createOutput, currentDevice, resumeOutput } from './co
 import { registerPlaybackModule } from './playbackModule';
 import { editorDuration, extendedMix, mixTimeScale } from './processors/mixing';
 import { activeAlignment, alignedAudio, playbackMap as previewWarp } from './processors/alignedPlayback';
-import { offsetBetween } from './processors/alignment';
+import { correspondingTime, offsetBetween } from './processors/alignment';
+import { shouldReturn } from './pauseMode';
 import { mapRegions, mapTime, scaleRegions } from './processors/warp';
 import { getViewSpan, panTimeView } from './spectrogramView';
 import { playbackDb } from './loudnessMatch';
@@ -26,6 +27,10 @@ let pauseOffsetSeconds = 0;
 let latestWorkletPositionSeconds = 0;
 let endedPlayback = false;
 let session = 0;
+// Remember the Play gesture in source seconds. Worklet replacements (speed,
+// A/B, looping or a changed preview) must not create a different cue.
+let playOrigin: { recording: number; seconds: number } | undefined;
+let returnedSession = -1;
 let playbackWindow: PlaybackWindow | RateWindow | null = null;
 let resident: PcmAudio | null = null;
 let clock: {
@@ -56,8 +61,30 @@ export function observePlaybackOutput(draw: (node: AudioWorkletNode, session: nu
 export function toggleAudioPlayback() {
   const state = useAppStore.getState();
   const buffer = getCurrentBuffer();
-  if (!state.isPlaying && !state.isProcessing && buffer && !unlockOutput(buffer)) return;
+  if (!state.isPlaying && !state.isProcessing && buffer) {
+    if (!unlockOutput(buffer)) return;
+    const restart = endedPlayback || pauseOffsetSeconds >= buffer.duration;
+    const at = playbackPosition(restart ? 0 : pauseOffsetSeconds, buffer);
+    playOrigin = { recording: state.activeRecording, seconds: mapTime(previewWarp(state), at, true) };
+  }
   state.togglePlayback();
+  if (state.isPlaying && buffer) returnToCue(state, buffer);
+}
+
+function returnToCue(state: AppState, buffer: PcmAudio) {
+  if (!playOrigin || !shouldReturn()) return false;
+  const { recording, seconds } = playOrigin;
+  const at = recording === state.activeRecording ? seconds :
+    correspondingTime(state.alignmentPreview ?? state.alignment, recording, state.activeRecording, seconds);
+  const position = clampSeconds(mapTime(previewWarp(state), at), buffer.duration);
+  returnedSession = session;
+  endedPlayback = false;
+  latestWorkletPositionSeconds = pauseOffsetSeconds = position;
+  const progress = secondsToProgress(position, buffer.duration);
+  state.setPlayheadProgress(progress);
+  const preview = state.monitor?.kind === 'rendered' && state.monitor.listen && state.monitor.map;
+  revealPosition(preview ? position / buffer.duration : progress / 100);
+  return true;
 }
 
 // A/B switching can change the sample rate and require a new context. Keep
@@ -514,6 +541,9 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
       for (const listener of rangeListeners) listener(original, from, to, active.source, message.peaks);
     }
 
+    // Include the final partial block in Meters, but never let an old
+    // transport report pull the playhead away from its returned cue.
+    if (returnedSession === message.session) return;
     if (message.type === 'position') {
       if (state.isPlaying && playbackWindow) enqueue();
       const sample = active.source instanceof PlaybackLoop ? active.source.sampleAt(to) : to;
@@ -524,6 +554,10 @@ function createPlaybackGraph(context: AudioContext, buffer: PcmAudio) {
 
     if (message.type === 'ended') {
       playbackWindow = null;
+      if (returnToCue(state, buffer)) {
+        state.setIsPlaying(false);
+        return;
+      }
       latestWorkletPositionSeconds = active.source instanceof PlaybackLoop ? active.source.sampleAt(to) / sampleRate : duration;
       pauseOffsetSeconds = active.source instanceof PlaybackLoop ? latestWorkletPositionSeconds : 0;
       endedPlayback = true;

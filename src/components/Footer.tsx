@@ -8,6 +8,7 @@ import { speeds } from '../lib/dsp/playbackRate';
 import { formatTime } from '../lib/spectrogramView';
 import { useAppStore } from '../store';
 import { useAudioPlayback, toggleAudioPlayback } from '../lib/useAudioPlayback';
+import { PauseModeControl } from './PauseModeControl';
 
 export function Footer({ metering }: { metering: boolean }) {
   const isPlaying = useAppStore(state => state.isPlaying);
@@ -42,6 +43,7 @@ export function Footer({ metering }: { metering: boolean }) {
           className="grid size-11 place-items-center rounded-lg text-stone-600 enabled:hover:bg-stone-200 aria-pressed:bg-brand-blue aria-pressed:text-white aria-pressed:enabled:hover:bg-brand-blue-hover disabled:opacity-40">
           <Repeat size={21} aria-hidden="true" />
         </button>
+        <PauseModeControl />
         <SpeedControl disabled={disabled} />
       </div>
       {canAudition && <AuditionControls disabled={disabled} />}

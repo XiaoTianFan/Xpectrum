@@ -4,7 +4,7 @@ Xpectrum is a browser-based audio workstation. Record into **Editor**, arrange c
 
 Choose **Open → Open files** for local audio or video, **Record audio** for a new take, or **Audio I/O** to set up an interface. The empty Editor offers the same options under **Open or record**.
 
-[Recording and Console](docs/CONSOLE.md) covers input monitoring, overdubs, routing, automation, editing buses and mixdown. Use **Save session** to download the arrangement, mixer and current audio as a local `.xpectrum` project before leaving the page.
+[Recording and Console](docs/CONSOLE.md) covers input monitoring, overdubs, video tracks, region editing, clip alignment, stretching and mixdown. Start with **Console → Add tracks** to record audio or [play and sequence MIDI](docs/CONSOLE-INSTRUMENTS.md). The [mixer](docs/CONSOLE-MIXER.md) has reorderable inserts, sends and per-track automation. Use **Save session** to download the arrangement, mixer and current audio as a local `.xpectrum` project before leaving the page.
 
 ## Local agent access
 
