@@ -1,4 +1,4 @@
-import { StretchLane } from './StretchLane';
+import { StretchLane, StretchToolbar } from './StretchLane';
 import {
   memo,
   useCallback,
@@ -23,7 +23,16 @@ import {
   type Project,
   type Track,
 } from '../../lib/console/model';
-import { change, commit, session, setSession, updateClip, useConsole } from '../../lib/console/session';
+import {
+  change,
+  commit,
+  session,
+  setSession,
+  updateClip,
+  useConsole,
+  trackView,
+  type TrackView,
+} from '../../lib/console/session';
 import { recordingPhase, seek, useTransport, transport, recordingPeaks } from '../../lib/console/transport';
 import { editOutput, showChooser, showSource } from '../../lib/console/actions';
 import { openMedia, type Drop } from '../../lib/console/files';
@@ -34,11 +43,14 @@ import { Action } from './Toolbar';
 
 import { useTimelineGestures, toTime, editBlocked, type Viewport } from './timelineGestures';
 import { AutomationLane, ParameterPicker } from './AutomationLane';
-import { TimelineTools } from './TimelineTools';
+import { ArrangeBadge, TrackViews, DrawingTools, type LaneSize } from './TimelineTools';
+import { AddTracks } from './AddTracks';
+import { RailDivider, railLimits } from './RailDivider';
 import { VideoLanes } from './VideoLanes';
 import { MidiLane } from './PianoRoll';
 import { automate, showPiano } from './desk';
 import { useMixerTime } from './mixerClock';
+import { useShallow } from 'zustand/react/shallow';
 import { toggleAt } from '../../lib/console/curveEdit';
 const gesture = 'timeline';
 function tickSpacing(scale: number, grid: string, bpm: number, beats: number) {
@@ -472,15 +484,30 @@ function ArmButton({ t }: { t: Track }) {
     </button>
   );
 }
-const TrackHeader = memo(function TrackHeader({ t, index, visible }: { t: Track; index: number; visible: boolean }) {
+const TrackHeader = memo(function TrackHeader({
+  t,
+  index,
+  visible,
+  narrow,
+  mode,
+  target,
+}: {
+  t: Track;
+  index: number;
+  visible: boolean;
+  narrow: boolean;
+  mode: TrackView;
+  target?: Clip;
+}) {
   const selected = useConsole((s) => s.track === t.id);
-  const viewMode = useDesk((s) => s.viewMode);
   return (
     <div
       className={'track-head' + (selected ? ' focused' : '')}
-      onClick={() => setSession({ track: t.id, selected: [] })}
+      onClick={(e) => {
+        if (!(e.target as Element).closest('button,select,dialog')) setSession({ track: t.id, selected: [] });
+      }}
     >
-      <span>{index + 1}</span>
+      {narrow && visible ? <ArrangeBadge track={t} index={index} mode={mode} /> : <span>{index + 1}</span>}
       <button
         className="track-name"
         title={t.name + (t.instrument ? ' · Open piano roll' : ' · Open in Editor')}
@@ -500,16 +527,22 @@ const TrackHeader = memo(function TrackHeader({ t, index, visible }: { t: Track;
       >
         {t.name}
       </button>
-      {visible &&
-        (viewMode === 'automation' ? (
-          <ParameterPicker track={t} />
-        ) : (
+      {visible && (
+        <>
+          <Action small icon={Ellipsis} label={'Track settings · ' + t.name} run={() => inspect(t.id)} />
           <div className="lane-controls">
             <MuteSolo track={t} />
             {t.kind === 'audio' && <ArmButton t={t} />}
-            <Action small icon={Ellipsis} label={'Track settings · ' + t.name} run={() => inspect(t.id)} />
+            <TrackViews track={t} mode={mode} narrow={narrow} />
           </div>
-        ))}
+          {mode === 'automation' && <ParameterPicker track={t} />}
+          {mode === 'stretch' && (
+            <div className="lane-timing">
+              <StretchToolbar channel={t} clipTarget={target} draw={<DrawingTools track={t} />} />
+            </div>
+          )}
+        </>
+      )}
     </div>
   );
 });
@@ -536,7 +569,7 @@ function LiveClip({ view, lane = '' }: { view: Viewport; lane?: string }) {
       frame = 0;
     const draw = () => {
       frame = 0;
-      if (!visible || complete || !peaks?.length) return;
+      if (!visible || complete || !peaks?.[0]?.length) return;
       const length = transport().captured * view.scale;
       const width = Math.min(available, length - x);
       if (!(width > 0)) return;
@@ -544,10 +577,13 @@ function LiveClip({ view, lane = '' }: { view: Viewport; lane?: string }) {
       box.style.visibility = 'visible';
       ctx.clearRect(0, 0, el.width, h);
       ctx.fillStyle = '#b71c23';
-      peaks.visible(length / peaks.length, x, width, (px, size, value) => {
-        const y = clamp(value * h * 0.96, 1, h);
-        ctx.fillRect(px, (h - y) / 2, Math.max(1, size), y);
-      });
+      const stride = h / peaks.length;
+      peaks.forEach((plane, c) =>
+        plane.visible(length / plane.length, x, width, (px, size, value) => {
+          const y = clamp(value * stride * 0.96, 1, stride - 1);
+          ctx.fillRect(px, c * stride + (stride - y) / 2, Math.max(1, size), y);
+        }),
+      );
       complete = width >= available;
     };
     const schedule = () => {
@@ -577,13 +613,14 @@ function LiveClip({ view, lane = '' }: { view: Viewport; lane?: string }) {
         width={Math.ceil(available)}
         style={{ width: Math.ceil(available) }}
         height={64}
+        data-channels={recordingPeaks.get(lane)?.length}
         aria-label="Recording in progress"
       />
     </div>
   ) : null;
 }
 
-export function Timeline() {
+export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void }) {
   const [scroller, { width, height }] = useSize<HTMLDivElement>();
   // Keep every lane's geometry and name in the DOM for hit testing, focus,
   // long-press selection and drag targets. Only paint the small window of
@@ -606,13 +643,35 @@ export function Timeline() {
   const { tracks: layers, endTime } = useMemo(() => clipRows(project.clips, lib), [project.clips, lib]);
   const region = useConsole((s) => s.region);
   const automation = useConsole((s) => s.automation);
+  const laneTools = useConsole((s) => s.laneTools);
   const selected = useConsole((s) => s.selected);
   const active = useMemo(() => new Set(selected), [selected]);
   const duration = useConsole((s) => s.duration);
-  const { zoom, offset, grid, showOutputs, pane, follow, viewMode, rowHeight: heightPref } = useDesk();
+  const {
+    zoom,
+    offset,
+    grid,
+    showOutputs,
+    pane,
+    follow,
+    railWidth,
+    rowHeight: heightPref,
+  } = useDesk(
+    useShallow(({ zoom, offset, grid, showOutputs, pane, follow, railWidth, rowHeight }) => ({
+      zoom,
+      offset,
+      grid,
+      showOutputs,
+      pane,
+      follow,
+      railWidth,
+      rowHeight,
+    })),
+  );
   const recording = useTransport((s) => s.recording);
   const inProgress = useTransport((s) => (s.recording ? Math.max(1, Math.ceil(s.seconds / 20)) * 20 : 0));
-  const rail = width < 540 ? 138 : width < 900 ? 172 : Math.min(230, Math.max(194, Math.round(width * 0.136) + 10));
+  const limits = railLimits(width, railWidth);
+  const rail = limits.size;
   const visible = Math.max(1, width - rail - 12);
   // An edited master may be shorter than its original source material.
   // Keep those later clips accessible when the output source is switched.
@@ -632,27 +691,18 @@ export function Timeline() {
   );
   const onDrag = useCallback((dragging: boolean) => hold(dragging ? scale : null), [scale]);
   const step = tickSpacing(scale, grid, project.bpm, project.beats);
-  const visibleTracks = project.tracks.filter(
-    (t) =>
-      t.kind === 'audio' ||
-      t.kind === 'instrument' ||
-      (showOutputs && project.tracks.length > 1) ||
-      viewMode !== 'arrange',
-  );
+  const visibleTracks = project.tracks.filter((t) => t.kind === 'audio' || t.kind === 'instrument' || showOutputs);
   const lanes =
     (project.videos?.length ?? 0) + visibleTracks.length + (recording?.targets.some((t) => !t.lane) ? 1 : 0);
-  // Keep the neutral stretch line and its handles in view even in a short
-  // landscape viewport or when the mixer divider is near the ruler.
+  const emptyState = !lanes ? 'empty' : lanes === 1 && visibleTracks[0]?.kind === 'master' ? 'master' : undefined;
+  // Expanded controls change their own lane's minimum, without changing
+  // the height or editing mode of every other track in a dense project.
   const contentHeight = height - (width <= 540 ? 39 : 44);
-  const minimum =
-    viewMode === 'arrange'
-      ? width < 850
-        ? 56
-        : 51
-      : clamp(Math.floor(contentHeight), 68, viewMode === 'stretch' ? 100 : 80);
+  const minimum = width < 850 ? 58 : 54;
   const rowHeight = heightPref
     ? clamp(heightPref, minimum, 400)
-    : clamp(Math.floor(contentHeight / Math.max(1, lanes)), minimum, viewMode === 'arrange' ? 84 : 128);
+    : clamp(Math.floor(contentHeight / Math.max(1, lanes)), minimum, 84);
+  useLayoutEffect(() => reportSize({ height: rowHeight, minimum }), [minimum, rowHeight, reportSize]);
   useTimelineGestures(view, rowHeight, minimum, zoom);
   useLayoutEffect(() => {
     if (!recording || !height) return;
@@ -675,7 +725,7 @@ export function Timeline() {
   } as CSSProperties;
   return (
     <div className="timeline-area">
-      <TimelineTools height={rowHeight} minimum={minimum} />
+      <RailDivider {...limits} />
       <section
         ref={scroller}
         aria-label="Timeline"
@@ -705,9 +755,14 @@ export function Timeline() {
           if (e.currentTarget.scrollLeft !== desk().offset) adjust({ offset: e.currentTarget.scrollLeft });
         }}
       >
-        <div className={'arrange-content' + (rowHeight < 62 ? ' short-lanes' : '')} style={vars}>
+        <div
+          className={'arrange-content' + (rowHeight < 62 ? ' short-lanes' : '')}
+          data-empty={emptyState}
+          style={vars}
+        >
           <div className="ruler-row" style={gridSize}>
             <div className="rail-tools">
+              <AddTracks />
               {project.range ? (
                 <>
                   <button className="range-edit" onClick={() => adjust({ loopDialog: true })} title="Edit time range">
@@ -767,21 +822,31 @@ export function Timeline() {
             const layer = layers.get(t.id);
             const rows = layer?.ends.length ?? 1;
             const live = recording?.targets.some((v) => v.lane === t.id);
-            const rowSize = Math.max(rowHeight, rows * 41);
+            const mode = trackView(t, laneTools);
+            const rowSize = Math.max(rowHeight, rows * (mode === 'stretch' ? 66 : 41), mode === 'arrange' ? 0 : 90);
             const visibleRow =
               !windowed || live || focus === t.id || (top + rowSize >= pageTop - 160 && top <= pageTop + height + 288);
             top += rowSize;
             const edited = editedSource(t, lib);
+            const target =
+              mode === 'stretch' && layer
+                ? (
+                    layer.clips.find((item) => item.clip.id === selected[0]) ??
+                    layer.clips.find((item) => item.clip.id === laneTools[t.id]?.stretchClip) ??
+                    layer.clips[0]
+                  )?.clip
+                : undefined;
             return (
               <div
                 key={t.id}
                 data-track-id={t.id}
+                data-view={mode}
                 data-recording={live}
                 data-audio-lane={t.kind === 'audio' ? t.id : undefined}
                 className="arrange-row"
                 style={{ '--strip': t.color, height: rowSize } as CSSProperties}
               >
-                <TrackHeader t={t} index={i} visible={visibleRow} />
+                <TrackHeader t={t} index={i} narrow={rail < 176} visible={visibleRow} mode={mode} target={target} />
                 <div
                   className="arrange-lane"
                   data-drop={!!drop?.lane && drop.lane === t.id}
@@ -812,7 +877,7 @@ export function Timeline() {
                           open={() => showPiano(t.id)}
                         />
                       )}
-                      {t.kind !== 'audio' && !t.instrument && viewMode === 'arrange' && (
+                      {t.kind !== 'audio' && !t.instrument && mode === 'arrange' && (
                         <button
                           className="lane-label"
                           onPointerDown={(e) => e.stopPropagation()}
@@ -821,10 +886,10 @@ export function Timeline() {
                           {edited ? 'Edited output' : 'Live ' + t.kind} · Automation <ChevronRight size={14} />
                         </button>
                       )}
-                      {viewMode === 'stretch' && (
+                      {mode === 'stretch' && (
                         <StretchLane track={t} lib={lib} view={view} clips={layer?.clips} rows={rows} onDrag={onDrag} />
                       )}
-                      {viewMode === 'automation' && <AutomationLane track={t} kind={automation[t.id]} view={view} />}
+                      {mode === 'automation' && <AutomationLane track={t} kind={automation[t.id]} view={view} />}
                       {region?.tracks.includes(t.id) && (
                         <div
                           className="edit-region"
@@ -849,7 +914,7 @@ export function Timeline() {
               </div>
             </div>
           )}
-          {!lanes && (
+          {emptyState && (
             <div className="empty-arrangement">
               <ListMusic size={28} />
               <strong>Start a session</strong>

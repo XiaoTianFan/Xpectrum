@@ -34,7 +34,7 @@ type Pinch = {
   zoom: number;
   height: number;
   time: number;
-  row: number;
+  row: RowAnchor;
   ruler: number;
 };
 type Selection = {
@@ -58,7 +58,29 @@ type Pointer = {
   moved: boolean;
   clip: boolean;
 };
-type ScrollAnchor = { time: number; x: number; row: number; y: number };
+type RowAnchor = { node?: HTMLElement; ruler: number; part: number };
+type ScrollAnchor = { time: number; x: number; row: RowAnchor; y: number };
+
+// A lane can be taller than its neighbors because of overlaps or open
+// tools. Keep the actual row and relative point under the zoom gesture.
+function rowAt(el: HTMLElement, y: number, height: number): RowAnchor {
+  const ruler = el.querySelector<HTMLElement>('.ruler-row').offsetHeight;
+  const rows = el.getElementsByClassName('arrange-row');
+  const pos = y + el.scrollTop + ruler;
+  let lo = 0,
+    hi = rows.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    const node = rows[mid] as HTMLElement;
+    if (pos < node.offsetTop) hi = mid;
+    else if (pos >= node.offsetTop + node.offsetHeight) lo = mid + 1;
+    else return { node, ruler, part: (pos - node.offsetTop) / node.offsetHeight };
+  }
+  return { ruler, part: (pos - ruler) / height };
+}
+function scrollY({ node, ruler, part }: RowAnchor, height: number) {
+  return node ? node.offsetTop - ruler + part * node.offsetHeight : part * height;
+}
 
 // Handle all multi-touch input before a clip, automation point or stretch
 // pin can consume the second pointer. Keep changes out of the audio project
@@ -67,7 +89,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
   const { scroller, scale, offset, visible } = view;
   const now = useRef({ view, rowHeight, minimum });
   const anchor = useRef<ScrollAnchor>(null);
-  const prev = useRef({ zoom, scale: 0 });
+  const prev = useRef({ zoom, scale: 0, visible });
   useLayoutEffect(() => {
     now.current = { view, rowHeight, minimum };
   });
@@ -78,16 +100,19 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
     const prior = prev.current;
     if (focal) {
       el.scrollLeft = focal.time * scale - focal.x;
-      el.scrollTop = focal.row * rowHeight - focal.y;
+      el.scrollTop = scrollY(focal.row, rowHeight) - focal.y;
       anchor.current = null;
     } else if (!prior.scale || prior.zoom !== zoom) {
       const cursor = transport().seconds;
       const relative = cursor * prior.scale - offset;
       const x = relative >= 0 && relative <= visible ? relative : visible * 0.5;
       el.scrollLeft = zoom === 1 ? 0 : !prior.scale ? offset : cursor * scale - x;
+    } else if (prior.visible !== visible && offset) {
+      // Keep the same leftmost time when the track header or viewport changes width.
+      el.scrollLeft = (offset * scale) / prior.scale;
     }
     if (el.scrollLeft !== offset) adjust({ offset: el.scrollLeft });
-    prev.current = { zoom, scale };
+    prev.current = { zoom, scale, visible };
   }, [scroller, visible, rowHeight, zoom, scale, offset]);
 
   useLayoutEffect(() => {
@@ -131,14 +156,15 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
       if (value === desk().zoom && height === rowHeight) {
         anchor.current = null;
         el.scrollLeft = focus.time * view.scale - focus.x;
-        el.scrollTop = focus.row * rowHeight - focus.y;
+        el.scrollTop = scrollY(focus.row, rowHeight) - focus.y;
         return;
       }
       anchor.current = focus;
       adjust({ zoom: value, ...(height !== rowHeight && { rowHeight: height }) });
     }
     const wheel = (e: WheelEvent) => {
-      if (!(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+      if (!(e.ctrlKey || e.metaKey || e.shiftKey) || (e.target instanceof Element && e.target.closest('dialog')))
+        return;
       const { view, rowHeight } = now.current;
       const area = el.getBoundingClientRect();
       const x = clamp(e.clientX - area.left - view.rail, 0, view.visible);
@@ -150,7 +176,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
       focalZoom(desk().zoom * (vertical ? 1 : growth), rowHeight * (vertical ? growth : 1), {
         time: (x + el.scrollLeft) / view.scale,
         x,
-        row: (y + el.scrollTop) / rowHeight,
+        row: rowAt(el, y, rowHeight),
         y,
       });
     };
@@ -170,7 +196,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
         dx: Math.abs(t.x - u.x),
         dy: Math.abs(t.y - u.y),
         time: (el.scrollLeft + x) / view.scale,
-        row: (el.scrollTop + y) / rowHeight,
+        row: rowAt(el, y, rowHeight),
         ruler,
         zoom: desk().zoom,
         height: rowHeight,
@@ -253,9 +279,10 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
     const down = (e: PointerEvent) => {
       if (e.button !== 0 || !(e.target instanceof HTMLElement || e.target instanceof SVGElement)) return;
       const t = e.target;
+      if (!pinch) suppress = false;
+      if (t.closest('dialog,.rail-tools,.track-head,.video-head,.automation-colors')) return;
       const row = t.closest<HTMLElement>('.arrange-lane')?.closest<HTMLElement>('[data-track-id]');
       const touch = e.pointerType === 'touch';
-      if (!pinch) suppress = false;
       if (touch) {
         touches.set(e.pointerId, { x: e.clientX, y: e.clientY, target: t as HTMLElement });
         if (touches.size === 2) {
@@ -272,7 +299,8 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
       if (!row || editBlocked()) return;
       const edge = t.closest<HTMLElement>('[data-region-edge]')?.dataset.regionEdge;
       const clip = !!t.closest('.audio-clip,[data-midi-clip]');
-      const pan = touch && !clip && desk().viewMode === 'arrange' && !t.closest('button,input,select,[role=button]');
+      const arranging = row.dataset.view === 'arrange';
+      const pan = touch && !clip && arranging && !t.closest('button,input,select,[role=button]');
       const p = {
         id: e.pointerId,
         x: e.clientX,
@@ -285,12 +313,12 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
         clip,
       };
       pointer = p;
-      if (edge || desk().regionTool || (e.altKey && desk().viewMode === 'arrange')) {
+      if (edge || desk().regionTool || (e.altKey && arranging)) {
         prevent(e);
         beginSelection(p, e.shiftKey, edge);
         return;
       }
-      if (touch && desk().viewMode === 'arrange') {
+      if (touch && arranging) {
         if (pan) {
           prevent(e);
           el.setPointerCapture(e.pointerId);

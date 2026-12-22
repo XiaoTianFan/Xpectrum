@@ -1,6 +1,5 @@
-import { lazy, Suspense } from 'react';
-import { AddTracks } from './AddTracks';
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from 'react';
+import { RegionTools, TrackHeight, type LaneSize } from './TimelineTools';
 import {
   AudioLines,
   AudioWaveform,
@@ -228,7 +227,7 @@ function More() {
   );
 }
 const ConsoleMatch = lazy(() => import('./ConsoleMatch').then((m) => ({ default: m.ConsoleMatch })));
-export function Toolbar() {
+export function Toolbar({ size }: { size?: LaneSize }) {
   const matching = useDesk((s) => s.matching);
   const clipsForMatch = useConsole((s) => s.project.clips);
   const mediaForMatch = useConsole((s) => s.library);
@@ -253,8 +252,7 @@ export function Toolbar() {
   const scale = useDesk((s) => s.zoom);
   const pane = useDesk((s) => s.pane);
   return (
-    <fieldset disabled={busy} className="desk-toolbar" aria-label="Console tools">
-      <AddTracks />
+    <fieldset disabled={busy} className="desk-toolbar" data-region={!!(size && region)} aria-label="Console tools">
       <button
         type="button"
         title="Match clips"
@@ -297,9 +295,11 @@ export function Toolbar() {
         <ListChecks size={18} />
         {count > 1 && <span>{count}</span>}
       </button>
+      {size && <RegionTools />}
       {compact ? (
         <>
           <i />
+          {size && <TrackHeight {...size} />}
           <More />
         </>
       ) : (
@@ -347,9 +347,15 @@ export function Toolbar() {
             <Action label="Timeline and mixer" icon={LayoutPanelTop} run={() => adjust({ pane: 'both' })} />
           )}
           <i />
-          <button className="desk-button" onClick={() => popup('io')}>
+          {size && <TrackHeight {...size} />}
+          <button
+            className="desk-button io-launch"
+            title="Audio I/O"
+            aria-label="Audio I/O"
+            onClick={() => popup('io')}
+          >
             <Headphones size={17} />
-            Audio I/O
+            <span>Audio I/O</span>
           </button>
         </>
       )}

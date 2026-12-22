@@ -37,13 +37,17 @@ Calibration follows the reported device, output pair, rate and buffer settings. 
 
 ## Start an arrangement
 
-Choose **Add tracks** above the timeline or **+** in the mixer. Pick Audio, Instrument, Bus or Aux, mono or stereo, an optional name and a count from 1 to 64. A batch has independent channels and one undo step. An empty audio track is ready to record or receive a clip. You can also start with an empty session and play an instrument without opening a file.
+Choose **+** at the top of the track list or in the mixer to open **Add tracks**. Pick Audio, Instrument, Bus or Aux, mono or stereo, an optional name and a count from 1 to 64. A batch has independent channels and one undo step. An empty audio track is ready to record or receive a clip. You can also start with an empty session and play an instrument without opening a file.
 
 - **Instrument** opens the [piano roll and synthesizer](CONSOLE-INSTRUMENTS.md). Play the on-screen keyboard or pads, type notes, connect a supported MIDI device or import a MIDI file. Record stores editable MIDI notes. The instrument feeds the same channel strip, effects, sends and mixdown as audio. Select the instrument to switch the lower pane between **Piano roll** and **Mixer**.
 - **Bus** groups channels. Set each source's Output to the bus. **Aux** receives a parallel signal from a send. Both have tracks in the timeline, as does Master. The router excludes feedback paths.
 - **Video** opens as a picture lane and a separate extracted audio track. Click the picture lane or its name to show or hide the floating picture. Choosing another video switches the one enabled preview. The picture follows Console playback, seeks and loops, including while checking the mix in Meters. Drag the picture clip or its edges to line up or trim video independently of the sound. Drag the floating viewer to move it and resize it from a corner. The viewer is muted.
 
 ## Arrange, select and navigate
+
+Each track has its own view switches. Audio and instruments start in **Arrange**. Choose the curve for **Automation** or the timer for **Time stretch**. To return to Arrange, tap the active switch again or choose the waveform. In a narrow header the track number doubles as the Arrange button. Bus, Aux and Master start with their automation visible. These views stay independent as you switch tracks or move between Editor, Console and Meters.
+
+Stereo clips show the left waveform above the right. Live stereo recordings follow the same layout. The waveform follows the source channels, so a mono source has a single waveform even when routed to a stereo output.
 
 Each newly opened file gets a clip at zero. Drop a file on a lane to place it there, or drop several files to start separate tracks at the same time. Drag clips between audio lanes, drag their edges to trim, or double-click or double-tap for exact timing, source offset, gain and fades. Trim and split leave the Editor audio intact. An untrimmed end follows the source when an Editor operation changes its length.
 
@@ -52,7 +56,8 @@ Each newly opened file gets a clip at zero. Drop a file on a lane to place it th
 | Pinch along time, height or both axes | Zoom around the fingers and adjust track height |
 | Ctrl or Cmd + wheel | Zoom time at the pointer |
 | Shift + wheel, including Ctrl + Shift | Adjust track height |
-| Track height → Fit both axes | Reset zoom and automatic track sizing |
+| Drag the vertical divider beside the track names | Resize all headers together. Double-click, double-tap or press Enter on the divider to reset. |
+| Track height → Fit both axes | Reset zoom and automatic track sizing. Open automation and stretch controls keep enough room to edit. |
 | Drag on the ruler | Set the playback range. Drag its edges to refine it. Click to seek. |
 | Drag a clip immediately | Reposition the clip. Use **Select multiple clips** or Ctrl/Cmd-click to move a group. |
 | Hold still for two seconds on touch, then drag | Select a time region across one or more tracks |
@@ -80,7 +85,9 @@ Use **Playhead on pause** in the footer to choose **Stay at paused position** (d
 
 Open the [mixer guide](CONSOLE-MIXER.md) for the channel strip, insert windows, meters and sends. Scroll across channels or down to the faders. A gesture locks to one axis. Tap the miniature EQ or an insert name for that processor's controls and live display. Drag a handle to rearrange the processing order. The number over each meter holds its sample peak. The Master fader changes the mix. Footer volume changes the listening level only.
 
-Choose **Automation** above the tracks. Use the selector on each lane to choose a parameter. Select another parameter to reveal its own curve. Dots in the selector mark lanes with data.
+Choose **Automation** on the track header. The active parameter has a solid line and editable points. Other automated parameters appear as dashed lines in different colors. Tap a colored label or use the parameter selector to switch the active curve. A dot in the list marks each parameter with data. An empty output lane shows the neutral gain line until you draw a curve.
+
+Use the small tool picker next to the parameter for points, freehand, straight lines or erase. Each track remembers its own drawing tool during the session.
 
 - Gain and pan curves add to the strip settings. Other lanes set absolute values, including mute, solo where available, polarity, send levels and pre/post positions, insert controls and synth parameters. Switches and choices step at the point. Routing destinations, insert order, input assignment and arming are session settings.
 - Choose points to add or drag a breakpoint, pencil to draw, line to join two values, or eraser to remove points. Alt-click removes one point. Focus a point to move it with arrows or delete it. The ellipsis by the parameter opens the numeric editor. One continuous gesture is one undo step.
@@ -94,7 +101,7 @@ With two or more audio clips, choose **Match** in Console. Selecting multiple cl
 - **Find matches** searches the audible source intervals. Choose a fixed offset or allow local stretching. Adjust the search limits and choose an alternate match if available. The waveforms show matched passages and stretch pins. Switch **Before** and **After**, listen together or choose one clip. **Align clips** moves matched clips and stores any new pins as a single undoable edit. When a lead-in would precede zero, the matched group moves later to preserve it. Unmatched clips retain their positions.
 - **Measure levels** compares integrated LUFS including clip gain, before fades, strip processing and automation. **Match clip gain** changes the selected clip gains. Both workflows keep the source recordings intact.
 
-Choose **Time stretch** and select a clip. Zoom in for close markers. In **Pins**, tap to add a marker, drag it to retime its surroundings, or drag the last handle to change duration. Double-tap an interior pin to remove it. In **Curve**, use the drawing tools to lengthen passages above the center line or shorten them below it. Open the percentage to choose **Music** for pitch preservation, **Rhythm** for attacks, or **Tape** to change pitch with speed. **Reset stretch** removes the timing edit.
+Choose **Time stretch** on a track and select a clip on that lane. Zoom in for close markers. In **Pins**, tap to add a marker, drag it to retime its surroundings, or drag the last handle to change duration. Double-tap an interior pin to remove it. In **Curve**, use the drawing tools to lengthen passages above the center line or shorten them below it. Open the percentage to choose **Music** for pitch preservation, **Rhythm** for attacks, or **Tape** to change pitch with speed. **Reset stretch** in that same menu removes the timing edit.
 
 Audio clips render from their sources in a worker. MIDI tracks retime the notes and their expression. On a bus, aux or Master choose **Capture mix to stretch** to work from a snapshot of its routed sound. **Return to live routing** reconnects its inputs. The stretched snapshot remains available. The timing maps are saved with the session.
 

@@ -1,10 +1,12 @@
 # Console instruments
 
-Choose **Console → Add tracks → Instrument**. Pick a preset, channel format and track count. The first instrument opens in the piano roll below the timeline. Select an instrument and use **Mixer** or **Piano roll** to switch the lower pane. The preset button in either pane opens the synthesizer.
+Choose **Console → + → Instrument** from the top of the track list. Pick a preset, channel format and track count. The first instrument opens in the piano roll below the timeline. Select an instrument and use **Mixer** or **Piano roll** to switch the lower pane. The preset button in either pane opens the synthesizer.
 
 ## Play and record
 
-- **Keys** opens a multitouch keyboard or percussion pads. The piano roll’s left column also plays notes. Drag between keys to change pitch. **Sustain** holds released notes and the stop-sign button silences live keys.
+- **Keys** shows or hides the playable keyboard or percussion pads. Tap individual notes, drag one finger between keys or play a chord with several fingers. The piano roll’s left column also plays notes. **Sustain** holds released notes. Choose **MIDI → All live notes off** to silence live keys.
+- Drag the grip between the octave buttons and **Typing** upward to enlarge the keys or downward to reveal more notes in the roll. Double-click, double-tap or press Enter on the grip to reset. If the lower pane is too short, expand the piano roll first.
+- Slide two fingers together horizontally on the keys or hold the right mouse button and drag sideways. Drag left to reach higher pitches and right to reach lower ones. The keys stay at the position you leave them. The arrows still shift by one octave. Drum pads use the arrows to change ranges.
 - With **Typing** enabled, **A W S E D F T G Y H U J K O L P** play consecutive semitones. **Z** and **X** shift the octave. Typing keys take precedence over single-letter Console shortcuts while the roll or synthesizer is active. Turn Typing off to restore those shortcuts. Text and number entry are unaffected.
 - **MIDI → Connect MIDI input** requests access to an external keyboard. Choose a port and one channel or all channels. On browsers without Web MIDI, **Open playable keys** and MIDI file import remain available. Web MIDI requires browser support and a secure context. The app never requests SysEx.
 - Press **Record** in the roll, the red transport button or **R**. Play and stop. New notes are added over existing notes. Undo removes the take in one step. A take can begin on an empty track and extend beyond the arrangement. Recording ignores the playback loop and audio punch range. The transport’s pause behavior determines whether the red control returns to the take start.

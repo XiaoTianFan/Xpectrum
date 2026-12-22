@@ -3,21 +3,29 @@ import type { InsertId } from '../../lib/console/rack';
 import { create } from 'zustand';
 import { useAppStore } from '../../store';
 import { clamp, clipLength, maxTime, newClip, snapped, splitClip, type Clip } from '../../lib/console/model';
-import { commit, history, insertTrack, placeClip, session, setSession, useConsole } from '../../lib/console/session';
+import {
+  commit,
+  history,
+  insertTrack,
+  placeClip,
+  session,
+  setSession,
+  useConsole,
+  setLaneTools,
+  type TrackView,
+} from '../../lib/console/session';
 import { popup } from '../../lib/console/actions';
 import { recordingPhase, seek, transport } from '../../lib/console/transport';
 import { toggleMidiTake } from '../../lib/console/midiPerformance';
 
 export type Pane = 'both' | 'timeline' | 'mixer';
-export type ViewMode = 'arrange' | 'automation' | 'stretch';
-import type { DrawTool } from '../../lib/console/curveEdit';
 export type Region = TrackRegion;
 export type InspectorSection = 'Channel' | 'Sends' | 'Inserts' | 'Automation';
 type Desk = {
   pane: Pane;
   bottom: 'mixer' | 'piano';
-  viewMode: ViewMode;
-  drawTool: DrawTool;
+  railWidth?: number;
+  keysHeight?: number;
   rowHeight?: number;
   regionTool: boolean;
   reveal?: string;
@@ -31,15 +39,12 @@ type Desk = {
   inspector?: { id: string; section: InspectorSection; insert?: InsertId };
   detail?: string;
   selectedMarker?: string;
-  dense: boolean;
   multiple: boolean;
   loopDialog: boolean;
 };
 export const useDesk = create<Desk>(() => ({
   pane: 'both',
   bottom: 'mixer',
-  viewMode: 'arrange',
-  drawTool: 'point',
   regionTool: false,
   ratio: 0.4,
   zoom: 1,
@@ -47,17 +52,22 @@ export const useDesk = create<Desk>(() => ({
   follow: true,
   grid: 'time',
   showOutputs: true,
-  dense: false,
   multiple: false,
   loopDialog: false,
 }));
 export const desk = useDesk.getState;
 export const adjust = useDesk.setState;
+export function chooseTrackView(id: string, mode: TrackView) {
+  setLaneTools(id, { mode });
+  setSession({ track: id });
+  adjust({ regionTool: false });
+}
 export function automate(id: string, parameter = 'gain') {
+  setLaneTools(id, { mode: 'automation' });
   setSession((s) => ({ track: id, automation: { ...s.automation, [id]: parameter } }));
   adjust({
     inspector: undefined,
-    viewMode: 'automation',
+    showOutputs: true,
     reveal: id,
     pane: desk().pane === 'mixer' ? 'both' : desk().pane,
     regionTool: false,

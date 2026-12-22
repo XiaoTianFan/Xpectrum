@@ -17,7 +17,7 @@ import { type Track, clamp, maxTime, snapped } from '../../lib/console/model';
 import { presetName } from '../../lib/console/instrument';
 import { moveNotes, noteBounds } from '../../lib/console/midiNotes';
 import { usePerformance, toggleMidiTake } from '../../lib/console/midiPerformance';
-import { useSize } from './Controls';
+import { useSize, tapAfterDrag } from './Controls';
 import { showPiano } from './desk';
 import './midi.css';
 
@@ -78,6 +78,7 @@ export function MidiRecord({ track }: { track?: Track }) {
     <button
       type="button"
       className="red-record"
+      onTouchStart={tapAfterDrag}
       aria-label={label}
       title={label + ' · R'}
       aria-pressed={active}

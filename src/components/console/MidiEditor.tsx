@@ -1,3 +1,4 @@
+import { tapAfterDrag } from './Controls';
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
   ArrowDownUp,
@@ -205,12 +206,13 @@ export default function MidiEditor({ track }: { track: Track }) {
       ? noteName(items[0].pitch) + ' · ' + Math.round(items[0].duration * 1000) + ' ms'
       : count + ' note' + (notes.length === 1 ? '' : 's');
   return (
-    <section className="midi-roll" aria-label="Piano roll">
+    <section className="midi-roll" data-keys={keyboard} aria-label="Piano roll">
       <div className="midi-roll-bar">
         <InstrumentPanel track={track} />
         <button
           type="button"
           className="midi-record"
+          onTouchStart={tapAfterDrag}
           aria-pressed={active}
           disabled={!active && busy}
           title="Record MIDI · R"
@@ -221,6 +223,7 @@ export default function MidiEditor({ track }: { track: Track }) {
         </button>
         <button
           aria-label="Show playable keys"
+          onTouchStart={tapAfterDrag}
           aria-pressed={keyboard}
           onClick={() => setKeyboard(!keyboard)}
           title="Show playable keyboard"

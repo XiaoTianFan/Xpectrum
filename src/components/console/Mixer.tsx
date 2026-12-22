@@ -6,8 +6,6 @@ import {
   Layers,
   Maximize2,
   Minimize2,
-  PanelLeftClose,
-  PanelLeftOpen,
   Pencil,
   Spline,
   SlidersHorizontal,
@@ -403,7 +401,7 @@ const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Trac
         <MuteSolo track={t} />
         <button
           title="Automation points"
-          aria-label={'Automation · ' + t.name}
+          aria-label={'Automation points · ' + t.name}
           data-on={assigned}
           onClick={() => inspect(t.id, 'Automation')}
         >
@@ -419,7 +417,6 @@ const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Trac
 
 export function MixerHeader({ short, extra }: { short: boolean; extra?: ReactNode }) {
   const pane = useDesk((s) => s.pane);
-  const dense = useDesk((s) => s.dense);
   const { show, toTop, jump } = useMixerJump();
   const destination = toTop ? 'Inserts' : 'Faders';
   return (
@@ -433,7 +430,7 @@ export function MixerHeader({ short, extra }: { short: boolean; extra?: ReactNod
         {(short ? pane !== 'mixer' : pane === 'timeline') ? <ChevronUp size={18} /> : <ChevronDown size={18} />}Mixer
       </button>
       {extra}
-      <AddTracks compact />
+      <AddTracks mixer />
       <div />
       {show && (
         <button
@@ -446,13 +443,6 @@ export function MixerHeader({ short, extra }: { short: boolean; extra?: ReactNod
           <span>{destination}</span>
         </button>
       )}
-      <Action
-        small
-        label="Compact mixer"
-        active={dense}
-        icon={dense ? PanelLeftOpen : PanelLeftClose}
-        run={() => adjust({ dense: !dense })}
-      />
       <Action
         small
         label={pane === 'mixer' ? 'Show timeline' : 'Expand mixer'}
@@ -478,7 +468,6 @@ export function Mixer() {
     }
     return { first, focused };
   }, [clips, selected]);
-  const dense = useDesk((s) => s.dense);
   const ref = useRef<HTMLDivElement>(null);
   useMixerScroll(ref);
   const rows = routes.reduce((max, t) => Math.max(max, t.sends.length), 0);
@@ -486,7 +475,7 @@ export function Mixer() {
   return (
     <div
       ref={ref}
-      className={'mixer-scroll studio-rack' + (dense ? ' compact' : '')}
+      className="mixer-scroll studio-rack"
       data-instruments={instruments}
       aria-label="Mixer"
       role="region"

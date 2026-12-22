@@ -1,5 +1,4 @@
-import { StretchToolbar } from './StretchLane';
-import { useState, useRef } from 'react';
+import { useState } from 'react';
 import {
   BetweenHorizontalStart,
   ChevronDown,
@@ -13,11 +12,11 @@ import {
   Waves,
   X,
 } from 'lucide-react';
-import { Dialog, Popover } from './Controls';
-import { adjust, useDesk, clipAction } from './desk';
+import { Dialog, Popover, tapAfterDrag } from './Controls';
+import { adjust, useDesk, clipAction, chooseTrackView } from './desk';
 import { maxRowHeight } from './timelineGestures';
-import { commit, useConsole, setSession } from '../../lib/console/session';
-import { timecode } from '../../lib/console/model';
+import { commit, useConsole, setSession, setLaneTools, type TrackView } from '../../lib/console/session';
+import { timecode, type Track } from '../../lib/console/model';
 
 const modes = [
   ['arrange', 'Arrange', Waves],
@@ -31,29 +30,92 @@ const drawing = [
   ['erase', 'Erase points', Eraser],
 ] as const;
 
-export function DrawingTools() {
-  const active = useDesk((s) => s.drawTool);
+type TrackViewProps = { track: Track; mode: TrackView };
+
+// When space is tight, the numbered badge doubles as the return to
+// Arrange. Keep M / S, arm and the other view switches at least 24 px.
+export function ArrangeBadge({ track, index, mode }: TrackViewProps & { index: number }) {
   return (
-    <span className="timeline-group draw-buttons" role="group" aria-label="Curve tools">
-      {drawing.map(([id, label, Icon]) => (
+    <button
+      className="arrange-badge"
+      type="button"
+      title={'Arrange · ' + track.name}
+      aria-label={'Arrange · ' + track.name}
+      aria-pressed={mode === 'arrange'}
+      onClick={() => chooseTrackView(track.id, 'arrange')}
+    >
+      {index + 1}
+    </button>
+  );
+}
+
+export function TrackViews({ track, mode, narrow }: TrackViewProps & { narrow: boolean }) {
+  return (
+    <span className="track-views" role="group" aria-label={'Track view · ' + track.name}>
+      {modes.slice(narrow ? 1 : 0).map(([key, label, Icon]) => (
         <button
-          key={id}
-          title={label}
-          aria-label={label}
-          aria-pressed={active === id}
-          onClick={() => adjust({ drawTool: id, regionTool: false })}
+          type="button"
+          key={key}
+          data-mode={key}
+          title={label + ' · ' + track.name}
+          aria-label={label + ' · ' + track.name}
+          aria-pressed={mode === key}
+          onClick={(e) => {
+            e.stopPropagation();
+            chooseTrackView(track.id, mode === key ? 'arrange' : key);
+          }}
         >
-          <Icon size={16} />
+          <Icon size={15} />
         </button>
       ))}
     </span>
   );
 }
 
+export function DrawingTools({ track }: { track: Track }) {
+  const active = useConsole((s) => s.laneTools[track.id]?.drawing ?? 'point');
+  const [anchor, set] = useState<DOMRect>();
+  const [, label, Icon] = drawing.find(([id]) => id === active);
+  return (
+    <>
+      <button
+        className="drawing-picker"
+        type="button"
+        aria-haspopup="dialog"
+        aria-expanded={!!anchor}
+        aria-label={'Curve tools · ' + track.name}
+        title={label + ' · Choose drawing tool'}
+        onClick={(e) => set(e.currentTarget.getBoundingClientRect())}
+      >
+        <Icon size={15} />
+        <ChevronDown size={11} />
+      </button>
+      {anchor && (
+        <Popover title="Curve tools" className="curve-tools" anchor={anchor} close={() => set(undefined)}>
+          {drawing.map(([id, name, Symbol]) => (
+            <button
+              key={id}
+              aria-pressed={active === id}
+              onClick={() => {
+                setLaneTools(track.id, { drawing: id });
+                setSession({ track: track.id });
+                adjust({ regionTool: false });
+                set(undefined);
+              }}
+            >
+              <Symbol size={16} />
+              {name}
+            </button>
+          ))}
+        </Popover>
+      )}
+    </>
+  );
+}
+
 function RegionSummary() {
   const region = useConsole((s) => s.region);
   const [open, setOpen] = useState(false);
-  const pointer = useRef<{ x: number; y: number; id: number }>();
   const clear = () => {
     setOpen(false);
     setSession({ region: undefined });
@@ -70,28 +132,16 @@ function RegionSummary() {
         aria-label="Region settings"
         title={timecode(start, true) + ' – ' + timecode(end, true)}
       >
-        {tracks.length} {tracks.length === 1 ? 'track' : 'tracks'} · {timecode(end - start, true)}
+        <span>
+          {tracks.length}
+          <span className="region-duration">
+            {' '}
+            {tracks.length === 1 ? 'track' : 'tracks'} · {timecode(end - start, true)}
+          </span>
+        </span>
         <ChevronDown size={14} />
       </button>
-      <button
-        aria-label="Clear region"
-        title="Clear region"
-        onClick={clear}
-        onPointerDown={(e) => {
-          pointer.current =
-            e.pointerType === 'touch' && e.isPrimary ? { x: e.clientX, y: e.clientY, id: e.pointerId } : undefined;
-        }}
-        onPointerCancel={() => {
-          pointer.current = undefined;
-        }}
-        onPointerUp={(e) => {
-          // Following an edge drag, mobile Chromium can deliver the full
-          // pointer gesture but suppress the compatibility click.
-          const start = pointer.current;
-          pointer.current = undefined;
-          if (start?.id === e.pointerId && Math.hypot(e.clientX - start.x, e.clientY - start.y) < 7) clear();
-        }}
-      >
+      <button aria-label="Clear region" title="Clear region" onClick={clear} onTouchStart={tapAfterDrag}>
         <X size={15} />
       </button>
       {open && (
@@ -166,27 +216,15 @@ function RegionSummary() {
   );
 }
 
-export function TimelineTools({ height, minimum }: { height: number; minimum: number }) {
-  const { viewMode, regionTool } = useDesk();
-  const [anchor, set] = useState<DOMRect>();
+export type LaneSize = { height: number; minimum: number };
+export function RegionTools() {
+  const regionTool = useDesk((s) => s.regionTool);
   return (
-    <div className="timeline-tools" data-view={viewMode}>
-      <span className="timeline-group track-views" role="group" aria-label="Track view">
-        {modes.map(([key, label, Icon]) => (
-          <button
-            key={key}
-            aria-pressed={viewMode === key}
-            title={label}
-            aria-label={label}
-            onClick={() => adjust({ viewMode: key, regionTool: false, showOutputs: true })}
-          >
-            <Icon size={16} />
-            <span>{label}</span>
-          </button>
-        ))}
-      </span>
+    <div className="region-tools">
       <button
+        className="desk-button region-toggle"
         title="Region · Alt-drag or hold for two seconds"
+        onTouchStart={tapAfterDrag}
         aria-label="Select region"
         aria-pressed={regionTool}
         onClick={() => adjust({ regionTool: !regionTool })}
@@ -195,10 +233,16 @@ export function TimelineTools({ height, minimum }: { height: number; minimum: nu
         <span>Region</span>
       </button>
       <RegionSummary />
-      {viewMode === 'automation' && <DrawingTools />}
-      {viewMode === 'stretch' && <StretchToolbar draw={<DrawingTools />} />}
-      <i />
+    </div>
+  );
+}
+
+export function TrackHeight({ height, minimum }: LaneSize) {
+  const [anchor, set] = useState<DOMRect>();
+  return (
+    <>
       <button
+        className="desk-button height-launch"
         title="Track height"
         aria-label="Track height"
         onClick={(e) => set(e.currentTarget.getBoundingClientRect())}
@@ -224,6 +268,6 @@ export function TimelineTools({ height, minimum }: { height: number; minimum: nu
           <small>Ctrl + scroll zooms time. Add Shift for track height.</small>
         </Popover>
       )}
-    </div>
+    </>
   );
 }

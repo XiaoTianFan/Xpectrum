@@ -143,8 +143,7 @@ button.midi-clip canvas {
   background: #ad2026;
   border-color: #ad2026;
 }
-.midi-roll-bar hr,
-.midi-key-tools hr {
+.midi-roll-bar hr {
   display: block;
   flex: none;
   width: 1px;
@@ -292,7 +291,7 @@ button.midi-clip canvas {
   height: 75px;
   border: 1px solid #a09d97;
   border-radius: 5px;
-  overflow: hidden;
+  overflow: clip;
   background: #f2f1ee;
   touch-action: none;
   user-select: none;
@@ -382,6 +381,8 @@ button.midi-clip canvas {
     flex-direction: row;
     gap: 3px;
   }
+}
+@container (width < 290px) {
   .midi-key-tools button.midi-ops span {
     display: none;
   }
@@ -599,39 +600,40 @@ button.midi-clip canvas {
     scrollbar-width: thin;
   }
 }
-@container (height < 240px) {
-  .midi-roll .midi-keyboard {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 6px;
-  }
-  .midi-keyboard .midi-key-tools {
-    flex: none;
-    min-width: 0;
-    max-width: 110px;
-    flex-wrap: wrap;
-    height: auto;
+.midi-key-tools .midi-key-resize,
+.midi-key-tools .midi-key-gap {
+  flex: 1 1 auto;
+}
+.midi-key-resize {
+  height: 100%;
+  min-width: 32px;
+  display: grid;
+  place-items: center;
+  cursor: ns-resize;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.midi-key-resize::after {
+  content: '';
+  width: min(100%, 40px);
+  height: 5px;
+  border-block: 1px solid #9c9891;
+}
+.midi-key-resize:is(:hover, :focus-visible, :active)::after {
+  border-color: var(--color-brand-blue);
+}
+@container (width < 345px) {
+  .midi-key-tools {
     gap: 3px;
-    padding: 0;
   }
   .midi-key-tools button.midi-ops {
-    height: 23px;
-    min-width: 23px;
-    font-size: 10px;
-  }
-  .midi-key-tools button span,
-  .midi-key-tools hr {
-    display: none;
-  }
-  .midi-keyboard .midi-keys {
-    flex: 1;
-    height: 77px;
+    padding-inline: 5px;
+    gap: 2px;
   }
 }
 @container (height < 180px) {
-  .midi-roll:has(.midi-keyboard) .midi-view {
+  .midi-roll[data-keys='true'] .midi-view {
     display: none;
   }
   .midi-roll .midi-keyboard {
@@ -640,7 +642,7 @@ button.midi-clip canvas {
     overflow: auto;
   }
   .midi-roll .midi-keys {
-    height: 100%;
-    min-height: 70px;
+    height: calc(100% - 34px) !important;
+    min-height: 48px;
   }
 }

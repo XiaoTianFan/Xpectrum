@@ -421,7 +421,12 @@ test('a monitored overdub uses running device timing and preserves every input s
   assert.ok(
     await canvas.evaluate((el) => {
       const { data } = el.getContext('2d').getImageData(0, 0, el.width, el.height);
-      return el.offsetWidth === el.width && data.some((n) => n > 0);
+      // Each input has a separate center. A mono preview with a combined
+      // peak would have no paint at the quarter or three-quarter line.
+      const drawn = (y) => data.subarray(y * el.width * 4, (y + 1) * el.width * 4).some((n) => n > 0);
+      return (
+        el.offsetWidth === el.width && el.dataset.channels === '2' && drawn(el.height / 4) && drawn((el.height * 3) / 4)
+      );
     }),
   );
   await button('Stop and keep').click();
@@ -836,14 +841,25 @@ test('batch tracks, output lanes and per-parameter automation edits share one hi
   await addTrack(button, 'Bus');
   await addTrack(button, 'Aux');
   assert.equal(await lanes.count(), 7);
-  await button('Automation').first().click();
+  for (const name of ['Aux 1', 'Bus 1', 'Master']) {
+    assert.equal(await button('Automation · ' + name).getAttribute('aria-pressed'), 'true');
+    assert.equal(
+      await page.locator('[aria-label="gain automation for ' + name + '"] path[data-curve="gain"]').count(),
+      1,
+    );
+  }
+  assert.equal(await button('Arrange · Voice').getAttribute('aria-pressed'), 'true');
+  const drawing = async (tool) => {
+    await button('Curve tools · Aux 1').click();
+    await button(tool).click();
+  };
   const picker = page.getByLabel('Automation parameter · Aux 1');
   await picker.selectOption('pan');
   const lane = page.locator('[aria-label="pan automation for Aux 1"]');
   await lane.scrollIntoViewIfNeeded();
   const box = await lane.boundingBox();
   const point = (a, b) => [box.x + box.width * a, box.y + box.height * b];
-  await button('Draw straight line').click();
+  await drawing('Draw straight line');
   await page.mouse.move(...point(0.1, 0.24));
   await page.mouse.down();
   await page.mouse.move(...point(0.54, 0.81), { steps: 7 });
@@ -854,13 +870,13 @@ test('batch tracks, output lanes and per-parameter automation edits share one hi
   await page.keyboard.press('Control+z');
   assert.equal(await dots.count(), 0);
   await page.keyboard.press('Control+Shift+z');
-  await button('Add or move points').click();
+  await drawing('Add or move points');
   const xy = await dots.first().boundingBox();
   await page.mouse.move(xy.x + xy.width / 2, xy.y + xy.height / 2);
   await page.mouse.down();
   await page.mouse.move(...point(0.18, 0.31), { steps: 4 });
   await page.mouse.up();
-  await button('Draw freehand').click();
+  await drawing('Draw freehand');
   await page.mouse.move(...point(0.6, 0.27));
   await page.mouse.down();
   await page.mouse.move(...point(0.65, 0.7), { steps: 6 });
@@ -868,7 +884,7 @@ test('batch tracks, output lanes and per-parameter automation edits share one hi
   await page.mouse.up();
   const curveCount = await dots.count();
   assert.ok(curveCount > 3);
-  await button('Erase points').click();
+  await drawing('Erase points');
   await page.mouse.move(...point(0.57, 0.5));
   await page.mouse.down();
   await page.mouse.move(...point(0.79, 0.55), { steps: 6 });
@@ -893,8 +909,8 @@ test('batch tracks, output lanes and per-parameter automation edits share one hi
     .getByLabel('Open Xpectrum session')
     .setInputFiles({ name: 'Console.xpectrum', mimeType: 'application/octet-stream', buffer: data });
   await page.locator('.import-progress').waitFor({ state: 'hidden' });
-  await button('Automation').first().click();
-  await picker.selectOption('pan');
+  await picker.waitFor();
+  assert.equal(await picker.inputValue(), 'pan');
   await dots.nth(curveCount - 1).waitFor();
   assert.equal(await dots.count(), curveCount);
 });
@@ -1027,7 +1043,7 @@ test('interval pins, tape varispeed and hand-drawn time curves reach playback, p
     source.buffer.writeInt16LE(x, 46 + i * 4);
   }
   await load(source);
-  await button('Time stretch').first().click();
+  await button('Time stretch · Signal').click();
   const map = page.locator('.warp-map').first();
   const box = await map.boundingBox();
   const x = box.x + box.width * 0.3,
@@ -1063,6 +1079,7 @@ test('interval pins, tape varispeed and hand-drawn time curves reach playback, p
     }
   assert.ok(Math.abs(first / 48000 - 1.8) < 0.008, 'rendered transient at ' + first / 48000);
   await button('Curve').click();
+  await button('Curve tools · Signal').click();
   await button('Draw freehand').click();
   await move(x, y, x + box.width * 0.38, y - box.height * 0.27);
   await map.locator('[data-anchor]').nth(3).waitFor();
@@ -1072,8 +1089,9 @@ test('interval pins, tape varispeed and hand-drawn time curves reach playback, p
   assert.equal(timing.preserve, false);
   assert.equal(timing.pins.length, 3);
   assert.ok(timing.curve.length > 3);
+  await button('Stretch settings').click();
   await button('Reset stretch').click();
-  await button('Arrange').first().click();
+  await button('Arrange · Signal').click();
   // Opening a project in Arrange should prepare edited audio in the
   // background. Joining the result on Play must not schedule a second job.
   await page.evaluate(() => {
@@ -1098,10 +1116,11 @@ test('interval pins, tape varispeed and hand-drawn time curves reach playback, p
   await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.09);
   assert.equal(await page.evaluate(() => window.renderedClips), 1);
   await button('Stop').click();
-  await button('Time stretch').first().click();
+  await button('Time stretch · Signal').click();
   await map.locator('[data-anchor]').nth(3).waitFor();
   await button('Pins').click();
   assert.match(await map.locator('[data-anchor="1"]').getAttribute('title'), /0:01.80/);
+  await button('Time stretch · Master').click();
   await button('Capture mix to stretch').last().click();
   await page.locator('.warp-map').nth(1).waitFor();
   assert.equal(await page.locator('.warp-map').count(), 2);
@@ -1178,11 +1197,12 @@ test('scrolling a large timeline keeps automation editable, restores points and 
   await form.getByRole('button', { name: 'Audio', exact: true }).click();
   await form.getByLabel('Number of tracks').fill('32');
   await button('Add 32 tracks').click();
-  await button('Automation').first().click();
+  await button('Automation · Guide').click();
   const tracks = page.locator('[data-track-id]'),
     bottom = tracks.nth(32);
   assert.equal(await tracks.count(), 34);
   await bottom.scrollIntoViewIfNeeded();
+  await bottom.locator('[data-mode="automation"]').click();
   const select = bottom.locator('select');
   await select.selectOption('mute');
   const lane = bottom.locator('.automation-lane');
@@ -1196,14 +1216,14 @@ test('scrolling a large timeline keeps automation editable, restores points and 
   await tracks.first().locator('.automation-lane').waitFor();
   await bottom.scrollIntoViewIfNeeded();
   await points.nth(1).waitFor();
-  await button('Arrange').first().click();
+  await bottom.locator('[data-mode="arrange"]').click();
   await page.getByLabel('Console position', { exact: true }).press('End');
   const mute = bottom.locator('.mute-solo button').first();
   await bottom.locator('.mute-solo button[aria-pressed=true]').first().waitFor();
   await mute.click();
   await select.waitFor();
   assert.equal(await select.inputValue(), 'mute');
-  await button('Arrange').first().click();
+  await bottom.locator('[data-mode="arrange"]').click();
   await button('Select region').click();
   await tracks.first().scrollIntoViewIfNeeded();
   const frame = await page.locator('.arrange-scroll').boundingBox();
@@ -1244,4 +1264,198 @@ test('a disconnected device cannot strand an instrument session during priming a
   await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]').value) > 0.2);
   await button('Stop').click();
   assert.equal(await page.evaluate(() => window.requests.length), 0);
+});
+
+test('console keeps independent track views, draws separated L/R planes and overlays automated parameters', async (t) => {
+  const { page, load, button, save } = await workspace(t);
+  // Opposite silent halves make a summed, duplicated or swapped channel
+  // fail the canvas test. The other track contains actual mono PCM.
+  const sample = file('Split', 4, 24000);
+  const mono = file('Mono', 2, 24000);
+  const frames = (sample.buffer.length - 44) / 4;
+  mono.buffer.writeUInt16LE(1, 22);
+  mono.buffer.writeUInt32LE(24000 * 2, 28);
+  mono.buffer.writeUInt16LE(2, 32);
+  for (let i = 0; i < frames; i++) {
+    const v = Math.round(Math.sin((i * Math.PI) / 8) * 30000);
+    sample.buffer.writeInt16LE(i < frames / 2 ? v : 0, 44 + i * 4);
+    sample.buffer.writeInt16LE(i < frames / 2 ? 0 : v, 46 + i * 4);
+    mono.buffer.writeInt16LE(v, 44 + i * 2);
+  }
+  await load(sample, mono);
+  const rows = page.locator('.arrange-row[data-track-id]'),
+    first = rows.nth(0),
+    second = rows.nth(1);
+  const modes = () => rows.evaluateAll((items) => items.map((item) => item.dataset.view));
+  assert.deepEqual(await modes(), ['arrange', 'arrange', 'automation']);
+  assert.equal(await page.locator('.timeline-tools').count(), 0);
+  for (const name of ['Select region', 'Track height']) {
+    assert.equal(await page.locator('.desk-toolbar').getByRole('button', { name, exact: true }).count(), 1);
+  }
+  const add = page.locator('.rail-tools').getByRole('button', { name: 'Add tracks', exact: true });
+  assert.equal((await add.innerText()).trim(), '');
+  await page.waitForFunction(() => {
+    const c = document.querySelector('canvas[data-channels="2"]');
+    if (!c?.width || c.height < 20) return false;
+    const pixel = (x, y) =>
+      c.getContext('2d').getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data[3];
+    return pixel(0.25, 0.1) > 100 && pixel(0.75, 0.63) > 100;
+  });
+  const plane = async (selector) =>
+    page.locator(selector).evaluate((c) => {
+      const pixel = (x, y) =>
+        c.getContext('2d').getImageData(Math.floor(c.width * x), Math.floor(c.height * y), 1, 1).data[3] > 100;
+      return [pixel(0.25, 0.1), pixel(0.75, 0.1), pixel(0.25, 0.63), pixel(0.75, 0.63)];
+    });
+  assert.deepEqual(await plane('canvas[data-channels="2"]'), [true, false, false, true]);
+  assert.deepEqual(await plane('canvas[data-channels="1"]'), [true, true, true, true]);
+  const divider = page.getByRole('separator', { name: 'Resize track headers' });
+  const previous = await first.locator('.arrange-lane').boundingBox();
+  const grip = await divider.boundingBox();
+  const x = grip.x + grip.width / 2,
+    y = grip.y + 23;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + 72, y, { steps: 6 });
+  await page.mouse.up();
+  const check = async (delta) => {
+    for (const el of [first.locator('.arrange-lane'), second.locator('.arrange-lane'), page.locator('.time-ruler')]) {
+      const current = await el.boundingBox();
+      assert.ok(Math.abs(current.x - previous.x - delta) < 1);
+      assert.ok(Math.abs(current.width - previous.width + delta) < 1);
+    }
+  };
+  await check(72);
+  await divider.press('ArrowLeft');
+  await check(64);
+  await divider.press('Enter');
+  await check(0);
+  await button('Automation · Split').click();
+  await button('Time stretch · Mono').click();
+  assert.deepEqual(await modes(), ['automation', 'stretch', 'automation']);
+  assert.equal(await second.locator('.warp-map').count(), 1);
+  const picker = page.getByLabel('Automation parameter · Split');
+  const lane = first.locator('.automation-lane');
+  const box = await lane.boundingBox();
+  for (const [key, a, b] of [
+    ['gain', 0.15, 0.7],
+    ['pan', 0.35, 0.58],
+    ['mute', 0.58, 0.8],
+    ['fx.mid', 0.72, 0.38],
+  ]) {
+    await picker.selectOption(key);
+    await page.mouse.click(box.x + box.width * a, box.y + box.height * b);
+    assert.equal(await lane.locator('[data-point]').count(), 1);
+  }
+  const lines = lane.locator('path[data-curve]');
+  assert.equal(await lines.count(), 4);
+  assert.equal(new Set(await lines.evaluateAll((els) => els.map((el) => getComputedStyle(el).stroke))).size, 4);
+  assert.equal(await lane.locator('path[data-current]').getAttribute('data-curve'), 'fx.mid');
+  await button('Edit Pan automation · Split').click();
+  assert.equal(await picker.inputValue(), 'pan');
+  assert.equal(await lines.count(), 4);
+  assert.equal(await lane.locator('[data-point]').count(), 1);
+  assert.equal(await lane.locator('path[data-current]').getAttribute('data-curve'), 'pan');
+  await button('Automation · Split').click();
+  assert.deepEqual(await modes(), ['arrange', 'stretch', 'automation']);
+  await button('Automation · Split').click();
+  assert.equal(await picker.inputValue(), 'pan');
+  assert.equal(await lines.count(), 4);
+  await button('Time stretch · Mono').click();
+  assert.deepEqual(await modes(), ['automation', 'arrange', 'automation']);
+  const { project } = await save();
+  const curves = project.tracks[0].mix.curves;
+  for (const key of ['pan', 'gain', 'mute', 'fx.mid']) assert.equal(curves[key].length, 1);
+});
+
+test('touch rail resizing keeps all track views aligned, bounded and independent on small screens', async (t) => {
+  const { page, button, load } = await workspace(t, true);
+  await load(file('Voice', 3), file('Guide', 3));
+  const handle = page.getByRole('separator', { name: 'Resize track headers' });
+  const cdp = await page.context().newCDPSession(page);
+  const move = async (dx) => {
+    const r = await handle.boundingBox();
+    const x = r.x + r.width / 2,
+      y = r.y + 100;
+    for (const [type, delta] of [
+      ['touchStart', 0],
+      ['touchMove', dx],
+      ['touchEnd', 0],
+    ]) {
+      await cdp.send('Input.dispatchTouchEvent', {
+        type,
+        touchPoints: type === 'touchEnd' ? [] : [{ x: x + delta, y }],
+      });
+    }
+  };
+  const prev = Number(await handle.getAttribute('aria-valuenow'));
+  await move(100);
+  assert.equal(await handle.getAttribute('aria-valuenow'), await handle.getAttribute('aria-valuemax'));
+  assert.ok(Number(await handle.getAttribute('aria-valuenow')) > prev);
+  await move(-135);
+  assert.equal(await handle.getAttribute('aria-valuenow'), await handle.getAttribute('aria-valuemin'));
+  await handle.tap({ position: { x: 5, y: 49 } });
+  await handle.tap({ position: { x: 5, y: 49 } });
+  assert.equal(Number(await handle.getAttribute('aria-valuenow')), prev);
+  await button('Automation · Voice').tap();
+  await button('Time stretch · Guide').tap();
+  await page.getByLabel('Automation parameter · Voice').selectOption('pan');
+  await button('Curve').tap();
+  const lanes = page.locator('[data-track-id]');
+  assert.deepEqual(await lanes.evaluateAll((els) => els.map((el) => el.dataset.view)), [
+    'automation',
+    'stretch',
+    'automation',
+  ]);
+  await button('Arrange · Voice').tap();
+  assert.deepEqual(await lanes.evaluateAll((els) => els.map((el) => el.dataset.view)), [
+    'arrange',
+    'stretch',
+    'automation',
+  ]);
+  for (const [width, height] of [
+    [320, 628],
+    [390, 844],
+    [889, 1111],
+    [1280, 800],
+  ]) {
+    await page.setViewportSize({ width, height });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const clipped = await page
+      .locator('.desk-toolbar,.rail-tools,.track-head,.lane-controls,.lane-timing,.lane-parameter,.track-views')
+      .evaluateAll((nodes) =>
+        nodes
+          .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
+          .map((el) => el.className),
+      );
+    assert.deepEqual(clipped, [], width + ' px: ' + clipped);
+  }
+});
+
+test('the single tools row keeps Mixdown and region actions visible when the clipboard fills', async (t) => {
+  const { page, button, load } = await workspace(t, true);
+  await page.setViewportSize({ width: 1366, height: 780 });
+  await load(file('Guide', 12), file('Double', 12));
+  await button('Select region').click();
+  const lane = await page.locator('[data-track-id] .arrange-lane').first().boundingBox();
+  await page.mouse.move(lane.x + 36, lane.y + 35);
+  await page.mouse.down();
+  await page.mouse.move(lane.x + 560, lane.y + lane.height + 22, { steps: 6 });
+  await page.mouse.up();
+  await button('Region settings').waitFor();
+  await page.keyboard.press('Control+c');
+  await button('Paste at playhead').waitFor();
+  await button('Expand timeline').click();
+  for (const width of [320, 375, 889, 1181, 1291, 1366, 1441, 1680, 1920]) {
+    await page.setViewportSize({ width, height: 780 });
+    await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    const bounds = await page
+      .locator('.desk-toolbar')
+      .evaluate((el) => ({ size: el.clientWidth, overflow: el.scrollWidth - el.clientWidth }));
+    assert.ok(bounds.overflow <= 1, JSON.stringify(bounds));
+    for (const title of ['Select region', 'Region settings', 'Track height', 'Mixdown']) {
+      const r = await button(title).boundingBox();
+      assert.ok(r.x >= 0 && r.x + r.width <= width + 1, title + ' at ' + width);
+    }
+  }
 });

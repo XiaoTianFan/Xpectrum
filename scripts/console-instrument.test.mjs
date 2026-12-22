@@ -7,7 +7,7 @@ import { chromium } from 'playwright-core';
 import { distribution } from './agent-fixtures.mjs';
 import { executable } from './agent-host.mjs';
 
-async function instrument(t, touch = false) {
+async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand') {
   const { url, requests } = await distribution(t, false);
   const browser = await chromium.launch({ executablePath: executable() });
   const page = await browser.newPage({
@@ -96,7 +96,7 @@ async function instrument(t, touch = false) {
   await action('Console');
   await action('Add tracks');
   await action('Instrument');
-  await page.getByLabel('Instrument preset').selectOption(touch ? 'studio' : 'grand');
+  await page.getByLabel('Instrument preset').selectOption(preset);
   await action('Add 1 track');
   await page.locator('.midi-board').waitFor();
   assert.deepEqual(await page.evaluate(() => window.inputs), []);
@@ -181,4 +181,108 @@ test('touch instrument can play and record a drum pad without external MIDI supp
   await page.locator('.midi-clip').waitFor();
   assert.equal(await page.locator('.midi-note-count').innerText(), '1 note');
   assert.deepEqual(await page.evaluate(() => window.inputs), []);
+});
+
+test('keys resize, right drag moves by fractional white keys and typing follows the displayed octave', async (t) => {
+  const { page, action, save } = await instrument(t);
+  await action('Show playable keys');
+  const keys = page.locator('.midi-keys');
+  const grip = page.getByRole('separator', { name: 'Resize playable keys' });
+  const base = await keys.boundingBox(),
+    box = await grip.boundingBox();
+  assert.equal(await page.locator('.midi-key-tools [aria-label="All live notes off"]').count(), 0);
+  assert.equal(await page.locator('.midi-key-tools button').count(), 4);
+  const sustain = await page.getByRole('button', { name: 'Sustain', exact: true }).boundingBox();
+  assert.ok(Math.abs(sustain.x + sustain.width - base.x - base.width) < 1);
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x, y - 68, { steps: 8 });
+  await page.mouse.up();
+  const big = await keys.boundingBox();
+  assert.ok(Math.abs(big.height - base.height - 68) <= 1);
+  assert.ok(Math.abs(big.y + big.height - base.y - base.height) <= 1);
+  await action('Show playable keys');
+  await action('Show playable keys');
+  assert.equal((await keys.boundingBox()).height, big.height);
+  await grip.press('Enter');
+  assert.equal((await keys.boundingBox()).height, base.height);
+  await action('Record MIDI');
+  const c5 = page.locator('[data-midi-key="72"]');
+  const left = async () => (await c5.boundingBox()).x;
+  const a = await left();
+  const cross = base.y + 0.8 * base.height;
+  await page.mouse.move(a + 30, cross);
+  await page.mouse.down({ button: 'right' });
+  await page.mouse.move(a + 30 - 116, cross, { steps: 7 });
+  assert.ok(Math.abs((await left()) - a + 116) < 1);
+  await page.mouse.move(a + 30 - 149, cross, { steps: 3 });
+  await page.mouse.up({ button: 'right' });
+  assert.ok(Math.abs((await left()) - a + 149) < 1);
+  assert.equal(await c5.textContent(), 'A');
+  assert.equal(await page.evaluate(() => window.events.length), 0);
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.events.length > 0 && window.loudest > 0.001);
+  await page.keyboard.up('a');
+  await page.waitForFunction(() => window.events.length >= 2);
+  await action('Stop MIDI recording');
+  const { track } = await save();
+  assert.deepEqual(
+    track.instrument.notes.map((n) => n.pitch),
+    [72],
+  );
+  await action('MIDI input and files');
+  await action('All live notes off');
+  await action('Close');
+});
+
+test('two-finger glide retracts provisional notes, works under sustain and keeps real chords and taps', async (t) => {
+  const { page, action, save } = await instrument(t, true, 'grand');
+  await page.setViewportSize({ width: 889, height: 1111 });
+  await action('Show playable keys');
+  const pad = page.locator('.midi-keys');
+  const handle = page.getByRole('separator', { name: 'Resize playable keys' });
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type, ...points) =>
+    cdp.send('Input.dispatchTouchEvent', {
+      type: 'touch' + type,
+      touchPoints: points.map(([x, y], i) => ({ id: i + 1, x, y })),
+    });
+  const h = await handle.boundingBox(),
+    old = await pad.boundingBox();
+  const hx = h.x + h.width / 2,
+    hy = h.y + h.height / 2;
+  await touch('Start', [hx, hy]);
+  await touch('Move', [hx, hy - 45]);
+  await touch('End');
+  const area = await pad.boundingBox();
+  assert.ok(Math.abs(area.height - old.height - 45) < 2);
+  await action('Record MIDI');
+  await action('Sustain');
+  const y = area.y + area.height * 0.8;
+  const x = area.x + area.width * 0.52;
+  const start = await page.locator('[data-midi-key="72"]').boundingBox();
+  await touch('Start', [x, y], [x + 82, y]);
+  await page.waitForFunction(() => window.events.length >= 2);
+  await touch('Move', [x - 46, y], [x + 36, y]);
+  await touch('Move', [x - 94, y], [x - 12, y]);
+  await touch('End');
+  const finish = await page.locator('[data-midi-key="72"]').boundingBox();
+  assert.ok(Math.abs(finish.x - start.x + 94) < 1);
+  assert.equal(await page.locator('.midi-key[aria-pressed=true]').count(), 0);
+  await action('Sustain');
+  const middle = async (pitch) => {
+    const r = await page.locator('[data-midi-key="' + pitch + '"]').boundingBox();
+    return [r.x + r.width / 2, y];
+  };
+  await touch('Start', await middle(72), await middle(76));
+  await page.waitForFunction(() => document.querySelectorAll('.midi-key[aria-pressed=true]').length === 2);
+  await touch('End');
+  await touch('Start', await middle(79));
+  await touch('End');
+  await page.waitForFunction(() => window.events.length >= 10);
+  await action('Stop MIDI recording');
+  const { track } = await save();
+  assert.deepEqual(track.instrument.notes.map((n) => n.pitch).sort(), [72, 76, 79]);
 });

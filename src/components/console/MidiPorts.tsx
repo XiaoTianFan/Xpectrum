@@ -6,6 +6,7 @@ import {
   chooseMidiChannel,
   chooseMidiInput,
   connectMidi,
+  panic,
   disconnectMidi,
   performanceUpdate,
   usePerformance,
@@ -123,6 +124,9 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
           </button>
         </>
       )}
+      <button className="midi-ops" onClick={panic}>
+        All live notes off
+      </button>
       <hr />
       <h3>MIDI files</h3>
       <label>

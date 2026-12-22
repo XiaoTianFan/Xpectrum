@@ -25,7 +25,11 @@ const switches = new Set(['mute', 'solo', 'invert']);
 // Fader and pan curves are trims, following the original session format.
 // All other lanes write absolute parameters. One catalog drives the list,
 // graph, numerical entry and validation when opening a saved arrangement.
-export function automationParameters(track: Track, strip: Strip, tracks?: Track[]): AutomationParameter[] {
+export function automationParameters(
+  track: Track,
+  strip: Strip,
+  tracks?: Pick<Track, 'id' | 'name'>[],
+): AutomationParameter[] {
   const channel = 'Channel';
   const list: AutomationParameter[] = [
     { key: 'gain', label: 'Gain', group: channel, value: 0, ...db },

@@ -1,3 +1,4 @@
+import type { DrawTool } from './curveEdit';
 import type { RegionCopy, TrackRegion } from './regions';
 import { create } from 'zustand';
 import { useAppStore, type AppState } from '../../store';
@@ -26,7 +27,11 @@ import {
 
 type Focus = { track: string; selected: string[]; region?: TrackRegion };
 type Entry = Focus & { project: Project; label: string };
+export type TrackView = 'arrange' | 'automation' | 'stretch';
+type LaneTools = { mode?: TrackView; drawing?: DrawTool; stretchClip?: string };
 type ConsoleState = Focus & {
+  // Editing tools belong to the open session, outside audio history and project exports.
+  laneTools: Record<string, LaneTools>;
   project: Project;
   library: Library;
   duration: number;
@@ -51,6 +56,7 @@ function initial(): ConsoleState {
     selected: [],
     clipboard: null,
     automation: {},
+    laneTools: {},
     listen: MASTER,
     title: 'Session',
     dirty: false,
@@ -59,6 +65,13 @@ function initial(): ConsoleState {
 export const useConsole = create<ConsoleState>(() => initial());
 export const session = useConsole.getState;
 export const setSession = useConsole.setState;
+
+export function trackView(track: Pick<Track, 'id' | 'kind'>, tools: ConsoleState['laneTools']) {
+  return tools[track.id]?.mode ?? (track.kind === 'audio' || track.kind === 'instrument' ? 'arrange' : 'automation');
+}
+export function setLaneTools(id: string, patch: LaneTools) {
+  setSession((s) => ({ laneTools: { ...s.laneTools, [id]: { ...s.laneTools[id], ...patch } } }));
+}
 
 function reconcile(project: Project, library: Library, s: ConsoleState, focus: Focus = s) {
   const plan = sessionPlan(project, library, 48000);

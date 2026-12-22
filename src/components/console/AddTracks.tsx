@@ -14,24 +14,19 @@ const kinds = [
 ] as const;
 const groups = Array.from(new Set(instrumentPresets.map((p) => p.group)));
 
-export function AddTracks({ compact = false }: { compact?: boolean }) {
+export function AddTracks({ mixer = false }: { mixer?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
-        className={compact ? 'desk-action' : 'desk-button'}
-        aria-label={compact ? 'Add mixer tracks' : 'Add tracks'}
+        className={mixer ? 'desk-action' : 'desk-action compact add-lane'}
+        aria-label={mixer ? 'Add mixer tracks' : 'Add tracks'}
         title="Add tracks"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
-        <Plus size={compact ? 19 : 17} />
-        {!compact && (
-          <span>
-            Add<span className="track-word"> tracks</span>
-          </span>
-        )}
+        <Plus size={19} />
       </button>
       {open && <TrackDialog close={() => setOpen(false)} />}
     </>
@@ -57,6 +52,7 @@ function TrackDialog({ close }: { close: () => void }) {
     if (!tracks.length) return;
     const piano = kind === 'instrument';
     adjust({
+      ...((kind === 'aux' || kind === 'bus') && { showOutputs: true }),
       bottom: piano ? 'piano' : 'mixer',
       reveal: tracks[0].id,
       pane: piano

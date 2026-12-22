@@ -296,7 +296,7 @@
   background: var(--strip);
   width: 5px;
 }
-.track-head > span {
+.track-head > :is(span, .arrange-badge) {
   background: var(--strip);
   border-radius: 4px;
   text-align: center;
@@ -571,12 +571,6 @@
   cursor: crosshair;
   touch-action: none;
 }
-.automation-lane > span {
-  position: sticky;
-  left: calc(var(--rail) + 12px);
-  font-size: 11px;
-  pointer-events: none;
-}
 .automation-lane svg {
   position: absolute;
   inset: 0;
@@ -584,12 +578,7 @@
   height: 100%;
   pointer-events: none;
 }
-.automation-lane polyline {
-  stroke: currentColor;
-  fill: none;
-  stroke-width: 2px;
-}
-.automation-lane button {
+.automation-plot button {
   position: absolute;
   width: 20px;
   height: 20px;
@@ -597,7 +586,7 @@
   cursor: move;
   z-index: 4;
 }
-.automation-lane button::after {
+.automation-plot button::after {
   content: '';
   display: block;
   width: 10px;
@@ -670,8 +659,6 @@
   margin-left: -8px;
 }
 .mixer-scroll {
-  --strip-width: clamp(145px, 11.8vw, 184px);
-  --strip-max: 245px;
   display: flex;
   min-height: 0;
   position: relative;
@@ -680,7 +667,6 @@
   overflow: auto;
   overscroll-behavior: contain;
   scrollbar-width: thin;
-  container: mixer/size;
   /* Isolate the strip paint tree. Otherwise every cursor move can cause
      the browser to recomposite it together with all the waveform canvases. */
   transform: translateZ(0);
@@ -1025,96 +1011,37 @@
   background: white;
   border-radius: 3px;
 }
-@container mixer (max-height:400px) {
-  .channel-strip {
-    min-height: 267px;
-    gap: 3px;
-    padding-block: 7px 4px;
-  }
-  .pan-dial {
-    width: 30px;
-    height: 30px;
-  }
-  .fader-marks span:nth-child(even) {
-    display: none;
-  }
-  .fader-area {
-    margin-block: 10px 6px;
-  }
-  .gain-readout {
-    font-size: 12px;
-  }
-}
-@container mixer (max-height:327px) {
-  .channel-strip {
-    min-height: 235px;
-    gap: 2px;
-  }
-  .channel-strip .strip-title {
-    height: 23px;
-  }
-  .channel-strip .pan-control {
-    align-self: flex-end;
-    margin-right: 4%;
-  }
-  .channel-strip .mute-solo {
-    margin-top: -30px;
-    margin-right: 47%;
-  }
-  .channel-strip .mute-solo button {
-    width: 25px;
-  }
-  .channel-strip .pan-control output {
-    display: none;
-  }
-  .channel-strip .fader-area {
-    min-height: 68px;
-    margin-block: 10px 6px;
-  }
-  .channel-strip .strip-actions {
-    margin-bottom: 3px;
-  }
-}
-.mixer-scroll.compact {
-  --strip-width: 108px;
-  --strip-max: 125px;
-  gap: 5px;
-}
-.compact .channel-strip {
-  padding-inline: 6px;
-}
-.compact .strip-route > span,
-.compact .pan-control output,
-.compact .strip-actions [title='Automation'] {
+.studio-rack .strip-route > span,
+.studio-rack .pan-control output {
   display: none;
 }
-.compact .strip-title button:first-child {
+.studio-rack .strip-title button:first-child {
   font-size: 12px;
 }
-.compact .fader-area {
+.studio-rack .fader-area {
   gap: 4px;
 }
-.compact .strip-meters {
+.studio-rack .strip-meters {
   width: 18px;
   gap: 3px;
   margin: 0;
 }
-.compact .strip-actions {
+.studio-rack .strip-actions {
   gap: 1px;
   font-size: 12px;
 }
-.compact .strip-actions button {
+.studio-rack .strip-actions button {
   padding-inline: 4px;
   font-size: 12px;
 }
-.compact .channel-strip .pan-control {
+.studio-rack .channel-strip .pan-control {
   align-self: center;
   margin: 0;
 }
-.compact .channel-strip .mute-solo {
+.studio-rack .channel-strip .mute-solo {
   margin: 0;
 }
-.compact .channel-strip .mute-solo button {
+.studio-rack .channel-strip .mute-solo button {
   width: 28px;
 }
 /* Channel, routing and clip inspectors */
@@ -1267,7 +1194,7 @@
   flex: 1;
   text-transform: capitalize;
 }
-@media (max-width: 1290px) {
+@media (max-width: 1180px) {
   .desk-toolbar {
     gap: 5px;
   }
@@ -1283,9 +1210,6 @@
   }
 }
 @media (max-width: 850px) {
-  .mixer-scroll {
-    --strip-width: 150px;
-  }
   .desk-toolbar {
     padding: 6px 8px;
   }
@@ -1335,7 +1259,7 @@
   .channel-sections button {
     font-size: 11px;
   }
-  .track-head > span {
+  .track-head > :is(span, .arrange-badge) {
     font-size: 10px;
   }
   .track-head .track-name {
@@ -1463,11 +1387,40 @@
   justify-content: center;
   gap: 12px;
 }
-.arrange-content:has(.empty-arrangement) {
+.arrange-content[data-empty='empty'] {
   height: 100%;
   background: var(--color-surface-main);
 }
-.arrange-content:has(.empty-arrangement) :is(.lane-backdrop, .console-playhead, .head-pointer) {
+.arrange-content[data-empty='master'] {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+.arrange-content[data-empty='master'] > * {
+  flex-shrink: 0;
+}
+.arrange-content[data-empty='master'] .empty-arrangement {
+  height: auto;
+  flex-grow: 1;
+  min-height: 60px;
+  background: var(--color-surface-main);
+  flex-direction: row;
+  justify-content: center;
+  padding: 9px 12px 9px calc(var(--rail) + 8px);
+}
+.arrange-content[data-empty='master'] .empty-arrangement strong {
+  font-size: 15px;
+}
+@media (max-width: 780px) {
+  .arrange-content[data-empty='master'] .empty-arrangement :is(svg, strong) {
+    display: none;
+  }
+  .arrange-content[data-empty='master'] .empty-arrangement .desk-button {
+    padding-inline: 7px;
+    font-size: 13px;
+  }
+}
+.arrange-content[data-empty='empty'] :is(.lane-backdrop, .console-playhead, .head-pointer) {
   display: none;
 }
 .head-pointer {
@@ -1490,22 +1443,6 @@
 }
 .arrange-scroll {
   overflow: auto;
-}
-@container mixer (min-height:370px) {
-  .channel-strip {
-    padding: 11px 12px 9px;
-    gap: 6px;
-  }
-  .channel-strip .pan-dial {
-    width: 38px;
-    height: 38px;
-  }
-  .channel-strip .gain-readout {
-    font-size: 14px;
-  }
-  .channel-strip .fader-marks span {
-    display: flex;
-  }
 }
 @media (max-width: 1000px) {
   .desk-toolbar {
@@ -1571,87 +1508,6 @@
     gap: 4px;
   }
   .empty-arrangement > svg {
-    display: none;
-  }
-}
-@container mixer (max-height:247px) {
-  .channel-strip,
-  .compact .channel-strip {
-    display: grid;
-    align-items: center;
-    min-height: 148px;
-    min-width: 179px;
-    padding-inline: 8px;
-    max-width: 246px;
-    grid-template-rows: 24px 24px 24px 1fr 24px;
-    grid-template-columns: 70px minmax(0, 1fr);
-    column-gap: 6px;
-  }
-  .channel-strip .strip-title,
-  .channel-strip .gain-readout {
-    grid-column: span 2;
-  }
-  .channel-strip .strip-route > span,
-  .channel-strip .strip-actions .edit-output,
-  .channel-strip .strip-actions [title='Automation'] {
-    display: none;
-  }
-  .channel-strip .strip-actions button,
-  .channel-strip .strip-route button {
-    padding-inline: 3px;
-    font-size: 11px;
-    width: 100%;
-  }
-  .channel-strip .strip-route button.print-source {
-    width: 12px;
-    height: 22px;
-    overflow: hidden;
-    display: block;
-    font-size: 0;
-  }
-  .channel-strip .strip-route button.print-source::before {
-    content: 'E';
-    font-size: 10px;
-  }
-  .channel-strip .mute-solo {
-    align-self: start;
-    margin: 0;
-    grid-column: 1;
-    grid-row: 4;
-  }
-  .channel-strip .pan-control {
-    grid-column: 1;
-    grid-row: 3;
-    align-self: end;
-    margin: 0;
-    justify-content: center;
-  }
-  .channel-strip .pan-dial {
-    height: 24px;
-    width: 24px;
-  }
-  .channel-strip .strip-actions {
-    grid-column: 1;
-    grid-row: 2;
-    margin: 0;
-  }
-  .channel-strip .strip-route {
-    grid-column: 2;
-    grid-row: 2;
-  }
-  .channel-strip .fader-area {
-    grid-column: 2;
-    grid-row: 3/5;
-    align-self: stretch;
-    margin: 6px 0;
-    gap: 2px;
-    min-height: 54px;
-  }
-  .fader-area .strip-meters {
-    width: 15px;
-    margin: 0;
-  }
-  .fader-area .fader-marks span:nth-child(4n + 3) {
     display: none;
   }
 }

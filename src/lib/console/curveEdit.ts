@@ -48,7 +48,7 @@ export function firstPoint(points: Point[], time: number) {
 
 // Retain the two bounding neighbours for interpolation, but never mount
 // thousands of HTML handles when the timeline is zoomed far out.
-export function visibleCurve(points: Point[], first: number, last: number, scale: number) {
+export function visibleCurve(points: Point[], first: number, last: number, scale: number, showHandles = true) {
   const start = Math.max(0, firstPoint(points, first) - 1);
   const stop = Math.min(points.length, firstPoint(points, last) + 1);
   const handles: number[] = [];
@@ -56,7 +56,7 @@ export function visibleCurve(points: Point[], first: number, last: number, scale
   let prior = -Infinity;
   for (let i = start; i < stop; i++) {
     const p = points[i];
-    if (p.time >= first && p.time <= last && (p.time - prior) * scale >= 9) {
+    if (showHandles && p.time >= first && p.time <= last && (p.time - prior) * scale >= 9) {
       handles.push(i);
       prior = p.time;
     }

@@ -1,4 +1,11 @@
-import { useLayoutEffect, useRef, useState, type ReactNode, type PointerEvent as ReactPointerEvent } from 'react';
+import {
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ReactNode,
+  type TouchEvent as ReactTouchEvent,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import { X } from 'lucide-react';
 import { clamp } from '../../lib/console/model';
 import { finishChange } from '../../lib/console/session';
@@ -117,6 +124,27 @@ export function Popover({
       </div>
     </dialog>
   );
+}
+
+// A tap immediately after dragging can lose its compatibility click. Waiting
+// until touchend also keeps a shrinking toolbar from delivering the click to
+// the next control under the finger. Leave scroll and multi-touch gestures alone.
+export function tapAfterDrag(e: ReactTouchEvent<HTMLButtonElement>) {
+  if (e.touches.length !== 1) return;
+  const button = e.currentTarget;
+  const start = e.touches[0];
+  const finish = (event: TouchEvent) => {
+    button.removeEventListener('touchend', finish);
+    button.removeEventListener('touchcancel', finish);
+    const end = event.changedTouches[0];
+    if (event.type !== 'touchend' || !event.cancelable || event.touches.length || end?.identifier !== start.identifier)
+      return;
+    if (Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) >= 7) return;
+    event.preventDefault();
+    button.click();
+  };
+  button.addEventListener('touchend', finish, { passive: false });
+  button.addEventListener('touchcancel', finish);
 }
 
 // All continuous changes in a drag or key repeat share one undo entry.

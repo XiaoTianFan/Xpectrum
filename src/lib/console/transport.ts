@@ -111,7 +111,7 @@ const set = useTransport.setState;
 export const transport = useTransport.getState;
 export const recordingPhase = (phase: Phase) => ['recording', 'stopping', 'saving'].includes(phase);
 export const levels = new Map<string, { left: number; right: number; over: boolean }>();
-export const recordingPeaks = new Map<string, LivePeaks>();
+export const recordingPeaks = new Map<string, LivePeaks[]>();
 useConsole.subscribe((s, prev) => {
   if (prev.library.size && !s.library.size) levels.clear();
   if (s.project.tracks === prev.project.tracks || levels.size <= s.project.tracks.length) return;
@@ -547,7 +547,12 @@ class Driver {
       this.post({ type: 'take', take: recorder.take, pool }, pool.flatMap(postTransfers));
       this.monitor(options.monitorLevel, options.monitorMap);
       recordingPeaks.clear();
-      for (const { lane } of options.targets) recordingPeaks.set(lane ?? '', new LivePeaks());
+      options.targets.forEach(({ lane }, i) =>
+        recordingPeaks.set(
+          lane ?? '',
+          recorder.routes[i].map(() => new LivePeaks()),
+        ),
+      );
       useAppStore.getState().setIsProcessing(true);
       set({
         phase: 'recording',
@@ -797,7 +802,9 @@ class Driver {
             const [a, b = a] = this.recorder.routes[i];
             const left = data.recordPeaks[a],
               right = data.recordPeaks[b];
-            recordingPeaks.get(lane).add(Math.max(left, right));
+            const peaks = recordingPeaks.get(lane);
+            peaks[0].add(left);
+            peaks[1]?.add(right);
             if (lane) levels.set(lane, { left, right, over: Math.max(left, right) >= 1 || !!levels.get(lane)?.over });
           }
         }

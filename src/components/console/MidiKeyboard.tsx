@@ -1,7 +1,8 @@
-import { useEffect, useRef, type PointerEvent } from 'react';
-import { ChevronDown, ChevronUp, KeyboardMusic, X, OctagonX } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, KeyboardMusic, X } from 'lucide-react';
 import { clamp, type Track } from '../../lib/console/model';
-import { blackKey, noteName, percussionName } from '../../lib/console/instrument';
+import { noteName, percussionName } from '../../lib/console/instrument';
+import { lastPosition, typingBase, visibleKeys, whiteSpan } from '../../lib/console/keyLayout';
 import {
   usePerformance,
   performanceState,
@@ -10,19 +11,23 @@ import {
   noteOff,
   sustainLocal,
   releaseKeys,
-  panic,
 } from '../../lib/console/midiPerformance';
+import { usePlayableKeys } from './usePlayableKeys';
+import { adjust, useDesk } from './desk';
+import { tapAfterDrag } from './Controls';
+import { SizeHandle } from './SizeHandle';
 
 const computer = 'AWSEDFTGYHUJKOLP';
 const codeToPitch = new Map(Array.from(computer, (letter, i) => ['Key' + letter, i]));
 const gestureKey = (modal: boolean) => (modal ? 'patch:' : 'roll:');
 
 function baseFor(drums: boolean) {
-  const base = performanceState().base;
-  return drums ? clamp(base - 24, 24, 72) : base;
+  const { drumBase, keyPosition } = performanceState();
+  return drums ? drumBase : typingBase(keyPosition);
 }
 function octave(steps: number, drums: boolean) {
-  performanceUpdate({ base: clamp(performanceState().base + steps * 12, drums ? 48 : 0, drums ? 96 : 108) });
+  if (drums) performanceUpdate((s) => ({ drumBase: clamp(s.drumBase + steps * 12, 24, 72) }));
+  else performanceUpdate((s) => ({ keyPosition: clamp(s.keyPosition + steps * 7, 0, lastPosition) }));
 }
 function enableKeyboard() {
   if (performanceState().keyboard) {
@@ -84,6 +89,7 @@ export function KeyboardToggle() {
   return (
     <button
       className="midi-ops"
+      onTouchStart={tapAfterDrag}
       aria-pressed={enabled}
       aria-label="Play with computer keyboard"
       title="Computer keys A W S E D F T G Y H U J K O L P · Z / X octave"
@@ -112,96 +118,99 @@ export function MidiKeyboard({ track, modal = false }: { track: Track; modal?: b
   const held = usePerformance((s) => s.held);
   const keys = usePerformance((s) => s.keyboard);
   const sustain = usePerformance((s) => s.sustain);
-  const base = usePerformance((s) => (drums ? clamp(s.base - 24, 24, 72) : s.base));
-  const pointers = useRef(new Map<number, number>());
-  const prefix = gestureKey(modal) + 'touch:';
-  useEffect(
-    () => () => {
-      releaseKeys(prefix);
-      pointers.current.clear();
-    },
-    [prefix, track.id],
-  );
-  function play(id: number, pitch: number) {
-    const key = prefix + id;
-    const active = pointers.current.get(id);
-    if (pitch === active) return;
-    if (active !== undefined) noteOff(key);
-    pointers.current.set(id, pitch);
-    noteOn(key, pitch, performanceState().velocity, track.id);
-  }
-  function move(e: PointerEvent<HTMLDivElement>) {
-    if (!pointers.current.has(e.pointerId)) return;
-    const key = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>('[data-midi-key]');
-    if (key && e.currentTarget.contains(key)) play(e.pointerId, Number(key.dataset.midiKey));
-  }
-  function release(id: number) {
-    if (pointers.current.delete(id)) noteOff(prefix + id);
-  }
-  const count = drums ? 16 : Math.min(25, 128 - base);
-  const whites = Array.from({ length: count }, (_, i) => i).filter((i) => !blackKey(i)).length;
-  let before = 0;
+  const position = usePerformance((s) => (drums ? s.drumBase : s.keyPosition));
+  const base = drums ? position : typingBase(position);
+  const { play, release, events } = usePlayableKeys(track.id, drums, gestureKey(modal) + 'touch:');
+  const pitches = drums
+    ? Array.from({ length: 16 }, (_, i) => ({ pitch: base + i, left: 0, width: 1, black: false }))
+    : visibleKeys(position);
+  const panel = useRef<HTMLDivElement>(null);
+  const preference = useDesk((s) => s.keysHeight);
+  const [space, setSpace] = useState({ available: 140, narrow: false, compact: false });
+  useLayoutEffect(() => {
+    if (modal) return;
+    const element = panel.current;
+    const roll = element.parentElement;
+    const view = roll.querySelector('.midi-view');
+    const update = () => {
+      // Use measured room above the keyboard so roll tools and messages
+      // survive resizing, including with the mixer divider or rotation.
+      const available = roll.clientHeight - (roll.querySelector('.midi-printed')?.clientHeight ?? 0) - 74; // two 34 px toolbars + 6 border/padding
+      const narrow = element.clientWidth < 484;
+      const compact = roll.clientHeight < 180;
+      setSpace((s) =>
+        s.available === available && s.narrow === narrow && s.compact === compact ? s : { available, narrow, compact },
+      );
+    };
+    const observer = new ResizeObserver(update);
+    observer.observe(roll);
+    observer.observe(view);
+    update();
+    return () => observer.disconnect();
+  }, [modal]);
+  const min = drums && space.narrow ? 84 : 48;
+  const max = Math.max(min, space.available - 54);
+  const size = clamp(preference ?? (drums && space.narrow ? 105 : 75), min, max);
   return (
-    <div className="midi-keyboard">
+    <div className="midi-keyboard" ref={panel}>
       <div className="midi-key-tools">
         <button
           className="midi-ops"
+          onTouchStart={tapAfterDrag}
           title="Octave down · Z"
           aria-label="Octave down"
           onClick={() => octave(-1, drums)}
-          disabled={base <= (drums ? 24 : 0)}
+          disabled={position <= (drums ? 24 : 0)}
         >
           <ChevronDown size={14} />
         </button>
         <span>{noteName(base)}</span>
         <button
           className="midi-ops"
+          onTouchStart={tapAfterDrag}
           title="Octave up · X"
           aria-label="Octave up"
           onClick={() => octave(1, drums)}
-          disabled={base >= (drums ? 72 : 108)}
+          disabled={position >= (drums ? 72 : lastPosition)}
         >
           <ChevronUp size={14} />
         </button>
-        <hr />
+        {modal || space.compact ? (
+          <span className="midi-key-gap" />
+        ) : (
+          <SizeHandle
+            label="Resize playable keys"
+            orientation="horizontal"
+            className="midi-key-resize"
+            size={size}
+            min={min}
+            max={max}
+            set={(keysHeight) => adjust({ keysHeight })}
+          />
+        )}
         <KeyboardToggle />
         <button
           className="midi-ops"
+          onTouchStart={tapAfterDrag}
           aria-pressed={sustain}
           title="Hold notes until sustain is released"
           onClick={() => sustainLocal(!sustain)}
         >
           Sustain
         </button>
-        <button className="midi-ops" title="All live notes off" aria-label="All live notes off" onClick={panic}>
-          <OctagonX size={15} />
-        </button>
       </div>
       <div
         className={'midi-keys' + (drums ? ' drum-pads' : '')}
         role="group"
         aria-label={drums ? 'Drum pads' : 'Play keys'}
-        onPointerDown={(e) => {
-          if (e.button !== 0) return;
-          const key = (e.target as HTMLElement).closest<HTMLElement>('[data-midi-key]');
-          if (!key) return;
-          e.preventDefault();
-          e.currentTarget.setPointerCapture(e.pointerId);
-          play(e.pointerId, Number(key.dataset.midiKey));
-        }}
-        onPointerMove={move}
-        onPointerCancel={(e) => release(e.pointerId)}
-        onPointerUp={(e) => release(e.pointerId)}
-        onLostPointerCapture={(e) => release(e.pointerId)}
+        style={modal ? undefined : { height: size }}
+        title={drums ? undefined : 'Slide with two fingers or drag with the right mouse button to change octaves'}
+        {...events}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {Array.from({ length: count }, (_, i) => {
-          const pitch = base + i;
-          const black = blackKey(i);
-          const x = before - (black ? 0.31 : 0);
-          if (!black) before++;
+        {pitches.map(({ pitch, black, left, width }) => {
           const name = drums ? percussionName(pitch) : noteName(pitch);
-          const typed = keys ? computer[i] : '';
+          const typed = keys ? computer[pitch - base] : '';
           return (
             <button
               key={pitch}
@@ -210,7 +219,9 @@ export function MidiKeyboard({ track, modal = false }: { track: Track; modal?: b
               className={'midi-key' + (black && !drums ? ' black' : '')}
               aria-label={name}
               style={
-                drums ? undefined : { left: (x * 100) / whites + '%', width: ((black ? 0.62 : 1) * 100) / whites + '%' }
+                drums
+                  ? undefined
+                  : { left: ((left - position) * 100) / whiteSpan + '%', width: (width * 100) / whiteSpan + '%' }
               }
               title={name + (typed ? ' · ' + typed : '')}
               aria-pressed={held.some((h) => h.track === track.id && h.event.pitch === pitch)}
@@ -229,7 +240,7 @@ export function MidiKeyboard({ track, modal = false }: { track: Track; modal?: b
               onBlur={() => release(-pitch - 1)}
             >
               {drums ? <span>{name}</span> : null}
-              <b>{typed || (i % 12 === 0 ? name : '')}</b>
+              <b>{typed || (pitch % 12 === 0 ? name : '')}</b>
             </button>
           );
         })}

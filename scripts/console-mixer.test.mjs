@@ -177,20 +177,23 @@ for (const touch of [false, true]) {
       await press('Channel settings · Voice');
       assert.equal(await page.locator('.channel-sections').getByText('Inserts').count(), 0);
       await press('Done');
-      await press('Compact mixer');
+      assert.equal(await page.getByRole('button', { name: /Compact mixer|Wide mixer/ }).count(), 0);
+      assert.ok(await channel.evaluate((el) => el.offsetWidth <= 140));
       await press('Expand mixer');
       await page.setViewportSize(touch ? { width: 360, height: 600 } : { width: 925, height: 516 });
-      await page.waitForFunction(() => document.querySelector('.mixer-scroll.compact')?.clientHeight < 450);
+      await page.waitForFunction(() => document.querySelector('.mixer-scroll.studio-rack')?.clientHeight < 450);
       const bounds = await rack.locator('.channel-strip').evaluateAll((list) =>
         list.map((el) => ({
           height: el.clientHeight,
+          width: el.offsetWidth,
           overflow: el.scrollHeight - el.clientHeight,
           fader: el.querySelector('.fader-area').offsetHeight,
           clipped: [...el.querySelectorAll('.slot-open')].some((b) => b.scrollWidth > b.clientWidth + 1),
         })),
       );
       assert.equal(new Set(bounds.map((m) => m.height)).size, 1);
-      for (const m of bounds) assert.ok(m.overflow <= 1 && m.fader >= 120 && !m.clipped, JSON.stringify(m));
+      for (const m of bounds)
+        assert.ok(m.width <= 140 && m.overflow <= 1 && m.fader >= 120 && !m.clipped, JSON.stringify(m));
       const source = await savedChannel(ctx);
       assert.deepEqual(source.mix.fx.order, ['compressor', 'eq', 'echo', 'reverb']);
       assert.equal(source.mix.fx.mid, gain);

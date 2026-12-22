@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode, type PointerEvent } from 'react';
 import { ChevronDown, Pin, RotateCcw, Spline, Waves } from 'lucide-react';
 import { editOutput } from '../../lib/console/actions';
-import { change, commit, session, setSession, useConsole } from '../../lib/console/session';
+import { change, commit, session, setSession, useConsole, setLaneTools } from '../../lib/console/session';
 import {
   clamp,
   clipLength,
@@ -31,7 +31,7 @@ import {
 } from '../../lib/console/timing';
 import { warpAudio } from '../../lib/console/warpAudio';
 import { useAppStore } from '../../store';
-import { adjust, desk } from './desk';
+import { adjust } from './desk';
 import { drag, Popover } from './Controls';
 import { editBlocked, toTime, type Viewport } from './timelineGestures';
 import { Waveform } from './Waveform';
@@ -74,7 +74,9 @@ function timing(track: Track, lib: Library, clip?: Clip): Target | undefined {
   return { track, source, start: 0, length: durationOf(edit, rate), edit, rate };
 }
 function focus(target: Target) {
-  setSession({ track: target.track.id, selected: target.clip ? [target.clip.id] : [] });
+  const { track, clip } = target;
+  if (clip && session().laneTools[track.id]?.stretchClip !== clip.id) setLaneTools(track.id, { stretchClip: clip.id });
+  setSession({ track: track.id, selected: clip ? [clip.id] : [] });
 }
 function apply(target: Target, edit: ClipWarp, reset = false) {
   if (editBlocked()) return;
@@ -106,17 +108,6 @@ function apply(target: Target, edit: ClipWarp, reset = false) {
   }
 }
 
-function useTarget() {
-  const track = useConsole((s) => s.project.tracks.find((t) => t.id === s.track));
-  const clip = useConsole(
-    (s) =>
-      s.project.clips.find((c) => c.track === s.track && c.id === s.selected[0]) ??
-      s.project.clips.find((c) => c.track === s.track),
-  );
-  const lib = useConsole((s) => s.library);
-  return useMemo(() => timing(track, lib, clip), [track, lib, clip]);
-}
-
 function Preparation({ target }: { target: Target }) {
   const [status, update] = useState<number>();
   const source = target.source?.buffer;
@@ -145,10 +136,16 @@ function Preparation({ target }: { target: Target }) {
   return status != null ? <small role="status">Stretching {status}%</small> : null;
 }
 
-export function StretchToolbar({ draw }: { draw: ReactNode }) {
-  const target = useTarget();
+export function StretchToolbar({ draw, channel, clipTarget }: { draw: ReactNode; channel: Track; clipTarget?: Clip }) {
+  const lib = useConsole((s) => s.library);
+  const target = useMemo(() => timing(channel, lib, clipTarget), [channel, clipTarget, lib]);
   const [anchor, setAnchor] = useState<DOMRect>();
-  if (!target) return <small className="stretch-prompt">Select a clip, MIDI notes or a mix snapshot</small>;
+  if (!target)
+    return (
+      <small className="stretch-prompt">
+        {channel.instrument ? 'No active notes' : channel.kind === 'audio' ? 'Add an audio clip' : 'Live routing'}
+      </small>
+    );
   const { track, clip, edit, length } = target;
   const curve = edit.mode === 'curve';
   const put = (next: ClipWarp) => {
@@ -162,18 +159,19 @@ export function StretchToolbar({ draw }: { draw: ReactNode }) {
   return (
     <>
       <span className="timeline-group stretch-mode" role="group" aria-label="Stretch mode">
-        <button aria-pressed={!curve} onClick={() => mode('interval')}>
+        <button aria-label="Pins" title="Pins" aria-pressed={!curve} onClick={() => mode('interval')}>
           <Pin size={15} />
-          Pins
+          <span>Pins</span>
         </button>
-        <button aria-pressed={curve} onClick={() => mode('curve')}>
+        <button aria-label="Curve" title="Curve" aria-pressed={curve} onClick={() => mode('curve')}>
           <Spline size={15} />
-          Curve
+          <span>Curve</span>
         </button>
       </span>
       {curve && draw}
       <button
         className="stretch-settings"
+        data-curve-mode={curve}
         aria-label="Stretch settings"
         title="Stretch settings"
         onClick={(e) => setAnchor(e.currentTarget.getBoundingClientRect())}
@@ -182,14 +180,6 @@ export function StretchToolbar({ draw }: { draw: ReactNode }) {
           {track.instrument ? 'MIDI' : !edit.preserve ? 'Tape' : edit.algorithm === 'music' ? 'Music' : 'Rhythm'} ·{' '}
         </span>
         {+((length / edit.sourceLength) * 100).toFixed(1)}%<ChevronDown size={14} />
-      </button>
-      <button
-        aria-label="Reset stretch"
-        title="Reset stretch"
-        disabled={!(clip?.warp || track.warp)}
-        onClick={() => apply(target, edit, true)}
-      >
-        <RotateCcw size={15} />
       </button>
       <Preparation target={target} />
       {anchor && (
@@ -246,6 +236,17 @@ export function StretchToolbar({ draw }: { draw: ReactNode }) {
               ? 'Above center lengthens a passage. Below center shortens it.'
               : 'Tap to pin. Drag a pin to change timing. Double-tap an interior pin to remove it.'}
           </small>
+          <button
+            aria-label="Reset stretch"
+            title="Reset stretch"
+            disabled={!(clip?.warp || track.warp)}
+            onClick={() => {
+              apply(target, edit, true);
+              setAnchor(undefined);
+            }}
+          >
+            <RotateCcw size={15} /> Reset stretch
+          </button>
           {!track.instrument && !clip && (
             <button
               onClick={() => {
@@ -327,7 +328,7 @@ function WarpOverlay({
     }
     const pinned = next;
     const pinStart = curve ? 0 : pinned.pins[index]?.y * length;
-    const mode = e.altKey ? 'erase' : desk().drawTool;
+    const mode = e.altKey ? 'erase' : (session().laneTools[track.id]?.drawing ?? 'point');
     const points = initial.curve.map((p) => ({ time: p.x, value: p.y }));
     const origin = {
       time: fraction,

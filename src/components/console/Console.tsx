@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect } from 'react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import { Maximize2, Minimize2, Piano, SlidersVertical, ChevronDown, ChevronUp } from 'lucide-react';
 import { stageConsole, useTransport } from '../../lib/console/transport';
 import { useConsole } from '../../lib/console/session';
@@ -8,6 +8,7 @@ import { drag, useSize } from './Controls';
 import { Inspector } from './Inspector';
 import { Mixer, MixerHeader } from './Mixer';
 import { Timeline } from './Timeline';
+import type { LaneSize } from './TimelineTools';
 import { Action, Toolbar } from './Toolbar';
 import { PianoRoll } from './PianoRoll';
 import './console.css';
@@ -23,6 +24,7 @@ function Loading() {
 }
 
 export default function Console() {
+  const [size, setSize] = useState<LaneSize>({ height: 56, minimum: 56 });
   const library = useConsole((s) => s.library);
   useEffect(stageConsole, [library]);
   const pane = useDesk((s) => s.pane),
@@ -53,7 +55,7 @@ export default function Console() {
   }, []);
   return (
     <main className="console-desk" aria-label="Console">
-      <Toolbar />
+      <Toolbar size={layout === 'mixer' ? undefined : size} />
       <div
         ref={ref}
         className={'desk-panels ' + layout + (focusTimeline ? ' expanded' : '')}
@@ -68,7 +70,7 @@ export default function Console() {
                 : '40px minmax(0,1fr)',
         }}
       >
-        {layout !== 'mixer' && <Timeline />}
+        {layout !== 'mixer' && <Timeline reportSize={setSize} />}
         {layout === 'both' && (
           <div
             className="panel-divider"

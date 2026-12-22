@@ -4,7 +4,7 @@ Each channel has a single ordered chain with an equalizer, compressor, delay and
 
 ## Mix a channel
 
-- Scroll horizontally to reach more channels or vertically to move between the inserts and faders. A touch gesture or trackpad scroll locks to one direction. Shift-wheel scrolls sideways. On a short mixer, **Jump to faders** and **Jump to inserts** switch ends without changing the horizontal position. The channel names stay visible. **Compact mixer** narrows the strips.
+- Scroll horizontally to reach more channels or vertically to move between the inserts and faders. A touch gesture or trackpad scroll locks to one direction. Shift-wheel scrolls sideways. On a short mixer, **Jump to faders** and **Jump to inserts** switch ends without changing the horizontal position. All strips use the narrow layout. The channel names stay visible while you scroll.
 - Click the channel name or settings icon to set the input, output and channel format. Mono averages left and right before the inserts. Stereo effects can still produce stereo output. **Record input** selects the channels captured from the interface separately.
 - Open an effect from its name or click the miniature EQ curve. The power button beside each name toggles that slot. A blue row indicates processing, and a struck-through name indicates bypass. Use **Bypass all** to compare the whole chain. **Play** inside an insert window auditions the Console mix. Changes are live. **Reset** restores the current insert's unautomated controls.
 - Drag a slot by its handle. A blue rule marks the destination. Alternatively, focus the handle and press the up or down arrow, or use the arrows at the top of the effect window. Signal flows from top to bottom on the strip and left to right in the window.
@@ -28,7 +28,7 @@ The delay and reverb windows both show the last three seconds of measured input 
 
 ## Automate a mix
 
-Choose **Automation** in the tracks area, use a curve icon beside a parameter, or use the strip's automation button. Insert controls, including individual band enable and shape, and each send's level and position have separate lanes. **Draw** opens that lane on the timeline. The point editor allows exact times and values, seeking, insertion at the playhead and removal. Clear the lane to restore manual control.
+Choose **Automation** in a track header, use a curve icon beside a parameter, or use the strip's automation button. Insert controls, including individual band enable and shape, and each send's level and position have separate lanes. **Draw** opens that lane on the timeline. Its active curve is solid. Other curves on the same track stay visible in distinct colors. Tap a color label to switch curves. The point editor allows exact times and values, seeking, insertion at the playhead and removal. Clear the lane to restore manual control.
 
 Gain and pan automation offset the channel controls. Insert and send lanes set absolute values. Automated fields follow the playhead and are protected from manual changes, including preset changes. Switches and shapes hold the most recent value. Changing a send's destination removes the old destination's lanes. Routing and insert order are structural edits.
 

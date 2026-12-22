@@ -84,7 +84,12 @@ export const Waveform = memo(function Waveform({
           ? (x) => clamp((slice.start + mapTime(map, x * timeline, true) * slice.rate) / audio.length, 0, 1)
           : undefined,
       );
-      const factor = dbToGain(gain) * h * 0.49;
+      // peakColumns already visits each plane. Give each its own zero line
+      // and bound overs to that band, including float sources above 0 dBFS.
+      const channels = audio.numberOfChannels;
+      const stride = h / channels;
+      const half = Math.max(0.5, (stride - (channels > 1 ? pixel * 2 : 0)) / 2);
+      const factor = dbToGain(gain) * half * 0.98;
       let ctx: CanvasRenderingContext2D;
       job = (deadline) => {
         if (!ctx) {
@@ -92,12 +97,17 @@ export const Waveform = memo(function Waveform({
           el.height = h;
           ctx = el.getContext('2d');
           if (!ctx) return true;
+          if (channels > 1) {
+            ctx.fillStyle = 'rgba(54,57,74,0.2)';
+            for (let c = 1; c < channels; c++) ctx.fillRect(0, Math.floor(stride * c), w, 1);
+          }
           ctx.fillStyle = color;
         }
         for (;;) {
           const part = columns.next();
           if (part.done === true) return true;
-          const { x, lows, highs } = part.value;
+          const { channel, x, lows, highs } = part.value;
+          const center = stride * (channel + 0.5);
           for (let i = 0; i < lows.length; i++) {
             const time = start + ((x + i) * (stop - start)) / w;
             let k = factor;
@@ -108,9 +118,9 @@ export const Waveform = memo(function Waveform({
                 (0.5 * Math.PI * (duration - time + (fadeOutPhase?.elapsed ?? 0))) /
                   (fadeOutPhase?.duration ?? fadeOut),
               );
-            const y0 = Math.min(0, lows[i]) * k,
-              y1 = Math.max(0, highs[i]) * k;
-            ctx.fillRect(x + i, h / 2 - y1, 1, Math.max(pixel * 0.65, y1 - y0));
+            const y0 = Math.max(-half, Math.min(0, lows[i]) * k),
+              y1 = Math.min(half, Math.max(0, highs[i]) * k);
+            ctx.fillRect(x + i, center - y1, 1, Math.max(pixel * 0.65, y1 - y0));
           }
           if (performance.now() >= deadline) return false;
         }
@@ -139,5 +149,14 @@ export const Waveform = memo(function Waveform({
       observer.disconnect();
     };
   }, [audio, warp, offset, duration, from, to, scale, color, gain, fadeIn, fadeOut, fadeInPhase, fadeOutPhase]);
-  return <canvas ref={ref} width={0} height={0} style={{ left: from, width: to - from }} />;
+  return (
+    <canvas
+      ref={ref}
+      data-channels={audio.numberOfChannels}
+      aria-label={audio.numberOfChannels === 2 ? 'Stereo waveform · left above right' : 'Waveform'}
+      width={0}
+      height={0}
+      style={{ left: from, width: to - from }}
+    />
+  );
 });

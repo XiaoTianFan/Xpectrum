@@ -31,7 +31,8 @@ type PerformanceState = {
   revision: number;
   recording?: Take;
   keyboard: boolean;
-  base: number;
+  keyPosition: number;
+  drumBase: number;
   velocity: number;
   sustain: boolean;
   ports: { id: string; label: string }[];
@@ -45,7 +46,8 @@ export const usePerformance = create<PerformanceState>(() => ({
   held: [],
   revision: 0,
   keyboard: true,
-  base: 60,
+  keyPosition: 35, // Middle C, in white keys from MIDI 0.
+  drumBase: 36,
   velocity: 98,
   sustain: false,
   ports: [],
@@ -109,6 +111,22 @@ export function noteOff(key: string) {
       if (!pedals.has(h.pedal)) release(h);
     }
   announce();
+}
+// Two touches can start playing before a horizontal gesture is identifiable.
+// Retract only the still-depressed on-screen note. Earlier pedal-held notes,
+// external keyboards and other fingers must survive a navigation gesture.
+export function cancelKeyTouch(key: string) {
+  for (const h of held.values()) {
+    if (h.key !== key || !h.down) continue;
+    const index = take?.notes.indexOf(h.event) ?? -1;
+    if (index >= 0) {
+      take.points -= h.event.expression?.length ?? 0;
+      take.notes.splice(index, 1);
+    }
+    release(h);
+    announce();
+    return;
+  }
 }
 export function noteOn(
   key: string,

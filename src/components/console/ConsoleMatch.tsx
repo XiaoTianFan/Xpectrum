@@ -13,7 +13,7 @@ import {
   matchPlan,
   type MatchResult,
 } from '../../lib/console/clipMatch';
-import { commit, session, setSession } from '../../lib/console/session';
+import { commit, session, setSession, setLaneTools } from '../../lib/console/session';
 import {
   auditionConsole,
   toggleConsole as stopOrResume,
@@ -200,8 +200,13 @@ export function ConsoleMatch() {
     commit(loud ? 'Match clip loudness' : 'Align clips', () => next);
     const main = inputs.find((t) => plan.offsets[t.id]?.map) ?? inputs.find((t) => plan.changes.has(t.clip.id));
     if (main) setSession({ selected: [main.clip.id], track: main.clip.track });
-    if (plan.timeline?.lanes.some((l) => l.pins.length))
-      adjust({ viewMode: 'stretch', reveal: main?.clip.track, regionTool: false });
+    if (plan.timeline?.lanes.some((l) => l.pins.length)) {
+      for (const input of inputs) {
+        if (plan.offsets[input.id]?.map)
+          setLaneTools(input.clip.track, { mode: 'stretch', stretchClip: input.clip.id });
+      }
+      adjust({ reveal: main?.clip.track, regionTool: false });
+    }
     applied.current = true;
     seek(plan.first);
     close();

@@ -181,14 +181,16 @@ export function TakeWave() {
     const h = (el.height = el.clientHeight * devicePixelRatio);
     const ctx = el.getContext('2d');
     const peaks = recordingPeaks.get('');
+    const stride = h / (peaks?.length || 1);
     ctx.fillStyle = '#cec8c3';
-    ctx.fillRect(0, h / 2, w, 1);
-    if (!peaks) return;
-    peaks.visible(w / Math.max(210, peaks.length), 0, w, (x, width, value) => {
-      const size = clamp(value * h * 0.94, 1, h);
-      ctx.fillStyle = value >= 1 ? '#b41926' : '#1647be';
-      ctx.fillRect(x, (h - size) / 2, Math.max(1, width - 0.8), size);
-    });
+    for (let y = stride / 2; stride > 0 && y < h; y += stride) ctx.fillRect(0, y, w, 1);
+    peaks?.forEach((plane, c) =>
+      plane.visible(w / Math.max(210, plane.length), 0, w, (x, width, value) => {
+        const size = clamp(value * stride * 0.94, 1, stride);
+        ctx.fillStyle = value >= 1 ? '#b41926' : '#1647be';
+        ctx.fillRect(x, c * stride + (stride - size) / 2, Math.max(1, width - 0.8), size);
+      }),
+    );
   }, [peak]);
   return <canvas className="take-wave" ref={plot} aria-label="Live recording waveform" />;
 }

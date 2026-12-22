@@ -1,7 +1,9 @@
 /* A deck always has room to move a fader. Short viewports scroll the
    common rack so adjacent faders and send rows stay aligned. */
 .mixer-scroll.studio-rack {
-  --strip-width: clamp(158px, 12.2vw, 191px);
+  --strip-width: 126px;
+  --strip-max: 140px;
+  gap: 5px;
   --rows: calc(var(--send-rows, 0) * 46px);
   --patch: 0px;
   container: studio-rack / size;
@@ -13,12 +15,8 @@
 .studio-rack[data-instruments='true'] {
   --patch: 30px;
 }
-.mixer-scroll.studio-rack.compact {
-  --strip-width: 121px;
-  --strip-max: 140px;
-}
 .studio-rack .channel-strip {
-  --inset: 9px;
+  --inset: 5px;
   --strip-paper: #f6f4f1;
   --strip-line: #d2cec8;
   --strip-control: #fffefa;
@@ -27,9 +25,6 @@
   gap: 5px;
   padding: 0 var(--inset) 7px;
   align-self: stretch;
-}
-.studio-rack.compact .channel-strip {
-  --inset: 6px;
 }
 .studio-rack .channel-strip.master-strip {
   --strip-paper: #e9e5df;
@@ -211,11 +206,12 @@
   background: transparent;
   color: var(--blue);
 }
-.studio-rack.compact .insert-slots {
+.studio-rack .insert-slots {
   font-size: 11px;
+  letter-spacing: -0.1px;
 }
-.studio-rack.compact .slot-switch,
-.studio-rack.compact .slot-grip {
+.studio-rack .slot-switch,
+.studio-rack .slot-grip {
   width: 20px;
 }
 .strip-sends {
@@ -295,26 +291,14 @@
   accent-color: var(--blue);
   touch-action: none;
 }
-.studio-rack .strip-actions {
-  gap: 4px;
-}
-.studio-rack .strip-actions button {
-  padding: 0;
-  min-width: 25px;
-}
+.studio-rack .strip-actions,
 .studio-rack .strip-actions .mute-solo {
-  gap: 4px;
-}
-.studio-rack .strip-actions .mute-solo button {
-  width: clamp(25px, 2.2vw, 35px);
-}
-.studio-rack.compact .strip-actions,
-.studio-rack.compact .strip-actions .mute-solo {
   gap: 2px;
 }
-.studio-rack.compact .strip-actions button,
-.studio-rack.compact .strip-actions .mute-solo button {
+.studio-rack .strip-actions button,
+.studio-rack .strip-actions .mute-solo button {
   width: 24px;
+  padding: 0;
   min-width: 24px;
 }
 .studio-rack .pan-control .pan-dial {
@@ -356,7 +340,7 @@
   }
   .studio-rack .slot-switch,
   .studio-rack .slot-grip {
-    width: 29px;
+    width: 22px;
   }
 }
 
