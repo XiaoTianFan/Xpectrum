@@ -103,7 +103,8 @@ The timeline keeps track headers and mixer titles available as drop targets whil
 
 - On a constant 0.5 input at 48 kHz, a live automation change from unity to mute reduced the largest step from 0.5 to 0.00347. Pan and gain gave the same result. Polarity reversal fell from 1 to 0.00694. A three-millisecond transition starts at the last audible level. Tests also exercise rapid send changes, stopped transport, unaffected future points, seeks and identical results at different block sizes.
 - On a fully wet automated 120.5-sample delay at 48 kHz with feedback off, level error at 12 kHz went from −3.0103 dB to +0.0004 dB. At 20 kHz it went from −11.7401 dB to −0.0062 dB. Tests check stereo timing, phase, ring buffer wraparound and the single-read integer path. The high-frequency result depends on the sample rate and delay.
-- Fractional interpolation costs more CPU. In a stress test with 32 simultaneous stereo delay inserts, feedback at 58%, and a continuous time sweep, the median 128-frame block took about 0.34 ms, up from 0.08 ms. Integer taps took about 0.042 ms on both builds. The 48 kHz budget is 2.67 ms. Some timing outliers exceeded it, so these figures cannot guarantee uninterrupted playback on every device.
+- Fractional interpolation costs more CPU. The new delay benchmark isolates 32 simultaneous stereo delays with 58% feedback. For each run it discards 400 warm-up blocks, then measures 1,500 blocks of 128 frames. Across three paired runs, the median for a continuous sweep at 48 kHz went from 0.074 to 0.312 ms. Fixed delays of 21–28 ms at 44.1 kHz went from 0.042 to 0.271 ms. The earlier build rounded those fixed delays to the nearest sample. Integer taps at 48 kHz took about 0.042 ms on both builds.
+- The block budget at 48 kHz is 2.67 ms. In one full 32-track stress run with seven EQ bands, compression, swept delays, rooms, five automation curves per track and a reverb send, the mean was 1.10 ms and the 99th percentile was 3.47 ms. 106 of 6,750 blocks exceeded the budget on this shared host. Results depend on the processor and scheduling. These figures cannot guarantee uninterrupted playback on a particular device.
 - Rendering the same eight-channel example to 48 kHz float WAV after reordering strips and undoing a group change produced a byte-identical file to the earlier build. The example uses integer delay taps. Projects with fractional delays can sound different by design.
 
 ## Reproduce
@@ -128,11 +129,9 @@ XPECTRUM_BASE="$BASE" npm run bench:console:automation
 TRIALS=3 npm run bench:console:browser -- --automation
 XPECTRUM_BASE="$BASE" TRIALS=3 npm run bench:console:browser -- --automation
 npm run bench:console:controls
-XPECTRUM_BASE="$BASE" npm run bench:console:automation
-XPECTRUM_BASE="$BASE" npm run bench:console:automation
-TRIALS=3 npm run bench:console:browser -- --automation
-XPECTRUM_BASE="$BASE" TRIALS=3 npm run bench:console:browser -- --automation
-npm run bench:console:controls
+XPECTRUM_BASE="$BASE" npm run bench:console:controls
+npm run bench:console:delay
+XPECTRUM_BASE="$BASE" npm run bench:console:delay
 SECONDS_PER_TRACK=240 TRIALS=5 npm run bench:console:browser
 XPECTRUM_BASE="$BASE" SECONDS_PER_TRACK=240 TRIALS=5 npm run bench:console:browser
 ```

@@ -146,25 +146,44 @@ class Delay {
     this.delay.set(this.delay.target, 0);
   }
   private interpolate(a: number, f: number) {
-    // Read past data only. After a seek, skip taps preceding valid
-    // history. A full, contiguous window takes the branch-free path.
+    // Read past data only. A newly opened or reset line may have no part
+    // of this window yet. Skip both the history and coefficient reads.
     const first = Math.max(0, a + half - this.valid);
+    if (first >= taps) {
+      this.l = this.r = 0;
+      return;
+    }
     const size = this.size;
     let at = this.pos - (a + half) + first;
     if (at < 0) at += size;
     const stop = Math.min(taps, first + size - at);
+    const full = !first && stop === taps;
+    const left = this.left,
+      right = this.right,
+      weight = this.weights;
     let x = 0,
       y = 0;
-    const weight = this.weights;
+    // Complete windows dominate both fixed and swept delays. Four taps
+    // per iteration saves loop overhead while keeping accumulation order
+    // identical across ring wrap, partial windows and both stereo paths.
     if (this.fraction !== f) {
       const phase = f * phases;
       const k = Math.floor(phase),
         u = phase - k;
-      if (!first && stop === taps && (this.delay.moving || this.changing)) {
-        for (let j = k * taps, end = j + taps; j < end; j++, at++) {
-          const w = kernels[j] + u * slopes[j];
-          x += w * this.left[at];
-          y += w * this.right[at];
+      if (full && (this.delay.moving || this.changing)) {
+        for (let j = k * taps, end = j + taps; j < end; j += 4, at += 4) {
+          const w0 = kernels[j] + u * slopes[j];
+          const w1 = kernels[j + 1] + u * slopes[j + 1];
+          const w2 = kernels[j + 2] + u * slopes[j + 2];
+          const w3 = kernels[j + 3] + u * slopes[j + 3];
+          x += w0 * left[at];
+          y += w0 * right[at];
+          x += w1 * left[at + 1];
+          y += w1 * right[at + 1];
+          x += w2 * left[at + 2];
+          y += w2 * right[at + 2];
+          x += w3 * left[at + 3];
+          y += w3 * right[at + 3];
         }
         this.l = x;
         this.r = y;
@@ -173,13 +192,26 @@ class Delay {
       for (let i = 0, j = k * taps; i < taps; i++, j++) weight[i] = kernels[j] + u * slopes[j];
       this.fraction = f;
     }
-    for (let i = first; i < stop; i++, at++) {
-      x += weight[i] * this.left[at];
-      y += weight[i] * this.right[at];
-    }
-    for (let i = stop, j = 0; i < taps; i++, j++) {
-      x += weight[i] * this.left[j];
-      y += weight[i] * this.right[j];
+    if (full) {
+      for (let i = 0; i < taps; i += 4, at += 4) {
+        x += weight[i] * left[at];
+        y += weight[i] * right[at];
+        x += weight[i + 1] * left[at + 1];
+        y += weight[i + 1] * right[at + 1];
+        x += weight[i + 2] * left[at + 2];
+        y += weight[i + 2] * right[at + 2];
+        x += weight[i + 3] * left[at + 3];
+        y += weight[i + 3] * right[at + 3];
+      }
+    } else {
+      for (let i = first; i < stop; i++, at++) {
+        x += weight[i] * left[at];
+        y += weight[i] * right[at];
+      }
+      for (let i = stop, j = 0; i < taps; i++, j++) {
+        x += weight[i] * left[j];
+        y += weight[i] * right[j];
+      }
     }
     this.l = x;
     this.r = y;

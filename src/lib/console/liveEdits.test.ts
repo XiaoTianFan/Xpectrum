@@ -385,3 +385,33 @@ test('fractional echo preserves stereo timing and level through the circular wra
     }
   }
 });
+
+test('continuous echo sweeps follow fractional time without moving stereo peaks at block or ring boundaries', () => {
+  const rack = new Rack(rate);
+  const length = 2 * rate;
+  const from = 120.5,
+    to = 217.375;
+  rack.configure({ ...newStrip().fx, echo: 100, feedback: 0, delayMs: from / 48 }, true, {
+    'fx.delayMs': [
+      { time: 0, value: from / 48 },
+      { time: 2, value: to / 48 },
+    ],
+  });
+  // A swept tone's phase is the phase of the input at the moving read
+  // time. Separate frequencies catch channel swaps and off-by-one taps.
+  const omegaL = (2 * Math.PI * 12000) / rate,
+    omegaR = (2 * Math.PI * 20000) / rate;
+  const left = Float64Array.from({ length }, (_, i) => Math.cos(omegaL * i));
+  const right = Float64Array.from({ length }, (_, i) => Math.sin(omegaR * i));
+  for (let i = 0; i < length; i += 113)
+    rack.process(left.subarray(i), right.subarray(i), Math.min(length - i, 113), false, i);
+  let errL = 0,
+    errR = 0;
+  for (let i = 256; i < length; i++) {
+    const at = i - (from + ((to - from) * i) / length);
+    errL = Math.max(errL, Math.abs(left[i] - Math.cos(omegaL * at)));
+    errR = Math.max(errR, Math.abs(right[i] - Math.sin(omegaR * at)));
+  }
+  assert.ok(errL < 0.0002, '12 kHz maximum amplitude error ' + errL);
+  assert.ok(errR < 0.0013, '20 kHz maximum amplitude error ' + errR);
+});
