@@ -65,7 +65,10 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
                 if (!notes.length) steps[i] = [{ pitch, velocity: 96, length: 1, chance: 100 }];
                 if (!notes.length || muted.has(i)) muted.delete(i);
                 else muted.add(i);
-                editDevice(track, 'sequence', { steps, muted: [...muted] });
+                editDevice(track, 'sequence', {
+                  ...(!notes.length && { steps, preset: undefined, origin: undefined }),
+                  muted: [...muted],
+                });
               }}
             >
               {i + 1}

@@ -19,7 +19,7 @@ import { performedNotes, shiftPerformance } from '../../lib/console/midiDevices'
 import { noteBounds } from '../../lib/console/midiNotes';
 import { usePerformance, toggleMidiTake } from '../../lib/console/midiPerformance';
 import { useSize, tapAfterDrag } from './Controls';
-import { showPiano } from './desk';
+import { showRecordingKeys } from './desk';
 import './midi.css';
 
 const Editor = lazy(() => import('./MidiEditor'));
@@ -85,7 +85,7 @@ export function MidiRecord({ track }: { track?: Track }) {
       aria-pressed={active}
       disabled={!active && busy}
       onClick={() => {
-        if (!active) showPiano(track.id);
+        if (!active) showRecordingKeys(track.id);
         toggleMidiTake(track);
       }}
     >

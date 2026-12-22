@@ -409,7 +409,9 @@ test('one played key can produce a chord live, with clean releases and one origi
   await action('Open Chord generator');
   await page.locator('.pattern-dialog .midi-keys').waitFor();
   await page.keyboard.down('a');
-  await page.waitForFunction(() => document.querySelectorAll('.midi-key[aria-pressed=true]').length === 3);
+  await page.waitForFunction(
+    () => document.querySelectorAll('.pattern-dialog .midi-key[aria-pressed=true]').length === 3,
+  );
   await page.waitForFunction(() => window.loudest > 0.005);
   await page.locator('.pattern-dialog').getByRole('button', { name: 'Enable Chord generator' }).click();
   await page.keyboard.up('a');
@@ -475,4 +477,68 @@ test('keys audition only the held chord while stopped, then Play runs the patter
   await action('Open MIDI chain');
   await page.getByRole('button', { name: 'Open Neural melody', exact: true }).waitFor();
   assert.equal(await page.getByLabel('Insert channel').locator(':checked').textContent(), 'Instrument 1');
+});
+
+test('one dock plays and holds notes across Piano roll, Mixer and Inserts without reopening the roll to record', async (t) => {
+  const { page, action, save } = await instrument(t);
+  const bar = page.locator('.panel-views');
+  const toggle = bar.getByLabel('Show playable keys');
+  await toggle.waitFor();
+  assert.equal(await page.locator('.midi-roll .midi-keyboard').count(), 0);
+  await action('Mixer');
+  await action('Record MIDI');
+  await page.waitForFunction(() => window.frame > 0);
+  await page.locator('.mixer-scroll').waitFor();
+  await page.keyboard.down('a');
+  await page.waitForFunction(
+    () => window.sentMidi.filter((e) => e.type === 'on').length === 1 && window.loudest > 0.001,
+  );
+  const dock = await page.locator('.desk-lower .midi-keys').elementHandle();
+  for (const panel of ['Inserts', 'Piano roll', 'Mixer', 'Inserts']) {
+    await action(panel);
+    assert.equal(await dock.evaluate((el) => el.isConnected), true);
+    assert.equal(await page.locator('.midi-key[aria-pressed=true]').count(), 1);
+  }
+  await page.keyboard.up('a');
+  await page.waitForFunction(() => window.sentMidi.some((e) => e.type === 'off'));
+  await action('Stop MIDI recording');
+  await page.locator('.device-lane').waitFor();
+  assert.equal((await save()).track.instrument.notes.length, 1);
+  await action('Show playable keys');
+  await action('Mixer');
+  assert.equal(await page.locator('.midi-keyboard').count(), 0);
+  await action('Show playable keys');
+  await page.locator('[data-midi-key="60"]').click();
+  await page.waitForFunction(() => window.sentMidi.filter((e) => e.type === 'on').length >= 2);
+});
+
+test('step preset stays selected and New seed varies even an all-certain forward pattern', async (t) => {
+  const { page, action, save } = await instrument(t, true, 'grand');
+  await action('Inserts');
+  await action('Add Step sequencer');
+  await action('Open Step sequencer');
+  const selector = page.getByLabel('Load sequence');
+  await selector.selectOption('pulse');
+  assert.equal(await selector.inputValue(), 'pulse');
+  const cells = () =>
+    page
+      .locator('.draw-sequence button[aria-pressed=true]')
+      .evaluateAll((list) => list.map((el) => el.getAttribute('aria-label')));
+  const base = await cells();
+  await action('New seed');
+  assert.equal(await selector.inputValue(), 'pulse');
+  const seed = await page.getByLabel('Seed', { exact: true }).inputValue();
+  await action('Done');
+  const { track } = await save();
+  const s = track.midiDevices.sequence;
+  assert.equal(s.seed, +seed);
+  assert.notDeepEqual(s.steps, s.origin.steps);
+  await action('Open Step sequencer');
+  assert.equal(await selector.inputValue(), 'pulse');
+  await action('Original');
+  assert.deepEqual(await cells(), base);
+  await selector.selectOption('bass');
+  assert.equal(await selector.inputValue(), 'bass');
+  await action('Done');
+  assert.equal((await save()).track.midiDevices.sequence.preset, 'bass');
 });

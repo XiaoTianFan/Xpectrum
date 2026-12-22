@@ -407,3 +407,10 @@
     grid-column: span 3;
   }
 }
+
+.pattern-seed {flex-wrap:wrap}
+.variation-edit {display:flex;gap:8px;align-items:center}
+.pattern-seed .variation-edit input {max-width:64px}
+@media(max-width:620px){
+  .pattern-seed .variation-edit{order:1;flex-basis:100%;justify-content:space-between}
+}

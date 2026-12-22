@@ -5,6 +5,7 @@ import {
   ChevronDown,
   ChevronUp,
   Piano,
+  KeyboardMusic,
   PanelsTopLeft,
   GitMerge,
   Layers,
@@ -458,6 +459,7 @@ export function MixerHeader({ short, track }: { short: boolean; track?: Track })
   const { show, toTop, jump } = useMixerJump();
   const destination = toTop ? 'Inserts' : 'Faders';
   const visible = short ? pane === 'mixer' : pane !== 'timeline';
+  const keys = useDesk((s) => s.keys);
   const label = panelViews.find(([id]) => id === bottom)[1].toLowerCase();
   const locked = useTransport((s) => s.midi);
   return (
@@ -484,6 +486,20 @@ export function MixerHeader({ short, track }: { short: boolean; track?: Track })
           </button>
         );
       })}
+      {track?.instrument && (
+        <button
+          type="button"
+          className="desk-button panel-switch panel-keys"
+          aria-label="Show playable keys"
+          title={keys && visible ? 'Hide playable keyboard' : 'Show playable keyboard'}
+          data-on={keys && visible}
+          aria-pressed={keys && visible}
+          onClick={() => adjust(visible ? { keys: !keys } : { keys: true, pane: short ? 'mixer' : 'both' })}
+        >
+          <KeyboardMusic size={16} />
+          <span>Keys</span>
+        </button>
+      )}
       {bottom === 'mixer' && <AddTracks mixer />}
       {bottom !== 'mixer' && track && (
         <select

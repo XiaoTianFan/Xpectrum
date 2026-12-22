@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { chordIntervals, scales } from './midiDevices';
+import { chordIntervals, scales, starterNames } from './midiDevices';
 import { maxTime } from './model';
 
 const integer = (min: number, max: number) => z.int().min(min).max(max);
@@ -22,6 +22,14 @@ const step = z.object({
   chance: integer(0, 100),
   length: integer(1, 16),
 });
+const steps = z
+  .array(
+    z
+      .array(step)
+      .max(8)
+      .refine((group) => group.length === new Set(group.map((note) => note.pitch)).size),
+  )
+  .max(64);
 export const midiDevicesSchema = z.object({
   recorded: z.boolean(),
   sequence: z
@@ -30,14 +38,10 @@ export const midiDevicesSchema = z.object({
       count: integer(1, 64),
       muted: z.array(integer(0, 63)).max(64).optional(),
       mode: z.enum(['forward', 'reverse', 'alternate', 'shuffle']),
-      steps: z
-        .array(
-          z
-            .array(step)
-            .max(8)
-            .refine((group) => group.length === new Set(group.map((note) => note.pitch)).size),
-        )
-        .max(64),
+      steps,
+      preset: z.enum(Object.keys(starterNames) as (keyof typeof starterNames)[]).optional(),
+      variation: integer(0, 100).optional(),
+      origin: z.object({ steps, seed: clock.seed }).optional(),
     })
     .optional(),
   melody: z

@@ -53,6 +53,9 @@ export type Clock = {
 };
 export type Step = { pitch: number; velocity: number; chance: number; length: number };
 export type Sequencer = Clock & {
+  preset?: keyof typeof starterNames;
+  variation?: number;
+  origin?: { steps: Step[][]; seed: number };
   count: number;
   steps: Step[][];
   muted?: number[];
@@ -155,7 +158,7 @@ export function starterSequence(kind: keyof typeof starterNames): Sequencer {
       hit(15, 38, 45, 1, 50);
       break;
   }
-  return { ...sequenceDefault, steps };
+  return { ...sequenceDefault, steps, preset: kind };
 }
 
 export function randomSequence(seed: number) {

@@ -12,6 +12,7 @@ import {
   type Melody,
   type MidiDevices,
 } from '../../lib/console/midiDevices';
+import { varySequence } from '../../lib/console/variation';
 import { showPiano, adjust } from './desk';
 
 export type Unit = 'sequence' | 'melody' | 'chords';
@@ -98,6 +99,17 @@ export function editDevice<K extends Unit>(
   const live = session().project.tracks.find((t) => t.id === track.id);
   if (!live?.midiDevices?.[unit]) return;
   const next = { ...live.midiDevices[unit], ...patch };
+  if (unit === 'sequence' && ('seed' in patch || 'variation' in patch) && !('steps' in patch)) {
+    const s = live.midiDevices.sequence;
+    const updated = varySequence(
+      s,
+      'seed' in patch ? Number(patch.seed) : s.seed,
+      'variation' in patch ? Number(patch.variation) : s.variation,
+      live.instrument.patch.kit !== 'off',
+    );
+    updateDevices(live, { sequence: updated }, 'Vary step sequence', gesture ? unit + ':' + gesture : undefined);
+    return;
+  }
   const value = unit === 'melody' && generate ? compose(next as Melody, live) : next;
   updateDevices(
     live,

@@ -253,6 +253,8 @@ export function mixerTemplate(project: Project): Project {
             ...t.midiDevices.sequence,
             start: 0,
             steps: [],
+            origin: undefined,
+            preset: undefined,
             muted: undefined,
             enabled: false,
           },

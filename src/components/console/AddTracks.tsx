@@ -55,6 +55,7 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
     adjust({
       ...((kind === 'aux' || kind === 'bus') && { showOutputs: true }),
       bottom: piano ? 'piano' : 'mixer',
+      ...(piano && { keys: true }),
       reveal: tracks[0].id,
       pane: piano
         ? desk().pane === 'mixer' || document.querySelector('.desk-panels')?.clientHeight < 345

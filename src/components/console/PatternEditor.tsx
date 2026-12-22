@@ -19,6 +19,7 @@ import { Dialog } from './Controls';
 import { DeviceControls, DeviceKnob } from './DeviceControls';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
 import { chordTitles, editDevice, newSeed, scaleTitles, titles, updateDevices, type Unit } from './midiDeviceEdit';
+import { presetOf } from '../../lib/console/variation';
 import { ChordDisplay, PhraseDisplay, useStep, useVoicing } from './PatternDisplay';
 
 type Props = { unit: Unit; track: Track; close: () => void };
@@ -193,6 +194,24 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
           value={device.seed}
           update={(v) => change({ seed: v }, 'seed', unit === 'melody')}
         />
+        {unit === 'sequence' && (
+          <div className="variation-edit">
+            <Numeric
+              label="Variation %"
+              value={track.midiDevices.sequence.variation ?? 60}
+              min={0}
+              max={100}
+              update={(v) => editDevice(track, 'sequence', { variation: v }, 'variation')}
+            />
+            <button
+              className="utility-button"
+              disabled={!track.midiDevices.sequence.origin || track.midiDevices.sequence.origin.seed === device.seed}
+              onClick={() => change({ seed: track.midiDevices.sequence.origin.seed })}
+            >
+              Original
+            </button>
+          </div>
+        )}
         <button className="utility-button" onClick={() => change({ seed: newSeed() }, undefined, unit === 'melody')}>
           <Dices size={15} />
           {unit === 'melody' ? 'Generate variation' : 'New seed'}
@@ -212,6 +231,7 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
     cols = Math.min(s.count - lo, 16);
   const [current, focus] = useState({ step: lo, pitch: base });
   const play = useStep(s, s.count);
+  const preset = useMemo(() => presetOf(s), [s.preset, s.origin, s.steps]);
   const change = (patch: Partial<Sequencer>, gesture?: string) => editDevice(track, 'sequence', patch, gesture);
   const step = clamp(current.step, lo, lo + cols - 1),
     pitch = current.pitch;
@@ -232,7 +252,7 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
     else if (steps[i].length < 8)
       steps[i] = steps[i].concat({ pitch: n, velocity: 96, length: 1, chance: 100, ...values });
     else return;
-    change({ steps, muted: s.muted?.filter((slot) => slot !== i) }, gesture);
+    change({ steps, origin: undefined, preset: undefined, muted: s.muted?.filter((slot) => slot !== i) }, gesture);
   };
   const row = (n: number) => (kit ? percussionName(n) : noteName(n));
   const label = step + 1 + ' · ' + row(pitch);
@@ -243,18 +263,25 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
           Pattern
           <select
             aria-label="Load sequence"
-            value=""
+            value={preset ?? ''}
             onChange={(e) => {
               const next = starterSequence(e.currentTarget.value as keyof typeof starterNames);
               const p = next.steps.flat()[0]?.pitch;
-              change({ steps: next.steps, count: next.count, muted: undefined });
+              change({
+                preset: next.preset,
+                seed: next.seed,
+                origin: undefined,
+                steps: next.steps,
+                count: next.count,
+                muted: undefined,
+              });
               setBase(kit ? 35 : clamp(Math.floor((p ?? 60) / 12) * 12, 0, 115));
               page(0);
               focus({ step: 0, pitch: p ?? 60 });
             }}
           >
             <option value="" disabled>
-              Load pattern…
+              Custom
             </option>
             {Object.entries(starterNames).map(([k, v]) => (
               <option value={k} key={k}>

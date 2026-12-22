@@ -27,6 +27,7 @@ type Desk = {
   pane: Pane;
   bottom: 'mixer' | 'piano' | 'inserts';
   railWidth?: number;
+  keys: boolean;
   keysHeight?: number;
   rowHeight?: number;
   rowResize?: { id: string | number; height: number };
@@ -48,6 +49,7 @@ type Desk = {
 export const useDesk = create<Desk>(() => ({
   pane: 'both',
   bottom: 'mixer',
+  keys: true,
   regionTool: false,
   ratio: 0.4,
   zoom: 1,
@@ -90,6 +92,11 @@ export function showPiano(id: string) {
   setSession({ track: id, selected: [] });
   const small = document.querySelector('.desk-panels')?.clientHeight < 345;
   adjust({ bottom: 'piano', pane: small || desk().pane === 'mixer' ? 'mixer' : 'both' });
+}
+// Recording from the rack should leave the controls under the player's fingers.
+export function showRecordingKeys(id: string) {
+  if (desk().pane === 'timeline' || !document.querySelector('.desk-lower')) showPiano(id);
+  adjust({ keys: true });
 }
 export function inspect(id: string, section: InspectorSection = 'Channel', insert?: InsertId) {
   setSession({ track: id });
@@ -278,7 +285,7 @@ export function shortcuts(e: KeyboardEvent) {
     const track = s.project.tracks.find((t) => t.id === s.track);
     if (!e.repeat) {
       if (track?.instrument) {
-        if (!transport().midi) showPiano(track.id);
+        if (!transport().midi) showRecordingKeys(track.id);
         toggleMidiTake(track);
       } else popup('record');
     }

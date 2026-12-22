@@ -11,6 +11,7 @@ import { Timeline } from './Timeline';
 import type { LaneSize } from './TimelineTools';
 import { Toolbar } from './Toolbar';
 import { PianoRoll } from './PianoRoll';
+import { KeyDock } from './MidiKeyboard';
 import './console.css';
 import './studio.css';
 
@@ -41,11 +42,12 @@ export default function Console() {
   useEffect(() => {
     if (track?.instrument) setLastKeys(track.id);
   }, [track?.id, !!track?.instrument]);
+  const showKeys = useDesk((s) => s.keys);
   const keys = useConsole((s) =>
-    bottom !== 'piano'
-      ? undefined
-      : track?.instrument
-        ? track
+    track?.instrument
+      ? track
+      : bottom !== 'piano'
+        ? undefined
         : (s.project.tracks.find((t) => t.id === lastKeys && t.instrument) ??
           s.project.tracks.find((t) => t.instrument)),
   );
@@ -57,7 +59,9 @@ export default function Console() {
   // At the initial split, leave enough room for both the keyboard and
   // editable notes, or for the last row of the device cards. A custom
   // divider position still takes precedence.
-  const reserve = ratio === 0.4 && bottom !== 'mixer' ? 292 : 192;
+  const withKeys = showKeys && !!keys;
+  const reserve =
+    (ratio === 0.4 ? (bottom === 'inserts' ? 292 : bottom === 'piano' ? 177 : 192) : 140) + (withKeys ? 115 : 0);
   const split = clamp(
     Math.max(ratio === 0.4 ? 260 : 0, Math.round(height * ratio)),
     150,
@@ -115,29 +119,33 @@ export default function Console() {
           />
         )}
         <MixerHeader short={small} track={bottom === 'piano' ? keys : track} />
-        {layout !== 'timeline' &&
-          (bottom === 'piano' ? (
-            keys ? (
-              <PianoRoll track={keys} />
-            ) : (
-              <div className="piano-empty">
-                <p>Choose an instrument to play and edit MIDI notes.</p>
-                <AddTracks instrument />
-              </div>
-            )
-          ) : bottom === 'inserts' && track ? (
-            <Suspense
-              fallback={
-                <div className="midi-loading" role="status">
-                  Opening inserts…
+        {layout !== 'timeline' && (
+          <div className="desk-lower" data-keys={withKeys} data-view={bottom}>
+            {bottom === 'piano' ? (
+              keys ? (
+                <PianoRoll track={keys} />
+              ) : (
+                <div className="piano-empty">
+                  <p>Choose an instrument to play and edit MIDI notes.</p>
+                  <AddTracks instrument />
                 </div>
-              }
-            >
-              <Inserts track={track} />
-            </Suspense>
-          ) : (
-            <Mixer />
-          ))}
+              )
+            ) : bottom === 'inserts' && track ? (
+              <Suspense
+                fallback={
+                  <div className="midi-loading" role="status">
+                    Opening inserts…
+                  </div>
+                }
+              >
+                <Inserts track={track} />
+              </Suspense>
+            ) : (
+              <Mixer />
+            )}
+            {keys && (withKeys || bottom === 'piano') && <KeyDock key={keys.id} track={keys} visible={withKeys} />}
+          </div>
+        )}
       </div>
       <Loading />
       <Inspector />

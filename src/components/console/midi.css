@@ -192,7 +192,7 @@ button.midi-clip canvas {
   padding: 0 0 5px;
   border-bottom: 0;
 }
-.midi-roll .midi-key-tools {
+.desk-lower > .midi-keyboard .midi-key-tools {
   padding: 4px 0;
 }
 .midi-keys {
@@ -407,7 +407,7 @@ button.midi-clip canvas {
   border-radius: 3px;
   font-variant-numeric: tabular-nums;
 }
-.midi-roll .midi-keyboard {
+.desk-lower > .midi-keyboard {
   padding: 0 7px 5px;
   border-top: 1px solid #d3d0ca;
   flex: none;
@@ -494,18 +494,34 @@ button.midi-clip canvas {
     gap: 2px;
   }
 }
-@container (height < 180px) {
-  .midi-roll[data-keys='true'] .midi-view {
-    display: none;
+/* The keyboard shares one stable grid row with each lower pane. */
+.desk-lower {
+  display: grid;
+  min-height: 0;
+  min-width: 0;
+  grid-template-columns: minmax(0,1fr);
+  grid-template-rows: minmax(0,1fr) auto;
+  container: lower / size;
+  overflow: hidden;
+}
+.desk-lower > .midi-keyboard {
+  --roll-blue: var(--blue, #0032a0);
+  background:#f5f4f0;
+  color:#272421;
+  font:530 12px/1.15 var(--font-epilogue, sans-serif);
+}
+@container lower (height < 180px) {
+  .desk-lower > .midi-keyboard {
+    max-height:max(72px, calc(100cqh - 34px));
+    overflow:auto;
   }
-  .midi-roll .midi-keyboard {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-  }
-  .midi-roll .midi-keys {
-    height: calc(100% - 34px) !important;
-    min-height: 48px;
-  }
+  .desk-lower > .midi-keyboard .midi-keys {height:clamp(40px, calc(100cqh - 75px), 60px)!important;}
+}
+@media(max-width: 510px) {
+  .console-desk .panel-views .panel-keys { padding-inline:5px; }
+  .console-desk .panel-views:has(.panel-keys) .panel-switch svg { display:none; }
+}
+@media(max-width: 380px) {
+  .console-desk .panel-views:has(.panel-keys) .panel-switch { padding-inline:3px; font-size:11px; }
 }
 .midi-roll .midi-roll-bar .roll-sources { color: #69339c; background: #f4edfb; border-color:#ccb4df; }

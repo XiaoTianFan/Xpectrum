@@ -1,4 +1,4 @@
-import { adjust } from './desk';
+import { adjust, useDesk } from './desk';
 import { tapAfterDrag } from './Controls';
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
@@ -12,7 +12,6 @@ import {
   Maximize,
   Minus,
   Pencil,
-  Piano,
   Plus,
   Square,
   SquareDashed,
@@ -20,7 +19,7 @@ import {
 } from 'lucide-react';
 import { InstrumentPanel } from './PianoRoll';
 import { MidiGrid, type GridHandle, type Tool } from './MidiGrid';
-import { MidiKeyboard, MidiMessage, KeyboardToggle, useComputerKeys } from './MidiKeyboard';
+import { MidiMessage, KeyboardToggle } from './MidiKeyboard';
 import { change, session, setSession, useConsole } from '../../lib/console/session';
 import { type Track, clamp, editedSource, maxTime } from '../../lib/console/model';
 import { useTransport, transport, recordingPhase } from '../../lib/console/transport';
@@ -100,7 +99,7 @@ export default function MidiEditor({ track }: { track: Track }) {
   const external = usePerformance((s) => !!s.device);
   const notes = track.instrument.notes;
   const [mode, setMode] = useState<Tool>('draw');
-  const [keyboard, setKeyboard] = useState(true);
+  const keyboard = useDesk((s) => s.keys);
   const [ports, setPorts] = useState(false);
   const [velocityLane, setVelocityLane] = useState(false);
   const [division, setDivision] = useState(() => session().project.snap || 16);
@@ -110,7 +109,6 @@ export default function MidiEditor({ track }: { track: Track }) {
   const items = useMemo(() => notes.filter((n) => selection.has(n.id)), [notes, selection]);
   const ids = useMemo(() => new Set(items.map((n) => n.id)), [items]);
   const snap = division ? 240 / (bpm * division) : 0;
-  useComputerKeys(track);
   const locked = active || busy;
   const editing = items.length > 0 && !locked;
   const update = useCallback(
@@ -207,7 +205,7 @@ export default function MidiEditor({ track }: { track: Track }) {
       ? noteName(items[0].pitch) + ' · ' + Math.round(items[0].duration * 1000) + ' ms'
       : count + ' note' + (notes.length === 1 ? '' : 's');
   return (
-    <section className="midi-roll" data-keys={keyboard} aria-label="Piano roll">
+    <section className="midi-roll" aria-label="Piano roll">
       <div className="midi-roll-bar">
         <InstrumentPanel track={track} />
         {track.midiDevices &&
@@ -238,16 +236,6 @@ export default function MidiEditor({ track }: { track: Track }) {
         >
           {active ? <Square fill="currentColor" size={11} /> : <Circle fill="currentColor" size={11} />}
           {active ? 'Stop' : 'Record'}
-        </button>
-        <button
-          aria-label="Show playable keys"
-          onTouchStart={tapAfterDrag}
-          aria-pressed={keyboard}
-          onClick={() => setKeyboard(!keyboard)}
-          title="Show playable keyboard"
-        >
-          <Piano size={15} />
-          <span>Keys</span>
         </button>
         <button
           aria-label="MIDI input and files"
@@ -361,14 +349,13 @@ export default function MidiEditor({ track }: { track: Track }) {
         update={update}
         keys={commands}
       />
-      {keyboard && <MidiKeyboard track={track} />}
       {ports && (
         <Suspense fallback={null}>
           <Ports
             track={track}
             close={() => setPorts(false)}
             showKeys={() => {
-              setKeyboard(true);
+              adjust({ keys: true });
               setPorts(false);
             }}
             add={(n) => add(n, 'Import MIDI')}

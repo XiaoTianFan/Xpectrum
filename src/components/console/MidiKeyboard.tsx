@@ -114,6 +114,12 @@ export function MidiMessage() {
   ) : null;
 }
 
+// A single dock owns live touches and typing across all three panels.
+// Switching views must not release a held key or reattach keyboard listeners.
+export function KeyDock({ track, visible }: { track: Track; visible: boolean; key?: string }) {
+  useComputerKeys(track);
+  return visible ? <MidiKeyboard track={track} /> : null;
+}
 export function MidiKeyboard({ track, modal = false, wheels }: { track: Track; modal?: boolean; wheels?: ReactNode }) {
   const drums = track.instrument.patch.kit !== 'off';
   const held = usePerformance((s) => s.held);
@@ -131,26 +137,22 @@ export function MidiKeyboard({ track, modal = false, wheels }: { track: Track; m
   useLayoutEffect(() => {
     if (modal) return;
     const element = panel.current;
-    const roll = element.parentElement;
-    const view = roll.querySelector('.midi-view');
+    const dock = element.parentElement;
     const update = () => {
-      // Use measured room above the keyboard so roll tools and messages
-      // survive resizing, including with the mixer divider or rotation.
-      const available = roll.clientHeight - (roll.querySelector('.midi-printed')?.clientHeight ?? 0) - 74; // two 34 px toolbars + 6 border/padding
+      const available = dock.clientHeight - 40; // octave bar, padding and border
       const narrow = element.clientWidth < 484;
-      const compact = roll.clientHeight < 180;
+      const compact = dock.clientHeight < 180;
       setSpace((s) =>
         s.available === available && s.narrow === narrow && s.compact === compact ? s : { available, narrow, compact },
       );
     };
     const observer = new ResizeObserver(update);
-    observer.observe(roll);
-    observer.observe(view);
+    observer.observe(dock);
     update();
     return () => observer.disconnect();
   }, [modal]);
   const min = drums && space.narrow ? 84 : 48;
-  const max = Math.max(min, space.available - 54);
+  const max = Math.max(min, space.available - 88);
   const size = clamp(preference ?? (drums && space.narrow ? 105 : 75), min, max);
   return (
     <div className="midi-keyboard" ref={panel}>
