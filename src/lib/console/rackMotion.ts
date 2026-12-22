@@ -1,3 +1,4 @@
+import { afterFrame, samples } from './graph';
 import type { Strip, Point } from './model';
 import {
   insertRange,
@@ -14,24 +15,16 @@ import {
 // grid or an earlier automation knot. Neither the 128-frame device quantum
 // nor the size of an offline render block changes a segment boundary.
 const stride = 32;
-const frames = new WeakMap<Point[], { rate: number; time: Float64Array }>();
 type Lane = {
   key: FxKey | ShapeKey;
-  time: Float64Array;
+  at: number;
+  next: number;
   points: Point[];
   switched: boolean;
   shape: boolean;
   group: InsertId | 'all';
   index: number;
 };
-function compile(points: Point[], rate: number) {
-  const cached = frames.get(points);
-  if (cached?.rate === rate) return cached.time;
-  const time = Float64Array.from(points, (p) => Math.round(p.time * rate + 1e-5));
-  frames.set(points, { rate, time });
-  return time;
-}
-
 export class InsertAutomation {
   private lanes: Lane[] = [];
   eq = false;
@@ -44,7 +37,10 @@ export class InsertAutomation {
   private ramp: number;
   through = -Infinity;
   start = -Infinity;
-  constructor(curves: Strip['curves'], rate: number) {
+  constructor(
+    curves: Strip['curves'],
+    private rate: number,
+  ) {
     this.ramp = Math.max(1, Math.round(rate * 0.003));
     for (const id of Object.keys(curves)) {
       const points = curves[id];
@@ -57,7 +53,8 @@ export class InsertAutomation {
       if (!group) continue;
       this.lanes.push({
         key,
-        time: compile(points, rate),
+        at: -Infinity,
+        next: samples(points[0].time, rate),
         points,
         switched: shape || !!range.toggle,
         shape,
@@ -80,22 +77,15 @@ export class InsertAutomation {
     if (!continuous) this.fade.eq = this.fade.compressor = this.fade.echo = this.fade.reverb = 0;
     for (let j = 0; j < this.lanes.length; j++) {
       const lane = this.lanes[j],
-        time = lane.time;
-      const previous = lane.index;
+        points = lane.points,
+        previous = lane.index;
       let k = previous;
-      if ((k >= 0 && time[k] > frame) || (k + 1 < time.length && time[k + 1] <= frame)) {
-        if (k + 1 < time.length && time[k + 1] <= frame && (k + 2 >= time.length || time[k + 2] > frame)) k++;
-        else {
-          let lo = 0,
-            hi = time.length;
-          while (lo < hi) {
-            const m = (lo + hi) >>> 1;
-            if (time[m] <= frame) lo = m + 1;
-            else hi = m;
-          }
-          k = lo - 1;
-        }
+      if (frame < lane.at || frame >= lane.next) {
+        if (frame >= lane.next && (k + 2 >= points.length || samples(points[k + 2].time, this.rate) > frame)) k++;
+        else k = afterFrame(points, frame, this.rate) - 1;
         lane.index = k;
+        lane.at = k < 0 ? -Infinity : samples(points[k].time, this.rate);
+        lane.next = k + 1 < points.length ? samples(points[k + 1].time, this.rate) : Infinity;
       }
       // Start a short de-zipper exactly at the switch. A continuous
       // parameter in another lane may introduce earlier boundaries.
@@ -109,8 +99,8 @@ export class InsertAutomation {
         if (lane.group === 'all') this.fade.eq = this.fade.compressor = this.fade.echo = this.fade.reverb = until;
         else this.fade[lane.group] = until;
       }
-      if (k + 1 === time.length) continue;
-      end = Math.min(end, time[k + 1]);
+      if (k + 1 === points.length) continue;
+      end = Math.min(end, lane.next);
       if (k >= 0 && !lane.switched && lane.points[k].value !== lane.points[k + 1].value)
         end = Math.min(end, (Math.floor(frame / stride) + 1) * stride);
     }
@@ -121,19 +111,19 @@ export class InsertAutomation {
     this.start = frame;
     this.through = end;
     for (let j = 0; j < this.lanes.length; j++) {
-      const { index: i, key, points, time, switched, shape } = this.lanes[j];
+      const { index: i, key, points, at, next, switched, shape } = this.lanes[j];
       const a = points[Math.max(0, i)].value;
       if (shape) {
         target[key as ShapeKey] = from[key as ShapeKey] = toneShapes[Math.round(a)];
       } else if (switched) {
         (target[key] as boolean) = (from[key] as boolean) = a >= 0.5;
-      } else if (i < 0 || i + 1 === time.length || a === points[i + 1].value) {
+      } else if (i < 0 || i + 1 === points.length || a === points[i + 1].value) {
         (target[key] as number) = (from[key] as number) = a;
       } else {
         const b = points[i + 1].value;
-        const slope = (b - a) / (time[i + 1] - time[i]);
-        (from[key] as number) = a + (frame - time[i]) * slope;
-        (target[key] as number) = end === time[i + 1] ? b : a + (end - time[i]) * slope;
+        const slope = (b - a) / (next - at);
+        (from[key] as number) = a + (frame - at) * slope;
+        (target[key] as number) = end === next ? b : a + (end - at) * slope;
       }
     }
     return end === Infinity ? 0 : end - frame;

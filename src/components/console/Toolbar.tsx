@@ -7,6 +7,8 @@ import {
   ChevronDown,
   ClipboardPaste,
   Copy,
+  CopyPlus,
+  FileDown,
   Ellipsis,
   Gauge,
   Headphones,
@@ -21,11 +23,12 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { useAppStore } from '../../store';
+import { pointAction } from './automationEdit';
 import { clipLength } from '../../lib/console/model';
 import { commit, history, useConsole } from '../../lib/console/session';
 import { popup } from '../../lib/console/actions';
 import { stopConsole, useTransport } from '../../lib/console/transport';
-import { Popover, NumberField } from './Controls';
+import { Popover, NumberField, tapAfterDrag } from './Controls';
 import { adjust, clipAction, marker, useDesk, zoom } from './desk';
 
 export function Action({
@@ -51,6 +54,7 @@ export function Action({
       className={small ? 'desk-action compact' : 'desk-action'}
       disabled={disabled}
       aria-pressed={active}
+      onTouchStart={tapAfterDrag}
       onClick={(e) => run(e.currentTarget)}
     >
       <Icon size={small ? 16 : 19} strokeWidth={1.8} />
@@ -68,11 +72,13 @@ function Tempo() {
         className="desk-button tempo-button"
         aria-haspopup="dialog"
         title="Tempo and metronome"
+        aria-label={bpm + ' BPM'}
         data-on={click}
         onClick={(e) => set(e.currentTarget.getBoundingClientRect())}
       >
         <Gauge size={18} />
-        {bpm} BPM
+        <span className="tempo-value">{+bpm.toFixed(2)}</span>
+        <span>BPM</span>
         <ChevronDown size={15} />
       </button>
       {anchor && (
@@ -131,7 +137,9 @@ function Split() {
     />
   );
 }
-const narrow = matchMedia('(max-width:1180px)');
+// Full controls fit in tablet landscape and on wide phones. Keep the
+// menu only where the row would otherwise shrink below usable targets.
+const narrow = matchMedia('(width < 660px), (orientation: portrait) and (width < 840px)');
 const onNarrow = (refresh: () => void) => {
   narrow.addEventListener('change', refresh);
   return () => narrow.removeEventListener('change', refresh);
@@ -141,6 +149,7 @@ function More() {
   const region = useConsole((s) => s.region);
   const selected = useConsole((s) => s.selected[0]);
   const canEdit = !!selected || !!region;
+  const curve = useConsole((s) => !!s.pointSelection);
   const clipboard = useConsole((s) => s.clipboard);
   const snap = useConsole((s) => s.project.snap);
   const scale = useDesk((s) => s.zoom);
@@ -191,7 +200,7 @@ function More() {
             {region ? 'Split at edges' : 'Split at playhead'}
           </button>
           <button disabled={!canEdit} onClick={() => act(() => clipAction('duplicate'))}>
-            <Copy />
+            <CopyPlus />
             Duplicate {region ? 'region' : 'clip'}
           </button>
           <button disabled={!canEdit} onClick={() => act(() => clipAction('copy'))}>
@@ -202,9 +211,12 @@ function More() {
             <ClipboardPaste />
             Paste at playhead
           </button>
-          <button disabled={!canEdit} onClick={() => act(() => clipAction('delete'))}>
+          <button
+            disabled={!canEdit && !curve}
+            onClick={() => act(() => (curve ? pointAction('delete') : clipAction('delete')))}
+          >
             <Trash2 />
-            Delete {region ? 'region' : 'clip'}
+            Delete {curve ? 'automation points' : region ? 'region' : 'clip'}
           </button>
           <hr />
           <button onClick={() => act(marker)}>
@@ -245,6 +257,7 @@ export function Toolbar({ size }: { size?: LaneSize }) {
   const region = useConsole((s) => s.region);
   const selected = useConsole((s) => s.selected[0]);
   const canEdit = !!selected || !!region;
+  const curve = useConsole((s) => !!s.pointSelection);
   const clipboard = useConsole((s) => s.clipboard);
   const snap = useConsole((s) => s.project.snap);
   const busy = useAppStore((s) => s.isProcessing);
@@ -252,7 +265,13 @@ export function Toolbar({ size }: { size?: LaneSize }) {
   const scale = useDesk((s) => s.zoom);
   const pane = useDesk((s) => s.pane);
   return (
-    <fieldset disabled={busy} className="desk-toolbar" data-region={!!(size && region)} aria-label="Console tools">
+    <fieldset
+      disabled={busy}
+      className="desk-toolbar"
+      data-inline={!compact}
+      data-region={!!(size && region)}
+      aria-label="Console tools"
+    >
       <button
         type="button"
         title="Match clips"
@@ -305,24 +324,41 @@ export function Toolbar({ size }: { size?: LaneSize }) {
       ) : (
         <>
           <b />
+          <Action
+            label="Clip settings"
+            icon={AudioLines}
+            disabled={!selected}
+            run={() => adjust({ detail: selected })}
+          />
           <Split />
           <Action
             label={region ? 'Duplicate region' : 'Duplicate clip'}
-            icon={Copy}
+            icon={CopyPlus}
             disabled={!canEdit}
             run={() => clipAction('duplicate')}
           />
-          {clipboard && <Action label="Paste at playhead" icon={ClipboardPaste} run={() => clipAction('paste')} />}
           <Action
-            label={region ? 'Delete region' : 'Delete clip'}
-            icon={Trash2}
+            label={region ? 'Copy region' : 'Copy clip'}
+            icon={Copy}
             disabled={!canEdit}
-            run={() => clipAction('delete')}
+            run={() => clipAction('copy')}
+          />
+          <Action
+            label="Paste at playhead"
+            icon={ClipboardPaste}
+            disabled={!clipboard}
+            run={() => clipAction('paste')}
+          />
+          <Action
+            label={curve ? 'Delete automation points' : region ? 'Delete region' : 'Delete clip'}
+            icon={Trash2}
+            disabled={!canEdit && !curve}
+            run={() => (curve ? pointAction('delete') : clipAction('delete'))}
           />
           <Action label="Add marker (M)" icon={BookmarkPlus} run={marker} />
           <b />
-          <label className="desk-button snap-button">
-            Snap
+          <label className="desk-button snap-button" title="Snap to grid">
+            <span>Snap</span>
             <select
               aria-label="Snap"
               value={snap}
@@ -359,8 +395,15 @@ export function Toolbar({ size }: { size?: LaneSize }) {
           </button>
         </>
       )}
-      <button className="desk-button desk-primary" onClick={() => popup('mixdown')} disabled={!hasAudio}>
-        Mixdown
+      <button
+        className="desk-button desk-primary"
+        aria-label="Mixdown"
+        title="Mixdown"
+        onClick={() => popup('mixdown')}
+        disabled={!hasAudio}
+      >
+        <FileDown size={18} />
+        <span>Mixdown</span>
       </button>
     </fieldset>
   );

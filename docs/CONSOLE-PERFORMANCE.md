@@ -73,6 +73,39 @@ The stretch benchmark opens four 30-second mono clips at 44.1 kHz with different
 
 Preparing clips early moves computation into the time before Play. Starting immediately, loading larger sessions or using a slower device can still leave work to complete. The measurements exclude output buffering and hardware latency. The background jobs share work with playback and export, use bounded concurrency and release unused workers.
 
+## Live automation, track layout and MIDI edits
+
+The following tests compare against the previous production build [423e11a](https://github.com/XiaoTianFan/Xpectrum/commit/423e11a060c3806bdeeac1f7b424711bce00bf35). They measure a particular edit workload. Playback latency, UI frame rate, bulk edits and mixdown have different costs.
+
+### From one edit to a rendered block
+
+The Node 24.22.3 probe times the immutable edit, session plan, revision, structured clone, receiver update and the next 128-frame mix at 48 kHz. It edits a future point or note on a playing track. MIDI tests edit velocity. In the chord test the target shares its onset with three other notes. Each row reports the median of five run medians, alternating build order. Each run excludes ten warm-up changes and measures 40 point edits or 30 note edits. Message sizes are UTF-8 JSON equivalents for comparison. They exclude PCM and protocol overhead.
+
+| Edit | Prior ms | Current ms | Speedup | Prior → current revision bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Gain, 128 points | 0.1406 | 0.0943 | 1.5× | 5,598 → 270 |
+| Gain, 10,000 points | 5.6121 | 0.0675 | 83.1× | 437,487 → 258 |
+| Gain, 50,000 points | 24.9908 | 0.2083 | 120.0× | 2,230,223 → 261 |
+| EQ mid gain, 50,000 points | 29.5468 | 0.2907 | 101.6× | 2,230,225 → 263 |
+| MIDI, 10,000 notes | 7.8056 | 0.2810 | 27.8× | 753,977 → 298 |
+| MIDI, 50,000 notes | 42.0355 | 0.3478 | 120.9× | 3,857,536 → 304 |
+| Chords, 50,000 notes | 42.9596 | 0.2856 | 150.4× | 3,850,182 → 523 |
+
+For the 50,000-point gain edit, structured cloning alone took 20.52 ms before and 0.013 ms after. Small changes send only the changed span. Large selections transfer packed pairs of doubles. The processor can reuse its own retired buffers while the playing revision, session and undo history remain immutable. Moving all 50,000 points still requires visiting the whole selection. A separate fader test with 32 channels, 16,384 clips and 65,536 points went from 0.0793 to 0.0147 ms in the control path.
+
+### During playback in Chromium
+
+Four 20-second mono clips played at 48 kHz from 44.1 kHz sources in Chromium 156 at 1536 × 1024. The test holds a visible handle on a 50,000-point gain lane and dispatches a vertical move on each animation frame. A mutation observer times visible value changes after the first ten updates. Across three paired runs, median intervals fell from **31.74 to 16.86 ms** and the median 95th percentile fell from **53.60 to 30.31 ms**. This measures DOM updates. Browser compositing, physical input and hardware output latency are outside the probe.
+
+The timeline keeps track headers and mixer titles available as drop targets while mounting heavy controls near the viewport. In a 66-lane project at 1366 × 768, the initial element count fell from 10,284 to 3,973. Moving a track changes the saved visual order without changing the audio graph. Displaying dense curves now retains each pixel's extrema, first and last points. Preparing the 50,000-point display list took 0.40 ms versus 0.27 ms previously. Selection and audio always use the underlying points.
+
+### Audio checks
+
+- On a constant 0.5 input at 48 kHz, a live automation change from unity to mute reduced the largest step from 0.5 to 0.00347. Pan and gain gave the same result. Polarity reversal fell from 1 to 0.00694. A three-millisecond transition starts at the last audible level. Tests also exercise rapid send changes, stopped transport, unaffected future points, seeks and identical results at different block sizes.
+- On a fully wet automated 120.5-sample delay at 48 kHz with feedback off, level error at 12 kHz went from −3.0103 dB to +0.0004 dB. At 20 kHz it went from −11.7401 dB to −0.0062 dB. Tests check stereo timing, phase, ring buffer wraparound and the single-read integer path. The high-frequency result depends on the sample rate and delay.
+- Fractional interpolation costs more CPU. In a stress test with 32 simultaneous stereo delay inserts, feedback at 58%, and a continuous time sweep, the median 128-frame block took about 0.34 ms, up from 0.08 ms. Integer taps took about 0.042 ms on both builds. The 48 kHz budget is 2.67 ms. Some timing outliers exceeded it, so these figures cannot guarantee uninterrupted playback on every device.
+- Rendering the same eight-channel example to 48 kHz float WAV after reordering strips and undoing a group change produced a byte-identical file to the earlier build. The example uses integer delay taps. Projects with fractional delays can sound different by design.
+
 ## Reproduce
 
 Use the same machine, browser and power settings for both builds. Install dependencies with `npm ci` and run `npm run build` in each checkout. Set `XPECTRUM_CHROMIUM` if the local Chromium executable is outside the standard locations. From the revised checkout run the following commands with `BASE` pointing to the built previous checkout.
@@ -90,8 +123,16 @@ npm run bench:console -- --studio
 npm run bench:console -- --synth
 npm run bench:console:browser -- --stretch
 SETTLE_MS=0 npm run bench:console:browser -- --stretch
+npm run bench:console:automation
+XPECTRUM_BASE="$BASE" npm run bench:console:automation
+TRIALS=3 npm run bench:console:browser -- --automation
+XPECTRUM_BASE="$BASE" TRIALS=3 npm run bench:console:browser -- --automation
 npm run bench:console:controls
-XPECTRUM_BASE="$BASE" npm run bench:console:controls
+XPECTRUM_BASE="$BASE" npm run bench:console:automation
+XPECTRUM_BASE="$BASE" npm run bench:console:automation
+TRIALS=3 npm run bench:console:browser -- --automation
+XPECTRUM_BASE="$BASE" TRIALS=3 npm run bench:console:browser -- --automation
+npm run bench:console:controls
 SECONDS_PER_TRACK=240 TRIALS=5 npm run bench:console:browser
 XPECTRUM_BASE="$BASE" SECONDS_PER_TRACK=240 TRIALS=5 npm run bench:console:browser
 ```

@@ -153,6 +153,7 @@ export function drag(
   move: (event: PointerEvent) => void,
   finish?: (event: PointerEvent) => void,
   owner?: HTMLElement,
+  reversible = false,
 ) {
   if (e.button !== 0 || !e.isPrimary) return;
   e.preventDefault();
@@ -162,8 +163,19 @@ export function drag(
   const adjust = (event: PointerEvent) => {
     if (event.pointerId === e.pointerId) move(event);
   };
+  const cancel = () => end(new PointerEvent('pointercancel', { pointerId: e.pointerId, pointerType: e.pointerType }));
+  const escape = (key: KeyboardEvent) => {
+    if (key.key !== 'Escape') return;
+    key.stopPropagation();
+    key.preventDefault();
+    cancel();
+  };
   const end = (event: PointerEvent) => {
     if (event.pointerId !== e.pointerId) return;
+    if (reversible) {
+      window.removeEventListener('blur', cancel);
+      window.removeEventListener('keydown', escape, true);
+    }
     el.removeEventListener('pointermove', adjust);
     el.removeEventListener('pointerup', end);
     el.removeEventListener('lostpointercapture', end);
@@ -172,6 +184,10 @@ export function drag(
     finish?.(event);
     finishChange();
   };
+  if (reversible) {
+    window.addEventListener('blur', cancel);
+    window.addEventListener('keydown', escape, true);
+  }
   el.addEventListener('pointermove', adjust);
   el.addEventListener('pointerup', end);
   el.addEventListener('pointercancel', end);

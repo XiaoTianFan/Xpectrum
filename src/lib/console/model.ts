@@ -91,6 +91,9 @@ export type Region = { start: number; end: number };
 export type Marker = { id: string; name: string; time: number };
 export type Project = {
   tracks: Track[];
+  // Timeline ids are strings for strips and numeric sources for picture lanes.
+  trackOrder?: (string | number)[];
+  trackSizes?: Record<string, number>;
   clips: Clip[];
   videos?: VideoLane[];
   bpm: number;
@@ -219,12 +222,22 @@ export function addTrack(p: Project, t: Track) {
   const index = p.tracks.findIndex(
     (v) => v.kind === 'master' || (input && v.kind !== 'audio' && v.kind !== 'instrument'),
   );
-  return { ...p, tracks: [...p.tracks.slice(0, index), t, ...p.tracks.slice(index)] };
+  const next = { ...p, tracks: [...p.tracks.slice(0, index), t, ...p.tracks.slice(index)] };
+  if (p.trackOrder) {
+    const order = p.trackOrder.slice();
+    order.splice(order.length - Number(order.at(-1) === MASTER), 0, t.id);
+    next.trackOrder = order;
+  }
+  return next;
 }
 export function removeTrack(p: Project, id: string): Project {
   if (id === MASTER) return p;
+  const sizes = { ...p.trackSizes };
+  delete sizes[id];
   return {
     ...p,
+    ...(p.trackOrder && { trackOrder: p.trackOrder.filter((k) => k !== id) }),
+    ...(p.trackSizes && { trackSizes: Object.keys(sizes).length ? sizes : undefined }),
     clips: p.clips.filter((c) => c.track !== id),
     tracks: p.tracks
       .filter((t) => t.id !== id)
@@ -407,8 +420,4 @@ export function valueAt(points: Point[], time: number, base: number) {
     ((points[hi].value - points[lo].value) * (time - points[lo].time)) / (points[hi].time - points[lo].time)
   );
 }
-export function withPoint(points: Point[], point: Point, replaceIndex = -1) {
-  return [...points.filter((a, i) => i !== replaceIndex && Math.abs(a.time - point.time) > 1e-6), point].sort(
-    (a, b) => a.time - b.time,
-  );
-}
+export { setPoint as withPoint } from './pointOps';

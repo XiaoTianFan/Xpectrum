@@ -12,8 +12,11 @@ import {
   type Strip,
   type Track,
 } from './model';
+import { applyCurvePatch, curvePatch, type CurvePatch } from './pointOps';
 import { insertTail } from './rack';
-import { instrumentEnd, type InstrumentState } from './instrument';
+import { AudioEditBuffers, changedSpan, spliceItems } from './arrayEdit';
+export { AudioEditBuffers };
+import { instrumentEnd, type MidiNote, type InstrumentState } from './instrument';
 
 const destinations = (t: Track) => [t.output, ...t.sends.map((s) => s.to)].filter(Boolean);
 
@@ -165,6 +168,62 @@ function compileWindows(project: Project, lib: Library, rate: number) {
 // Fader gestures and routing changes need neither PCM nor fresh clip lists.
 type SessionPlan = { project: Project; windows: ReturnType<typeof compileWindows>; audio: Plan; plan: Plan };
 const recent = new WeakMap<Library, Map<number, SessionPlan>>();
+// A strip edit normally has no effect on voice windows, routing, solo
+// reachability or duration. Reuse the existing channel graph in that case.
+// Re-evaluate tails and solo topology whenever their inputs could change.
+function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
+  const a = prior.project;
+  if (
+    a.clips !== project.clips ||
+    a.range !== project.range ||
+    a.loop !== project.loop ||
+    a.click !== project.click ||
+    a.bpm !== project.bpm ||
+    a.beats !== project.beats ||
+    a.tail !== project.tail ||
+    a.tracks.length !== project.tracks.length
+  )
+    return;
+  if (a.tracks === project.tracks) return prior.audio;
+  let channels: Channel[] | undefined;
+  for (let i = 0; i < project.tracks.length; i++) {
+    const src = a.tracks[i],
+      dst = project.tracks[i];
+    if (src === dst) continue;
+    if (
+      src.id !== dst.id ||
+      src.kind !== dst.kind ||
+      src.channels !== dst.channels ||
+      src.instrument !== dst.instrument ||
+      src.live !== dst.live ||
+      src.warp !== dst.warp ||
+      src.mute !== dst.mute ||
+      src.solo !== dst.solo ||
+      src.output !== dst.output ||
+      src.sends !== dst.sends
+    )
+      return;
+    const print = editedSource(dst, lib);
+    const from = print ? src.edited : src.mix;
+    const to = print ? dst.edited : dst.mix;
+    if (from === to) continue;
+    if (
+      !from ||
+      !to ||
+      !!from.curves.solo?.length !== !!to.curves.solo?.length ||
+      (dst.mute && !!from.curves.mute?.length !== !!to.curves.mute?.length) ||
+      (dst.instrument && from.curves['synth.release'] !== to.curves['synth.release']) ||
+      (project.tail === 'auto' && insertTail(from) !== insertTail(to))
+    )
+      return;
+    channels ??= prior.audio.channels.slice();
+    const k = channels[i].id === dst.id ? i : channels.findIndex((c) => c.id === dst.id);
+    if (k < 0) return;
+    channels[k] = { ...channels[k], strip: to };
+  }
+  return channels ? { ...prior.audio, channels } : prior.audio;
+}
+
 export function sessionPlan(project: Project, lib: Library, rate: number) {
   let cache = recent.get(lib);
   if (!cache) {
@@ -174,19 +233,13 @@ export function sessionPlan(project: Project, lib: Library, rate: number) {
   const prior = cache.get(rate);
   if (prior?.project === project) return prior.plan;
   const windows = prior?.windows.clips === project.clips ? prior.windows : compileWindows(project, lib, rate);
-  // Dragging a picture can generate a revision per pointer move. Reuse
-  // the audio graph, including all warp windows and insert states.
-  const pictureEdit =
-    prior &&
-    prior.project.videos !== project.videos &&
-    Object.keys(project).every((key) => key === 'videos' || project[key] === prior.project[key]);
-  const audio = pictureEdit ? prior.audio : buildPlan(project, lib, rate, undefined, windows);
+  const audio = (prior && stripPlan(prior, project, lib)) ?? buildPlan(project, lib, rate, undefined, windows);
   // Allow silent picture tails in the transport. Audio-only renders from
   // buildPlan retain the mix duration even while a video is enabled.
   const picture = project.videos?.find((v) => v.enabled && lib.get(v.source)?.video);
   const frames = Math.max(audio.frames, picture ? samples(picture.start + picture.length, rate) : 0);
   let plan = audio;
-  if (pictureEdit && prior.plan.frames === frames) plan = prior.plan;
+  if (prior?.audio === audio && prior.plan.frames === frames) plan = prior.plan;
   else if (frames > audio.frames) {
     const end = project.range ? Math.min(frames, samples(project.range.end, rate)) : frames;
     plan = { ...audio, frames, end, loop: project.loop && end > audio.start };
@@ -202,7 +255,9 @@ type StripDelta = Partial<Omit<Strip, 'curves'>> & { curves?: Partial<Strip['cur
 type ChannelDelta = Pick<Channel, 'id'> &
   Partial<Pick<Channel, 'voices' | 'routes' | 'muted' | 'mono' | 'solo'>> & {
     strip?: StripDelta;
+    patches?: Record<string, CurvePatch>;
     instrument?: Partial<InstrumentState>;
+    notesPatch?: { start: number; tail: number; notes: MidiNote[] };
   };
 export type Revision = Omit<Plan, 'channels'> & { channels: ChannelDelta[]; order?: string[] };
 const noClips: Voice[] = [];
@@ -250,6 +305,7 @@ export function planChanges(next: Plan, previous: Plan): Revision {
       channels.push(c);
       continue;
     }
+    if (c === old) continue;
     const voices = !sameVoices(c.voices, old.voices);
     const routes = !sameRoutes(old.routes, c.routes);
     if (
@@ -272,7 +328,16 @@ export function planChanges(next: Plan, previous: Plan): Revision {
       if (c.instrument && old.instrument) {
         delta.instrument = {};
         if (c.instrument.patch !== old.instrument.patch) delta.instrument.patch = c.instrument.patch;
-        if (c.instrument.notes !== old.instrument.notes) delta.instrument.notes = c.instrument.notes;
+        const notes = c.instrument.notes,
+          source = old.instrument.notes;
+        if (notes !== source) {
+          if (notes.length < 64) delta.instrument.notes = notes;
+          else {
+            const { start, tail } = changedSpan(source, notes);
+            if (!start && !tail) delta.instrument.notes = notes;
+            else delta.notesPatch = { start, tail, notes: notes.slice(start, notes.length - tail) };
+          }
+        }
       } else delta.instrument = c.instrument;
     }
     if (c.strip !== old.strip) {
@@ -285,7 +350,14 @@ export function planChanges(next: Plan, previous: Plan): Revision {
       if (a.fx !== b.fx) strip.fx = b.fx;
       if (a.curves !== b.curves) {
         strip.curves = {};
-        for (const k in b.curves) if (a.curves[k] !== b.curves[k]) strip.curves[k] = b.curves[k];
+        for (const k in b.curves) {
+          const prev = a.curves[k],
+            next = b.curves[k];
+          if (prev === next) continue;
+          if (prev && next.length && Math.max(prev.length, next.length) >= 64)
+            (delta.patches ??= {})[k] = curvePatch(prev, next);
+          else strip.curves[k] = next;
+        }
         for (const k in a.curves) if (!(k in b.curves)) strip.curves[k] = undefined;
       }
       delta.strip = strip;
@@ -296,7 +368,22 @@ export function planChanges(next: Plan, previous: Plan): Revision {
   if (reorder) delta.order = next.channels.map((c) => c.id);
   return delta;
 }
-export function mergeChanges(previous: Plan, { order, channels: edits, ...timing }: Revision): Plan {
+// Packed automation pairs belong solely to this message. Move those
+// buffers to the processor. Session and history data remain usable here.
+export function transferChanges(delta: Revision, buffers: Transferable[] = []) {
+  for (const { patches } of delta.channels)
+    if (patches)
+      for (const key in patches) {
+        const { values } = patches[key];
+        if (values instanceof Float64Array) buffers.push(values.buffer);
+      }
+  return buffers;
+}
+export function mergeChanges(
+  previous: Plan,
+  { order, channels: edits, ...timing }: Revision,
+  buffers?: AudioEditBuffers,
+): Plan {
   const before = order ? new Map(previous.channels.map((c) => [c.id, c])) : undefined;
   const channels = order ? order.map((id) => before.get(id)) : previous.channels.slice();
   let index = 0;
@@ -319,7 +406,17 @@ export function mergeChanges(previous: Plan, { order, channels: edits, ...timing
             ? ({ ...old.instrument, ...edit.instrument } as InstrumentState)
             : undefined
           : old.instrument;
-      channels[index] = { ...old, ...edit, strip, instrument };
+      const { patches, notesPatch, ...fields } = edit;
+      if (notesPatch) {
+        const { start, tail, notes } = notesPatch,
+          src = old.instrument.notes;
+        instrument.notes = buffers
+          ? buffers.apply(src, start, tail, notes)
+          : spliceItems(src, start, src.length - tail, notes);
+      }
+      if (patches)
+        for (const key in patches) strip.curves[key] = applyCurvePatch(old.strip.curves[key], patches[key], buffers);
+      channels[index] = { ...old, ...fields, strip, instrument };
     }
     index++;
   }
@@ -461,6 +558,16 @@ export function revisionOf(plan: Plan, lib: Library, id: string) {
   return (hash >>> 0).toString(36);
 }
 
-export function curveFrames(points: Point[], rate: number) {
-  return points.map((p) => ({ time: samples(p.time, rate), value: p.value }));
+// Read the two neighbouring knots directly in the device sample clock.
+// No O(lane length) frame arrays on the audio thread when a curve changes.
+// A point rounded onto the same sample as another wins in time order.
+export function afterFrame(points: Point[], frame: number, rate: number) {
+  let lo = 0,
+    hi = points.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (samples(points[mid].time, rate) <= frame) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
 }

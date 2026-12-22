@@ -1,3 +1,5 @@
+import { pointShortcut } from './automationEdit';
+import { displayedTracks } from '../../lib/console/trackLayout';
 import { splitRegion, pasteRegion, type TrackRegion } from '../../lib/console/regions';
 import type { InsertId } from '../../lib/console/rack';
 import { create } from 'zustand';
@@ -27,6 +29,7 @@ type Desk = {
   railWidth?: number;
   keysHeight?: number;
   rowHeight?: number;
+  rowResize?: { id: string | number; height: number };
   regionTool: boolean;
   reveal?: string;
   matching?: boolean;
@@ -57,9 +60,19 @@ export const useDesk = create<Desk>(() => ({
 }));
 export const desk = useDesk.getState;
 export const adjust = useDesk.setState;
+// The timeline owns point keyboard commands. A hidden selection must
+// never intercept Delete or an arrow key in the mixer or piano roll.
+useDesk.subscribe((state, before) => {
+  if (state.pane === before.pane && state.showOutputs === before.showOutputs) return;
+  const { pointSelection, project } = session();
+  if (!pointSelection) return;
+  const source = project.tracks.find((t) => t.id === pointSelection.track);
+  if (state.pane === 'mixer' || (!state.showOutputs && source?.kind !== 'instrument' && source?.kind !== 'audio'))
+    setSession({ pointSelection: undefined });
+});
 export function chooseTrackView(id: string, mode: TrackView) {
   setLaneTools(id, { mode });
-  setSession({ track: id });
+  setSession({ track: id, pointSelection: undefined });
   adjust({ regionTool: false });
 }
 export function automate(id: string, parameter = 'gain') {
@@ -127,8 +140,8 @@ export function selectClip(c: Clip, extend: boolean, keepGroup = false) {
   } else focusClip(c);
 }
 export function moveGroup(original: Clip[], anchor: Clip, time: number, lane?: string) {
-  const list = session()
-    .project.tracks.filter((t) => t.kind === 'audio')
+  const list = displayedTracks(session().project)
+    .filter((t) => t.kind === 'audio')
     .map((t) => t.id);
   const rows = original.map((c) => list.indexOf(c.track));
   const from = list.indexOf(anchor.track);
@@ -244,6 +257,10 @@ export function shortcuts(e: KeyboardEvent) {
   const s = session();
   const c = s.project.clips.find((c) => c.id === s.selected[0]);
   const at = transport().seconds;
+  if (!e.altKey && pointShortcut(key, mod, e.shiftKey)) {
+    e.preventDefault();
+    return;
+  }
   if (mod && key === 'z') history(e.shiftKey ? 1 : -1);
   else if (mod && key === 'y') history(1);
   else if (mod && key === 'a') {

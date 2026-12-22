@@ -5,6 +5,7 @@ Each channel has a single ordered chain with an equalizer, compressor, delay and
 ## Mix a channel
 
 - Scroll horizontally to reach more channels or vertically to move between the inserts and faders. A touch gesture or trackpad scroll locks to one direction. Shift-wheel scrolls sideways. On a short mixer, **Jump to faders** and **Jump to inserts** switch ends without changing the horizontal position. All strips use the narrow layout. The channel names stay visible while you scroll.
+- Drag a channel name horizontally to reorder strips. The timeline follows the same order. The Master stays pinned while it is the last strip. Moving it elsewhere lets it scroll with its neighbors.
 - Click the channel name or settings icon to set the input, output and channel format. Mono averages left and right before the inserts. Stereo effects can still produce stereo output. **Record input** selects the channels captured from the interface separately.
 - Open an effect from its name or click the miniature EQ curve. The power button beside each name toggles that slot. A blue row indicates processing, and a struck-through name indicates bypass. Use **Bypass all** to compare the whole chain. **Play** inside an insert window auditions the Console mix. Changes are live. **Reset** restores the current insert's unautomated controls.
 - Drag a slot by its handle. A blue rule marks the destination. Alternatively, focus the handle and press the up or down arrow, or use the arrows at the top of the effect window. Signal flows from top to bottom on the strip and left to right in the window.
@@ -30,12 +31,26 @@ The delay and reverb windows both show the last three seconds of measured input 
 
 Choose **Automation** in a track header, use a curve icon beside a parameter, or use the strip's automation button. Insert controls, including individual band enable and shape, and each send's level and position have separate lanes. **Draw** opens that lane on the timeline. Its active curve is solid. Other curves on the same track stay visible in distinct colors. Tap a color label to switch curves. The point editor allows exact times and values, seeking, insertion at the playhead and removal. Clear the lane to restore manual control.
 
+| To edit the active curve | Gesture |
+| --- | --- |
+| Add or move one point | Choose **Add or move points**. Click an empty spot to add a point. Drag a dot to change its time or value. Tap a selected dot to isolate it. |
+| Select part of the curve | Choose **Select points in range** and drag horizontally in the lane. The main **Region** button also works when you stay within one automation lane. Shift-click another point to extend the selection. |
+| Adjust a group | Drag the shaded band or count handle up or down to keep timing fixed. Hold Shift on the handle for fine control. The group stops when one point hits a limit. Logarithmic frequency scales preserve ratios up to parameter rounding. |
+| Move in time | Drag a selected dot. The group stays between unselected neighbors. Hold Shift to bypass the snap grid. |
+| Draw or replace part of a curve | Choose the brush for **Draw freehand** or the line tool for a straight segment. Edge scrolling works on a zoomed timeline. Playback follow pauses during the gesture. |
+| Delete just the selection | Tap the trash icon or press Backspace/Delete. Alt-click removes one point. The eraser clears points under the stroke. Other curves and underlying clips stay intact. |
+| Work from the keyboard | With a selection active, use Ctrl/Cmd + A to select the whole curve or the arrow keys to nudge. Shift increases the step. Escape cancels a drag or clears the selection. |
+
+The small counter includes points hidden at low zoom. Zoom in to expose individual handles. Each completed stroke or group drag creates one undo step.
+
 Gain and pan automation offset the channel controls. Insert and send lanes set absolute values. Automated fields follow the playhead and are protected from manual changes, including preset changes. Switches and shapes hold the most recent value. Changing a send's destination removes the old destination's lanes. Routing and insert order are structural edits.
 
 ## Processing and verification
 
 - The worklet and offline renderer share the [rack](../src/lib/console/inserts.ts). Neutral channels bypass its processing. Fixed EQ uses the Editor's low-latency biquads. Automated EQ uses a [state-variable implementation](../src/lib/console/rackFilter.ts) with the same fixed transfer functions. Unmodulated bands keep their coefficients when another band sweeps.
 - [Automation](../src/lib/console/rackMotion.ts) evaluates at exact point frames and at most 32 frames apart on continuous ramps. The processing grid follows the timeline independently of the callback size. EQ coefficients, mix gains and delay time interpolate inside a segment. Discrete insert switches and shape changes start a 3 ms transition at the point. Manual delay adjustment crossfades taps, while continuous time automation uses fractional reads and can create pitch motion.
+- Live edits crossfade changed trims, mute, polarity, send automation and send positions over a short interval to avoid clicks. Edits to future points leave the current ramp intact. Seeking and offline mixdown evaluate the saved automation directly.
+- Integer delay taps read a single sample. Fractional echo and room pre-delay use a shared 32-tap windowed sinc with phase interpolation. For sub-16-sample pre-delay the renderer shortens the filter to stay causal. No look-ahead or extra output buffering is needed.
 - The compressor has a stereo-linked peak detector, a quadratic knee and a smoothed log-gain envelope without look-ahead. The room uses four delays, orthogonal feedback and frequency-dependent loss. Session auto tails include pre-delay and use the upper envelope of automated delay and decay settings. The existing 30-second cap on delay tails still applies.
 - Only the visible [insert scope](../src/lib/console/rackMeter.ts) collects slot-level measurements. Only EQ requests raw audio windows. The display uses a 2,048-sample Hann window and mean channel power so opposite-polarity stereo signals remain visible. A packed complex FFT handles both channels together. Audio and analysis stay in the browser.
 - Run `npm run test:console` for DSP and routing tests. After a production build, run `node --test scripts/console-mixer.test.mjs` for the mouse and touch workflows. `npm run bench:console` measures the shared render kernel on the current machine. It does not measure driver latency.

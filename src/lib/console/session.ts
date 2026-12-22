@@ -1,3 +1,5 @@
+import { displayedTracks } from './trackLayout';
+import type { CurveSelection } from './curveSelection';
 import type { DrawTool } from './curveEdit';
 import type { RegionCopy, TrackRegion } from './regions';
 import { create } from 'zustand';
@@ -25,10 +27,10 @@ import {
   type Automation,
 } from './model';
 
-type Focus = { track: string; selected: string[]; region?: TrackRegion };
+type Focus = { track: string; selected: string[]; region?: TrackRegion; pointSelection?: CurveSelection };
 type Entry = Focus & { project: Project; label: string };
 export type TrackView = 'arrange' | 'automation' | 'stretch';
-type LaneTools = { mode?: TrackView; drawing?: DrawTool; stretchClip?: string };
+type LaneTools = { mode?: TrackView; drawing?: DrawTool; automationTool?: DrawTool | 'select'; stretchClip?: string };
 type ConsoleState = Focus & {
   // Editing tools belong to the open session, outside audio history and project exports.
   laneTools: Record<string, LaneTools>;
@@ -53,6 +55,7 @@ function initial(): ConsoleState {
     after: [],
     track: MASTER,
     region: undefined,
+    pointSelection: undefined,
     selected: [],
     clipboard: null,
     automation: {},
@@ -64,7 +67,31 @@ function initial(): ConsoleState {
 }
 export const useConsole = create<ConsoleState>(() => initial());
 export const session = useConsole.getState;
-export const setSession = useConsole.setState;
+// Curve focus and clip/region focus are mutually exclusive. Do this in
+// the same state transition so no shortcut can act on a hidden selection.
+type Update = Partial<ConsoleState> | ((s: ConsoleState) => Partial<ConsoleState>);
+export function setSession(next: ConsoleState, replace: true): void;
+export function setSession(next: Update): void;
+export function setSession(next: Update, replace?: true) {
+  if (replace) return useConsole.setState(next as ConsoleState, true);
+  const s = session();
+  const patch = typeof next === 'function' ? next(s) : next;
+  const range = 'pointSelection' in patch ? patch.pointSelection : s.pointSelection;
+  if (range) {
+    const id = range.track;
+    const tool = (patch.laneTools ?? s.laneTools)[id];
+    if (
+      (patch.track ?? s.track) !== id ||
+      patch.selected?.length ||
+      patch.region ||
+      (tool?.mode && tool.mode !== 'automation') ||
+      (patch.automation ?? s.automation)[id] !== range.key
+    ) {
+      return useConsole.setState({ ...patch, pointSelection: undefined });
+    }
+  }
+  useConsole.setState(patch);
+}
 
 export function trackView(track: Pick<Track, 'id' | 'kind'>, tools: ConsoleState['laneTools']) {
   return tools[track.id]?.mode ?? (track.kind === 'audio' || track.kind === 'instrument' ? 'arrange' : 'automation');
@@ -83,6 +110,7 @@ function reconcile(project: Project, library: Library, s: ConsoleState, focus: F
     duration: plan.frames / plan.rate,
     track: exists(focus.track) ? focus.track : MASTER,
     region: focus.region?.tracks.every(exists) ? focus.region : undefined,
+    pointSelection: focus.pointSelection && exists(focus.pointSelection.track) ? focus.pointSelection : undefined,
     selected: ids ? focus.selected.filter((id) => ids.has(id)) : focus.selected,
     listen: exists(s.listen) ? s.listen : MASTER,
   };
@@ -97,7 +125,17 @@ export function commit(label: string, update: (p: Project) => Project, gesture?:
   const before =
     gesture && gesture === s.gesture
       ? s.before
-      : [...s.before.slice(-79), { project: s.project, selected: s.selected, track: s.track, region: s.region, label }];
+      : [
+          ...s.before.slice(-79),
+          {
+            project: s.project,
+            selected: s.selected,
+            track: s.track,
+            region: s.region,
+            pointSelection: s.pointSelection,
+            label,
+          },
+        ];
   setSession({ ...reconcile(project, s.library, s), gesture, before, after: [], dirty: true });
 }
 export function finishChange() {
@@ -109,7 +147,14 @@ export function history(step: -1 | 1) {
   const queue = undo ? s.before : s.after;
   const next = queue.at(-1);
   if (!next) return;
-  const entry = { project: s.project, selected: s.selected, track: s.track, region: s.region, label: next.label };
+  const entry = {
+    project: s.project,
+    selected: s.selected,
+    track: s.track,
+    region: s.region,
+    pointSelection: s.pointSelection,
+    label: next.label,
+  };
   setSession({
     ...reconcile(next.project, s.library, s, next),
     before: undo ? queue.slice(0, -1) : [...s.before, entry],
@@ -177,7 +222,8 @@ export function restoreProject(project: Project, title: string) {
   const empty = initial();
   // Start with an actual take in focus, so its timing/piano controls
   // are accessible without first changing a pin or adding a point.
-  const first = project.tracks.find((t) => t.kind === 'audio' || t.kind === 'instrument') ?? project.tracks[0];
+  const order = displayedTracks(project);
+  const first = order.find((t) => t.kind === 'audio' || t.kind === 'instrument') ?? order[0];
   const clip = project.clips.find((c) => c.track === first.id);
   const focus = { track: first.id, selected: clip ? [clip.id] : [] };
   setSession({ ...empty, ...reconcile(project, s.library, empty, focus), title }, true);
@@ -309,6 +355,7 @@ export function syncSources(app: AppState) {
                 selected: s.selected,
                 track: s.track,
                 region: s.region,
+                pointSelection: s.pointSelection,
                 label: recorded ? 'Record take' : 'Add files',
               },
             ],

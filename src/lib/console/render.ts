@@ -1,5 +1,5 @@
 import { clamp, dbToGain, MASTER, mutedDb, type Point, type Region } from './model';
-import { curveFrames, samples, type Channel, type Plan, type Voice } from './graph';
+import { afterFrame, samples, type Channel, type Plan, type Voice } from './graph';
 import { Readers, type Media, type Reader } from './source';
 import { Rack, hasInsert } from './inserts';
 import { Synth } from './synth';
@@ -19,7 +19,19 @@ type Feed = {
   curve?: Point[];
   values?: Float64Array;
   preLane?: SwitchLane;
+  tap?: Float64Array;
+  edgeGain: number;
+  edgeTap: number;
+  tapBridge: number;
+  gainBridge: number;
 };
+// Bridge rapid *live* revisions only. During a multi-block ramp the next
+// block continues from the last audible level, including when interrupted.
+function bridgeSend(data: Float64Array, remaining: number, n: number, from: number) {
+  const stop = Math.min(remaining, n);
+  for (let i = 0; i < stop; i++) data[i] += ((from - data[i]) * (remaining - i - 1)) / remaining;
+  return remaining - stop;
+}
 type Windowed = Voice & { reader: Reader };
 
 // Unity centre, identical to Editor for both stereo and dual-mono.
@@ -59,31 +71,29 @@ export function warmInserts(mixer: Mixer, first: number, step: (n: number) => vo
 // Resolve the first segment once per block. Evaluate at absolute frames
 // (not elapsed wall time) to keep offline and live automation identical
 // even when a clip crosses an arbitrary quantum or two points coincide.
-function automation(points: Point[], target: Float64Array, time: number, count: number, gain: boolean) {
-  let lo = 0,
-    hi = points.length;
-  while (lo < hi) {
-    const k = (lo + hi) >>> 1;
-    if (points[k].time <= time) lo = k + 1;
-    else hi = k;
-  }
+// Resolve just the neighbouring knots. Converting the entire curve to a
+// second array on each live edit allocates on the audio thread.
+function automation(points: Point[], target: Float64Array, time: number, count: number, gain: boolean, rate: number) {
+  let hi = afterFrame(points, time, rate);
   let i = 0;
-  if (time <= points[0].time) {
-    i = Math.min(count, points[0].time - time + 1);
+  if (!hi) {
+    i = Math.min(count, samples(points[0].time, rate) - time);
     target.fill(gain ? dbToGain(points[0].value) : points[0].value, 0, i);
   }
   while (i < count) {
-    while (hi < points.length && points[hi].time <= time + i) hi++;
+    while (hi < points.length && samples(points[hi].time, rate) <= time + i) hi++;
     const a = points[hi - 1],
       b = points[hi];
-    const stop = b ? Math.min(count, b.time - time) : count;
+    const untilKnot = b ? samples(b.time, rate) : Infinity;
+    const stop = Math.min(count, untilKnot - time);
     if (!b || b.value === a.value) {
       target.fill(gain ? dbToGain(a.value) : a.value, i, stop);
       i = stop;
       continue;
     }
-    const slope = (b.value - a.value) / (b.time - a.time);
-    const base = time - a.time;
+    const start = samples(a.time, rate);
+    const slope = (b.value - a.value) / (untilKnot - start);
+    const base = time - start;
     if (gain) {
       // A linear dB segment is a geometric amplitude series. Anchor to
       // the point every 64 samples to bound rounding error and reproduce
@@ -104,6 +114,14 @@ function automation(points: Point[], target: Float64Array, time: number, count: 
   }
 }
 
+function changedFamily(before: Strip['curves'] | undefined, after: Strip['curves'], prefix: string) {
+  if (before === after) return false;
+  if (!before) return true;
+  for (const k in after) if (k.startsWith(prefix) && before[k] !== after[k]) return true;
+  for (const k in before) if (k.startsWith(prefix) && !(k in after)) return true;
+  return false;
+}
+
 export class ChannelBuffer {
   readonly left: Float64Array;
   readonly right: Float64Array;
@@ -111,6 +129,7 @@ export class ChannelBuffer {
   peakL = 0;
   peakR = 0;
   private rackKey?: string;
+  private priorStrip?: Strip;
   private curves?: Strip['curves'];
   private instrument?: InstrumentState;
   synth?: Synth;
@@ -131,8 +150,16 @@ export class ChannelBuffer {
   private muteTarget = 1;
   private ramp = 0;
   private gain: Point[] = [];
-  private gainPoints?: Point[];
-  private panPoints?: Point[];
+  private edgeLeft = 1;
+  private edgeRight = 1;
+  private bridge = 0;
+  private bridgeLeft = 1;
+  private bridgeRight = 1;
+  private lastFrame = -1;
+  private readonly slew: number;
+  private edgeGate = 1;
+  private gateBridge = 0;
+  private bridgeGate = 1;
   private pan: Point[] = [];
   private position = 0;
   private gainValues?: Float64Array;
@@ -157,12 +184,15 @@ export class ChannelBuffer {
     this.left = new Float64Array(block);
     this.right = new Float64Array(block);
     this.rack = new Rack(rate);
+    this.slew = Math.max(1, Math.round(0.003 * rate));
   }
 
   configure(c: Channel, bank: Bank, map: Map<string, ChannelBuffer>, reset: boolean) {
     const m = c.strip;
-    const key = JSON.stringify(m.fx);
-    if (reset || key !== this.rackKey || m.curves !== this.curves) {
+    const before = this.curves;
+    const key = !reset && this.priorStrip !== m && this.priorStrip?.fx === m.fx ? this.rackKey : JSON.stringify(m.fx);
+    this.priorStrip = m;
+    if (reset || key !== this.rackKey || changedFamily(before, m.curves, 'fx.')) {
       this.rack.configure(m.fx, reset, m.curves);
       this.rackKey = key;
       const f = m.fx;
@@ -172,7 +202,7 @@ export class ChannelBuffer {
       this.tail = !reset;
     }
     this.mono = !!c.mono;
-    if (this.instrument !== c.instrument || m.curves !== this.curves || reset) {
+    if (this.instrument !== c.instrument || reset || (c.instrument && changedFamily(before, m.curves, 'synth.'))) {
       if (c.instrument) {
         this.synth ??= new Synth(this.rate);
         this.synth.configure(c.instrument, m.curves);
@@ -180,7 +210,7 @@ export class ChannelBuffer {
       } else this.synth = undefined;
       this.instrument = c.instrument;
     }
-    if (m.curves !== this.curves || reset) {
+    if (reset || m.curves.mute !== before?.mute || m.curves.invert !== before?.invert) {
       const ramp = Math.round(this.rate * 0.002);
       this.muteLane = m.curves.mute?.length
         ? new SwitchLane(m.curves.mute, this.rate, this.left.length, ramp)
@@ -203,17 +233,23 @@ export class ChannelBuffer {
       for (let i = 0; i < this.voices.length; i++) this.latestEnd[i] = end = Math.max(end, this.voices[i].last);
     }
     this.feeds = c.routes.map((r) => {
-      const old = this.feeds.find((f) => f.to.id === r.target && f.pre === r.pre);
+      // Send targets are unique. Keep the feed when the tap moves
+      // between pre- and post-fader so both can be crossfaded.
+      const old = !reset && this.feeds.find((f) => f.to.id === r.target);
       const key = 'send.' + r.target;
       const curve = m.curves[key + '.gain'];
       const pre = m.curves[key + '.pre'];
-      const reuse = old && this.curves === m.curves;
-      return {
+      const reuse = old && before?.[key + '.pre'] === pre;
+      const feed: Feed = {
         to: map.get(r.target),
         pre: r.pre,
         level: r.level,
-        current: reset ? r.level : (old?.current ?? 0),
-        curve: reuse ? old.curve : curve?.length ? curveFrames(curve, this.rate) : undefined,
+        current: reset ? r.level : old?.curve && !curve?.length ? old.edgeGain : (old?.current ?? 0),
+        edgeGain: old?.edgeGain ?? 0,
+        edgeTap: old?.edgeTap ?? Number(r.pre),
+        tapBridge: old?.tapBridge ?? 0,
+        gainBridge: old?.gainBridge ?? 0,
+        curve: curve?.length ? curve : undefined,
         values: curve?.length ? (old?.values ?? new Float64Array(this.left.length)) : undefined,
         preLane: reuse
           ? old.preLane
@@ -221,10 +257,36 @@ export class ChannelBuffer {
             ? new SwitchLane(pre, this.rate, this.left.length, Math.round(this.rate * 0.002))
             : undefined,
       };
+      if (!old || this.lastFrame < 0) {
+        feed.gainBridge = feed.tapBridge = 0;
+        feed.edgeTap = Number(feed.pre);
+        return feed;
+      }
+      if (feed.curve !== old.curve) {
+        feed.gainBridge = 0;
+        if (feed.curve) {
+          automation(feed.curve, feed.values, this.lastFrame, 1, true, this.rate);
+          feed.edgeGain = old.curve ? old.edgeGain : old.current;
+          if (Math.abs(feed.edgeGain - feed.values[0]) > 1e-9) feed.gainBridge = this.slew;
+        }
+      }
+      if (!reuse || old.pre !== feed.pre) {
+        const tap = feed.preLane?.read(this.lastFrame, 1)[0] ?? Number(feed.pre);
+        feed.tapBridge = Math.abs(tap - old.edgeTap) > 1e-9 ? this.slew : 0;
+      }
+      if (!feed.preLane && feed.tapBridge) feed.tap = old.tap ?? new Float64Array(this.left.length);
+      return feed;
     });
     this.curves = m.curves;
-    if (this.gainPoints !== m.curves.gain) this.gain = curveFrames((this.gainPoints = m.curves.gain), this.rate);
-    if (this.panPoints !== m.curves.pan) this.pan = curveFrames((this.panPoints = m.curves.pan), this.rate);
+    const rewrite =
+      !reset &&
+      this.lastFrame >= 0 &&
+      (this.gain !== m.curves.gain ||
+        this.pan !== m.curves.pan ||
+        (this.pan.length && this.position !== m.pan) ||
+        before?.invert !== m.curves.invert);
+    this.gain = m.curves.gain;
+    this.pan = m.curves.pan;
     if (this.gain.length) this.gainValues ??= new Float64Array(this.left.length);
     if (this.pan.length) this.panValues ??= new Float64Array(this.left.length);
     this.position = m.pan;
@@ -232,10 +294,56 @@ export class ChannelBuffer {
     this.leftTarget = this.baseGain * (this.pan.length ? 1 : side(m.pan));
     this.rightTarget = this.baseGain * (this.pan.length ? 1 : side(-m.pan));
     this.muteTarget = c.muted ? 0 : 1;
-    if (reset) this.resetStrip();
-    else this.ramp = Math.max(1, Math.round(0.005 * this.rate));
+    if (reset) return this.resetStrip();
+    // Live point edits can jump midway through a sustained note. Compare
+    // at the previous audible frame, so changing a distant knot doesn't
+    // flatten an unrelated transient or roll back the automation clock.
+    if (rewrite) {
+      const f = this.lastFrame;
+      let gain = 1,
+        pan = 0;
+      if (this.gain.length) {
+        automation(this.gain, this.gainValues, f, 1, true, this.rate);
+        gain = this.gainValues[0];
+      }
+      if (this.pan.length) {
+        automation(this.pan, this.panValues, f, 1, false, this.rate);
+        pan = clamp(this.position + this.panValues[0], -100, 100);
+      }
+      if (this.polarity) gain *= 1 - 2 * this.polarity.read(f, 1)[0];
+      if (
+        Math.abs(this.leftTarget * gain * side(pan) - this.edgeLeft) > 1e-9 ||
+        Math.abs(this.rightTarget * gain * side(-pan) - this.edgeRight) > 1e-9
+      ) {
+        this.bridge = this.slew;
+        this.bridgeLeft = this.edgeLeft;
+        this.bridgeRight = this.edgeRight;
+      }
+      // Static and automated pan use different trim coordinates. The
+      // bridge already handles that transition without a second ramp.
+      this.leftTrim = this.leftTarget;
+      this.rightTrim = this.rightTarget;
+    }
+    if (this.lastFrame >= 0 && m.curves.mute !== before?.mute) {
+      const gate = this.muteLane ? 1 - this.muteLane.read(this.lastFrame, 1)[0] : 1;
+      if (Math.abs(gate - this.edgeGate) > 1e-9) {
+        this.bridgeGate = this.edgeGate;
+        this.gateBridge = this.slew;
+      }
+    }
+    if (
+      this.leftTrim !== this.leftTarget ||
+      this.rightTrim !== this.rightTarget ||
+      this.mute !== this.muteTarget ||
+      this.feeds.some((f) => f.current !== f.level)
+    )
+      this.ramp = Math.max(1, Math.round(0.005 * this.rate));
   }
   private resetStrip() {
+    this.bridge = 0;
+    this.gateBridge = 0;
+    this.edgeGate = 1;
+    this.lastFrame = -1;
     this.ramp = 0;
     this.leftTrim = this.leftTarget;
     this.rightTrim = this.rightTarget;
@@ -245,7 +353,12 @@ export class ChannelBuffer {
   seek() {
     this.resetStrip();
     this.synth?.seek();
-    for (let i = 0; i < this.feeds.length; i++) this.feeds[i].current = this.feeds[i].level;
+    for (const f of this.feeds) {
+      f.current = f.level;
+      f.tapBridge = f.gainBridge = 0;
+      f.edgeTap = Number(f.pre);
+      f.tap = undefined;
+    }
     if (this.hasEffects) this.hasEffects = this.rack.reset();
     this.tail = false;
   }
@@ -253,22 +366,22 @@ export class ChannelBuffer {
   private send(pre: boolean, n: number, ramp: number) {
     for (let j = 0; j < this.feeds.length; j++) {
       const f = this.feeds[j];
-      if ((!f.preLane && f.pre !== pre) || (!f.current && !f.level && !f.curve)) continue;
+      if ((!f.tap && f.pre !== pre) || (!f.current && !f.level && !f.curve)) continue;
       f.to.dirty = n;
       const l = f.to.left,
         r = f.to.right;
       let value = f.current;
-      if (this.soloFeeds || f.curve || f.preLane) {
+      if (this.soloFeeds || f.curve || f.tap) {
         const gate = this.soloFeeds?.[j];
         const step = ramp ? (f.level - value) / ramp : 0;
         for (let i = 0; i < n; i++) {
           if (i < ramp) value += step;
-          const tap = f.preLane ? (pre ? f.preLane.values[i] : 1 - f.preLane.values[i]) : 1;
+          const tap = f.tap ? (pre ? f.tap[i] : 1 - f.tap[i]) : 1;
           const level = (f.values ? f.values[i] : value) * tap * (gate ? gate[i] : 1);
           l[i] += this.left[i] * level;
           r[i] += this.right[i] * level;
         }
-        if (!f.preLane || !pre) f.current = n >= ramp ? f.level : value;
+        if (!f.tap || !pre) f.current = n >= ramp ? f.level : value;
         continue;
       }
       if (!ramp) {
@@ -338,7 +451,12 @@ export class ChannelBuffer {
     }
     if (this.synth?.render(l, r, time, n)) this.dirty = n;
     const ramp = this.ramp;
-    if (!this.dirty && !this.tail && !ramp) return;
+    if (!this.dirty && !this.tail && !ramp) {
+      this.lastFrame = -1;
+      this.bridge = this.gateBridge = 0;
+      for (const f of this.feeds) f.tapBridge = f.gainBridge = 0;
+      return;
+    }
     if (this.mono) for (let i = 0; i < n; i++) l[i] = r[i] = 0.5 * (l[i] + r[i]);
     if (this.hasEffects || this.rack.observing) {
       const gap = !this.dirty;
@@ -347,26 +465,40 @@ export class ChannelBuffer {
       this.tail = this.hasEffects && (!gap || this.rack.ringing);
     }
     this.soloFeeds = soloFeeds;
-    if (solo || this.muteLane) {
+    if (solo || this.muteLane || this.gateBridge) {
       const mute = this.muteLane?.read(time, n);
       for (let i = 0; i < n; i++) {
-        const value = (solo ? solo[i] : 1) * (mute ? 1 - mute[i] : 1);
+        let gate = mute ? 1 - mute[i] : 1;
+        if (this.gateBridge) gate += (this.bridgeGate - gate) * (--this.gateBridge / this.slew);
+        this.edgeGate = gate;
+        const value = (solo ? solo[i] : 1) * gate;
         l[i] *= value;
         r[i] *= value;
       }
     }
     for (let k = 0; k < this.feeds.length; k++) {
       const f = this.feeds[k];
-      if (f.curve) automation(f.curve, f.values, time, n, true);
-      f.preLane?.read(time, n);
+      if (f.curve) {
+        automation(f.curve, f.values, time, n, true, this.rate);
+        f.gainBridge = bridgeSend(f.values, f.gainBridge, n, f.edgeGain);
+        f.edgeGain = f.values[n - 1];
+      }
+      if (f.preLane) f.tap = f.preLane.read(time, n);
+      else if (f.tapBridge) f.tap.fill(Number(f.pre), 0, n);
+      else if (f.tap) f.tap = undefined;
+      if (f.tap) {
+        f.tapBridge = bridgeSend(f.tap, f.tapBridge, n, f.edgeTap);
+        f.edgeTap = f.tap[n - 1];
+      }
     }
-    if (!ramp && !this.pan.length && !this.polarity && this.mute === 1) {
+    this.lastFrame = time + n - 1;
+    if (!ramp && !this.bridge && !this.pan.length && !this.polarity && this.mute === 1) {
       const first = this.feeds[0];
       const direct =
         this.feeds.length === 1 &&
         !soloFeeds &&
         !first.pre &&
-        !first.preLane &&
+        !first.tap &&
         !first.curve &&
         first.current === 1 &&
         first.level === 1;
@@ -376,7 +508,7 @@ export class ChannelBuffer {
         b = this.rightTrim;
       if (this.gain.length) {
         this.send(true, n, 0);
-        automation(this.gain, this.gainValues, time, n, true);
+        automation(this.gain, this.gainValues, time, n, true, this.rate);
         for (let i = 0; i < n; i++) {
           const value = this.gainValues[i];
           lp = Math.max(lp, Math.abs((l[i] *= a * value)));
@@ -402,6 +534,9 @@ export class ChannelBuffer {
         }
         this.send(false, n, 0);
       }
+      const last = this.gain.length ? this.gainValues[n - 1] : 1;
+      this.edgeLeft = a * last;
+      this.edgeRight = b * last;
       this.peakL = lp;
       this.peakR = rp;
       return;
@@ -421,8 +556,8 @@ export class ChannelBuffer {
     const invert = this.polarity?.read(time, n);
     let lp = this.peakL,
       rp = this.peakR;
-    if (this.gain.length) automation(this.gain, this.gainValues, time, n, true);
-    if (this.pan.length) automation(this.pan, this.panValues, time, n, false);
+    if (this.gain.length) automation(this.gain, this.gainValues, time, n, true, this.rate);
+    if (this.pan.length) automation(this.pan, this.panValues, time, n, false, this.rate);
     const dl = ramp ? (this.leftTarget - this.leftTrim) / ramp : 0,
       dr = ramp ? (this.rightTarget - this.rightTrim) / ramp : 0;
     for (let i = 0; i < n; i++) {
@@ -446,6 +581,15 @@ export class ChannelBuffer {
         const pan = clamp(this.position + this.panValues[i], -100, 100);
         left *= side(pan);
         right *= side(-pan);
+      }
+      if (this.bridge) {
+        const mix = --this.bridge / this.slew;
+        left += (this.bridgeLeft - left) * mix;
+        right += (this.bridgeRight - right) * mix;
+      }
+      if (i === n - 1) {
+        this.edgeLeft = left;
+        this.edgeRight = right;
       }
       l[i] *= left;
       r[i] *= right;

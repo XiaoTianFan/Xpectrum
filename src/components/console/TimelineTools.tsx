@@ -1,3 +1,4 @@
+import { displayedTracks, resetLaneSizes } from '../../lib/console/trackLayout';
 import { useState } from 'react';
 import {
   BetweenHorizontalStart,
@@ -5,6 +6,7 @@ import {
   Eraser,
   MousePointer2,
   Pencil,
+  Paintbrush,
   Slash,
   Spline,
   SquareDashed,
@@ -72,14 +74,23 @@ export function TrackViews({ track, mode, narrow }: TrackViewProps & { narrow: b
   );
 }
 
-export function DrawingTools({ track }: { track: Track }) {
-  const active = useConsole((s) => s.laneTools[track.id]?.drawing ?? 'point');
+const automationDrawing = [
+  drawing[0],
+  ['select', 'Select points in range', SquareDashed],
+  ['pencil', 'Draw freehand', Paintbrush],
+  drawing[2],
+  drawing[3],
+] as const;
+export function DrawingTools({ track, automation = false }: { track: Track; automation?: boolean }) {
+  const tools = automation ? automationDrawing : drawing;
+  const active = useConsole((s) => s.laneTools[track.id]?.[automation ? 'automationTool' : 'drawing'] ?? 'point');
   const [anchor, set] = useState<DOMRect>();
-  const [, label, Icon] = drawing.find(([id]) => id === active);
+  const [, label, Icon] = tools.find(([id]) => id === active);
   return (
     <>
       <button
         className="drawing-picker"
+        onTouchStart={tapAfterDrag}
         type="button"
         aria-haspopup="dialog"
         aria-expanded={!!anchor}
@@ -92,19 +103,20 @@ export function DrawingTools({ track }: { track: Track }) {
       </button>
       {anchor && (
         <Popover title="Curve tools" className="curve-tools" anchor={anchor} close={() => set(undefined)}>
-          {drawing.map(([id, name, Symbol]) => (
+          {tools.map(([id, name, Symbol]) => (
             <button
               key={id}
               aria-pressed={active === id}
+              aria-label={name}
               onClick={() => {
-                setLaneTools(track.id, { drawing: id });
-                setSession({ track: track.id });
+                setLaneTools(track.id, automation || id === 'select' ? { automationTool: id } : { drawing: id });
+                setSession({ track: track.id, pointSelection: undefined, region: undefined });
                 adjust({ regionTool: false });
                 set(undefined);
               }}
             >
               <Symbol size={16} />
-              {name}
+              {automation && id === 'pencil' ? 'Brush · draw freehand' : name}
             </button>
           ))}
         </Popover>
@@ -121,7 +133,7 @@ function RegionSummary() {
     setSession({ region: undefined });
     adjust({ regionTool: false });
   };
-  const tracksInSession = useConsole((s) => s.project.tracks);
+  const tracksInSession = useConsole((s) => displayedTracks(s.project));
   if (!region) return null;
   const { start, end, tracks } = region;
   const audioOrMidi = tracksInSession.some((t) => tracks.includes(t.id) && (t.kind === 'audio' || t.instrument));
@@ -227,7 +239,10 @@ export function RegionTools() {
         onTouchStart={tapAfterDrag}
         aria-label="Select region"
         aria-pressed={regionTool}
-        onClick={() => adjust({ regionTool: !regionTool })}
+        onClick={() => {
+          setSession({ pointSelection: undefined });
+          adjust({ regionTool: !regionTool });
+        }}
       >
         <SquareDashed size={17} />
         <span>Region</span>
@@ -238,6 +253,8 @@ export function RegionTools() {
 }
 
 export function TrackHeight({ height, minimum }: LaneSize) {
+  const resized = useConsole((s) => !!s.project.trackSizes || !!s.project.videos?.some((v) => v.heightScale));
+  const clearSizes = () => commit('Reset track heights', resetLaneSizes);
   const [anchor, set] = useState<DOMRect>();
   return (
     <>
@@ -263,9 +280,17 @@ export function TrackHeight({ height, minimum }: LaneSize) {
               onChange={(e) => adjust({ rowHeight: +e.target.value })}
             />
           </label>
+          {resized && <button onClick={clearSizes}>Reset individual heights</button>}
           <button onClick={() => adjust({ rowHeight: undefined })}>Automatic height</button>
-          <button onClick={() => adjust({ rowHeight: undefined, zoom: 1, offset: 0 })}>Fit both axes</button>
-          <small>Ctrl + scroll zooms time. Add Shift for track height.</small>
+          <button
+            onClick={() => {
+              clearSizes();
+              adjust({ rowHeight: undefined, zoom: 1, offset: 0 });
+            }}
+          >
+            Fit both axes
+          </button>
+          <small>Drag the bottom of a track header to resize it. Double-tap the edge to reset.</small>
         </Popover>
       )}
     </>

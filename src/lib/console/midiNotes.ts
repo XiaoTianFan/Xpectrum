@@ -1,4 +1,5 @@
-import type { MidiNote } from './instrument';
+import { noteSummary, rememberReplacement, type MidiNote } from './instrument';
+import { spliceItems } from './arrayEdit';
 import { clamp, maxTime } from './model';
 
 export const minDuration = 0.002;
@@ -45,6 +46,26 @@ export function duplicateNotes(notes: readonly MidiNote[], at?: number): MidiNot
 }
 
 export function editedNotes(all: readonly MidiNote[], removed: ReadonlySet<string>, added: readonly MidiNote[]) {
+  // Most brush, velocity, keyboard and duration edits replace one event.
+  // Only the equal-onset chord can change order. A shifted event or
+  // unordered import still uses a full stable merge below.
+  if (removed.size === 1 && added.length === 1 && noteSummary(all).ordered) {
+    const note = added[0];
+    let lo = 0,
+      end = all.length;
+    while (lo < end) {
+      const i = (lo + end) >>> 1;
+      if (all[i].start <= note.start) lo = i + 1;
+      else end = i;
+    }
+    for (let i = end - 1; i >= 0 && all[i].start === note.start; i--) {
+      if (!removed.has(all[i].id)) continue;
+      const replacement = i === end - 1 ? [note] : [...all.slice(i + 1, end), note];
+      const next = spliceItems(all, i, end, replacement);
+      rememberReplacement(next, all, all[i], note);
+      return next;
+    }
+  }
   return all
     .filter((n) => !removed.has(n.id))
     .concat(added)

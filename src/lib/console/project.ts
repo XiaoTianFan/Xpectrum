@@ -126,6 +126,11 @@ const schema = z.object({
   title: label,
   project: z.object({
     tracks: z.array(track).min(1).max(512),
+    trackOrder: z
+      .array(z.union([key, z.int().min(0).max(65535)]))
+      .max(1024)
+      .optional(),
+    trackSizes: z.record(key, real(0.1, 8)).optional(),
     clips: z.array(clip).max(50000),
     videos: videoLanesSchema.optional(),
     bpm: real(20, 400),
@@ -160,11 +165,18 @@ export function validateSessionHeader(input: unknown) {
   if (!result.success) throw new Error('Invalid session data. Check the file or try a newer Xpectrum version.');
   const { project: p, documents } = result.data;
   const ids = new Set(p.tracks.map((t) => t.id));
+  const lanes = new Set<string | number>(ids);
+  for (const v of p.videos ?? []) lanes.add(v.source);
   const sources = new Set(documents.filter((d) => !d.print).map((d) => d.id));
   const returns = documents.filter((d) => d.print).map((d) => d.print.track);
   const audio = new Set(p.tracks.filter((t) => t.kind === 'audio').map((t) => t.id));
   if (
     !ids.has(MASTER) ||
+    (p.trackOrder &&
+      (p.trackOrder.length !== lanes.size ||
+        new Set(p.trackOrder).size !== lanes.size ||
+        p.trackOrder.some((id) => !lanes.has(id)))) ||
+    (p.trackSizes && Object.keys(p.trackSizes).some((id) => !ids.has(id))) ||
     ids.size !== p.tracks.length ||
     new Set(documents.map((d) => d.id)).size !== documents.length ||
     p.tracks.at(-1)?.id !== MASTER ||
@@ -223,6 +235,7 @@ export function mixerTemplate(project: Project): Project {
     ...project,
     clips: [],
     videos: undefined,
+    ...(project.trackOrder && { trackOrder: project.trackOrder.filter((id) => typeof id === 'string') }),
     markers: [],
     range: null,
     loop: false,
@@ -342,6 +355,8 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
   }
   for (const c of project.clips) c.source = ids.get(c.source);
   for (const v of project.videos ?? []) v.source = ids.get(v.source);
+  if (project.trackOrder)
+    project.trackOrder = project.trackOrder.map((id) => (typeof id === 'number' ? ids.get(id) : id));
   for (const t of project.tracks) if (t.source !== undefined) t.source = ids.get(t.source);
   return { title, project: project as Project, imports };
 }

@@ -1,3 +1,5 @@
+import { orderKey, orderPointer } from './TrackLayout';
+import { displayedTracks } from '../../lib/console/trackLayout';
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   ChevronDown,
@@ -34,7 +36,7 @@ import { MuteSolo } from './Timeline';
 import { Action } from './Toolbar';
 import { InsertSlots, SendStack } from './RackSlots';
 import { InstrumentPanel } from './PianoRoll';
-import { useMixerJump, useMixerScroll } from './useMixerScroll';
+import { useMixerJump, useMixerScroll, useStripWindow } from './useMixerScroll';
 import { schedule, watchMeter, useMixerTime } from './mixerClock';
 import './mixer.css';
 import { AddTracks } from './AddTracks';
@@ -315,8 +317,19 @@ function EditButton({ t, source, print, empty }: { t: Track; source?: number; pr
   );
 }
 
-const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Track; tracks: Track[]; source?: number }) {
+const ChannelStrip = memo(function ChannelStrip({
+  t,
+  tracks,
+  source,
+  visible,
+}: {
+  t: Track;
+  tracks: Track[];
+  source?: number;
+  visible: boolean;
+}) {
   const focused = useConsole((s) => s.track === t.id);
+  const [inside, setInside] = useState(false);
   const lib = useConsole((s) => s.library);
   const strip = stripFor(t, lib);
   const print = editedSource(t, lib);
@@ -329,6 +342,10 @@ const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Trac
       className={'channel-strip' + (master ? ' master-strip' : '') + (focused ? ' focused' : '')}
       data-strip-id={t.id}
       aria-label={t.name + ' channel'}
+      onFocusCapture={() => setInside(true)}
+      onBlurCapture={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setInside(false);
+      }}
       style={{ '--strip': t.color } as CSSProperties}
       onPointerDown={(e) => {
         // A touch swipe across the rack should only scroll the viewport.
@@ -340,77 +357,88 @@ const ChannelStrip = memo(function ChannelStrip({ t, tracks, source }: { t: Trac
       }}
     >
       <div className="strip-title">
-        <button title={t.name + ' · Channel settings'} onClick={() => inspect(t.id)}>
+        <button
+          data-reorder="track"
+          aria-keyshortcuts="Alt+ArrowLeft Alt+ArrowRight"
+          title={t.name + ' · Channel settings · Drag to reorder or use Alt + ← / →'}
+          onClick={() => inspect(t.id)}
+          onPointerDown={(e) => orderPointer(e, t.id, t.name, 'mixer')}
+          onKeyDown={(e) => orderKey(e, t.id, 'mixer')}
+        >
           {t.name}
         </button>
         <button title="Channel settings" aria-label={'Channel settings · ' + t.name} onClick={() => inspect(t.id)}>
           <SlidersHorizontal size={16} />
         </button>
       </div>
-      <div className="strip-patch">
-        {t.kind === 'instrument' ? (
-          <InstrumentPanel track={t} />
-        ) : (
-          <button onClick={() => inspect(t.id)}>
-            {t.channels === 1 ? 'Mono' : 'Stereo'} ·{' '}
-            {t.kind === 'audio' ? 'Audio' : t.kind === 'bus' ? 'Bus' : t.kind === 'aux' ? 'Aux' : 'Main'}
-          </button>
-        )}
-      </div>
-      <InsertSlots t={t} strip={strip} />
-      <SendStack t={t} tracks={tracks} strip={strip} />
-      <div className="strip-route">
-        {print ? (
-          <button
-            className="print-source"
-            onClick={() => inspect(t.id)}
-            title="This edit replaces live inputs. Choose a signal source."
-          >
-            {t.warp && !t.instrument ? 'Stretched' : 'Edited'}
-          </button>
-        ) : (
-          <span>Output</span>
-        )}
-        {master ? (
-          <button onClick={() => popup('io')} disabled={input}>
-            Audio I/O <ChevronDown size={12} />
-          </button>
-        ) : (
-          <select
-            aria-label={'Output · ' + t.name}
-            value={t.output}
-            onChange={(e) => change(t.id, { output: e.target.value }, 'Route ' + t.name)}
-          >
-            {tracks
-              .filter(
-                (target) =>
-                  target.id === t.output ||
-                  (target.kind !== 'audio' &&
-                    !t.sends.some((s) => s.to === target.id) &&
-                    canRoute(tracks, t.id, target.id)),
-              )
-              .map((target) => (
-                <option key={target.id} value={target.id}>
-                  {target.name}
-                </option>
-              ))}
-          </select>
-        )}
-      </div>
-      <div className="strip-actions">
-        <MuteSolo track={t} />
-        <button
-          title="Automation points"
-          aria-label={'Automation points · ' + t.name}
-          data-on={assigned}
-          onClick={() => inspect(t.id, 'Automation')}
-        >
-          <Spline size={14} />
-        </button>
-        <EditButton t={t} source={source} print={!!print} empty={empty} />
-      </div>
-      <Pan t={t} strip={strip} />
-      <Fader t={t} strip={strip} />
+      {(visible || master || focused || inside) && (
+        <>
+          <div className="strip-patch">
+            {t.kind === 'instrument' ? (
+              <InstrumentPanel track={t} />
+            ) : (
+              <button onClick={() => inspect(t.id)}>
+                {t.channels === 1 ? 'Mono' : 'Stereo'} ·{' '}
+                {t.kind === 'audio' ? 'Audio' : t.kind === 'bus' ? 'Bus' : t.kind === 'aux' ? 'Aux' : 'Main'}
+              </button>
+            )}
+          </div>
+          <InsertSlots t={t} strip={strip} />
+          <SendStack t={t} tracks={tracks} strip={strip} />
+          <div className="strip-route">
+            {print ? (
+              <button
+                className="print-source"
+                onClick={() => inspect(t.id)}
+                title="This edit replaces live inputs. Choose a signal source."
+              >
+                {t.warp && !t.instrument ? 'Stretched' : 'Edited'}
+              </button>
+            ) : (
+              <span>Output</span>
+            )}
+            {master ? (
+              <button onClick={() => popup('io')} disabled={input}>
+                Audio I/O <ChevronDown size={12} />
+              </button>
+            ) : (
+              <select
+                aria-label={'Output · ' + t.name}
+                value={t.output}
+                onChange={(e) => change(t.id, { output: e.target.value }, 'Route ' + t.name)}
+              >
+                {tracks
+                  .filter(
+                    (target) =>
+                      target.id === t.output ||
+                      (target.kind !== 'audio' &&
+                        !t.sends.some((s) => s.to === target.id) &&
+                        canRoute(tracks, t.id, target.id)),
+                  )
+                  .map((target) => (
+                    <option key={target.id} value={target.id}>
+                      {target.name}
+                    </option>
+                  ))}
+              </select>
+            )}
+          </div>
+          <div className="strip-actions">
+            <MuteSolo track={t} />
+            <button
+              title="Automation points"
+              aria-label={'Automation points · ' + t.name}
+              data-on={assigned}
+              onClick={() => inspect(t.id, 'Automation')}
+            >
+              <Spline size={14} />
+            </button>
+            <EditButton t={t} source={source} print={!!print} empty={empty} />
+          </div>
+          <Pan t={t} strip={strip} />
+          <Fader t={t} strip={strip} />
+        </>
+      )}
     </section>
   );
 });
@@ -453,7 +481,7 @@ export function MixerHeader({ short, extra }: { short: boolean; extra?: ReactNod
   );
 }
 export function Mixer() {
-  const tracks = useConsole((s) => s.project.tracks);
+  const tracks = useConsole((s) => displayedTracks(s.project));
   const [routing] = useState(createRoutingSelector);
   const routes = useConsole<Track[]>(routing);
   const clips = useConsole((s) => s.project.clips);
@@ -470,6 +498,7 @@ export function Mixer() {
   }, [clips, selected]);
   const ref = useRef<HTMLDivElement>(null);
   useMixerScroll(ref);
+  const visible = useStripWindow(ref, tracks.length);
   const rows = routes.reduce((max, t) => Math.max(max, t.sends.length), 0);
   const instruments = routes.some((t) => t.kind === 'instrument');
   return (
@@ -482,8 +511,9 @@ export function Mixer() {
       tabIndex={0}
       style={{ '--send-rows': rows } as CSSProperties}
     >
-      {tracks.map((t) => (
+      {tracks.map((t, index) => (
         <ChannelStrip
+          visible={index >= visible.first && index < visible.end}
           key={t.id}
           t={t}
           tracks={routes}

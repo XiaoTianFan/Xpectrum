@@ -5,6 +5,7 @@ import { clamp, maxTime, type Project } from './model';
 // id locates the local File, never its path. A trim never changes extracted PCM.
 export type VideoLane = {
   source: number;
+  heightScale?: number;
   start: number;
   offset: number;
   length: number;
@@ -40,13 +41,23 @@ export function addVideo(project: Project, id: number, movie: VideoSource, audio
     audioStart: movie.audioStart,
     audioOffset: movie.offset,
   };
-  return { ...project, videos: [...prior, lane] };
+  const trackOrder = project.trackOrder?.slice();
+  if (trackOrder) {
+    let at = trackOrder.length;
+    while (at > 0 && typeof trackOrder[at - 1] === 'string') at--;
+    trackOrder.splice(at, 0, id);
+  }
+  return { ...project, ...(trackOrder && { trackOrder }), videos: [...prior, lane] };
 }
 
 export function removeVideo(project: Project, id: number) {
   if (!project.videos?.some((v) => v.source === id)) return project;
   const videos = project.videos.filter((v) => v.source !== id);
-  return { ...project, videos: videos.length ? videos : undefined };
+  return {
+    ...project,
+    ...(project.trackOrder && { trackOrder: project.trackOrder.filter((key) => key !== id) }),
+    videos: videos.length ? videos : undefined,
+  };
 }
 
 export function enableVideo(project: Project, id?: number) {

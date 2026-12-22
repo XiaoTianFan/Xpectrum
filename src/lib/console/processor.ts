@@ -1,4 +1,4 @@
-import { type Plan, type Revision, mergeChanges } from './graph';
+import { type Plan, type Revision, mergeChanges, AudioEditBuffers } from './graph';
 import { Mixer, type Planes, type Bank, type MonitorRoute, type LiveInput } from './render';
 import type { MeterPacket } from '../metering/feed';
 import type { Probe } from './latency';
@@ -77,6 +77,7 @@ export class ConsoleProcessor {
   private tap = '';
   private tapInput?: number[];
   private tapIndex = 0;
+  private editBuffers = new AudioEditBuffers();
   private meterPort?: MessagePort;
   private writing?: Planes;
   private meterGap = false;
@@ -128,6 +129,7 @@ export class ConsoleProcessor {
       case 'mix': {
         const old = this.mixer?.channels;
         if (cmd.type === 'load') {
+          this.editBuffers = new AudioEditBuffers();
           this.mixer = new Mixer(cmd.plan, cmd.bank);
           if (cmd.prime !== undefined) {
             // First use of the resampler, filters and automation can take
@@ -140,7 +142,7 @@ export class ConsoleProcessor {
           }
         } else if (this.mixer) {
           if (cmd.additions) for (const [id, planes] of cmd.additions) this.mixer.bank.set(id, planes);
-          this.mixer.update(mergeChanges(this.mixer.plan, cmd.plan));
+          this.mixer.update(mergeChanges(this.mixer.plan, cmd.plan, this.editBuffers));
           if (cmd.drop) for (const id of cmd.drop) this.mixer.bank.delete(id);
         }
         if (!this.mixer) return;

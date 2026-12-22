@@ -1,0 +1,82 @@
+import { activeParameter, automationParameters } from '../../lib/console/automation';
+import { nudgePoints, removeSelection, selectedSpan, type CurveSelection } from '../../lib/console/curveSelection';
+import { stripFor, type Point } from '../../lib/console/model';
+import { mix, session, setLaneTools, setSession, trackView } from '../../lib/console/session';
+
+export function focusPoints(range: CurveSelection) {
+  const s = session(),
+    id = range.track;
+  setSession({
+    pointSelection: range,
+    track: id,
+    region: undefined,
+    selected: s.selected.length ? [] : s.selected,
+    automation: s.automation[id] === range.key ? s.automation : { ...s.automation, [id]: range.key },
+  });
+}
+
+// Region still edits clips across multiple lanes. A single automation lane
+// targets only its active curve, including when the background is a clip.
+export function regionToPoints() {
+  const { region, project, library, laneTools, automation } = session();
+  if (!region || region.tracks.length !== 1) return false;
+  const t = project.tracks.find((t) => t.id === region.tracks[0]);
+  if (!t || trackView(t, laneTools) !== 'automation') return false;
+  const strip = stripFor(t, library);
+  const { key } = activeParameter(automationParameters(t, strip), automation[t.id], strip.curves);
+  const tool = laneTools[t.id]?.automationTool;
+  if (tool && tool !== 'point' && tool !== 'select') setLaneTools(t.id, { automationTool: 'point' });
+  focusPoints({ track: t.id, key, start: region.start, end: region.end });
+  return true;
+}
+
+export function writePoints(id: string, key: string, points: Point[], gesture?: string) {
+  const s = session(),
+    t = s.project.tracks.find((t) => t.id === id);
+  if (!t || points.length > 50000) return;
+  const current = stripFor(t, s.library).curves;
+  if (current[key] === points || (!current[key] && !points.length)) return;
+  const curves = { ...current, [key]: points };
+  if (!points.length && key !== 'gain' && key !== 'pan') delete curves[key];
+  mix(id, { curves }, gesture);
+}
+
+type Command = 'delete' | 'all' | 'arrowup' | 'arrowdown' | 'arrowleft' | 'arrowright';
+export function pointAction(action: Command, big = false, step?: number) {
+  const { pointSelection: range, project, library, laneTools } = session();
+  if (!range) return;
+  const { track: id, key } = range;
+  const t = project.tracks.find((t) => t.id === id);
+  if (!t || trackView(t, laneTools) !== 'automation') return;
+  const strip = stripFor(t, library),
+    points = strip.curves[key] ?? [];
+  if (action === 'delete') {
+    writePoints(id, key, removeSelection(points, range));
+    setSession({ pointSelection: undefined });
+    return;
+  }
+  if (action === 'all') {
+    if (points.length) focusPoints({ ...range, start: points[0].time, end: points.at(-1).time });
+    return;
+  }
+  const p = automationParameters(t, strip).find((p) => p.key === key);
+  if (!p || !selectedSpan(points, range).count) return;
+  const tick = step ?? (project.snap ? 240 / (project.bpm * project.snap) : 0.01);
+  const dx = +(action === 'arrowright') - +(action === 'arrowleft');
+  const dy = +(action === 'arrowup') - +(action === 'arrowdown');
+  const moved = nudgePoints(points, range, p, tick * dx * (big ? 10 : 1), dy * (big ? 10 : 1));
+  if (moved.points === points) return;
+  writePoints(id, key, moved.points);
+  if (dx) focusPoints(moved.range);
+}
+export function pointShortcut(key: string, mod: boolean, shift: boolean) {
+  if (!session().pointSelection) return false;
+  if (key === 'escape') setSession({ pointSelection: undefined });
+  else if (mod && key === 'a') pointAction('all');
+  else if (mod) return false;
+  else if (key === 'delete' || key === 'backspace') pointAction('delete');
+  else if (key === 'arrowup' || key === 'arrowdown' || key === 'arrowleft' || key === 'arrowright')
+    pointAction(key, shift);
+  else return false;
+  return true;
+}

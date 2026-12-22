@@ -1,4 +1,6 @@
 import { clamp, withPoint, type Point } from './model';
+import { firstPoint, splicePoints } from './pointOps';
+export { firstPoint };
 
 export type DrawTool = 'point' | 'pencil' | 'line' | 'erase';
 
@@ -7,9 +9,11 @@ export type DrawTool = 'point' | 'pencil' | 'line' | 'erase';
 export function stroke(points: Point[], a: Point, b: Point, eraseRadius = 0) {
   const lo = Math.min(a.time, b.time) - eraseRadius,
     hi = Math.max(a.time, b.time) + eraseRadius;
-  const next = points.filter((p) => p.time < lo - 1e-6 || p.time > hi + 1e-6);
-  if (eraseRadius) return next.length === points.length ? points : next;
-  return withPoint(withPoint(next, a), b);
+  const first = firstPoint(points, lo - 1e-6),
+    end = firstPoint(points, hi + 1e-6, true);
+  if (eraseRadius) return splicePoints(points, first, end, []);
+  const data = Math.abs(a.time - b.time) <= 1e-6 ? [b] : a.time < b.time ? [a, b] : [b, a];
+  return splicePoints(points, first, end, data);
 }
 
 export function editCurve(
@@ -35,17 +39,6 @@ export function editCurve(
   return stroke(points, last, now);
 }
 
-export function firstPoint(points: Point[], time: number) {
-  let low = 0,
-    high = points.length;
-  while (low < high) {
-    const i = (low + high) >>> 1;
-    if (points[i].time < time) low = i + 1;
-    else high = i;
-  }
-  return low;
-}
-
 // Retain the two bounding neighbours for interpolation, but never mount
 // thousands of HTML handles when the timeline is zoomed far out.
 export function visibleCurve(points: Point[], first: number, last: number, scale: number, showHandles = true) {
@@ -54,15 +47,36 @@ export function visibleCurve(points: Point[], first: number, last: number, scale
   const handles: number[] = [];
   const plot: Point[] = [];
   let prior = -Infinity;
+  let group = start,
+    low = start,
+    high = start,
+    boundary = -Infinity;
+  // A single narrow boost or dip may be the entire reason for a curve.
+  // Keep both extrema in time order, even at subpixel zoom, and preserve
+  // entry/exit values for stepped lanes. Bound the SVG to four per pixel.
+  const finish = (end: number) => {
+    if (end <= group) return;
+    plot.push(points[group]);
+    const first = Math.min(low, high),
+      last = Math.max(low, high);
+    if (first > group && first < end - 1) plot.push(points[first]);
+    if (last > group && last < end - 1 && last !== first) plot.push(points[last]);
+    if (end - 1 > group) plot.push(points[end - 1]);
+  };
   for (let i = start; i < stop; i++) {
     const p = points[i];
     if (showHandles && p.time >= first && p.time <= last && (p.time - prior) * scale >= 9) {
       handles.push(i);
       prior = p.time;
     }
-    if (plot.length && i !== stop - 1 && i > start + 1 && p.time - plot.at(-1).time < 0.5 / scale) continue;
-    plot.push(p);
+    if (p.time >= boundary) {
+      finish(i);
+      group = low = high = i;
+      boundary = p.time + 1 / scale;
+    } else if (p.value < points[low].value) low = i;
+    else if (p.value > points[high].value) high = i;
   }
+  finish(stop);
   return { handles, plot };
 }
 

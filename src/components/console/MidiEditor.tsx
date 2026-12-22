@@ -24,7 +24,7 @@ import { change, session, useConsole } from '../../lib/console/session';
 import { type Track, clamp, editedSource, maxTime } from '../../lib/console/model';
 import { useTransport, transport, recordingPhase } from '../../lib/console/transport';
 import { toggleMidiTake, performanceUpdate, usePerformance } from '../../lib/console/midiPerformance';
-import { type MidiNote, noteLimit, noteName, expressionLimit } from '../../lib/console/instrument';
+import { type MidiNote, noteLimit, noteName, expressionLimit, noteSummary } from '../../lib/console/instrument';
 import {
   duplicateNotes,
   editedNotes,
@@ -122,7 +122,7 @@ export default function MidiEditor({ track }: { track: Track }) {
         warning('This edit would exceed 50,000 notes on this track.');
         return false;
       }
-      if (next.reduce((count, n) => count + (n.expression?.length ?? 0), 0) > expressionLimit) {
+      if (noteSummary(next).expressions > expressionLimit) {
         warning('This edit would exceed this track’s MIDI expression capacity. Try a smaller selection.');
         return false;
       }

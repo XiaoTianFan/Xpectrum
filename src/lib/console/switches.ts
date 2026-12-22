@@ -1,44 +1,39 @@
-import { curveFrames, type Plan } from './graph';
+import { afterFrame, samples, type Plan } from './graph';
 import type { Point } from './model';
 
 // Discrete automation holds the last written value. Resolve it against
 // absolute sample frames so playback, seeks and offline blocks agree.
-function after(points: Point[], frame: number) {
-  let a = 0,
-    b = points.length;
-  while (a < b) {
-    const mid = (a + b) >>> 1;
-    if (points[mid].time <= frame) a = mid + 1;
-    else b = mid;
-  }
-  return a;
-}
 export class SwitchLane {
-  private points: Point[];
   readonly values: Float64Array;
   constructor(
-    points: Point[],
-    rate: number,
+    private readonly points: Point[],
+    private readonly rate: number,
     capacity: number,
     private ramp = 0,
   ) {
-    this.points = curveFrames(points, rate);
     this.values = new Float64Array(capacity);
   }
   read(time: number, count: number) {
     const points = this.points,
       values = this.values;
-    let next = after(points, time);
+    let next = afterFrame(points, time, this.rate);
     for (let i = 0; i < count; ) {
-      while (next < points.length && points[next].time <= time + i) next++;
-      const stop = Math.min(count, (points[next]?.time ?? Infinity) - time);
+      while (next < points.length && samples(points[next].time, this.rate) <= time + i) next++;
+      const until = next < points.length ? samples(points[next].time, this.rate) : Infinity;
+      const stop = Math.min(count, until - time);
       const point = points[Math.max(0, next - 1)];
       const target = point.value >= 0.5 ? 1 : 0;
       if (next > 1 && this.ramp > 0) {
-        const prev = points[next - 2].value >= 0.5 ? 1 : 0;
-        const width = Math.min(this.ramp, (points[next]?.time ?? Infinity) - point.time);
-        const end = Math.min(stop, point.time + width - time);
-        for (; i < end; i++) values[i] = prev + ((target - prev) * (time + i - point.time + 1)) / width;
+        const start = samples(point.time, this.rate);
+        const width = Math.min(this.ramp, until - start);
+        const end = Math.min(stop, start + width - time);
+        if (i < end) {
+          let j = next - 2;
+          if (samples(points[j].time, this.rate) === start)
+            j = Math.max(0, afterFrame(points, start - 1, this.rate) - 1);
+          const prev = points[j].value >= 0.5 ? 1 : 0;
+          for (; i < end; i++) values[i] = prev + ((target - prev) * (time + i - start + 1)) / width;
+        }
       }
       values.fill(target, i, stop);
       i = stop;
@@ -97,6 +92,7 @@ function fillRamp(
 // frames, so that starting a print halfway through the fade is exact.
 export class SoloGates {
   private readonly lanes: Point[][];
+  private readonly rate: number;
   private readonly targets: number[][];
   private readonly ramp: number;
   private readonly current: Paths;
@@ -105,8 +101,9 @@ export class SoloGates {
   readonly routes: Float32Array[][];
   constructor(plan: Plan, capacity: number) {
     const ids = new Map(plan.channels.map((c, i) => [c.id, i]));
+    this.rate = plan.rate;
     this.lanes = plan.channels.map((c) =>
-      c.strip.curves.solo?.length ? curveFrames(c.strip.curves.solo, plan.rate) : [{ time: 0, value: c.solo ? 1 : 0 }],
+      c.strip.curves.solo?.length ? c.strip.curves.solo : [{ time: 0, value: c.solo ? 1 : 0 }],
     );
     this.ramp = Math.max(1, Math.round(plan.rate * 0.002));
     this.current = new Paths(this.lanes.length);
@@ -124,9 +121,9 @@ export class SoloGates {
       current.solo = 0;
       for (let i = 0; i < lanes.length; i++) {
         const curve = lanes[i];
-        const k = after(curve, at);
-        if (k < curve.length) next = Math.min(next, curve[k].time);
-        if (k > 1) event = Math.max(event, curve[k - 1].time);
+        const k = afterFrame(curve, at, this.rate);
+        if (k < curve.length) next = Math.min(next, samples(curve[k].time, this.rate));
+        if (k > 1) event = Math.max(event, samples(curve[k - 1].time, this.rate));
         const on = curve[Math.max(k - 1, 0)].value >= 0.5 ? 1 : 0;
         current.upstream[i] = current.downstream[i] = on;
         current.solo |= on;
@@ -138,7 +135,7 @@ export class SoloGates {
       if (before === prior) {
         prior.solo = 0;
         for (let i = 0; i < lanes.length; i++) {
-          const k = after(lanes[i], event - 1);
+          const k = afterFrame(lanes[i], event - 1, this.rate);
           const on = lanes[i][Math.max(0, k - 1)].value >= 0.5 ? 1 : 0;
           prior.upstream[i] = prior.downstream[i] = on;
           prior.solo |= on;

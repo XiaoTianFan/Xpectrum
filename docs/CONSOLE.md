@@ -47,6 +47,8 @@ Choose **+** at the top of the track list or in the mixer to open **Add tracks**
 
 Each track has its own view switches. Audio and instruments start in **Arrange**. Choose the curve for **Automation** or the timer for **Time stretch**. To return to Arrange, tap the active switch again or choose the waveform. In a narrow header the track number doubles as the Arrange button. Bus, Aux and Master start with their automation visible. These views stay independent as you switch tracks or move between Editor, Console and Meters.
 
+Drag a **track name** up or down to reorder the timeline. Drag a **channel name** sideways in the mixer for the same result. Follow the blue insertion line and hold near the edge to scroll. With the name focused, use Alt + Up/Down on the timeline or Alt + Left/Right in the mixer. The picture lane moves independently of its soundtrack and has no channel strip. The order affects the display only. Routing, summation order, clip times and recording inputs stay fixed.
+
 Stereo clips show the left waveform above the right. Live stereo recordings follow the same layout. The waveform follows the source channels, so a mono source has a single waveform even when routed to a stereo output.
 
 Each newly opened file gets a clip at zero. Drop a file on a lane to place it there, or drop several files to start separate tracks at the same time. Drag clips between audio lanes, drag their edges to trim, or double-click or double-tap for exact timing, source offset, gain and fades. Trim and split leave the Editor audio intact. An untrimmed end follows the source when an Editor operation changes its length.
@@ -57,15 +59,20 @@ Each newly opened file gets a clip at zero. Drop a file on a lane to place it th
 | Ctrl or Cmd + wheel | Zoom time at the pointer |
 | Shift + wheel, including Ctrl + Shift | Adjust track height |
 | Drag the vertical divider beside the track names | Resize all headers together. Double-click, double-tap or press Enter on the divider to reset. |
+| Drag the bottom edge of a track header | Resize that track. The global height control and vertical zoom scale it in proportion. Double-click, double-tap or press Enter on the edge to return to global height. |
+| Focus the bottom edge and use Up/Down | Resize in 8 px steps, or 32 px with Shift. Home and End go to the minimum and maximum. |
+| Track height → Reset individual heights | Return all tracks to the current global height. |
 | Track height → Fit both axes | Reset zoom and automatic track sizing. Open automation and stretch controls keep enough room to edit. |
 | Drag on the ruler | Set the playback range. Drag its edges to refine it. Click to seek. |
 | Drag a clip immediately | Reposition the clip. Use **Select multiple clips** or Ctrl/Cmd-click to move a group. |
 | Hold still for two seconds on touch, then drag | Select a time region across one or more tracks |
 | **Select region** or Alt-drag in Arrange | Draw the same edit region with a mouse |
 
-The edit region and ruler range are independent. Drag the region edges or open its duration to enter exact times. Split at both edges, copy, cut, duplicate or delete the covered audio and MIDI. Paste at the playhead. A single-lane copy can go to another compatible lane. Use **Set playback loop to region** to copy the selection to the ruler explicitly.
+Individual height ratios and track order are saved in the session. Undo and redo work on both. The size shown beside Track height is the global baseline. Content such as overlapping takes or an open automation lane can require more room.
 
-Toggle Time/Bars, set tempo, adjust Snap and hold Shift to bypass snapping during a drag. Loop repeats the ruler range or the full mix. Drag the divider or expand either pane. On small screens additional actions are in the overflow menu.
+The edit region and ruler range are independent. **A region contained in one automation lane selects points on its active curve.** Use Arrange for a clip edit on that lane, or drag across several tracks for a multi-track region. Drag the region edges or open its duration to enter exact times. Split at both edges, copy, cut, duplicate or delete the covered audio and MIDI. Paste at the playhead. A single-lane copy can go to another compatible lane. Use **Set playback loop to region** to copy the selection to the ruler explicitly.
+
+Toggle Time/Bars, set tempo, adjust Snap and hold Shift to bypass snapping during a drag. Loop repeats the ruler range or the full mix. Drag the divider or expand either pane. In landscape, clip and region actions, marker, Snap, tempo, zoom, audio I/O and Mixdown share one row from 660 CSS pixels wide. Smaller screens and narrow portrait views retain **More tools**.
 
 Use **Playhead on pause** in the footer to choose **Stay at paused position** (default) or **Return to play start**. Editor and Console share this listening preference in the current browser. The latter returns to the point where the pass began, including after looping. Stop in Console still rewinds.
 
@@ -87,10 +94,10 @@ Open the [mixer guide](CONSOLE-MIXER.md) for the channel strip, insert windows, 
 
 Choose **Automation** on the track header. The active parameter has a solid line and editable points. Other automated parameters appear as dashed lines in different colors. Tap a colored label or use the parameter selector to switch the active curve. A dot in the list marks each parameter with data. An empty output lane shows the neutral gain line until you draw a curve.
 
-Use the small tool picker next to the parameter for points, freehand, straight lines or erase. Each track remembers its own drawing tool during the session.
+Use the small tool picker next to the parameter for points, range selection, freehand, straight lines or erase. Each track remembers its own drawing tool during the session. The [automation guide](CONSOLE-MIXER.md#automate-a-mix) covers group moves, selection and shortcuts.
 
 - Gain and pan curves add to the strip settings. Other lanes set absolute values, including mute, solo where available, polarity, send levels and pre/post positions, insert controls and synth parameters. Switches and choices step at the point. Routing destinations, insert order, input assignment and arming are session settings.
-- Choose points to add or drag a breakpoint, pencil to draw, line to join two values, or eraser to remove points. Alt-click removes one point. Focus a point to move it with arrows or delete it. The ellipsis by the parameter opens the numeric editor. One continuous gesture is one undo step.
+- Drag across a lane with **Select points in range**. Drag the shaded band or the count handle vertically to move the group. Drag a selected dot to change time as well. Tap a single dot to isolate it. The trash button deletes just the selected points. The ellipsis by the parameter opens the numeric editor. One continuous gesture is one undo step.
 - Switch from Console to **Meters** during playback to check Master or another strip. Select an armed input during recording. Coming from Editor retains the single-file and comparison workflow.
 - With Console open, enabled loudness, history, true peak, dynamics and cumulative meters continue measuring in the background. Switching to Meters reveals the accumulated readings. Changing the source starts a new measurement. Use Reset to measure a single pass.
 

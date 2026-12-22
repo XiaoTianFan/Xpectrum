@@ -2,7 +2,7 @@ import { create } from 'zustand';
 import workletUrl from './audio.worklet.ts?worker&url';
 import { useAppStore } from '../../store';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from '../audioSession';
-import { planChanges, samples, sessionPlan, neededMedia, type Plan } from './graph';
+import { planChanges, transferChanges, samples, sessionPlan, neededMedia, type Plan } from './graph';
 import { dbToGain, punchLane, newProject, type Library, type Project } from './model';
 import { session, useConsole } from './session';
 import {
@@ -229,7 +229,8 @@ class Driver {
   private post(cmd: Command, buffers: Transferable[] = []) {
     if (cmd.type === 'play' || cmd.type === 'pause' || cmd.type === 'resume' || cmd.type === 'seek')
       cmd.serial = ++this.serial;
-    if (!this.disposed) this.node?.port.postMessage(cmd, buffers);
+    if (!this.disposed)
+      this.node?.port.postMessage(cmd, cmd.type === 'mix' ? transferChanges(cmd.plan, buffers) : buffers);
   }
   private reportOutput() {
     if (!this.ctx || (!this.plan && !this.recorder)) return;

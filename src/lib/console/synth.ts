@@ -19,6 +19,7 @@ import {
   type SynthSwitch,
   type SynthPatch,
 } from './instrument';
+import { changedSpan } from './arrayEdit';
 import { Oscillator, sin, tables } from './synthWaves';
 import { drumMap, type Drum } from './synthDrums';
 
@@ -401,11 +402,12 @@ class Voice {
 
 type Scheduled = { note: MidiNote; at: number; hold: number; latestEnd: number };
 type Automation = { key: SynthParameter; points: { time: number; value: number }[]; index: number };
-type SwitchCurve = { key: SynthSwitch; points: { at: number; value: number }[] };
+type SwitchCurve = { key: SynthSwitch; points: { time: number; value: number }[]; min: number; max: number };
 function sameNotes(a?: MidiNote[], b?: MidiNote[]) {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
-  for (let i = 0; i < a.length; i++) {
+  const { start, tail } = changedSpan(a, b);
+  for (let i = start; i < a.length - tail; i++) {
     const x = a[i],
       y = b[i];
     if (
@@ -451,27 +453,80 @@ export class Synth {
     this.control = rate < 24000 ? 8 : rate < 48000 ? 16 : 32;
     this.voices = Array.from({ length: maxVoices }, () => new Voice(rate, this.control));
   }
+  private schedule(notes: MidiNote[]) {
+    const rate = this.rate;
+    const event = (note: MidiNote): Scheduled => {
+      const at = frame(note.start, rate);
+      return { note, at, hold: Math.max(1, frame(note.start + note.duration, rate) - at), latestEnd: 0 };
+    };
+    const timeline = this.timeline,
+      prev = this.notes;
+    const order = (a: Scheduled, b: Scheduled) => a.at - b.at || a.note.pitch - b.note.pitch;
+    // Keep a sorted schedule when editing a chord. Input order inside a
+    // shared onset can differ from playback pitch order, so include the
+    // entire chord at each boundary, including ties introduced by rounding.
+    if (prev && this.inOrder && prev.length === notes.length) {
+      const span = changedSpan(prev, notes);
+      let first = span.start,
+        end = notes.length - span.tail;
+      if (first === end) return;
+      while (first > 0 && timeline[first - 1].at >= Math.min(timeline[first].at, frame(notes[first].start, rate)))
+        first--;
+      while (
+        end < notes.length &&
+        timeline[end].at <= Math.max(timeline[end - 1].at, frame(notes[end - 1].start, rate))
+      )
+        end++;
+      let sorted = true;
+      for (let i = first; i < end; i++)
+        if (i && frame(notes[i - 1].start, rate) > frame(notes[i].start, rate)) {
+          sorted = false;
+          break;
+        }
+      if (sorted && end - first < 2048) {
+        const changes = notes.slice(first, end).map(event);
+        if (changes.length > 1) changes.sort(order);
+        if (timeline[first].at < this.until || changes[0].at < this.until) this.until = NaN;
+        let latest = first ? timeline[first - 1].latestEnd : 0;
+        const oldEnd = timeline[end - 1].latestEnd;
+        for (let i = first; i < end; i++) {
+          const n = (timeline[i] = changes[i - first]);
+          n.latestEnd = latest = Math.max(latest, n.at + n.hold);
+        }
+        if (oldEnd !== latest)
+          for (let k = end; k < timeline.length; k++) {
+            const n = timeline[k];
+            latest = Math.max(latest, n.at + n.hold);
+            if (latest === n.latestEnd) break;
+            n.latestEnd = latest;
+          }
+        return;
+      }
+    }
+    const sorted = notes.map(event).sort(order);
+    this.inOrder = true;
+    let end = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const n = sorted[i];
+      if (n.at !== frame(notes[i].start, rate)) this.inOrder = false;
+      n.latestEnd = end = Math.max(end, n.at + n.hold);
+    }
+    // A future MIDI edit must not restart the envelopes and oscillators
+    // of a held chord. Preserve the play index if the past is unchanged.
+    if (Number.isFinite(this.until)) {
+      let i = 0;
+      while (i < this.next && timeline[i].note === sorted[i]?.note) i++;
+      if (i < this.next || sorted[i]?.at < this.until) this.until = NaN;
+    }
+    this.timeline = sorted;
+  }
+  private inOrder = false;
   configure(state: InstrumentState, curves?: InstrumentCurves) {
     const prior = this.tone?.patch;
     if (!this.tone) this.tone = new Tone(state.patch);
     else this.tone.set(state.patch);
-    if (!sameNotes(state.notes, this.notes)) {
-      const rate = this.rate;
-      const timeline = state.notes
-        .map((note) => {
-          const at = frame(note.start, rate);
-          return { note, at, hold: Math.max(1, frame(note.start + note.duration, rate) - at), latestEnd: 0 };
-        })
-        .sort((a, b) => a.at - b.at || a.note.pitch - b.note.pitch);
-      let last = 0;
-      for (const event of timeline) {
-        last = Math.max(last, event.at + event.hold);
-        event.latestEnd = last;
-      }
-      this.timeline = timeline;
-      this.notes = state.notes;
-      this.until = NaN;
-    }
+    if (!sameNotes(state.notes, this.notes)) this.schedule(state.notes);
+    this.notes = state.notes;
     this.curves = [];
     let release = state.patch.release;
     if (curves)
@@ -487,16 +542,20 @@ export class Synth {
       for (const param of instrumentDiscreteAutomation) {
         const lane = curves[param.id];
         if (!lane?.length) continue;
-        const points = lane.map((p) => ({
-          at: frame(p.time, this.rate),
-          value: limit(Math.round(p.value), param.min, param.max),
-        }));
-        // Generate any Fourier tables up front, outside the render loop.
+        // Keep the original sorted data. Only the current and next
+        // switch need conversion to the device clock.
         if (param.key === 'a' || param.key === 'b') {
-          for (const value of new Set(points.map((p) => p.value))) tables(waveforms[value]);
+          let seen = 0;
+          for (const pt of lane) {
+            const index = limit(Math.round(pt.value), param.min, param.max);
+            if (!(seen & (1 << index))) {
+              tables(waveforms[index]);
+              seen |= 1 << index;
+            }
+          }
         }
         if (param.key === 'kit') for (const v of [true, false]) drumMap(v);
-        this.switches.push({ key: param.key, points });
+        this.switches.push({ key: param.key, points: lane, min: param.min, max: param.max });
       }
     this.nextSwitch = this.switches.length ? -1 : Infinity;
     if (this.switches.length && Number.isFinite(this.until)) this.switchAt(this.until, false);
@@ -575,11 +634,11 @@ export class Synth {
         hi = points.length;
       while (k + 1 < hi) {
         const mid = (k + hi) >>> 1;
-        if (points[mid].at <= t) k = mid;
+        if (frame(points[mid].time, this.rate) <= t) k = mid;
         else hi = mid;
       }
-      const value = points[k].value;
-      if (k + 1 < points.length) this.nextSwitch = Math.min(this.nextSwitch, points[k + 1].at);
+      const value = limit(Math.round(points[k].value), lane.min, lane.max);
+      if (k + 1 < points.length) this.nextSwitch = Math.min(this.nextSwitch, frame(points[k + 1].time, this.rate));
       switch (lane.key) {
         case 'a':
           p.a = waveforms[value];

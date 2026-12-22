@@ -86,7 +86,33 @@ class Ramp {
 // reverb pre-delay. Continuous time automation interpolates fractional
 // samples. Manual time changes instead crossfade two taps without a pitch
 // sweep. No ring allocation, reindexing or filling during a seek.
+// DC-normalized, Blackman-windowed sinc. Interpolating adjacent phases
+// preserves sub-sample timing during sweeps without per-sample trig. The
+// table is shared by every echo and room in this audio context.
+const half = 16,
+  taps = 2 * half,
+  phases = 128;
+const kernels = new Float64Array((phases + 1) * taps);
+for (let k = 0; k <= phases; k++) {
+  let sum = 0;
+  const from = k * taps;
+  for (let i = 0; i < taps; i++) {
+    const x = half - i - k / phases;
+    const w = (Math.PI * x) / half;
+    const sinc = x === 0 ? 1 : Math.sin(Math.PI * x) / (Math.PI * x);
+    const coeff = sinc * (0.42 + 0.5 * Math.cos(w) + 0.08 * Math.cos(2 * w));
+    sum += coeff;
+    kernels[from + i] = coeff;
+  }
+  for (let i = 0; i < taps; i++) kernels[from + i] /= sum;
+}
+// Store the derivative alongside each table phase. During a sweep
+// the worklet reads two adjacent spans without rewriting scratch buffers.
+const slopes = new Float64Array(phases * taps);
+for (let i = 0; i < slopes.length; i++) slopes[i] = kernels[i + taps] - kernels[i];
 class Delay {
+  private fraction = -1;
+  private weights = new Float64Array(taps);
   private left: Float32Array;
   private right: Float32Array;
   private pos = 0;
@@ -107,7 +133,7 @@ class Delay {
   }
   move(frames: number, transition: number) {
     if (frames === this.delay.value) return;
-    this.prior = Math.round(this.delay.value);
+    this.prior = this.delay.value;
     this.changing = this.transition = transition;
     this.delay.set(frames, 0);
   }
@@ -119,29 +145,121 @@ class Delay {
     this.pos = this.valid = this.changing = 0;
     this.delay.set(this.delay.target, 0);
   }
-  read(l: number, r: number) {
-    const position = this.delay.next(),
-      a = Math.floor(position),
-      frac = position - a;
-    let j = this.pos - a;
-    if (j < 0) j += this.size;
-    let x = !a ? l : this.valid >= a ? this.left[j] : 0,
-      y = !a ? r : this.valid >= a ? this.right[j] : 0;
-    if (frac) {
-      const k = j ? j - 1 : this.size - 1;
-      x += ((this.valid > a ? this.left[k] : 0) - x) * frac;
-      y += ((this.valid > a ? this.right[k] : 0) - y) * frac;
+  private interpolate(a: number, f: number) {
+    // Read past data only. After a seek, skip taps preceding valid
+    // history. A full, contiguous window takes the branch-free path.
+    const first = Math.max(0, a + half - this.valid);
+    const size = this.size;
+    let at = this.pos - (a + half) + first;
+    if (at < 0) at += size;
+    const stop = Math.min(taps, first + size - at);
+    let x = 0,
+      y = 0;
+    const weight = this.weights;
+    if (this.fraction !== f) {
+      const phase = f * phases;
+      const k = Math.floor(phase),
+        u = phase - k;
+      if (!first && stop === taps && (this.delay.moving || this.changing)) {
+        for (let j = k * taps, end = j + taps; j < end; j++, at++) {
+          const w = kernels[j] + u * slopes[j];
+          x += w * this.left[at];
+          y += w * this.right[at];
+        }
+        this.l = x;
+        this.r = y;
+        return;
+      }
+      for (let i = 0, j = k * taps; i < taps; i++, j++) weight[i] = kernels[j] + u * slopes[j];
+      this.fraction = f;
     }
-    if (this.changing) {
-      const prior = this.prior;
-      let k = this.pos - prior;
-      if (k < 0) k += this.size;
-      const t = this.changing-- / this.transition;
-      x += ((!prior ? l : this.valid >= prior ? this.left[k] : 0) - x) * t;
-      y += ((!prior ? r : this.valid >= prior ? this.right[k] : 0) - y) * t;
+    for (let i = first; i < stop; i++, at++) {
+      x += weight[i] * this.left[at];
+      y += weight[i] * this.right[at];
+    }
+    for (let i = stop, j = 0; i < taps; i++, j++) {
+      x += weight[i] * this.left[j];
+      y += weight[i] * this.right[j];
     }
     this.l = x;
     this.r = y;
+  }
+  private tap(position: number, l: number, r: number) {
+    const a = Math.floor(position),
+      f = position - a;
+    if (f && a >= half) return this.interpolate(a, f);
+    let j = this.pos - a;
+    if (j < 0) j += this.size;
+    let x = !a ? l : this.valid >= a ? this.left[j] : 0;
+    let y = !a ? r : this.valid >= a ? this.right[j] : 0;
+    if (f) {
+      const k = j ? j - 1 : this.size - 1;
+      const b = this.valid > a ? this.left[k] : 0;
+      const c = this.valid > a ? this.right[k] : 0;
+      if (a < 2) {
+        // At almost zero pre-delay, a centered kernel would require
+        // look-ahead. Keep those two samples causal.
+        x += (b - x) * f;
+        y += (c - y) * f;
+      } else {
+        // Fifth-order, six-tap Lagrange at offsets -2..3. Coefficients
+        // shared by both channels. Integer delays still use a single read.
+        // Reading an old sample after a seek must always yield silence.
+        const size = this.size;
+        const newer = j + 1 === size ? 0 : j + 1;
+        const newest = newer + 1 === size ? 0 : newer + 1;
+        const older = k ? k - 1 : size - 1;
+        const oldest = older ? older - 1 : size - 1;
+        const u = (1 - f) * (2 - f) * (3 - f),
+          v = f * (f + 1) * (f + 2);
+        const a2 = (u * f * (f + 1)) / 120,
+          a1 = (-u * f * (f + 2)) / 24;
+        const center = (u * (f + 1) * (f + 2)) / 12,
+          next = (v * (2 - f) * (3 - f)) / 12;
+        const b1 = (-v * (1 - f) * (3 - f)) / 24,
+          b2 = (v * (1 - f) * (2 - f)) / 120;
+        x = x * center + b * next;
+        y = y * center + c * next;
+        if (this.valid >= a - 2) {
+          x += a2 * (a === 2 ? l : this.left[newest]);
+          y += a2 * (a === 2 ? r : this.right[newest]);
+        }
+        if (this.valid >= a - 1) {
+          x += a1 * this.left[newer];
+          y += a1 * this.right[newer];
+        }
+        if (this.valid >= a + 2) {
+          x += b1 * this.left[older];
+          y += b1 * this.right[older];
+        }
+        if (this.valid >= a + 3) {
+          x += b2 * this.left[oldest];
+          y += b2 * this.right[oldest];
+        }
+      }
+    }
+    this.l = x;
+    this.r = y;
+  }
+  read(l: number, r: number) {
+    const position = this.delay.next();
+    // Integer taps, including zero pre-delay, are common. Keep their
+    // hot path small enough for the worklet JIT to inline in the rack.
+    if (!this.changing && Number.isInteger(position)) {
+      const pos = this.pos - position;
+      const at = pos < 0 ? pos + this.size : pos;
+      this.l = !position ? l : this.valid >= position ? this.left[at] : 0;
+      this.r = !position ? r : this.valid >= position ? this.right[at] : 0;
+      return;
+    }
+    this.tap(position, l, r);
+    if (!this.changing) return;
+    const x = this.l,
+      y = this.r;
+    const t = this.changing-- / this.transition;
+    this.tap(this.prior, l, r);
+    this.l = x + (this.l - x) * t;
+    this.r = y + (this.r - y) * t;
   }
   push(l: number, r: number) {
     this.left[this.pos] = l;
@@ -160,7 +278,7 @@ class Echo {
     private rate: number,
     delay: number,
   ) {
-    this.line = new Delay(Math.ceil(1.5 * rate) + 1, delay);
+    this.line = new Delay(Math.ceil(1.5 * rate) + half, delay);
   }
   reset() {
     this.quiet = this.x = this.y = 0;
@@ -222,8 +340,8 @@ class Room {
     this.configure(fx, 0, automated);
   }
   configure(fx: ResolvedInsert, transition: number, automated: boolean) {
-    const n = Math.round((fx.predelay * this.rate) / 1000);
-    if (!this.predelay && (n || automated)) this.predelay = new Delay(Math.ceil(this.rate * 0.25) + 1, n);
+    const n = (fx.predelay * this.rate) / 1000;
+    if (!this.predelay && (n || automated)) this.predelay = new Delay(Math.ceil(this.rate * 0.25) + half, n);
     this.predelay?.move(n, transition);
     this.setDecay(fx.decay);
   }
@@ -325,7 +443,7 @@ const dbUnit = Math.LN10 / 20;
 const compMix = (f: ResolvedInsert) => (f.enabled && f.compressorOn ? f.blend * 0.01 : 0);
 const echoMix = (f: ResolvedInsert) => (f.enabled && f.echoOn ? f.echo * 0.01 : 0);
 const roomMix = (f: ResolvedInsert) => (f.enabled && f.reverbOn ? f.room * 0.01 : 0);
-const delayTime = (f: ResolvedInsert, rate: number) => Math.max(1, Math.round((f.delayMs * rate) / 1000));
+const delayTime = (f: ResolvedInsert, rate: number) => Math.max(1, (f.delayMs * rate) / 1000);
 export function hasInsert(f: Insert, curves?: Strip['curves']) {
   if (curves) for (const key in curves) if (curves[key]?.length && isInsertParameter(key)) return true;
   for (let i = 0; i < insertIds.length; i++) if (applied(f, insertIds[i])) return true;

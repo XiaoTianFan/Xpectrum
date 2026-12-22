@@ -17,7 +17,8 @@ const { distribution } = await import(
 );
 const rate = 44100;
 const stretch = process.argv.includes('--stretch');
-const seconds = Number(process.env.SECONDS_PER_TRACK || (stretch ? 30 : 240));
+const editing = process.argv.includes('--automation');
+const seconds = Number(process.env.SECONDS_PER_TRACK || (editing ? 20 : stretch ? 30 : 240));
 const settle = Number(process.env.SETTLE_MS || (stretch ? 1500 : 400));
 assert.ok(Number.isInteger(settle) && settle >= 0 && settle <= 60000);
 const runs = Number(process.env.TRIALS || 3);
@@ -27,10 +28,15 @@ assert.ok(runs >= 1 && runs <= 30 && Number.isInteger(runs));
 async function session(file) {
   const p = newProject(),
     library = new Map();
-  p.range = { start: seconds - 4, end: seconds - 3.25 };
+  if (!editing) p.range = { start: seconds - 4, end: seconds - 3.25 };
   for (let i = 0; i < 4; i++) {
     const track = newTrack('audio', i + 1, 'Probe ' + (i + 1), undefined, i);
     track.mix.gain = -15;
+    if (editing && i === 3)
+      track.mix.curves.gain = Array.from({ length: 50000 }, (_, j) => ({
+        time: (j * seconds) / 50000,
+        value: -19 + Math.round(7000 * Math.sin(j * 0.002) + 5000 * Math.sin(j * 0.052)) * 0.001,
+      }));
     p.tracks.unshift(track);
     const clip = newClip(track.id, i, 0);
     if (stretch) clip.warp = movePin(addPin(newWarp(0, seconds), 0.41).edit, 1, seconds * (0.47 - 0.006 * i));
@@ -45,6 +51,62 @@ async function session(file) {
   await writeFile(file, blob.stream());
 }
 
+// Sample the visible value readout once per committed update. Use an
+// in-page pointer stream after a real pointer down, so protocol latency
+// between Playwright and Chromium doesn't limit the input frequency.
+// This reports DOM updates, not display scanout or hardware latency.
+async function editTrial(page, button, file) {
+  await page.getByLabel('Open Xpectrum session').setInputFiles(file);
+  await button('Automation · Probe 4').click();
+  await page.getByLabel('Automation parameter · Probe 4').selectOption('gain');
+  await page.waitForTimeout(settle);
+  await button('Play').click();
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]')?.value) > 0.3);
+  const box = await page.locator('.automation-plot button[data-point]').nth(48).boundingBox();
+  const x = box.x + box.width / 2,
+    y = box.y + box.height / 2;
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.locator('.automation-plot output').waitFor();
+  const readings = await page.evaluate(
+    async ({ x, y }) => {
+      const times = [];
+      const node = document.querySelector('.automation-plot output');
+      const target = document.querySelector('.arrange-scroll');
+      const observer = new MutationObserver(() => times.push(performance.now()));
+      observer.observe(node, { childList: true, characterData: true, subtree: true });
+      for (let i = 1; i <= 110; i++) {
+        await new Promise(requestAnimationFrame);
+        target.dispatchEvent(
+          new PointerEvent('pointermove', {
+            view: window,
+            bubbles: true,
+            pointerId: 1,
+            pointerType: 'mouse',
+            isPrimary: true,
+            buttons: 1,
+            clientX: x,
+            clientY: y + Math.sin(i * 0.55) * 12,
+          }),
+        );
+      }
+      await new Promise(requestAnimationFrame);
+      observer.disconnect();
+      return times.slice(10).map((v, i) => v - times[i + 9]);
+    },
+    { x, y },
+  );
+  await page.mouse.up();
+  await button('Stop').click();
+  readings.sort((a, b) => a - b);
+  assert.ok(readings.length > 40);
+  return {
+    updates: readings.length,
+    p50: readings[Math.floor(readings.length * 0.5)],
+    p95: readings[Math.floor(readings.length * 0.95)],
+  };
+}
+
 async function trial(browser, url, file) {
   const page = await browser.newPage({ viewport: { width: 1536, height: 1024 } });
   const button = (name) => page.getByRole('button', { name, exact: true });
@@ -55,6 +117,7 @@ async function trial(browser, url, file) {
     await button('Audio I/O').click();
     await page.getByLabel('Sample rate').selectOption('48000');
     await button('Apply settings').click();
+    if (editing) return await editTrial(page, button, file);
     await page.evaluate(() => {
       const state = (window.metrics = { start: 0, sounds: [], faders: [] });
       // Measure at the DOM boundary. Driver polling and transferring
@@ -168,41 +231,51 @@ async function trial(browser, url, file) {
   }
 }
 
-test('measure browser Console playback and range render', async (t) => {
-  const tmp = await mkdtemp(join(tmpdir(), 'xpectrum-launch-'));
-  t.after(() => rm(tmp, { force: true, recursive: true }));
-  const file = join(tmp, 'probe.xpectrum');
-  await session(file);
-  const { browser, url } = await distribution(t);
-  const rows = [];
-  console.log(
-    browser.version(),
-    '4 × ' +
-      seconds +
-      ' s mono at 44.1 kHz → 48 kHz' +
-      (stretch ? ' with stretch pins' : '') +
-      '. Play after ' +
-      settle +
-      ' ms. Times in ms',
-  );
-  for (let i = 0; i < runs; i++) {
-    const data = await trial(browser, url, file);
-    console.log(JSON.stringify(data));
-    rows.push(data);
-  }
-  function median(key) {
-    const sorted = rows.flatMap((r) => r[key]).sort((a, b) => a - b);
-    const n = (sorted.length - 1) / 2;
-    return Number(((sorted[Math.floor(n)] + sorted[Math.ceil(n)]) * 0.5).toFixed(2));
-  }
-  console.log(
-    'Medians (ms)',
-    JSON.stringify({
-      restore: median('restore'),
-      firstSound: median('cold'),
-      repeat: median('repeats'),
-      rangeToExportDialog: median('render'),
-      faderToSend: median('faders'),
-    }),
-  );
-});
+test(
+  editing ? 'measure Console automation during playback' : 'measure browser Console playback and range render',
+  async (t) => {
+    const tmp = await mkdtemp(join(tmpdir(), 'xpectrum-launch-'));
+    t.after(() => rm(tmp, { force: true, recursive: true }));
+    const file = join(tmp, 'probe.xpectrum');
+    await session(file);
+    const { browser, url } = await distribution(t);
+    const rows = [];
+    console.log(
+      browser.version(),
+      '4 × ' +
+        seconds +
+        ' s mono at 44.1 kHz → 48 kHz' +
+        (editing ? ' with 50,000 gain points' : stretch ? ' with stretch pins' : '') +
+        '. Play after ' +
+        settle +
+        ' ms. Times in ms',
+    );
+    for (let i = 0; i < runs; i++) {
+      const data = await trial(browser, url, file);
+      console.log(JSON.stringify(data));
+      rows.push(data);
+    }
+    function median(key) {
+      const sorted = rows.flatMap((r) => r[key]).sort((a, b) => a - b);
+      const n = (sorted.length - 1) / 2;
+      return Number(((sorted[Math.floor(n)] + sorted[Math.ceil(n)]) * 0.5).toFixed(2));
+    }
+    if (editing) {
+      console.log(
+        'Readout intervals (ms)',
+        JSON.stringify({ updates: median('updates'), p50: median('p50'), p95: median('p95') }),
+      );
+      return;
+    }
+    console.log(
+      'Medians (ms)',
+      JSON.stringify({
+        restore: median('restore'),
+        firstSound: median('cold'),
+        repeat: median('repeats'),
+        rangeToExportDialog: median('render'),
+        faderToSend: median('faders'),
+      }),
+    );
+  },
+);

@@ -1,8 +1,10 @@
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { regionToPoints } from './automationEdit';
 import { clamp, snapped, maxTime } from '../../lib/console/model';
 import { session, setSession } from '../../lib/console/session';
 import { recordingPhase, seek, transport } from '../../lib/console/transport';
 import { useAppStore } from '../../store';
+import { maxRowHeight } from '../../lib/console/trackLayout';
 import { adjust, desk, type Region } from './desk';
 
 export type Viewport = {
@@ -13,6 +15,11 @@ export type Viewport = {
   extent: number;
   scroller: RefObject<HTMLDivElement>;
 };
+// Playback follows its cursor except while the musician has their
+// hand on the timeline. Otherwise a page turn can move a point, clip or
+// selection underneath a stationary finger. No renders on clock ticks.
+const manipulating = new WeakSet<HTMLElement>();
+export const timelineHeld = (el: HTMLElement) => manipulating.has(el);
 export const editBlocked = () => recordingPhase(transport().phase) || useAppStore.getState().isProcessing;
 export const toTime = (event: { clientX: number }, view: Viewport) => {
   const el = view.scroller.current;
@@ -22,7 +29,7 @@ export const toTime = (event: { clientX: number }, view: Viewport) => {
     view.extent,
   );
 };
-export const maxRowHeight = 400;
+export { maxRowHeight };
 const holdMs = 2000;
 const slop = 6;
 type Touch = { x: number; y: number; target: HTMLElement };
@@ -220,14 +227,26 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
           gesture: undefined,
         });
       if (before && before.library === s.library && before.project.tracks === session().project.tracks)
-        setSession({ track: before.track, selected: before.selected, region: before.region });
+        setSession({
+          track: before.track,
+          selected: before.selected,
+          region: before.region,
+          pointSelection: before.pointSelection,
+          automation: before.automation,
+        });
     };
     const selectAt = (x: number, y: number, free: boolean) => {
       const s = selection;
       if (!s || !s.rows.length) return;
       const at = snapped(toTime({ clientX: x }, now.current.view), session().project, free);
-      const last = s.rows.findIndex((r) => r.getBoundingClientRect().bottom > y);
-      const end = last < 0 ? s.rows.length - 1 : last;
+      let low = 0,
+        high = s.rows.length - 1;
+      while (low < high) {
+        const mid = (low + high) >>> 1;
+        if (s.rows[mid].getBoundingClientRect().bottom <= y) low = mid + 1;
+        else high = mid;
+      }
+      const end = low;
       const tracks = s.edge
         ? s.range.tracks
         : s.rows.slice(Math.min(s.index, end), Math.max(s.index, end) + 1).map((r) => r.dataset.trackId);
@@ -271,7 +290,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
             : range.start
           : snapped(toTime({ clientX: p.x }, now.current.view), session().project, free);
       selection = { id: p.id, x: p.x, y: p.y, time, index, rows, range, edge };
-      setSession({ selected: [], track: p.row.dataset.trackId });
+      setSession({ selected: [], track: p.row.dataset.trackId, pointSelection: undefined });
       suppress = true;
       el.setPointerCapture(p.id);
       if (!edge) selectAt(p.x, p.y, free);
@@ -280,7 +299,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
       if (e.button !== 0 || !(e.target instanceof HTMLElement || e.target instanceof SVGElement)) return;
       const t = e.target;
       if (!pinch) suppress = false;
-      if (t.closest('dialog,.rail-tools,.track-head,.video-head,.automation-colors')) return;
+      if (t.closest('dialog,.rail-tools,.track-head,.video-head,.automation-colors,.point-actions')) return;
       const row = t.closest<HTMLElement>('.arrange-lane')?.closest<HTMLElement>('[data-track-id]');
       const touch = e.pointerType === 'touch';
       if (touch) {
@@ -389,6 +408,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
       if (selection) {
         prevent(e);
         if (e.type === 'pointercancel') setSession({ region: selection.range });
+        else if (!selection.edge && regionToPoints()) adjust({ regionTool: false });
         selection = undefined;
       } else if (p.pan) {
         prevent(e);
@@ -408,7 +428,17 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
         suppress = false;
       }
     };
+    const held = new Set<number>();
+    const holdFollow = (e: PointerEvent) => {
+      held.add(e.pointerId);
+      manipulating.add(el);
+    };
+    const releaseFollow = (e: PointerEvent) => {
+      if (held.delete(e.pointerId) && !held.size) manipulating.delete(el);
+    };
     const clean = () => {
+      held.clear();
+      manipulating.delete(el);
       cancelHold();
       stopScroll();
       pointer = undefined;
@@ -418,6 +448,9 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
       touches.clear();
     };
     el.addEventListener('wheel', wheel, { passive: false, capture: true });
+    el.addEventListener('pointerdown', holdFollow, true);
+    window.addEventListener('pointerup', releaseFollow, true);
+    window.addEventListener('pointercancel', releaseFollow, true);
     el.addEventListener('pointerdown', down, true);
     el.addEventListener('pointermove', move, true);
     el.addEventListener('pointerup', end, true);
@@ -428,6 +461,9 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
     return () => {
       clean();
       el.removeEventListener('wheel', wheel, true);
+      el.removeEventListener('pointerdown', holdFollow, true);
+      window.removeEventListener('pointerup', releaseFollow, true);
+      window.removeEventListener('pointercancel', releaseFollow, true);
       el.removeEventListener('pointerdown', down, true);
       el.removeEventListener('pointermove', move, true);
       el.removeEventListener('pointerup', end, true);

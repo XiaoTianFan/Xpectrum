@@ -58,6 +58,9 @@ export function automationParameters(
       list.push({ ...p, key: p.id, group: 'Instrument', value: p.value(track.instrument.patch), discrete: true });
   return list;
 }
+export function activeParameter(list: AutomationParameter[], requested: string, curves: Record<string, Point[]>) {
+  return list.find((p) => p.key === requested) ?? list.find((p) => curves[p.key]?.length) ?? list[0];
+}
 export function validLane(key: string, points: Point[], track: Pick<Track, 'instrument' | 'sends' | 'kind'>) {
   let range: { min: number; max: number; toggle?: boolean; choices?: readonly string[] } | undefined;
   if (key === 'gain') range = db;

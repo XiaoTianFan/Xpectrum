@@ -709,7 +709,7 @@
   .mixer-scroll {
     scroll-padding-inline-end: calc(var(--strip-width) + 24px);
   }
-  .master-strip {
+  .master-strip:last-child {
     position: sticky;
     right: 0;
     z-index: 2;

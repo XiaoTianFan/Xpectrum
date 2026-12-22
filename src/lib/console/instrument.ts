@@ -778,15 +778,41 @@ export function newInstrument(id?: string): InstrumentState {
   return { patch: { ...(instrumentPresets.find((p) => p.id === id) ?? instrumentPresets[0]).patch }, notes: [] };
 }
 
-const ends = new WeakMap<MidiNote[], number>();
+// Cache immutable take metadata. Editing a note in the middle of a long
+// sequence usually changes neither its end time nor expression budget.
+type NoteSummary = { end: number; ordered: boolean; expressions: number; length: number };
+const summaries = new WeakMap<readonly MidiNote[], NoteSummary>();
+export function noteSummary(notes: readonly MidiNote[]) {
+  const cached = summaries.get(notes);
+  if (cached && cached.length === notes.length) return cached;
+  let end = 0,
+    expressions = 0,
+    ordered = true,
+    last = -1;
+  for (const n of notes) {
+    if (last > n.start) ordered = false;
+    last = n.start;
+    end = Math.max(end, n.start + n.duration);
+    expressions += n.expression?.length ?? 0;
+  }
+  const summary = { end, expressions, ordered, length: notes.length };
+  summaries.set(notes, summary);
+  return summary;
+}
+export function rememberReplacement(notes: MidiNote[], prev: readonly MidiNote[], old: MidiNote, note: MidiNote) {
+  const { end, expressions, ordered } = noteSummary(prev);
+  const nextEnd = note.start + note.duration;
+  if (old.start + old.duration === end && nextEnd < end) return;
+  summaries.set(notes, {
+    ordered,
+    length: notes.length,
+    end: Math.max(end, nextEnd),
+    expressions: expressions - (old.expression?.length ?? 0) + (note.expression?.length ?? 0),
+  });
+}
 export function instrumentEnd(state?: InstrumentState, curves?: InstrumentCurves) {
   if (!state?.notes.length) return 0;
-  let last = ends.get(state.notes);
-  if (last === undefined) {
-    last = 0;
-    for (const n of state.notes) last = Math.max(last, n.start + n.duration);
-    ends.set(state.notes, last);
-  }
+  const last = noteSummary(state.notes).end;
   let release = state.patch.release;
   for (const p of curves?.['synth.release'] ?? []) release = Math.max(release, p.value);
   return last + release / 1000;

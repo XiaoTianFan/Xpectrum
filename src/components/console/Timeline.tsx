@@ -1,3 +1,5 @@
+import { RowEdge, orderKey, orderPointer } from './TrackLayout';
+import { displayedLanes, rowPixels } from '../../lib/console/trackLayout';
 import { StretchLane, StretchToolbar } from './StretchLane';
 import {
   memo,
@@ -41,12 +43,12 @@ import { drag, useSize } from './Controls';
 import { Waveform } from './Waveform';
 import { Action } from './Toolbar';
 
-import { useTimelineGestures, toTime, editBlocked, type Viewport } from './timelineGestures';
+import { useTimelineGestures, timelineHeld, toTime, editBlocked, type Viewport } from './timelineGestures';
 import { AutomationLane, ParameterPicker } from './AutomationLane';
 import { ArrangeBadge, TrackViews, DrawingTools, type LaneSize } from './TimelineTools';
 import { AddTracks } from './AddTracks';
 import { RailDivider, railLimits } from './RailDivider';
-import { VideoLanes } from './VideoLanes';
+import { VideoRow } from './VideoLanes';
 import { MidiLane } from './PianoRoll';
 import { automate, showPiano } from './desk';
 import { useMixerTime } from './mixerClock';
@@ -193,7 +195,7 @@ function Playhead({ view }: { view: Viewport }) {
       if (!element || !container) return;
       const x = view.scale * s.seconds;
       element.style.transform = 'translate3d(' + x + 'px,0,0)';
-      if (desk().follow && (s.phase === 'playing' || s.phase === 'recording')) {
+      if (desk().follow && !timelineHeld(container) && (s.phase === 'playing' || s.phase === 'recording')) {
         // onScroll maintains this value. Reading layout after moving the
         // ruler and playhead forces a style flush on every clock message.
         const delta = x - desk().offset;
@@ -209,7 +211,7 @@ function Playhead({ view }: { view: Viewport }) {
 // Present overlapping takes on their own rows. A short crossfade can
 // still share one row. The inspector can reach every clip even when a
 // pathological stack exceeds the number of rows we can sensibly draw.
-type Layers = { clips: { clip: Clip; row: number; end: number }[]; ends: number[] };
+type Layers = { clips: { clip: Clip; row: number; end: number; latest: number }[]; ends: number[] };
 function clipRows(clips: Clip[], lib: Library) {
   const tracks = new Map<string, Layers>();
   let endTime = 0;
@@ -219,7 +221,7 @@ function clipRows(clips: Clip[], lib: Library) {
     endTime = Math.max(endTime, end);
     let row = group.ends.findIndex((t) => t <= clip.start + Math.min(0.1, clip.fadeIn) + 1e-7);
     if (row < 0) row = Math.min(15, group.ends.length);
-    group.clips.push({ clip, row, end });
+    group.clips.push({ clip, row, end, latest: Math.max(end, group.clips.at(-1)?.latest ?? 0) });
     group.ends[row] = end;
     tracks.set(clip.track, group);
   }
@@ -407,7 +409,17 @@ const LaneClips = memo(function LaneClips({
   const start = (view.offset - 256) / view.scale;
   const stop = (view.offset + view.visible + 256) / view.scale;
   const visible = [];
-  for (const { clip, row, end } of layer.clips) {
+  // Prefix maxima keep long overlapping takes visible without linearly
+  // walking every cut before the viewport at high horizontal zoom.
+  let low = 0,
+    high = layer.clips.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (layer.clips[mid].latest < start) low = mid + 1;
+    else high = mid;
+  }
+  for (let i = low; i < layer.clips.length; i++) {
+    const { clip, row, end } = layer.clips[i];
     if (clip.start > stop) break;
     if (end < start) continue;
     visible.push(
@@ -491,8 +503,14 @@ const TrackHeader = memo(function TrackHeader({
   narrow,
   mode,
   target,
+  base,
+  size,
+  min,
 }: {
   t: Track;
+  base: number;
+  min: number;
+  size: number;
   index: number;
   visible: boolean;
   narrow: boolean;
@@ -503,14 +521,22 @@ const TrackHeader = memo(function TrackHeader({
   return (
     <div
       className={'track-head' + (selected ? ' focused' : '')}
+      onPointerDown={(e) => orderPointer(e, t.id, t.name, 'tracks')}
+      onKeyDown={(e) => {
+        if ((e.target as Element).matches('.track-name,.arrange-badge')) orderKey(e, t.id, 'tracks');
+      }}
       onClick={(e) => {
         if (!(e.target as Element).closest('button,select,dialog')) setSession({ track: t.id, selected: [] });
       }}
     >
+      {visible && <RowEdge id={t.id} size={size} min={min} base={base} name={t.name} />}
       {narrow && visible ? <ArrangeBadge track={t} index={index} mode={mode} /> : <span>{index + 1}</span>}
       <button
         className="track-name"
-        title={t.name + (t.instrument ? ' · Open piano roll' : ' · Open in Editor')}
+        aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+        title={
+          t.name + (t.instrument ? ' · Open piano roll' : ' · Open in Editor') + ' · Drag to reorder or use Alt + ↑ / ↓'
+        }
         onClick={() => {
           if (t.instrument) showPiano(t.id);
           else if (t.kind !== 'audio') void editOutput(t.id);
@@ -620,6 +646,130 @@ function LiveClip({ view, lane = '' }: { view: Viewport; lane?: string }) {
   ) : null;
 }
 
+// A pointer event in one lane must not rebuild the contents of every
+// other track. Off-screen rows retain a header and their exact geometry.
+type RowProps = {
+  t: Track;
+  i: number;
+  rowSize: number;
+  rowHeight: number;
+  min: number;
+  narrow: boolean;
+  parameter?: string;
+  mode: TrackView;
+  layer?: Layers;
+  view?: Viewport;
+  lib: Library;
+  active: Set<string>;
+  selectedClip?: string;
+  stretchClip?: string;
+  live?: boolean;
+  dropping: boolean;
+  region?: Project['range'];
+  onDrag?: (v: boolean) => void;
+};
+const TrackRow = memo(function TrackRow({
+  t,
+  i,
+  rowSize,
+  rowHeight,
+  min,
+  narrow,
+  parameter,
+  mode,
+  layer,
+  view,
+  lib,
+  active,
+  selectedClip,
+  stretchClip,
+  live,
+  dropping,
+  region,
+  onDrag,
+}: RowProps) {
+  const visibleRow = !!view;
+  const rows = layer?.ends.length ?? 1;
+  const edited = editedSource(t, lib);
+  const target =
+    mode === 'stretch' && layer
+      ? (
+          layer.clips.find((item) => item.clip.id === selectedClip) ??
+          layer.clips.find((item) => item.clip.id === stretchClip) ??
+          layer.clips[0]
+        )?.clip
+      : undefined;
+  return (
+    <div
+      data-track-id={t.id}
+      data-view={mode}
+      data-recording={live}
+      data-audio-lane={t.kind === 'audio' ? t.id : undefined}
+      className={'arrange-row' + (rowSize < 62 ? ' short-lanes' : '')}
+      style={{ '--strip': t.color, height: rowSize } as CSSProperties}
+    >
+      <TrackHeader
+        base={rowHeight}
+        size={rowSize}
+        min={min}
+        t={t}
+        index={i}
+        narrow={narrow}
+        visible={visibleRow}
+        mode={mode}
+        target={target}
+      />
+      <div
+        className="arrange-lane"
+        data-drop={dropping}
+        onPointerDown={(e) => {
+          if (!view || editBlocked() || e.button !== 0) return;
+          setSession({ region: undefined, selected: [], track: t.id });
+          seek(snapped(toTime(e, view), session().project, e.shiftKey));
+        }}
+      >
+        {visibleRow && (
+          <>
+            {layer && <LaneClips layer={layer} lib={lib} color={t.color} view={view} active={active} onDrag={onDrag} />}
+            {t.instrument && (
+              <MidiLane
+                track={t}
+                scale={view.scale}
+                origin={view.offset / view.scale}
+                width={view.visible}
+                open={() => showPiano(t.id)}
+              />
+            )}
+            {t.kind !== 'audio' && !t.instrument && mode === 'arrange' && (
+              <button
+                className="lane-label"
+                onPointerDown={(e) => e.stopPropagation()}
+                onClick={() => automate(t.id, parameter)}
+              >
+                {edited ? 'Edited output' : 'Live ' + t.kind} · Automation <ChevronRight size={14} />
+              </button>
+            )}
+            {mode === 'stretch' && (
+              <StretchLane track={t} lib={lib} view={view} clips={layer?.clips} rows={rows} onDrag={onDrag} />
+            )}
+            {mode === 'automation' && <AutomationLane track={t} kind={parameter} view={view} />}
+            {region && (
+              <div
+                className="edit-region"
+                style={{ left: region.start * view.scale, width: (region.end - region.start) * view.scale }}
+              >
+                <i data-region-edge="start" />
+                <i data-region-edge="end" />
+              </div>
+            )}
+            {live && <LiveClip view={view} lane={t.id} />}
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void }) {
   const [scroller, { width, height }] = useSize<HTMLDivElement>();
   // Keep every lane's geometry and name in the DOM for hit testing, focus,
@@ -644,6 +794,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
   const region = useConsole((s) => s.region);
   const automation = useConsole((s) => s.automation);
   const laneTools = useConsole((s) => s.laneTools);
+  const resizing = useDesk((s) => s.rowResize);
   const selected = useConsole((s) => s.selected);
   const active = useMemo(() => new Set(selected), [selected]);
   const duration = useConsole((s) => s.duration);
@@ -691,10 +842,15 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
   );
   const onDrag = useCallback((dragging: boolean) => hold(dragging ? scale : null), [scale]);
   const step = tickSpacing(scale, grid, project.bpm, project.beats);
-  const visibleTracks = project.tracks.filter((t) => t.kind === 'audio' || t.kind === 'instrument' || showOutputs);
-  const lanes =
-    (project.videos?.length ?? 0) + visibleTracks.length + (recording?.targets.some((t) => !t.lane) ? 1 : 0);
-  const emptyState = !lanes ? 'empty' : lanes === 1 && visibleTracks[0]?.kind === 'master' ? 'master' : undefined;
+  const visibleTracks = displayedLanes(project).filter(
+    (t) => !('kind' in t) || t.kind === 'audio' || t.kind === 'instrument' || showOutputs,
+  );
+  const lanes = visibleTracks.length + (recording?.targets.some((t) => !t.lane) ? 1 : 0);
+  const emptyState = !lanes
+    ? 'empty'
+    : lanes === 1 && visibleTracks[0] && 'kind' in visibleTracks[0] && visibleTracks[0].kind === 'master'
+      ? 'master'
+      : undefined;
   // Expanded controls change their own lane's minimum, without changing
   // the height or editing mode of every other track in a dense project.
   const contentHeight = height - (width <= 540 ? 39 : 44);
@@ -717,7 +873,8 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
     if (lane.top < top || lane.height > area.bottom - top) list.scrollTop += lane.top - top;
     else if (lane.bottom > area.bottom) list.scrollTop += lane.bottom - area.bottom;
   }, [recording, height, scroller]);
-  let top = 44 + (project.videos?.length ?? 0) * rowHeight;
+  let top = width <= 540 ? 39 : 44;
+  let stripIndex = 0;
   const gridSize = { '--step': step * scale + 'px' } as CSSProperties;
   const vars = {
     '--rail': rail + 'px',
@@ -755,11 +912,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
           if (e.currentTarget.scrollLeft !== desk().offset) adjust({ offset: e.currentTarget.scrollLeft });
         }}
       >
-        <div
-          className={'arrange-content' + (rowHeight < 62 ? ' short-lanes' : '')}
-          data-empty={emptyState}
-          style={vars}
-        >
+        <div className="arrange-content" data-empty={emptyState} style={vars}>
           <div className="ruler-row" style={gridSize}>
             <div className="rail-tools">
               <AddTracks />
@@ -817,93 +970,60 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
               </span>
             </div>
           )}
-          <VideoLanes view={view} rowHeight={rowHeight} onDrag={onDrag} />
-          {visibleTracks.map((t, i) => {
+          {visibleTracks.map((t) => {
+            if (!('kind' in t)) {
+              const media = lib.get(t.source);
+              if (!media) return null;
+              const size = resizing?.id === t.source ? resizing.height : rowPixels(rowHeight, t.heightScale, minimum);
+              top += size;
+              return (
+                <VideoRow
+                  key={t.source}
+                  lane={t}
+                  media={media}
+                  view={view}
+                  rowHeight={size}
+                  base={rowHeight}
+                  minimum={minimum}
+                  onDrag={onDrag}
+                />
+              );
+            }
+            const i = stripIndex++;
             const layer = layers.get(t.id);
             const rows = layer?.ends.length ?? 1;
             const live = recording?.targets.some((v) => v.lane === t.id);
             const mode = trackView(t, laneTools);
-            const rowSize = Math.max(rowHeight, rows * (mode === 'stretch' ? 66 : 41), mode === 'arrange' ? 0 : 90);
+            const min = Math.max(minimum, rows * (mode === 'stretch' ? 66 : 41), mode === 'arrange' ? 0 : 90);
+            const rowSize =
+              resizing?.id === t.id
+                ? Math.max(min, resizing.height)
+                : rowPixels(rowHeight, project.trackSizes?.[t.id], min);
             const visibleRow =
               !windowed || live || focus === t.id || (top + rowSize >= pageTop - 160 && top <= pageTop + height + 288);
             top += rowSize;
-            const edited = editedSource(t, lib);
-            const target =
-              mode === 'stretch' && layer
-                ? (
-                    layer.clips.find((item) => item.clip.id === selected[0]) ??
-                    layer.clips.find((item) => item.clip.id === laneTools[t.id]?.stretchClip) ??
-                    layer.clips[0]
-                  )?.clip
-                : undefined;
             return (
-              <div
+              <TrackRow
                 key={t.id}
-                data-track-id={t.id}
-                data-view={mode}
-                data-recording={live}
-                data-audio-lane={t.kind === 'audio' ? t.id : undefined}
-                className="arrange-row"
-                style={{ '--strip': t.color, height: rowSize } as CSSProperties}
-              >
-                <TrackHeader t={t} index={i} narrow={rail < 176} visible={visibleRow} mode={mode} target={target} />
-                <div
-                  className="arrange-lane"
-                  data-drop={!!drop?.lane && drop.lane === t.id}
-                  onPointerDown={(e) => {
-                    if (editBlocked() || e.button !== 0) return;
-                    setSession({ region: undefined, selected: [], track: t.id });
-                    seek(snapped(toTime(e, view), project, e.shiftKey));
-                  }}
-                >
-                  {visibleRow && (
-                    <>
-                      {layer && (
-                        <LaneClips
-                          layer={layer}
-                          lib={lib}
-                          color={t.color}
-                          view={view}
-                          active={active}
-                          onDrag={onDrag}
-                        />
-                      )}
-                      {t.instrument && (
-                        <MidiLane
-                          track={t}
-                          scale={view.scale}
-                          origin={offset / view.scale}
-                          width={visible}
-                          open={() => showPiano(t.id)}
-                        />
-                      )}
-                      {t.kind !== 'audio' && !t.instrument && mode === 'arrange' && (
-                        <button
-                          className="lane-label"
-                          onPointerDown={(e) => e.stopPropagation()}
-                          onClick={() => automate(t.id, automation[t.id])}
-                        >
-                          {edited ? 'Edited output' : 'Live ' + t.kind} · Automation <ChevronRight size={14} />
-                        </button>
-                      )}
-                      {mode === 'stretch' && (
-                        <StretchLane track={t} lib={lib} view={view} clips={layer?.clips} rows={rows} onDrag={onDrag} />
-                      )}
-                      {mode === 'automation' && <AutomationLane track={t} kind={automation[t.id]} view={view} />}
-                      {region?.tracks.includes(t.id) && (
-                        <div
-                          className="edit-region"
-                          style={{ left: region.start * scale, width: (region.end - region.start) * scale }}
-                        >
-                          <i data-region-edge="start" />
-                          <i data-region-edge="end" />
-                        </div>
-                      )}
-                      {live && <LiveClip view={view} lane={t.id} />}
-                    </>
-                  )}
-                </div>
-              </div>
+                t={t}
+                i={i}
+                rowSize={rowSize}
+                rowHeight={rowHeight}
+                min={min}
+                narrow={rail < 176}
+                parameter={automation[t.id]}
+                mode={mode}
+                layer={layer}
+                view={visibleRow ? view : undefined}
+                lib={lib}
+                active={active}
+                selectedClip={mode === 'stretch' ? selected[0] : undefined}
+                stretchClip={laneTools[t.id]?.stretchClip}
+                live={live}
+                dropping={drop?.lane === t.id}
+                region={region?.tracks.includes(t.id) ? region : undefined}
+                onDrag={visibleRow ? onDrag : undefined}
+              />
             );
           })}
           {recording?.targets.some((t) => !t.lane) && (

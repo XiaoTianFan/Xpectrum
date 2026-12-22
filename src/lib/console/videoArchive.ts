@@ -9,6 +9,7 @@ export const videoLanesSchema = z
     z
       .object({
         source: z.int().min(0).max(65535),
+        heightScale: z.number().min(0.1).max(8).optional(),
         start: seconds,
         offset: seconds,
         duration: seconds.positive(),

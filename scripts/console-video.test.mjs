@@ -180,6 +180,16 @@ test('video lanes remain independent through adding, undo, switching soundtracks
   await picture(2);
   await button('Undo · Remove audio').click();
   assert.equal(await audio.count(), 2);
+  // A picture can sit immediately above the matching sound, without
+  // gaining its own audio strip or changing which movie is playing.
+  await lanes.nth(1).locator('.video-head').press('Alt+ArrowDown');
+  const layout = () =>
+    page
+      .locator('.arrange-row')
+      .evaluateAll((ns) => ns.map((n) => (n.hasAttribute('data-video-lane') ? 'video' : 'audio')));
+  assert.deepEqual(await layout(), ['video', 'audio', 'video', 'audio', 'audio']);
+  await lanes.nth(1).locator('.row-edge').press('ArrowDown');
+  await picture(2);
   await button('Open another').click();
   await button('Save session').click();
   const download = page.waitForEvent('download');
@@ -200,6 +210,8 @@ test('video lanes remain independent through adding, undo, switching soundtracks
   await button('Open another').click();
   await pick('Open session', { name: 'Video.xpectrum', mimeType: 'application/octet-stream', buffer: data });
   await lanes.nth(1).waitFor();
+  assert.deepEqual(await layout(), ['video', 'audio', 'video', 'audio', 'audio']);
+  assert.ok((await lanes.nth(1).boundingBox()).height > (await lanes.first().boundingBox()).height);
   assert.equal(await page.locator('.picture-window').count(), 0);
   const relink = async (file) => {
     const chooser = page.waitForEvent('filechooser');

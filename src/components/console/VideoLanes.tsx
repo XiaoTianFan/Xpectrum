@@ -1,9 +1,10 @@
 import { memo, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
+import { RowEdge, orderKey, orderPointer } from './TrackLayout';
 import { FileVideo, MonitorPlay, VideoOff } from 'lucide-react';
 import { useAppStore } from '../../store';
 import type { VideoSource } from '../../lib/importAudio';
 import { clamp, snapped, timecode, type Media } from '../../lib/console/model';
-import { commit, session, useConsole } from '../../lib/console/session';
+import { commit, session } from '../../lib/console/session';
 import { seek, stopConsole, transport } from '../../lib/console/transport';
 import { adjustVideo, enableVideo, type VideoLane, type VideoEdge } from '../../lib/console/video';
 import { drawFilmstrip, pictureRatio } from '../../lib/console/filmstrip';
@@ -11,7 +12,7 @@ import { drag } from './Controls';
 import { editBlocked, toTime, type Viewport } from './timelineGestures';
 import './videoLanes.css';
 
-type Props = { view: Viewport; rowHeight: number; onDrag?: (moving: boolean) => void };
+type Props = { view: Viewport; rowHeight: number; minimum: number; onDrag?: (moving: boolean) => void };
 
 // A single canvas per visible row. Clip the backing store to viewport tiles
 // so the highest zoom never allocates a timeline-sized texture.
@@ -125,7 +126,15 @@ async function relink(lane: VideoLane, media: Media, file: File) {
   }
 }
 
-function VideoRow({ lane, media, view, rowHeight, onDrag }: Props & { key?: number; lane: VideoLane; media: Media }) {
+export function VideoRow({
+  lane,
+  media,
+  view,
+  rowHeight,
+  base,
+  minimum,
+  onDrag,
+}: Props & { base: number; key?: number; lane: VideoLane; media: Media }) {
   const input = useRef<HTMLInputElement>(null);
   const moved = useRef(false);
   const [linking, setLinking] = useState(false);
@@ -221,23 +230,28 @@ function VideoRow({ lane, media, view, rowHeight, onDrag }: Props & { key?: numb
   }
   return (
     <div
-      className="arrange-row"
+      className={'arrange-row' + (rowHeight < 62 ? ' short-lanes' : '')}
       data-video-lane={lane.source}
       data-video-enabled={active}
       style={{ '--strip': media.color, height: rowHeight } as CSSProperties}
     >
-      <button
-        className="track-head video-head"
-        aria-label={title}
-        aria-pressed={active}
-        disabled={linking}
-        title={title}
-        onClick={toggle}
-      >
-        {active ? <MonitorPlay size={20} /> : media.video ? <VideoOff size={19} /> : <FileVideo size={19} />}
-        <b>{media.name}</b>
-        <small>{linking ? 'Linking…' : label}</small>
-      </button>
+      <div className="track-head video-rail">
+        <RowEdge id={lane.source} name={media.name} size={rowHeight} base={base} min={minimum} />
+        <button
+          className="video-head"
+          onPointerDown={(e) => orderPointer(e, lane.source, media.name, 'video')}
+          onKeyDown={(e) => orderKey(e, lane.source, 'video')}
+          aria-label={title}
+          aria-pressed={active}
+          disabled={linking}
+          title={title}
+          onClick={toggle}
+        >
+          {active ? <MonitorPlay size={20} /> : media.video ? <VideoOff size={19} /> : <FileVideo size={19} />}
+          <b>{media.name}</b>
+          <small>{linking ? 'Linking…' : label}</small>
+        </button>
+      </div>
       <div
         className="arrange-lane"
         onClick={(e) => {
@@ -299,16 +313,5 @@ function VideoRow({ lane, media, view, rowHeight, onDrag }: Props & { key?: numb
         )}
       </div>
     </div>
-  );
-}
-
-export function VideoLanes(props: Props) {
-  const lanes = useConsole((s) => s.project.videos);
-  const library = useConsole((s) => s.library);
-  return (
-    lanes?.map((lane) => {
-      const media = library.get(lane.source);
-      return media ? <VideoRow key={lane.source} lane={lane} media={media} {...props} /> : null;
-    }) ?? null
   );
 }

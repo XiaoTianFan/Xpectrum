@@ -5,6 +5,7 @@ import type { VideoSource } from '../importAudio';
 import { buildPlan, planChanges, sessionPlan } from './graph';
 import { ConsoleProcessor, type Event } from './processor';
 import { maxTime, newClip, newProject, newTrack, type Library } from './model';
+import { displayedLanes, displayedTracks, moveLane, resizeLane } from './trackLayout';
 import { archive, mixerTemplate } from './project';
 import { addVideo, adjustVideo, enableVideo, removeVideo, videoCursor } from './video';
 import { openLinkedVideo, videoLanesSchema } from './videoArchive';
@@ -79,6 +80,21 @@ function fixture() {
   project.clips.push(newClip(track.id, 4));
   return { project, library };
 }
+
+test('picture placement can cross an audio header without changing the playback graph or strip numbering', () => {
+  const { project, library } = fixture();
+  const plan = sessionPlan(project, library, 48000);
+  const t = project.tracks[0];
+  const sorted = resizeLane(moveLane(project, 4, t.id, true), 4, 1.5);
+  assert.deepEqual(displayedLanes(sorted), [t, sorted.videos[0], project.tracks[1]]);
+  assert.equal(sorted.videos[0].heightScale, 1.5);
+  assert.equal(sessionPlan(sorted, library, 48000), plan);
+  assert.deepEqual(displayedTracks(sorted), project.tracks);
+  const extra = addVideo(sorted, 9, source, 1, 0);
+  assert.deepEqual(extra.trackOrder, [t.id, 4, 9, 'master']);
+  assert.deepEqual(removeVideo(extra, 4).trackOrder, [t.id, 9, 'master']);
+  assert.deepEqual(mixerTemplate(extra).trackOrder, [t.id, 'master']);
+});
 
 test('only the listening plan includes the enabled picture tail, including a loop crossing audio end', () => {
   const { project, library } = fixture();

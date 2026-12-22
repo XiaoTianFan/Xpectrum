@@ -1,40 +1,31 @@
 import { memo, useLayoutEffect, useRef, useState, useMemo, type PointerEvent } from 'react';
-import {
-  clamp,
-  snapped,
-  stripFor,
-  timecode,
-  valueAt,
-  withPoint,
-  type Point,
-  type Track,
-} from '../../lib/console/model';
+import { clamp, stripFor, timecode, valueAt, type Point, type Track } from '../../lib/console/model';
 import {
   automationParameters,
   fraction,
-  parameterAt,
+  activeParameter,
   parameterLabel,
   type AutomationParameter,
 } from '../../lib/console/automation';
-import { editCurve, toggleAt, visibleCurve } from '../../lib/console/curveEdit';
+import { ArrowDown, ArrowUp, MoveVertical, Trash2, X } from 'lucide-react';
+import { selectedSpan } from '../../lib/console/curveSelection';
+import { firstPoint, toggleAt, visibleCurve } from '../../lib/console/curveEdit';
 import { useShallow } from 'zustand/react/shallow';
-import { mix, session, setSession, useConsole } from '../../lib/console/session';
+import { setSession, useConsole } from '../../lib/console/session';
 import { transport, useTransport } from '../../lib/console/transport';
 import { adjust, inspect } from './desk';
-import { drag } from './Controls';
+import { focusPoints, pointAction } from './automationEdit';
+import { automationGesture } from './automationGesture';
+import { tapAfterDrag } from './Controls';
 import { DrawingTools } from './TimelineTools';
-import { editBlocked, toTime, type Viewport } from './timelineGestures';
+import type { Viewport } from './timelineGestures';
 
 const pointValue = (p: AutomationParameter, points: Point[], time: number) =>
   (p.toggle || p.discrete || p.choices ? toggleAt : valueAt)(points, time, p.value);
 
 function selectParameter(id: string, key: string) {
-  setSession((s) => ({ track: id, automation: { ...s.automation, [id]: key } }));
+  setSession((s) => ({ track: id, pointSelection: undefined, automation: { ...s.automation, [id]: key } }));
   adjust({ regionTool: false });
-}
-
-function activeParameter(list: AutomationParameter[], requested: string, curves: Record<string, Point[]>) {
-  return list.find((p) => p.key === requested) ?? list.find((p) => curves[p.key]?.length) ?? list[0];
 }
 
 // Assign hues before putting the active curve last in paint order. Swapping
@@ -46,11 +37,13 @@ function curveColor(index: number, active: boolean) {
   return 'hsl(' + hue + ' ' + saturation + '% ' + (active ? '34%' : '38%') + ')';
 }
 function curvePoints(p: AutomationParameter, plot: Point[], view: Viewport) {
-  const y = (value: number) => 100 - 100 * fraction(p, value);
+  // Keep fractional pixels without feeding the SVG parser 17 digits for
+  // every coordinate. Only display positions are rounded.
+  const y = (value: number) => Math.round((1 - fraction(p, value)) * 10000) / 100;
   let last = plot[0]?.value ?? p.value;
   const path = ['M -16 ' + y(last)];
   for (const point of plot) {
-    const left = point.time * view.scale - view.offset;
+    const left = Math.round((point.time * view.scale - view.offset) * 16) / 16;
     if (p.toggle || p.discrete || p.choices) path.push('L ' + left + ' ' + y(last));
     path.push('L ' + left + ' ' + y(point.value));
     last = point.value;
@@ -140,7 +133,7 @@ export function ParameterPicker({ track }: { track: Track }) {
           </optgroup>
         ))}
       </select>
-      <DrawingTools track={track} />
+      <DrawingTools track={track} automation />
       <button
         title={'Edit points · ' + track.name}
         aria-label={'Edit points · ' + track.name}
@@ -196,47 +189,29 @@ export const AutomationLane = memo(function AutomationLane({
   const [dragging, setDragging] = useState<Point>();
   const y = (v: number) => 100 - fraction(p, v) * 100;
   const x = (time: number) => time * scale - offset;
-  const change = (next: Point[], gesture?: string) => {
-    if (next === points || next.length > 50000) return;
-    const curves = { ...strip.curves, [p.key]: next };
-    if (!next.length && p.key !== 'gain' && p.key !== 'pan') delete curves[p.key];
-    mix(track.id, { curves }, gesture);
-  };
-  function begin(e: PointerEvent<HTMLDivElement>) {
-    if (e.button || !e.isPrimary || editBlocked()) return;
-    setSession({ track: track.id, selected: [] });
-    const rect = e.currentTarget.querySelector('.automation-plot').getBoundingClientRect();
-    const hit = Number((e.target as HTMLElement).dataset.point ?? -1);
-    const mode = e.altKey ? 'erase' : (session().laneTools[track.id]?.drawing ?? 'point');
-    if (e.altKey && hit >= 0) {
-      e.stopPropagation();
-      change(points.filter((_, i) => i !== hit));
-      return;
-    }
-    const pointer = (event: Pick<PointerEvent, 'clientX' | 'clientY' | 'shiftKey'>): Point => ({
-      time: snapped(toTime(event, view), session().project, event.shiftKey),
-      value: parameterAt(p, 1 - (event.clientY - rect.top) / Math.max(1, rect.height)),
-    });
-    const start = pointer(e);
-    const path: Point[] = [];
-    let next = points;
-    const put = (event: Point) => {
-      const source = mode === 'point' || mode === 'line' ? points : next;
-      next = editCurve(source, path, mode, hit, start, event, 1 / scale);
-      if (next !== source) change(next, 'timeline');
-      setDragging(event);
-    };
-    if (hit < 0 || mode !== 'point') put(start);
-    else setDragging(points[hit]);
-    drag(
-      e,
-      (ev) => put(pointer(ev)),
-      () => setDragging(undefined),
-      view.scroller.current,
-    );
-  }
+  const selected = useConsole((s) =>
+    s.pointSelection?.track === track.id && s.pointSelection.key === p.key ? s.pointSelection : undefined,
+  );
+  const selection = selected && selectedSpan(points, selected);
+  const select = (time: number) => focusPoints({ track: track.id, key: p.key, start: time, end: time });
+  const inRange = (i: number) => !!selection && i >= selection.first && i < selection.end;
+  const begin = (e: PointerEvent<HTMLElement>) => automationGesture(e, track.id, p, points, handles, view, setDragging);
   const { plot, handles } = visibleCurve(points, (offset - 16) / scale, (offset + visible + 16) / scale, scale);
+  // A keyboard or range selection may contain a point skipped at this
+  // zoom. Keep both ends operable, even when thousands share the viewport.
+  if (selection?.count)
+    for (const i of [selection.first, selection.end - 1]) {
+      const point = points[i];
+      if (x(point.time) < -10 || x(point.time) >= visible + 10) continue;
+      if (!handles.includes(i)) handles.push(i);
+      const at = firstPoint(plot, point.time);
+      if (plot[at] !== point) plot.splice(at, 0, point);
+    }
   const path = curvePoints(p, plot, view);
+  const left = selected ? x(selected.start) : 0;
+  const right = selected ? x(selected.end) : 0;
+  const rangeLeft = Math.max(-10, Math.min(left, (left + right) / 2 - 8));
+  const rangeRight = Math.min(visible + 10, Math.max(right, (left + right) / 2 + 8));
   return (
     <div
       className="automation-lane"
@@ -249,6 +224,65 @@ export const AutomationLane = memo(function AutomationLane({
         data-multiple={!!others.length}
         style={{ left: offset + 5, width: Math.max(0, visible - 10) }}
       >
+        {selection && (
+          <div
+            className="point-actions"
+            role="group"
+            aria-label="Automation selection"
+            onPointerDown={(e) => e.stopPropagation()}
+          >
+            <button
+              className="point-grip"
+              data-move-points=""
+              disabled={!selection.count}
+              onPointerDown={begin}
+              title="Drag up or down · Shift for fine control"
+              aria-label={
+                selection.count === 1
+                  ? 'Move selected point vertically'
+                  : 'Move ' + selection.count + ' selected points vertically'
+              }
+            >
+              <MoveVertical size={13} />
+              {selection.count}
+            </button>
+            <button
+              onTouchStart={tapAfterDrag}
+              disabled={!selection.count}
+              aria-label="Raise selected points"
+              title="Raise · ↑"
+              onClick={(e) => pointAction('arrowup', e.shiftKey)}
+            >
+              <ArrowUp size={15} />
+            </button>
+            <button
+              onTouchStart={tapAfterDrag}
+              disabled={!selection.count}
+              aria-label="Lower selected points"
+              title="Lower · ↓"
+              onClick={(e) => pointAction('arrowdown', e.shiftKey)}
+            >
+              <ArrowDown size={15} />
+            </button>
+            <button
+              onTouchStart={tapAfterDrag}
+              disabled={!selection.count}
+              aria-label="Delete selected points"
+              title="Delete selected points"
+              onClick={() => pointAction('delete')}
+            >
+              <Trash2 size={14} />
+            </button>
+            <button
+              onTouchStart={tapAfterDrag}
+              aria-label="Clear point selection"
+              title="Deselect · Esc"
+              onClick={() => setSession({ pointSelection: undefined })}
+            >
+              <X size={16} />
+            </button>
+          </div>
+        )}
         <Reading parameter={p} points={points} />
         {others.length > 0 && (
           <div
@@ -275,7 +309,18 @@ export const AutomationLane = memo(function AutomationLane({
           </div>
         )}
       </div>
-      <div className="automation-plot" style={{ left: offset, width: visible }}>
+      {selected && rangeRight > rangeLeft && (
+        <div
+          className="point-band"
+          style={{ left: offset + rangeLeft, width: rangeRight - rangeLeft }}
+          title={selection.count ? 'Drag vertically to adjust the selection' : 'No points in this range'}
+        />
+      )}
+      <div
+        className="automation-plot"
+        data-dense={handles.length > visible / 18}
+        style={{ left: offset, width: visible }}
+      >
         <svg viewBox={'0 0 ' + visible + ' 100'} preserveAspectRatio="none" aria-hidden="true">
           <line
             x1="0"
@@ -302,38 +347,30 @@ export const AutomationLane = memo(function AutomationLane({
         </svg>
         {handles.map((i) => {
           const point = points[i];
-          const remove = () => change(points.filter((_, j) => j !== i));
           return (
             <button
               data-point={i}
               key={i}
-              aria-label={'Remove ' + p.key + ' point ' + (i + 1)}
+              aria-label={'Select ' + p.key + ' point ' + (i + 1)}
+              aria-pressed={inRange(i)}
               title={timecode(point.time, true) + ' · ' + parameterLabel(p, point.value) + ' · Alt-click to remove'}
               style={{ left: x(point.time), top: y(point.value) + '%' }}
               onClick={(e) => {
-                if (!e.detail) remove();
+                if (!e.detail) select(point.time);
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Delete' || e.key === 'Backspace') {
-                  e.preventDefault();
-                  remove();
-                  return;
-                }
-                if (!['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+                if (e.altKey || e.ctrlKey || e.metaKey) return;
+                if (!['Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
                 e.preventDefault();
-                const bump = e.shiftKey ? 10 : 1;
-                const dt = ((+(e.key === 'ArrowRight') - +(e.key === 'ArrowLeft')) * bump) / scale;
-                const dv = (+(e.key === 'ArrowUp') - +(e.key === 'ArrowDown')) * p.step * bump;
-                change(
-                  withPoint(
-                    points,
-                    {
-                      time: clamp(point.time + dt, 0, view.extent),
-                      value: clamp(+(point.value + dv).toFixed(6), p.min, p.max),
-                    },
-                    i,
-                  ),
-                );
+                e.stopPropagation();
+                if (!inRange(i)) select(point.time);
+                if (e.key === 'Delete' || e.key === 'Backspace') pointAction('delete');
+                else
+                  pointAction(
+                    e.key.toLowerCase() as 'arrowup' | 'arrowdown' | 'arrowleft' | 'arrowright',
+                    e.shiftKey,
+                    1 / view.scale,
+                  );
               }}
             />
           );

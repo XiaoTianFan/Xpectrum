@@ -5,7 +5,7 @@
 import workletUrl from './audio.worklet.ts?worker&url';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from '../audioSession';
 import { createOutput, currentDevice, devices, resumeOutput, connectHardware } from './devices';
-import { buildPlan, planChanges, samples, type Plan } from './graph';
+import { buildPlan, planChanges, transferChanges, samples, type Plan } from './graph';
 import { session, useConsole } from './session';
 import { dbToGain, MASTER, maxTime } from './model';
 import { useTransport, transport, levels } from './transport';
@@ -48,7 +48,7 @@ function open(track: string, fail: (text: string) => void): Preview {
   let closed = false;
   const queue: MidiGesture[] = [];
   const keys = new Set<string>();
-  const post: Sender = (cmd) => node.port.postMessage(cmd);
+  const post: Sender = (cmd) => node.port.postMessage(cmd, cmd.type === 'mix' ? transferChanges(cmd.plan) : []);
   const volume = () => post({ type: 'volume', level: dbToGain(transport().volume) });
   const unsubscribe = useConsole.subscribe((s, old) => {
     if (!node || s.project === old.project) return;

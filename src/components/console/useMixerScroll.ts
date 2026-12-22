@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
 import { create } from 'zustand';
 
 // The header and viewport are siblings, and the viewport can unmount
@@ -146,4 +146,46 @@ export function useMixerScroll(ref: RefObject<HTMLDivElement>) {
       el.removeEventListener('click', click, true);
     };
   }, [ref]);
+}
+
+// Retain every title and drop target in the flex row. Mount costly EQ,
+// automation readers, routing controls and faders only near the viewport.
+// Read the CSS stride on resize, never force layout in a pointer handler.
+export function useStripWindow(ref: RefObject<HTMLDivElement>, count: number) {
+  const windowed = count > 16;
+  const [range, setRange] = useState(() => ({ first: 0, end: Math.ceil(window.innerWidth / 120) + 3 }));
+  useLayoutEffect(() => {
+    if (!windowed) return;
+    const rack = ref.current;
+    const first = rack.querySelector<HTMLElement>('[data-strip-id]');
+    let stride = 0,
+      width = 0,
+      previous = -1;
+    const update = () => {
+      if (!stride) return;
+      const column = Math.floor(rack.scrollLeft / stride);
+      if (previous === column) return;
+      previous = column;
+      const left = Math.max(0, column - 3),
+        end = column + width + 4;
+      setRange((old) => (old.first === left && old.end === end ? old : { first: left, end }));
+    };
+    const resize = () => {
+      stride = first.getBoundingClientRect().width + parseFloat(getComputedStyle(rack).columnGap);
+      if (!stride) return;
+      width = Math.ceil(rack.clientWidth / stride);
+      previous = -1;
+      update();
+    };
+    const observer = new ResizeObserver(resize);
+    observer.observe(rack);
+    observer.observe(first);
+    resize();
+    rack.addEventListener('scroll', update, { passive: true });
+    return () => {
+      observer.disconnect();
+      rack.removeEventListener('scroll', update);
+    };
+  }, [ref, windowed, count]);
+  return windowed ? range : { first: 0, end: count };
 }

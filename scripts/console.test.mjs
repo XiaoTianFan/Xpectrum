@@ -1201,6 +1201,22 @@ test('scrolling a large timeline keeps automation editable, restores points and 
   const tracks = page.locator('[data-track-id]'),
     bottom = tracks.nth(32);
   assert.equal(await tracks.count(), 34);
+  // Headers remain available as drop targets. The expensive controls
+  // enter/leave the DOM as the channel approaches the viewport.
+  const mixer = page.locator('.mixer-scroll');
+  const channels = mixer.locator('[data-strip-id]');
+  assert.equal(await channels.count(), 34);
+  await channels.nth(1).locator('.volume-fader').waitFor();
+  assert.ok((await mixer.locator('.volume-fader').count()) < 24);
+  await mixer.evaluate((el) => {
+    el.scrollLeft = el.scrollWidth;
+  });
+  await channels.nth(31).locator('.volume-fader').waitFor();
+  await channels.nth(1).locator('.volume-fader').waitFor({ state: 'detached' });
+  await mixer.evaluate((el) => {
+    el.scrollLeft = 0;
+  });
+  await channels.nth(1).locator('.volume-fader').waitFor();
   await bottom.scrollIntoViewIfNeeded();
   await bottom.locator('[data-mode="automation"]').click();
   const select = bottom.locator('select');
@@ -1449,16 +1465,274 @@ test('the single tools row keeps Mixdown and region actions visible when the cli
   await page.keyboard.press('Control+c');
   await button('Paste at playhead').waitFor();
   await button('Expand timeline').click();
-  for (const width of [320, 375, 889, 1181, 1291, 1366, 1441, 1680, 1920]) {
-    await page.setViewportSize({ width, height: 780 });
+  for (const width of [
+    320, 375, 660, 667, 720, 768, 844, 889, 899, 1024, 1181, 1194, 1280, 1291, 1366, 1441, 1680, 1920,
+  ]) {
+    await page.setViewportSize({ width, height: width >= 660 ? Math.min(width - 1, 780) : 780 });
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
     const bounds = await page
       .locator('.desk-toolbar')
       .evaluate((el) => ({ size: el.clientWidth, overflow: el.scrollWidth - el.clientWidth }));
-    assert.ok(bounds.overflow <= 1, JSON.stringify(bounds));
+    assert.ok(bounds.overflow <= 1, JSON.stringify({ width, ...bounds }));
+    const toolbar = page.getByRole('group', { name: 'Console tools' });
+    if (width >= 660) {
+      assert.equal(await button('More tools').count(), 0);
+      for (const title of [
+        'Clip settings',
+        'Split at region edges (S)',
+        'Copy region',
+        'Paste at playhead',
+        'Duplicate region',
+        'Delete region',
+        'Add marker (M)',
+        'Zoom in',
+        'Zoom out',
+        'Fit',
+        'Audio I/O',
+      ]) {
+        assert.ok(await toolbar.getByRole('button', { name: title, exact: true }).isVisible(), title + ' at ' + width);
+      }
+      assert.ok(await toolbar.getByLabel('Snap', { exact: true }).isVisible());
+    } else assert.ok(await button('More tools').isVisible());
     for (const title of ['Select region', 'Region settings', 'Track height', 'Mixdown']) {
       const r = await button(title).boundingBox();
       assert.ok(r.x >= 0 && r.x + r.width <= width + 1, title + ' at ' + width);
     }
   }
+});
+
+async function touchDrag(page) {
+  const cdp = await page.context().newCDPSession(page);
+  return async ([x, y], [endX, endY], cancel = false) => {
+    const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points });
+    await send('touchStart', [{ x, y }]);
+    for (let i = 1; i <= 6; i++)
+      await send('touchMove', [{ x: x + ((endX - x) * i) / 6, y: y + ((endY - y) * i) / 6 }]);
+    await send(cancel ? 'touchCancel' : 'touchEnd', []);
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+}
+test('individual track edges follow global height, both reorder surfaces share one undoable order and session layout', async (t) => {
+  const { page, load, button, save } = await workspace(t, true);
+  await page.setViewportSize({ width: 1280, height: 960 });
+  await load(file('Lead', 4), file('Beat', 4), file('Bass', 4));
+  const rows = page.locator('[data-track-id]'),
+    header = rows.locator('.track-name'),
+    strips = page.locator('[data-strip-id] [data-reorder=track]');
+  const drag = await touchDrag(page);
+  const edge = page.getByRole('separator', { name: 'Resize track · Lead' });
+  const size = async (i) => (await rows.nth(i).boundingBox()).height;
+  const center = async (locator) => {
+    const b = await locator.boundingBox();
+    return [b.x + b.width / 2, b.y + b.height / 2];
+  };
+  const check = async (names) => {
+    assert.deepEqual(await header.allTextContents(), names);
+    assert.deepEqual(await strips.allTextContents(), names);
+    assert.equal(await page.locator('dialog[open],.track-insertion,.moving-track').count(), 0);
+  };
+  const labels = ['Lead', 'Beat', 'Bass', 'Master'];
+  const resized = ['Beat', 'Lead', 'Bass', 'Master'];
+  await check(labels);
+  const h = await size(0);
+  const [x, y] = await center(edge);
+  await drag([x, y], [x, y + 43], true);
+  assert.equal(await size(0), h);
+  await drag([x, y], [x, y + 43]);
+  assert.equal(await size(0), h + 43);
+  assert.equal(await size(1), h);
+  await page.keyboard.press('Control+z');
+  assert.equal(await size(0), h);
+  await page.keyboard.press('Control+Shift+z');
+  assert.equal(await size(0), h + 43);
+  const start = await center(header.first());
+  const dest = await center(header.nth(1));
+  await drag(start, [dest[0], dest[1] + h * 0.55]);
+  await check(resized);
+  assert.equal(await size(1), h + 43);
+  await page.keyboard.press('Control+z');
+  await check(labels);
+  await page.keyboard.press('Control+Shift+z');
+  await check(resized);
+  const src = await center(strips.nth(1)),
+    next = await center(strips.nth(2));
+  await drag(src, [next[0] + 45, next[1]]);
+  const order = ['Beat', 'Bass', 'Lead', 'Master'];
+  await check(order);
+  const { project, data } = await save();
+  assert.deepEqual(project.trackOrder, await rows.evaluateAll((els) => els.map((el) => el.dataset.trackId)));
+  assert.equal(Object.keys(project.trackSizes).length, 1);
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({ name: 'Layout.xpectrum', mimeType: 'application/octet-stream', buffer: data });
+  await page.locator('.import-progress').waitFor({ state: 'hidden' });
+  await check(order);
+  assert.equal(await size(2), h + 43);
+  await button('Track height').click();
+  const slider = page.getByRole('slider', { name: 'Track height' });
+  await slider.press('ArrowRight');
+  assert.equal(await size(0), h + 1);
+  assert.equal(await size(2), Math.round(((h + 1) * (h + 43)) / h));
+  await page.keyboard.press('Escape');
+  await edge.tap();
+  await edge.tap();
+  assert.equal(await size(2), h + 1);
+  await header.first().press('Alt+ArrowDown');
+  await check(['Bass', 'Beat', 'Lead', 'Master']);
+  await strips.nth(1).press('Alt+ArrowLeft');
+  await check(order);
+  await strips.first().tap();
+  await page.locator('dialog[open]').waitFor();
+});
+
+test('automation range, individual points, brush and keyboard edits work by touch without deleting clips', async (t) => {
+  const { page, load, button, save } = await workspace(t, true);
+  await page.setViewportSize({ width: 1280, height: 884 });
+  await load(file('Voice', 10));
+  const drag = await touchDrag(page);
+  await button('Automation · Voice').tap();
+  const lane = page.locator('[data-track-id]').first().locator('.automation-lane');
+  const plot = await lane.locator('.automation-plot').boundingBox();
+  const at = (x, y) => [plot.x + x * plot.width, plot.y + y * plot.height];
+  const tool = async (name) => {
+    await button('Curve tools · Voice').tap();
+    await button(name).tap();
+  };
+  const dots = lane.locator('[data-point]');
+  const count = async (n) => assert.equal(await lane.locator('[data-point][aria-pressed=true]').count(), n);
+  const values = () => dots.evaluateAll((ns) => ns.map((n) => [parseFloat(n.style.left), parseFloat(n.style.top)]));
+  for (const x of [0.08, 0.23, 0.37, 0.49, 0.68, 0.82]) await page.touchscreen.tap(...at(x, 0.35 + x * 0.35));
+  const orig = await values();
+  assert.equal(orig.length, 6);
+  await button('Select region').tap();
+  await drag(at(0.58, 0.78), at(0.19, 0.42));
+  await count(3);
+  assert.equal(await page.locator('.edit-region').count(), 0);
+  await drag(at(0.29, 0.6), at(0.31, 0.4));
+  const raised = await values();
+  for (const i of [1, 2, 3]) {
+    assert.equal(raised[i][0], orig[i][0]);
+    assert.ok(Math.abs(orig[i][1] - raised[i][1] - 20) < 1);
+  }
+  for (const i of [0, 4, 5]) assert.deepEqual(raised[i], orig[i]);
+  await button('Lower selected points').tap();
+  assert.ok((await values())[2][1] > raised[2][1]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await values(), raised);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await values(), orig);
+  await count(3);
+  await page.keyboard.press('Delete');
+  assert.equal(await dots.count(), 3);
+  await page.keyboard.press('Control+z');
+  await count(3);
+  await dots.nth(2).tap();
+  await count(1);
+  await button('Delete selected points').tap();
+  assert.equal(await dots.count(), 5);
+  await page.keyboard.press('Control+z');
+  await count(1);
+  await page.keyboard.press('Escape');
+  await count(0);
+  await tool('Select points in range');
+  await drag(at(0.04, 0.81), at(0.72, 0.52));
+  await count(5);
+  await button('Delete automation points').tap();
+  assert.equal(await dots.count(), 1);
+  await page.keyboard.press('Control+z');
+  await count(5);
+  await tool('Draw freehand');
+  await drag(at(0.12, 0.71), at(0.61, 0.36), true);
+  assert.deepEqual(await values(), orig);
+  await drag(at(0.12, 0.71), at(0.61, 0.36));
+  assert.ok((await dots.count()) > 6);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await values(), orig);
+  await tool('Add or move points');
+  await dots.nth(1).click();
+  await dots.nth(3).click({ modifiers: ['Shift'] });
+  await count(3);
+  const before = await dots.nth(1).boundingBox();
+  await page.mouse.move(before.x + 10, before.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(before.x + 45, before.y + 19, { steps: 5 });
+  await page.keyboard.press('Escape');
+  await page.mouse.up();
+  assert.deepEqual(await values(), orig);
+  await count(3);
+  await drag([before.x + 10, before.y + 10], [before.x + 50, before.y + 19]);
+  const moved = await values();
+  for (const i of [1, 2, 3]) assert.ok(Math.abs(moved[i][0] - orig[i][0] - 40) < 1);
+  await page.keyboard.press('Control+z');
+  await count(3);
+  assert.deepEqual(await values(), orig);
+  await page.keyboard.press('Control+Shift+z');
+  await count(3);
+  assert.deepEqual(await values(), moved);
+  await page.keyboard.press('Control+a');
+  await count(6);
+  await page.keyboard.press('Backspace');
+  assert.equal(await dots.count(), 0);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual(await values(), moved);
+  await page.getByLabel('Automation parameter · Voice').selectOption('pan');
+  await count(0);
+  await page.touchscreen.tap(...at(0.22, 0.73));
+  await page.getByLabel('Automation parameter · Voice').selectOption('gain');
+  await dots.first().tap();
+  await page.keyboard.press('Control+a');
+  await button('Delete selected points').tap();
+  const { project } = await save();
+  assert.equal(project.clips.length, 1);
+  assert.equal(project.tracks[0].mix.curves.gain.length, 0);
+  assert.equal(project.tracks[0].mix.curves.pan.length, 1);
+});
+
+test('dense automation targets the nearest handle, selects beyond the viewport and leaves audio untouched', async (t) => {
+  const { page, load, button, save } = await workspace(t);
+  await page.setViewportSize({ width: 1280, height: 744 });
+  await load(file('Dense', 12));
+  const { data, offset } = await save();
+  const doc = JSON.parse(data.subarray(12, offset));
+  const gain = Array.from({ length: 12000 }, (_, i) => ({ time: i * 0.001, value: -6 }));
+  doc.project.tracks[0].mix.curves.gain = gain;
+  const manifest = Buffer.from(JSON.stringify(doc));
+  data.writeUInt32LE(manifest.length, 8);
+  await page.getByLabel('Open Xpectrum session').setInputFiles({
+    name: 'Dense.xpectrum',
+    mimeType: 'application/octet-stream',
+    buffer: Buffer.concat([data.subarray(0, 12), manifest, data.subarray(offset)]),
+  });
+  await page.locator('.import-progress').waitFor({ state: 'hidden' });
+  await button('Automation · Dense').click();
+  const plot = page.locator('[data-track-id]').first().locator('.automation-plot');
+  const dots = plot.locator('button[data-point]');
+  await dots.nth(24).waitFor();
+  assert.ok((await dots.count()) < 160);
+  const index = await dots.nth(21).getAttribute('data-point');
+  const bounds = await dots.nth(21).boundingBox();
+  await page.mouse.click(bounds.x + 10, bounds.y + 10);
+  const grip = page.locator('.point-grip');
+  await grip.waitFor();
+  assert.equal(await plot.locator('button[aria-pressed=true]').getAttribute('data-point'), index);
+  await button('Clear point selection').click();
+  await button('Zoom in').click();
+  await button('Curve tools · Dense').click();
+  await button('Select points in range').click();
+  const rect = await plot.boundingBox();
+  const scroller = page.locator('.arrange-scroll');
+  await page.mouse.move(rect.x + 46, rect.y + rect.height * 0.68);
+  await page.mouse.down();
+  await page.mouse.move(rect.x + rect.width - 1, rect.y + rect.height * 0.74, { steps: 6 });
+  await page.waitForFunction(() => document.querySelector('.arrange-scroll').scrollLeft > 140);
+  await page.mouse.up();
+  const count = Number(await grip.textContent());
+  assert.ok(count > (await dots.count()));
+  const left = await scroller.evaluate((el) => el.scrollLeft);
+  await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+  assert.equal(await scroller.evaluate((el) => el.scrollLeft), left);
+  await button('Delete selected points').click();
+  const { project } = await save();
+  assert.equal(project.tracks[0].mix.curves.gain.length, 12000 - count);
+  assert.deepEqual(project.clips, doc.project.clips);
 });
