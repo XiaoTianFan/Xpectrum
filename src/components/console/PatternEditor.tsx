@@ -599,12 +599,6 @@ function Listen({ track, unit }: { track: Track; unit: Unit }) {
 }
 export default function PatternEditor({ unit, track, close }: Props) {
   const device = track.midiDevices[unit];
-  const bpm = useConsole((s) => s.project.bpm);
-  const beats = useConsole((s) => s.project.beats);
-  const after = useMemo(
-    () => (unit === 'melody' ? replyStart(track, { bpm, beats }) : undefined),
-    [unit, track.midiDevices.sequence, track.midiDevices.melody?.prompt, track.instrument.notes, bpm, beats],
-  );
   return (
     <Dialog
       title={titles[unit]}

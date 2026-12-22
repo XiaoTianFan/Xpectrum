@@ -334,7 +334,22 @@ test('MIDI chain saves a generated performance, exports it and prints to a new e
   assert.equal(original.track.midiDevices.melody.seed, 984019);
   assert.equal(original.track.midiDevices.melody.prompt, 'sequence');
   assert.equal(original.track.midiDevices.melody.scale, 'minor');
-  await action('Generate variation');
+  // The model must work with the connection removed after the insert
+  // opens. A failed server call followed by a local fallback is a regression.
+  const requests = [];
+  const request = (req) => {
+    if (/^https?:/.test(req.url())) requests.push(req.url());
+  };
+  await page.context().setOffline(true);
+  page.on('request', request);
+  try {
+    await action('Generate variation');
+    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    assert.deepEqual(requests, []);
+  } finally {
+    page.off('request', request);
+    await page.context().setOffline(false);
+  }
   const variation = await save();
   assert.notEqual(original.track.midiDevices.melody.seed, variation.track.midiDevices.melody.seed);
   await page.keyboard.press('Control+z');
