@@ -1,7 +1,8 @@
+import { samplerEnd, type SamplerPatch, type SampleSource } from './sampler';
 import { factoryPresets } from './synthPresets';
 
-// Instruments are self-contained. A project stores the actual synthesizer
-// settings and note events, never external sound files or MIDI port IDs.
+// Instruments are self-contained. A project stores sound settings,
+// embedded samples and notes without file references or MIDI port IDs.
 // Expressive events use a fraction of the note's duration. Moving a note
 // preserves the gesture and stretching its duration retimes the gesture.
 export type Expression = { at: number; bend: number; modulation: number };
@@ -170,7 +171,7 @@ export type SynthPatch = Record<SynthParameter, number> &
     kit: Kit;
     polyphony: number;
   };
-export type InstrumentState = { patch: SynthPatch; notes: MidiNote[] };
+export type InstrumentState = { patch: SynthPatch; notes: MidiNote[]; sampler?: SamplerPatch; sample?: SampleSource };
 export type InstrumentCurves = Readonly<Record<string, { time: number; value: number }[]>>;
 export const instrumentAutomation = (Object.keys(numeric) as SynthParameter[]).map((key) => {
   const [label, min, max, step, unit] = numeric[key];
@@ -311,6 +312,10 @@ export const instrumentPresets = /*#__PURE__*/ factoryPresets(initial);
 export function presetName(id?: string) {
   return instrumentPresets.find((p) => p.id === id)?.name ?? instrumentPresets[0].name;
 }
+export const instrumentName = (i: InstrumentState) =>
+  i.sampler ? 'Sampler · ' + (i.sample?.name ?? 'Load sound') : presetName(i.patch.preset);
+export const isKit = (i: InstrumentState) =>
+  i.sampler ? i.sampler.mode === 'slices' && i.sampler.mapping === 'kit' : i.patch.kit !== 'off';
 export function newInstrument(id?: string): InstrumentState {
   return { patch: { ...(instrumentPresets.find((p) => p.id === id) ?? instrumentPresets[0]).patch }, notes: [] };
 }
@@ -350,6 +355,7 @@ export function rememberReplacement(notes: MidiNote[], prev: readonly MidiNote[]
 export function instrumentEnd(state?: InstrumentState, curves?: InstrumentCurves) {
   if (!state?.notes.length) return 0;
   const last = noteSummary(state.notes).end;
+  if (state.sampler) return samplerEnd(state, curves, last);
   let release = state.patch.release;
   for (const p of curves?.['synth.release'] ?? []) release = Math.max(release, p.value);
   return last + release / 1000;

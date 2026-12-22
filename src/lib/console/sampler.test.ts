@@ -1,0 +1,269 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { instrumentEnd, newInstrument, type InstrumentState, type MidiNote } from './instrument';
+import { archive, readArchive, mixerTemplate, validateSessionHeader } from './project';
+import { PcmAudio } from '../dsp/pcm';
+import { captureSample } from './sampleImport';
+import { newProject, newTrack, changeTrack, newClip } from './model';
+import { samplerPreset, sliceAt, sampleRange, padIndex, padPitch, type SamplerPatch } from './sampler';
+import { Sampler } from './samplerEngine';
+import { makeSample } from './sampleData';
+import { inspectSample, sampleCuts, cutDefaults } from './sampleAnalysis';
+import { buildPlan, mergeChanges, planChanges, revisionOf } from './graph';
+import { Mixer } from './render';
+import { automationParameters } from './automation';
+const rate = 48000;
+const n = 4800;
+const sine = (freq: number, seconds = 0.1, sr = rate) =>
+  Float32Array.from({ length: Math.round(sr * seconds) }, (_, i) => Math.sin((2 * Math.PI * i * freq) / sr));
+const source = makeSample('Keys', rate, [sine(440), sine(550)]);
+const defaults = { ...samplerPreset('clean', source), gain: 0, attack: 0, fade: 0, sensitivity: 0, release: 1 };
+const note = (pitch = 60, duration = 0.1): MidiNote => ({
+  id: crypto.randomUUID(),
+  pitch,
+  velocity: 105,
+  start: 0,
+  duration,
+});
+function instrument(p: Partial<SamplerPatch> = {}, notes = [note()], sample = source): InstrumentState {
+  return { ...newInstrument(), sampler: { ...defaults, ...p }, sample, notes };
+}
+function render(s: InstrumentState, length: number, start = 0, block = 128) {
+  const engine = new Sampler(rate);
+  engine.configure(s);
+  const a = new Float64Array(length),
+    b = new Float64Array(length);
+  for (let i = 0; i < length; i += block) {
+    engine.render(a.subarray(i), b.subarray(i), start + i, Math.min(block, length - i));
+  }
+  return [a, b];
+}
+const rms = (a: Float64Array) => Math.sqrt(a.reduce((n, v) => n + v * v, 0) / a.length);
+const signal = new AbortController().signal;
+test('sampler preserves stereo, exact identity, reverse, slice isolation, muted keys and keyboard map', () => {
+  const [a, b] = render(instrument(), n);
+  assert.deepEqual(Float32Array.from(a), source.planes[0]);
+  assert.deepEqual(Float32Array.from(b), source.planes[1]);
+  const p = {
+    ...defaults,
+    mode: 'slices' as const,
+    trigger: 'once' as const,
+    slices: [sliceAt(0), { ...sliceAt(n / 2), reverse: true }],
+  };
+  for (const mapping of ['keys', 'kit'] as const) {
+    const mapped = { ...p, mapping };
+    for (let i = 0; i < 64; i++) assert.equal(padIndex(mapped, padPitch(mapped, i)), i);
+  }
+  const [reverse] = render(instrument(p, [note(37, 0.005)]), n);
+  assert.deepEqual(Float32Array.from(reverse.slice(0, n / 2)), source.planes[0].slice(n / 2).reverse());
+  assert.equal(rms(reverse.slice(n / 2)), 0);
+  assert.equal(rms(render(instrument(p, [note(38)]), n)[0]), 0);
+  const impulse = makeSample('Isolation', rate, [Float32Array.from({ length: n }, (_, i) => (i >= n / 2 ? 1 : 0))]);
+  for (const tune of [-12, 6, 18, 24, 36]) {
+    const [x] = render(instrument({ ...p, tune }, [note(36)], impulse), n);
+    assert.equal(rms(x), 0);
+  }
+});
+test('forward and reflected loops are continuous across seeks, note-offs and quanta', () => {
+  for (const loop of ['forward', 'bounce'] as const)
+    for (const reverse of [false, true]) {
+      const state = instrument({ loop, reverse, loopIn: 470, loopOut: 1200, crossfade: 3 }, [note(60, 0.2)]);
+      const full = render(state, 12000)[0];
+      const split = render(state, 12000, 0, 217)[0];
+      assert.deepEqual(full, split);
+      const seek = render(state, 1000, 7000)[0];
+      assert.deepEqual(full.slice(7000, 8000), seek);
+      assert.ok(rms(full.slice(8000, 9200)) > 0.4);
+      assert.equal(rms(full.slice(9700)), 0);
+      let edge = 0;
+      for (let j = 1; j < 9400; j++) edge = Math.max(edge, Math.abs(full[j] - full[j - 1]));
+      assert.ok(edge < 0.09, 'loop seam ' + edge);
+    }
+});
+test('playable while stopped, choke groups and live panic leave no ringing voices', () => {
+  const engine = new Sampler(rate);
+  const patch = instrument(
+    {
+      mode: 'slices',
+      slices: [
+        { ...sliceAt(0), group: 1 },
+        { ...sliceAt(n / 2), group: 1 },
+      ],
+      trigger: 'once',
+    },
+    [],
+  );
+  engine.configure(patch);
+  const a = new Float64Array(256),
+    b = new Float64Array(256);
+  const event = { id: 'pad', pitch: 36, velocity: 90 };
+  engine.play({ ...event, type: 'on' });
+  engine.render(a, b, 0, 256);
+  assert.ok(rms(a) > 0.6);
+  a.fill(0);
+  engine.play({ ...event, pitch: 37, type: 'on' });
+  engine.play({ ...event, pitch: 37, type: 'off' });
+  engine.render(a, b, 256, 256);
+  assert.equal(engine.hasLiveNotes(), true);
+  assert.deepEqual(Float32Array.from(a.slice(80)), source.planes[0].slice(n / 2 + 80, n / 2 + 256));
+  engine.play({ ...event, type: 'panic' });
+  a.fill(0);
+  engine.render(a, b, 512, 256);
+  assert.equal(rms(a.slice(70)), 0);
+  assert.equal(engine.hasLiveNotes(), false);
+});
+test('pitch conversion keeps the passband and rejects folded tones across octaves', () => {
+  for (const tune of [7, 12, 19, 24, 31, 36]) {
+    const factor = 2 ** (tune / 12);
+    function energy(frac: number) {
+      const s = makeSample('Tone', rate, [sine((rate * 0.5 * frac) / factor)]);
+      const frames = Math.floor(n / factor);
+      return rms(render(instrument({ tune }, [note()], s), frames)[0].slice(100, -100));
+    }
+    assert.ok(energy(0.48) > 0.69);
+    assert.ok(energy(0.85) > 0.66, 'upper passband ' + tune);
+    assert.ok(energy(1.1) < 0.01, 'fold-back ' + tune);
+    assert.ok(energy(1.34) < 0.002, 'stopband ' + tune);
+  }
+  const state = instrument({ trigger: 'once', tune: -12 }, [note(60, 0.001)]);
+  assert.equal(instrumentEnd(state), 0.2);
+  const [a] = render(state, n * 2 + 64);
+  assert.ok(rms(a.slice(n, n * 2)) > 0.65);
+  assert.equal(rms(a.slice(n * 2)), 0);
+});
+test('sampler metadata validation and binary archive share samples across tracks and strip template media', async () => {
+  const p = newProject();
+  for (let i = 1; i <= 2; i++) {
+    const t = newTrack('instrument', i);
+    t.instrument = instrument({ tune: i });
+    t.mix.curves['sampler.gain'] = [
+      { time: 0, value: -9 },
+      { time: 1, value: 0 },
+    ];
+    assert.ok(automationParameters(t, t.mix).some((v) => v.key === 'sampler.gain'));
+    p.tracks.unshift(t);
+  }
+  const file = await archive(p, new Map(), 'Two voices', signal, () => {});
+  const headerSize = 12 + new DataView(await file.slice(0, 12).arrayBuffer()).getUint32(8, true);
+  assert.equal(file.size - headerSize, n * 2 * 4);
+  const { project: q } = await readArchive(file, signal, () => {});
+  assert.deepEqual(q.tracks[0].instrument, p.tracks[0].instrument);
+  assert.equal(q.tracks[0].instrument.sample, q.tracks[1].instrument.sample);
+  const template = mixerTemplate(p);
+  assert.equal(template.tracks[0].instrument.sample, undefined);
+  const empty = await archive(p, new Map(), 'Template', signal, () => {}, true);
+  assert.equal(empty.size, 12 + new DataView(await empty.slice(0, 12).arrayBuffer()).getUint32(8, true));
+  await assert.rejects(readArchive(file.slice(0, -1), signal, () => {}));
+  await assert.rejects(readArchive(new Blob([file.slice(0, -4), new Float32Array([NaN])]), signal, () => {}));
+  for (const patch of [
+    { start: -1 },
+    { end: n + 1 },
+    { loopIn: 200, loopOut: 140 },
+    { voices: 90 },
+    { slices: [sliceAt(0), sliceAt(0)] },
+  ]) {
+    const i = p.tracks[0].instrument;
+    const project = changeTrack(p, p.tracks[0].id, { instrument: { ...i, sampler: { ...i.sampler, ...patch } } });
+    assert.throws(() => validateSessionHeader({ project, title: 'Bad', documents: [] }));
+  }
+});
+test('sampler parameters and pitch automation update the renderer without resending PCM', () => {
+  const p = newProject(),
+    t = newTrack('instrument', 1);
+  t.instrument = instrument({});
+  p.tracks.unshift(t);
+  const a = buildPlan(p, new Map(), rate);
+  const state = t.instrument;
+  const q = changeTrack(p, t.id, { instrument: { ...state, sampler: { ...state.sampler, gain: -6 } } });
+  const b = buildPlan(q, new Map(), rate);
+  const delta = planChanges(b, a);
+  assert.ok(JSON.stringify(delta).length < 2200);
+  const merged = mergeChanges(a, delta);
+  assert.equal(merged.channels[0].instrument.sample, state.sample);
+  assert.notEqual(revisionOf(a, new Map(), t.id), revisionOf(b, new Map(), t.id));
+  const m = new Mixer(a, new Map());
+  m.process(0, 128);
+  const x = rms(m.master.left.slice(0, 128));
+  const u = new Mixer(merged, new Map());
+  u.process(0, 128);
+  assert.ok(Math.abs(rms(u.master.left.slice(0, 128)) / x - 0.501) < 0.002);
+  const s = new Sampler(rate);
+  s.configure(state, { 'sampler.tune': [{ time: 0, value: 12 }] });
+  const samples = new Float64Array(256);
+  s.render(samples, new Float64Array(256), 0, 256);
+  assert.ok(Math.abs(samples[144] - source.planes[0][288]) < 0.001);
+});
+test('attack, silence and pitch detectors find synthetic events without a false tuning for noise', () => {
+  for (const rate of [8000, 44100, 48000, 96000]) {
+    for (const hz of [55, 261.62557, 440, 1046.5]) {
+      const a = sine(hz, 0.4, rate);
+      const estimate = inspectSample([a], rate, 0, a.length).hz;
+      assert.ok(Math.abs(1200 * Math.log2(estimate / hz)) < 2, 'cents ' + 1200 * Math.log2(estimate / hz));
+    }
+    const a = new Float32Array(rate * 4);
+    let seed = 0x52406;
+    for (let i = 0; i < a.length; i++) {
+      const t = (i / rate) % 0.25;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      a[i] = (seed / 2 ** 31 - 1) * Math.exp(-t * 34) * (0.3 + 0.5 * (Math.floor((4 * i) / rate) % 3 === 0 ? 1 : 0));
+    }
+    const s = makeSample('Hits', rate, [new Float32Array(a.length), a]);
+    const p = samplerPreset('pads', s);
+    const info = inspectSample(s.planes, rate, 0, a.length);
+    assert.equal(info.hz, undefined);
+    for (const method of ['transients', 'silence', 'beats', 'equal'] as const) {
+      const cuts = sampleCuts(s, p, { ...cutDefaults, method, beats: 0.5, gap: 45 }, 120, info);
+      assert.equal(cuts.length, 16, method + ' ' + rate);
+      assert.ok(
+        cuts.every((c, i) => Math.abs(c.frame / rate - i * 0.25) < 0.004),
+        method + ' ' + rate,
+      );
+    }
+    const trim = sampleRange({ ...p, slices: [sliceAt(0), sliceAt(rate)] }, rate / 2, rate * 2);
+    assert.deepEqual(
+      trim.slices.map((s) => s.frame),
+      [rate / 2, rate],
+    );
+  }
+});
+
+test('fractional tuning preserves treble and an isolated slice stays isolated across the resampling pyramid', () => {
+  const upper = sine(20400);
+  const [audio] = render(instrument({ fine: 1.73 }, [note()], makeSample('air', rate, [upper])), n - 10);
+  assert.ok(rms(audio.slice(200, -200)) > 0.67);
+  const planes = sine(950);
+  planes.fill(0, 897, 3832);
+  const s = makeSample('silence', rate, [planes]);
+  for (const pitch of [84, 89, 101, 119])
+    for (const reverse of [false, true]) {
+      const [samples] = render(instrument({ ...sampleRange(defaults, 897, 3832), reverse }, [note(pitch)], s), 1500);
+      assert.equal(rms(samples), 0);
+    }
+});
+test('sampler imports a copy of the trimmed session clip before inserts with correct split-fade phase and gain', async () => {
+  const mono = sine(311);
+  const pcm = PcmAudio.fromChannels([mono], rate);
+  const library = new Map([[1, { id: 1, name: 'Mono', version: '1', color: 'red', buffer: pcm }]]);
+  const clip = {
+    ...newClip('track', 1, 0.00001),
+    offset: 0.01,
+    length: 0.075,
+    gain: -6,
+    fadeIn: 0.014,
+    fadeInPhase: { elapsed: 0.001, duration: 0.015 },
+    fadeOut: 0.011,
+  };
+  const start = 0.002;
+  const sample = await captureSample({ name: 'note', pcm, clip, library }, start, 0.073, signal, () => {});
+  assert.equal(sample.channels, 1);
+  assert.equal(sample.frames, 3504);
+  const lev = 10 ** (-6 / 20);
+  for (let i = 0; i < sample.frames; i++) {
+    const inGain = Math.sin((Math.PI / 2) * Math.min(1, (i + 144) / 720));
+    const outGain = Math.sin((Math.PI / 2) * Math.min(1, (sample.frames - 1 - i) / 528));
+    const expected = mono[576 + i] * lev * inGain * outGain;
+    assert.ok(Math.abs(expected - sample.planes[0][i]) < 0.000001, 'gain at ' + i);
+  }
+  assert.deepEqual(mono, sine(311));
+  await assert.rejects(() => captureSample({ name: 'test', pcm }, 0.3, 0.01, signal, () => {}), /inside the audio/);
+});

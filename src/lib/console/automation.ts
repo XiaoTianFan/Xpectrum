@@ -1,3 +1,4 @@
+import { samplerParameters } from './sampler';
 import { clamp, type Point, type Strip, type Track } from './model';
 import { instrumentAutomation, instrumentDiscreteAutomation } from './instrument';
 import { insertParameters, insertRange } from './rack';
@@ -47,6 +48,11 @@ export function automationParameters(
     );
   });
   list.push(...insertParameters(strip.fx));
+  if (track.instrument?.sampler && strip === track.mix) {
+    for (const p of samplerParameters)
+      list.push({ ...p, key: p.id, group: 'Sampler', value: track.instrument.sampler[p.key] });
+    return list;
+  }
   if (track.instrument && strip === track.mix)
     for (const p of instrumentAutomation) {
       const patch = track.instrument.patch;
@@ -67,7 +73,8 @@ export function validLane(key: string, points: Point[], track: Pick<Track, 'inst
   else if (key === 'pan') range = pan;
   else if (switches.has(key) && !(key === 'solo' && track.kind === 'master')) range = switched;
   else if (key.startsWith('fx.')) range = insertRange(key);
-  else if (key.startsWith('synth.') && track.instrument)
+  else if (key.startsWith('sampler.') && track.instrument?.sampler) range = samplerParameters.find((p) => p.id === key);
+  else if (key.startsWith('synth.') && track.instrument && !track.instrument.sampler)
     range = instrumentAutomation.find((p) => p.id === key) ?? instrumentDiscreteAutomation.find((p) => p.id === key);
   else if (key.startsWith('send.')) {
     const parts = key.split('.');

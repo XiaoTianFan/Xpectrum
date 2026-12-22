@@ -1,3 +1,4 @@
+import { isKit } from '../../lib/console/instrument';
 import { useState, type ChangeEvent } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, Cable, Unplug } from 'lucide-react';
 import { Dialog } from './Controls';
@@ -56,7 +57,7 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
   function save() {
     try {
       const { bpm, beats } = session().project;
-      const data = writeMidi(notes, bpm, beats, track.instrument.patch.kit !== 'off');
+      const data = writeMidi(notes, bpm, beats, isKit(track.instrument));
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([data], { type: 'audio/midi' }));
       link.download = track.name.replace(/[\\/:*?"<>|]/g, '-') + '.mid';

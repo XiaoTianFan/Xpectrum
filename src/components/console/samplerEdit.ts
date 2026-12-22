@@ -1,0 +1,34 @@
+import { change, session } from '../../lib/console/session';
+import type { Track } from '../../lib/console/model';
+import { samplerPreset, type SamplerPatch, type SampleSource } from '../../lib/console/sampler';
+import { performanceUpdate } from '../../lib/console/midiPerformance';
+
+export function editSample(track: Track, patch: Partial<SamplerPatch>, gesture?: string, label = 'Edit sampler') {
+  const instrument = session().project.tracks.find((t) => t.id === track.id)?.instrument;
+  if (!instrument?.sampler || Object.entries(patch).every(([k, v]) => instrument.sampler[k] === v)) return;
+  change(
+    track.id,
+    { instrument: { ...instrument, sampler: { ...instrument.sampler, ...patch } } },
+    label,
+    gesture ? 'sample:' + track.id + ':' + gesture : undefined,
+  );
+}
+export function replaceSample(track: Track, sample: SampleSource, settings?: SamplerPatch) {
+  const i = session().project.tracks.find((t) => t.id === track.id)?.instrument;
+  if (!i?.sampler) return;
+  const base = samplerPreset(i.sampler.preset, sample);
+  const p = settings ?? {
+    ...i.sampler,
+    start: 0,
+    end: sample.frames,
+    loopIn: base.loopIn,
+    loopOut: base.loopOut,
+    slices: base.slices,
+  };
+  change(track.id, { instrument: { ...i, sample, sampler: p } }, 'Load ' + sample.name);
+  performanceUpdate({ padPage: 0 });
+}
+export function chooseSound(t: Track, id: SamplerPatch['preset']) {
+  const { sampler: p, sample: s } = t.instrument;
+  editSample(t, samplerPreset(id, s, p), undefined, 'Change sampler preset');
+}

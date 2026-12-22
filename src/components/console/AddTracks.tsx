@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import { AudioLines, Cable, FilePlus, FolderOpen, GitMerge, Mic, Piano, Plus, Save } from 'lucide-react';
 import { insertTracks, useConsole } from '../../lib/console/session';
+import { factorySample, sampleNames, type FactorySample } from '../../lib/console/sampleBank';
 import { instrumentPresets } from '../../lib/console/instrument';
 import { popup } from '../../lib/console/actions';
 import { adjust, desk, insertSource } from './desk';
@@ -42,6 +43,8 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
   const [channels, setChannels] = useState<1 | 2>(2);
   const [name, setName] = useState('');
   const [preset, setPreset] = useState(instrumentPresets[0].id);
+  const [useSampler, sampling] = useState(false);
+  const [sample, sound] = useState<FactorySample>('glass');
   const [source, select] = useState('');
   const id = useId();
   const items = Array.from(library.values()).filter((t) => !t.print);
@@ -49,7 +52,15 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
   const valid = Number.isInteger(count) && count >= 1 && count <= available;
   const make = () => {
     if (!valid) return;
-    const tracks = insertTracks(kind, count, channels, name, preset);
+    const using = kind === 'instrument' && useSampler;
+    const tracks = insertTracks(
+      kind,
+      count,
+      channels,
+      name,
+      using ? undefined : preset,
+      using ? factorySample(sample) : undefined,
+    );
     if (!tracks.length) return;
     const piano = kind === 'instrument';
     adjust({
@@ -118,6 +129,29 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
           </label>
         </div>
         {kind === 'instrument' && (
+          <div className="instrument-types" role="group" aria-label="Instrument type">
+            <button type="button" aria-pressed={!useSampler} onClick={() => sampling(false)}>
+              Synthesizer
+            </button>
+            <button type="button" aria-pressed={useSampler} onClick={() => sampling(true)}>
+              Sampler
+            </button>
+          </div>
+        )}
+        {kind === 'instrument' && useSampler && (
+          <label>
+            Starting sample
+            <select value={sample} onChange={(e) => sound(e.target.value as FactorySample)}>
+              {Object.entries(sampleNames).map(([id, name]) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            <span className="studio-note">Open Sampler to replace this sound with a session clip or a local file.</span>
+          </label>
+        )}
+        {kind === 'instrument' && !useSampler && (
           <label>
             Instrument preset
             <select value={preset} onChange={(e) => setPreset(e.target.value)}>

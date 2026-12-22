@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { chromium } from 'playwright-core';
-import { distribution } from './agent-fixtures.mjs';
+import { distribution, wav } from './agent-fixtures.mjs';
 import { executable } from './agent-host.mjs';
 
 async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand') {
@@ -104,7 +104,8 @@ async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand')
   await action('Console');
   await action('Add tracks');
   await action('Instrument');
-  await page.getByLabel('Instrument preset').selectOption(preset);
+  if (preset === 'sampler') await action('Sampler');
+  else await page.getByLabel('Instrument preset').selectOption(preset);
   await action('Add 1 track');
   await page.locator('.midi-board').waitFor();
   assert.deepEqual(await page.evaluate(() => window.inputs), []);
@@ -609,4 +610,60 @@ test('Sparks borrows chords, writes a bass part and prints the full drum perform
   const { file } = await save();
   const { project } = JSON.parse(file.subarray(12, 12 + file.readUInt32LE(8)));
   assert.equal(project.tracks[1].instrument.notes.length, m.groove.flat().length * m.repeats);
+});
+
+test('Sampler pads play live, keep a local WAV on reload and render the identical stereo mix', async (t) => {
+  const { page, action, save, download } = await instrument(t, true, 'sampler');
+  await action('Inserts');
+  await action('Open Sampler');
+  const dialog = page.locator('dialog.sampler');
+  const inside = (name) => dialog.getByRole('button', { name, exact: true }).tap();
+  await dialog
+    .getByLabel('Choose local sample')
+    .setInputFiles({ name: 'Found.wav', mimeType: 'audio/wav', buffer: wav(3.8) });
+  await dialog.getByText('Found.wav', { exact: true }).waitFor({ state: 'attached' });
+  await inside('Slices');
+  await dialog.getByLabel('Slice by').selectOption('equal');
+  await inside('Create 16 slices');
+  await inside('Next slice');
+  await inside('Pad settings');
+  await inside('Reverse pad');
+  await dialog.getByLabel('Choke group').selectOption('1');
+  await inside('Close');
+  await page.waitForFunction(() => window.loudest > 0.001);
+  await action('Record MIDI');
+  await page.waitForFunction(() => window.frame > 0);
+  await page.keyboard.down('w');
+  await page.waitForFunction(() => window.sentMidi.some((e) => e.type === 'on' && e.pitch === 37));
+  await page.keyboard.up('w');
+  await action('Stop MIDI recording');
+  await action('Open Sampler');
+  await inside('Make pattern');
+  await dialog.getByRole('combobox', { name: 'Order', exact: true }).selectOption('pulse');
+  await inside('Send to step sequencer');
+  await inside('Close');
+  const { track, file } = await save();
+  assert.equal(track.instrument.notes[0].pitch, 37);
+  assert.equal(track.instrument.sample.name, 'Found.wav');
+  assert.equal(track.instrument.sample.planes, undefined);
+  assert.equal(track.instrument.sampler.slices[1].group, 1);
+  assert.equal(track.instrument.sampler.slices[1].reverse, true);
+  assert.equal(track.midiDevices.sequence.steps.flat().length, 9);
+  const render = async () => {
+    await action('Mixdown');
+    await page.getByLabel('Render rate').selectOption('48000');
+    const bytes = await download('Render and export');
+    await action('Done');
+    return bytes.subarray(bytes.indexOf('data', 36) + 8);
+  };
+  const before = await render();
+  assert.ok(before.some((v) => v > 1));
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await action('Console');
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({ name: 'Drums.xpectrum', mimeType: 'application/octet-stream', buffer: file });
+  await page.locator('.midi-clip').waitFor();
+  assert.deepEqual((await save()).track.instrument, track.instrument);
+  assert.ok(before.equals(await render()));
 });

@@ -1,4 +1,6 @@
+import { tapAfterDrag } from './Controls';
 import type { ReactNode } from 'react';
+import { isKit } from '../../lib/console/instrument';
 import { newInstrument, noteName, presetName } from '../../lib/console/instrument';
 import { clamp, type Track } from '../../lib/console/model';
 import { change, useConsole } from '../../lib/console/session';
@@ -21,7 +23,7 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
   const guides = tracks.filter(
     (t) => t.midiDevices?.chords?.mode === 'progression' && t.midiDevices.chords.progression,
   );
-  const kit = track.instrument.patch.kit !== 'off';
+  const kit = isKit(track.instrument);
   const suggested = drums ? 'studio' : bass ? 'finger' : 'grand';
   const generate = (patch: Partial<Melody>, key?: string) => editDevice(track, 'melody', patch, key, true);
   const seq = track.midiDevices.sequence?.steps.some((g) => g.length);
@@ -62,7 +64,12 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
     <>
       <div className="pattern-tabs" role="group" aria-label="Sparks part">
         {(Object.keys(parts) as SparksOptions['part'][]).map((k) => (
-          <button key={k} aria-pressed={k === part} onClick={() => k !== part && generate(asPart(m, k))}>
+          <button
+            onTouchStart={tapAfterDrag}
+            key={k}
+            aria-pressed={k === part}
+            onClick={() => k !== part && generate(asPart(m, k))}
+          >
             {parts[k]}
           </button>
         ))}
@@ -70,10 +77,11 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
       <div className="pattern-graph">
         <PhraseDisplay m={m} />
       </div>
-      {(drums !== kit || (bass && track.instrument.patch.preset !== 'finger')) && (
+      {!track.instrument.sampler && (drums !== kit || (bass && track.instrument.patch.preset !== 'finger')) && (
         <div className="sparks-route">
           <span>Playing through {presetName(track.instrument.patch.preset)}</span>
           <button
+            onTouchStart={tapAfterDrag}
             className="utility-button"
             onClick={() =>
               change(
@@ -85,6 +93,13 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
           >
             Use {presetName(suggested)}
           </button>
+        </div>
+      )}
+      {track.instrument.sampler?.mode === 'slices' && (
+        <div className="sparks-route">
+          {drums
+            ? 'Mapped to the first ' + Math.min(track.instrument.sampler.slices.length, 8) + ' sampler pads.'
+            : 'Switch to Percussion to drive the slice pads, or choose Chromatic in Sampler to play pitched notes.'}
         </div>
       )}
       <div className="pattern-fields sparks-fields">
@@ -161,6 +176,7 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
             {m.guide.beats} beats each
           </span>
           <button
+            onTouchStart={tapAfterDrag}
             className="utility-button"
             aria-label="Clear chord guide"
             onClick={() => generate({ guide: undefined })}

@@ -1,6 +1,7 @@
 // The project owns the inputs, including a snapshot of a neural phrase.
 // Render plans only see ordinary notes. No random draws, model evaluation
 // or chord expansion on the audio thread or in an offline render block.
+import { padPitch, type SamplerPatch } from './sampler';
 import { drumPitches, type SparksOptions } from './sparksTypes';
 import { changedSpan, spliceItems } from './arrayEdit';
 import { type InstrumentState, type MidiNote, noteSummary } from './instrument';
@@ -293,7 +294,7 @@ export function sequenceNotes(s: Sequencer, bpm: number) {
   }
   return notes;
 }
-export function melodyNotes(m: Melody, { bpm, beats }: Tempo) {
+export function melodyNotes(m: Melody, { bpm, beats }: Tempo, pads?: SamplerPatch) {
   const notes: MidiNote[] = [];
   for (let i = 0; i < m.tokens.length * m.repeats; i++) {
     const idx = i % m.tokens.length;
@@ -306,7 +307,7 @@ export function melodyNotes(m: Melody, { bpm, beats }: Tempo) {
           bpm,
           i,
           1,
-          drumPitches[h.voice],
+          pads ? padPitch(pads, h.voice % pads.slices.length) : drumPitches[h.voice],
           h.velocity,
           (h.delay * (m.feel ?? 70)) / 100,
         );
@@ -340,7 +341,7 @@ const empty: MidiNote[] = [];
 // too would keep hundreds of thousands of notes alive per channel. A
 // visible timeline, session plan or export owns its current output. Older
 // harmonies can be reclaimed and deterministically rebuilt on demand.
-type Collection = { inputs: MidiNote[]; output: WeakRef<MidiNote[]>; bpm: number; beats: number };
+type Collection = { mapping: number; inputs: MidiNote[]; output: WeakRef<MidiNote[]>; bpm: number; beats: number };
 const rendered = new WeakMap<MidiDevices, Collection>();
 const harmonies = new WeakMap<Chords, WeakRef<MidiNote[]>>();
 const sources = new WeakMap<MidiNote[], MidiNote[]>();
@@ -390,20 +391,31 @@ export function performedNotes(track: Track, tempo: Tempo) {
   const d = track.midiDevices;
   if (!d || (d.recorded && !d.sequence?.enabled && !d.melody?.enabled && !d.chords?.enabled)) return raw;
   const inputs = d.recorded ? raw : empty;
+  // The first eight slices can serve as the percussion bank. Other
+  // patch edits keep the exact same compiled MIDI and the same note ids.
+  const sampler = track.instrument?.sampler;
+  const pads = d.melody?.part === 'percussion' && sampler?.mode === 'slices' ? sampler : undefined;
+  const mapping = pads ? (pads.mapping === 'kit' ? 129 : pads.base + 1) * 128 + Math.min(8, pads.slices.length) : 0;
   const known = rendered.get(d);
-  if (known && known.inputs === inputs && known.bpm === tempo.bpm && known.beats === tempo.beats) {
+  if (
+    known &&
+    known.mapping === mapping &&
+    known.inputs === inputs &&
+    known.bpm === tempo.bpm &&
+    known.beats === tempo.beats
+  ) {
     const output = known.output.deref();
     if (output) return output;
   }
   const step = d.sequence?.enabled ? sequenceNotes(d.sequence, tempo.bpm) : empty;
-  const melody = d.melody?.enabled ? melodyNotes(d.melody, tempo) : empty;
+  const melody = d.melody?.enabled ? melodyNotes(d.melody, tempo, pads) : empty;
   const chords = d.chords?.enabled && d.chords.mode === 'progression' ? progressionNotes(d.chords, tempo.bpm) : empty;
   const notes =
     step.length || melody.length || chords.length
       ? inputs.concat(step, melody, chords).sort((a, b) => a.start - b.start)
       : inputs;
   const output = harmony(notes, d.chords);
-  rendered.set(d, { inputs, output: new WeakRef(output), bpm: tempo.bpm, beats: tempo.beats });
+  rendered.set(d, { mapping, inputs, output: new WeakRef(output), bpm: tempo.bpm, beats: tempo.beats });
   return output;
 }
 // Display the most recent input chord at the cursor, including through
@@ -443,7 +455,7 @@ export function replyStart(track: Track, { bpm, beats }: Tempo) {
 export function performedInstrument(track: Track, tempo: Tempo): InstrumentState | undefined {
   if (!track.instrument) return;
   const notes = performedNotes(track, tempo);
-  return notes === track.instrument.notes ? track.instrument : { patch: track.instrument.patch, notes };
+  return notes === track.instrument.notes ? track.instrument : { ...track.instrument, notes };
 }
 export function shiftPerformance(track: Track, offset: number, tempo: Tempo): Partial<Track> {
   const d = track.midiDevices;

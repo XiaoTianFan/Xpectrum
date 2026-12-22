@@ -1,3 +1,4 @@
+import { tapAfterDrag } from './Controls';
 import { useState } from 'react';
 import { LockKeyhole, LockKeyholeOpen, Dices } from 'lucide-react';
 import { noteName } from '../../lib/console/instrument';
@@ -69,6 +70,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
       <div className="chord-slots">
         {rows.map((r, k) => (
           <button
+            onTouchStart={tapAfterDrag}
             key={k}
             aria-label={'Chord ' + (k + 1) + ' · ' + r.name}
             onClick={() => set(k)}
@@ -102,7 +104,12 @@ export function ProgressionEditor({ track }: { track: Track }) {
             );
           })}
         </select>
-        <button className="utility-button" aria-pressed={locked} onClick={() => change({ locks: mark(i, !locked) })}>
+        <button
+          onTouchStart={tapAfterDrag}
+          className="utility-button"
+          aria-pressed={locked}
+          onClick={() => change({ locks: mark(i, !locked) })}
+        >
           {locked ? <LockKeyhole size={13} /> : <LockKeyholeOpen size={13} />}
           {locked ? 'Unlock' : 'Lock'} chord {i + 1}
         </button>
@@ -207,7 +214,12 @@ export function ProgressionEditor({ track }: { track: Track }) {
       </div>
       <div className="pattern-seed">
         <Numeric label="Seed" min={0} max={4294967295} value={p.seed} update={(seed) => change({ seed }, 'seed')} />
-        <button className="utility-button" disabled={!canGenerate} onClick={() => newProgression(track)}>
+        <button
+          onTouchStart={tapAfterDrag}
+          className="utility-button"
+          disabled={!canGenerate}
+          onClick={() => newProgression(track)}
+        >
           <Dices size={15} />
           Generate progression
         </button>

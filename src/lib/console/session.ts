@@ -189,6 +189,7 @@ export function insertTracks(
   channels?: 1 | 2,
   name = '',
   preset?: string,
+  sampler?: Pick<Track['instrument'], 'sample' | 'sampler'>,
 ) {
   const { tracks } = session().project;
   if (!Number.isInteger(count) || count < 1 || count > 64 || tracks.length + count > 512) return [];
@@ -207,6 +208,7 @@ export function insertTracks(
       if (kind === 'audio') track.input = channels === 1 ? '0' : 'auto';
     }
     if (kind === 'instrument' && preset) track.instrument = newInstrument(preset);
+    if (kind === 'instrument' && sampler) track.instrument = { ...track.instrument, ...sampler };
     return track;
   });
   commit(count === 1 ? 'Add ' + kind : 'Add ' + count + ' ' + kind + ' tracks', (p) => items.reduce(addTrack, p));

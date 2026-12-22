@@ -10,8 +10,17 @@ import { session, useConsole } from './session';
 import { dbToGain, MASTER, maxTime } from './model';
 import { useTransport, transport, levels } from './transport';
 import type { Command, Event } from './processor';
-import type { MidiGesture } from './instrument';
+import type { MidiGesture, InstrumentState } from './instrument';
 
+const keyboardStates = new WeakMap<InstrumentState, InstrumentState>();
+function keyboardState(i: InstrumentState) {
+  let state = keyboardStates.get(i);
+  if (!state) {
+    state = { ...i, notes: [] };
+    keyboardStates.set(i, state);
+  }
+  return state;
+}
 export function keyboardPlan(track: string, rate: number) {
   const { project } = session();
   const dry = {
@@ -26,7 +35,7 @@ export function keyboardPlan(track: string, rate: number) {
       // Keys have already gone through the live chord processor. A
       // stopped transport must never start a sequencer or melody here.
       midiDevices: undefined,
-      instrument: t.id === track && t.instrument ? { notes: [], patch: t.instrument.patch } : undefined,
+      instrument: t.id === track && t.instrument ? keyboardState(t.instrument) : undefined,
     })),
   };
   const plan = buildPlan(dry, new Map(), rate);
@@ -48,16 +57,26 @@ function open(track: string, fail: (text: string) => void): Preview {
   let plan: Plan;
   let order: string[] = [];
   let timer = 0;
+  let lastVoice = 0;
+  // One-shots can outlive key-up by minutes. Allow the last voice to
+  // finish, then keep the same idle grace period for effect tails.
+  const grace = 12000;
+  function idle() {
+    const remaining = lastVoice + grace - performance.now();
+    if (remaining > 0) timer = window.setTimeout(idle, Math.ceil(remaining));
+    else close();
+  }
   let closed = false;
   const queue: MidiGesture[] = [];
   const keys = new Set<string>();
   const post: Sender = (cmd) => node.port.postMessage(cmd, cmd.type === 'mix' ? transferChanges(cmd.plan) : []);
   const volume = () => post({ type: 'volume', level: dbToGain(transport().volume) });
   const unsubscribe = useConsole.subscribe((s, old) => {
-    if (!node || s.project === old.project) return;
+    if (!node || s.project.tracks === old.project.tracks) return;
     if (!s.project.tracks.some((t) => t.id === track)) return close();
     const next = keyboardPlan(track, ctx.sampleRate);
-    post({ type: 'mix', plan: planChanges(next, plan) });
+    const delta = planChanges(next, plan);
+    if (delta.channels.length || delta.order) post({ type: 'mix', plan: delta });
     plan = next;
   });
   const playback = useTransport.subscribe((s, old) => {
@@ -92,7 +111,7 @@ function open(track: string, fail: (text: string) => void): Preview {
     if (event.type === 'off') keys.delete(event.id);
     if (event.type === 'panic') keys.clear();
     clearTimeout(timer);
-    if (!keys.size) timer = window.setTimeout(close, 12000);
+    if (!keys.size) timer = window.setTimeout(idle, grace);
     if (node) post({ type: 'midi', track, event });
     else queue.push(event);
   }
@@ -116,6 +135,7 @@ function open(track: string, fail: (text: string) => void): Preview {
         if (data.type === 'error') error(data.message);
         if (data.type === 'loaded') order = data.order;
         if (data.type === 'clock') {
+          if (data.liveNotes) lastVoice = performance.now();
           for (let i = 0; i < order.length; i++) {
             const id = order[i],
               meter = levels.get(id) ?? { left: 0, right: 0, over: false };

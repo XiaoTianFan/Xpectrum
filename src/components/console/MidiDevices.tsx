@@ -30,6 +30,8 @@ import {
 import { StepDisplay, PhraseDisplay, CurrentChord, ProgressionDisplay } from './PatternDisplay';
 import './midiDevices.css';
 
+import { SamplerDevice } from './SamplerDevice';
+const SamplerEditor = lazy(() => import('./SamplerEditor'));
 const InstrumentEditor = lazy(() => import('./InstrumentEditor'));
 const PatternEditor = lazy(() => import('./PatternEditor'));
 const units = Object.keys(titles) as Unit[];
@@ -397,12 +399,20 @@ export function MidiDevices({ track }: { track: Track }) {
         (unit) =>
           track.midiDevices?.[unit] && <UnitCard unit={unit} key={unit} track={track} open={() => show(unit)} />,
       )}
-      <SynthDevice key="synth" track={track} open={() => show('synth')} />
+      {track.instrument.sampler ? (
+        <SamplerDevice track={track} open={() => show('synth')} />
+      ) : (
+        <SynthDevice key="synth" track={track} open={() => show('synth')} />
+      )}
       {dialog &&
         createPortal(
           <Suspense fallback={null}>
             {dialog === 'synth' ? (
-              <InstrumentEditor track={track} close={() => show(undefined)} />
+              track.instrument.sampler ? (
+                <SamplerEditor track={track} close={() => show(undefined)} />
+              ) : (
+                <InstrumentEditor track={track} close={() => show(undefined)} />
+              )
             ) : (
               track.midiDevices?.[dialog] && <PatternEditor unit={dialog} track={track} close={() => show(undefined)} />
             )}

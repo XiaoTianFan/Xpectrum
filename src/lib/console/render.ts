@@ -2,6 +2,7 @@ import { clamp, dbToGain, MASTER, mutedDb, type Point, type Region } from './mod
 import { afterFrame, samples, type Channel, type Plan, type Voice } from './graph';
 import { Readers, type Media, type Reader } from './source';
 import { Rack, hasInsert } from './inserts';
+import { Sampler } from './samplerEngine';
 import { Synth } from './synth';
 import { SoloGates, SwitchLane } from './switches';
 import type { Strip } from './model';
@@ -132,7 +133,7 @@ export class ChannelBuffer {
   private priorStrip?: Strip;
   private curves?: Strip['curves'];
   private instrument?: InstrumentState;
-  synth?: Synth;
+  synth?: Synth | Sampler;
   private mono = false;
   private muteLane?: SwitchLane;
   private polarity?: SwitchLane;
@@ -202,9 +203,15 @@ export class ChannelBuffer {
       this.tail = !reset;
     }
     this.mono = !!c.mono;
-    if (this.instrument !== c.instrument || reset || (c.instrument && changedFamily(before, m.curves, 'synth.'))) {
+    if (
+      this.instrument !== c.instrument ||
+      reset ||
+      (c.instrument && changedFamily(before, m.curves, c.instrument.sampler ? 'sampler.' : 'synth.'))
+    ) {
       if (c.instrument) {
-        this.synth ??= new Synth(this.rate);
+        if (c.instrument.sampler) {
+          if (!(this.synth instanceof Sampler)) this.synth = new Sampler(this.rate);
+        } else if (!(this.synth instanceof Synth)) this.synth = new Synth(this.rate);
         this.synth.configure(c.instrument, m.curves);
         if (reset) this.synth.seek();
       } else this.synth = undefined;

@@ -14,7 +14,7 @@ import { Piano, SlidersHorizontal } from 'lucide-react';
 import { useConsole, session, change, setSession } from '../../lib/console/session';
 import { useTransport, recordingPhase } from '../../lib/console/transport';
 import { type Track, clamp, maxTime, snapped } from '../../lib/console/model';
-import { presetName } from '../../lib/console/instrument';
+import { instrumentName } from '../../lib/console/instrument';
 import { performedNotes, shiftPerformance } from '../../lib/console/midiDevices';
 import { noteBounds } from '../../lib/console/midiNotes';
 import { usePerformance, toggleMidiTake } from '../../lib/console/midiPerformance';
@@ -24,6 +24,7 @@ import './midi.css';
 
 const Editor = lazy(() => import('./MidiEditor'));
 const Synth = lazy(() => import('./InstrumentEditor'));
+const Sampler = lazy(() => import('./SamplerEditor'));
 
 export function PianoRoll({ track }: { track: Track }) {
   return track?.instrument ? (
@@ -42,14 +43,14 @@ export function PianoRoll({ track }: { track: Track }) {
 export function InstrumentPanel({ track }: { track: Track }) {
   const [open, setOpen] = useState(false);
   if (!track.instrument) return null;
-  const name = presetName(track.instrument.patch.preset);
+  const name = instrumentName(track.instrument);
   return (
     <>
       <button
         type="button"
         className="midi-patch-button"
         aria-label={'Edit instrument · ' + track.name}
-        title={'Synthesizer · ' + name}
+        title={track.instrument.sampler ? name : 'Synthesizer · ' + name}
         onClick={(e) => {
           e.stopPropagation();
           setSession({ track: track.id, selected: [] });
@@ -62,7 +63,11 @@ export function InstrumentPanel({ track }: { track: Track }) {
       {open &&
         createPortal(
           <Suspense fallback={null}>
-            <Synth track={track} close={() => setOpen(false)} />
+            {track.instrument.sampler ? (
+              <Sampler track={track} close={() => setOpen(false)} />
+            ) : (
+              <Synth track={track} close={() => setOpen(false)} />
+            )}
           </Suspense>,
           document.body,
         )}
@@ -241,7 +246,7 @@ function NoteClip({
         } as CSSProperties
       }
       aria-label={'MIDI clip · ' + track.name}
-      title={presetName(track.instrument.patch.preset) + ' · Drag to move · Tap for piano roll'}
+      title={instrumentName(track.instrument) + ' · Drag to move · Tap for piano roll'}
       onPointerDown={begin}
       onPointerMove={drag}
       onPointerUp={endMove}

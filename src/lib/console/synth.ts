@@ -671,6 +671,10 @@ export class Synth {
   private maxRelease = 0;
   private until = NaN;
   private next = 0;
+  hasLiveNotes() {
+    for (let i = 0; i < this.voices.length; i++) if (this.voices[i].active && this.voices[i].live) return true;
+    return false;
+  }
   private voices: Voice[];
   private rate: number;
   private control: number;

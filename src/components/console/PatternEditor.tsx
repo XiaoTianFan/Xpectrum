@@ -1,3 +1,5 @@
+import { padIndex } from '../../lib/console/sampler';
+import { isKit } from '../../lib/console/instrument';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Dices, Music2, Play, Power, Square, Trash2 } from 'lucide-react';
 import { blackKey, noteName, percussionName } from '../../lib/console/instrument';
@@ -158,7 +160,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
 }
 
 function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
-  const kit = track.instrument.patch.kit !== 'off';
+  const kit = isKit(track.instrument);
   const [base, setBase] = useState(() =>
     kit ? 35 : clamp(Math.floor((s.steps.flat()[0]?.pitch ?? 60) / 12) * 12, 0, 115),
   );
@@ -190,7 +192,14 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
     else return;
     change({ steps, origin: undefined, preset: undefined, muted: s.muted?.filter((slot) => slot !== i) }, gesture);
   };
-  const row = (n: number) => (kit ? percussionName(n) : noteName(n));
+  const row = (n: number) => {
+    const p = track.instrument.sampler;
+    if (p?.mode === 'slices') {
+      const i = padIndex(p, n);
+      return p.slices[i] ? 'S' + (i + 1) + ' · ' + noteName(n) : noteName(n);
+    }
+    return kit ? percussionName(n) : noteName(n);
+  };
   const label = step + 1 + ' · ' + row(pitch);
   return (
     <>

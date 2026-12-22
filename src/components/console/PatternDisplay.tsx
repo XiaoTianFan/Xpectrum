@@ -1,3 +1,4 @@
+import { padPitch } from '../../lib/console/sampler';
 import { parts, drumNames } from '../../lib/console/sparksTypes';
 import { useEffect, useMemo, useState } from 'react';
 import { usePerformance } from '../../lib/console/midiPerformance';
@@ -39,7 +40,8 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
   useEffect(() => {
     if (page >= 0) set(page * 16);
   }, [page]);
-  const pitch = track.instrument.patch.kit === 'off' ? 60 : 36;
+  const pad = track.instrument.sampler;
+  const pitch = pad?.mode === 'slices' ? padPitch(pad, 0) : track.instrument.patch.kit === 'off' ? 60 : 36;
   return (
     <div className="mini-steps">
       {s.count > 16 && (

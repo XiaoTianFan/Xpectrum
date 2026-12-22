@@ -1,3 +1,5 @@
+import { slicePattern, phraseDefault } from '../../lib/console/slicePhrase';
+import { isKit } from '../../lib/console/instrument';
 import { change, commit, session, setSession } from '../../lib/console/session';
 import { addTrack, changeTrack, newTrack, type Track } from '../../lib/console/model';
 import { asPart, generateSparks } from '../../lib/console/sparks';
@@ -71,7 +73,13 @@ export function updateDevices(track: Track, patch: Partial<MidiDevices>, name: s
 }
 export function insertDevice(track: Track, unit: Unit) {
   const patch: Partial<MidiDevices> = {};
-  if (unit === 'sequence') patch.sequence = starterSequence(track.instrument.patch.kit === 'off' ? 'arp' : 'kit');
+  if (unit === 'sequence') {
+    const p = track.instrument.sampler;
+    patch.sequence =
+      p?.mode === 'slices'
+        ? slicePattern(p, { ...phraseDefault, count: p.slices.length })
+        : starterSequence(isKit(track.instrument) ? 'kit' : 'arp');
+  }
   if (unit === 'chords')
     patch.chords = {
       ...chordDefault,
@@ -85,7 +93,10 @@ export function insertDevice(track: Track, unit: Unit) {
     const recorded = !!track.instrument.notes.length;
     const seq = track.midiDevices?.sequence;
     const m: Melody = { ...melodyDefault, seed: newSeed(), prompt: recorded ? 'recorded' : seq ? 'sequence' : 'fresh' };
-    patch.melody = compose(track.instrument.patch.kit !== 'off' ? asPart(m, 'percussion') : m, track);
+    patch.melody = compose(
+      isKit(track.instrument) || track.instrument.sampler?.mode === 'slices' ? asPart(m, 'percussion') : m,
+      track,
+    );
   }
   updateDevices(track, patch, 'Add ' + titles[unit]);
 }
@@ -105,7 +116,7 @@ export function editDevice<K extends Unit>(
       s,
       'seed' in patch ? Number(patch.seed) : s.seed,
       'variation' in patch ? Number(patch.variation) : s.variation,
-      live.instrument.patch.kit !== 'off',
+      isKit(live.instrument) || live.instrument.sampler?.mode === 'slices',
     );
     updateDevices(live, { sequence: updated }, 'Vary step sequence', gesture ? unit + ':' + gesture : undefined);
     return;
@@ -144,7 +155,7 @@ export function printPerformance(track: Track) {
     output: track.output,
     sends: track.sends,
     solo: track.solo,
-    instrument: { patch: track.instrument.patch, notes },
+    instrument: { ...track.instrument, notes },
   };
   let index = 2;
   while (project.tracks.some((t) => t.name === destination.name)) destination.name = base.name + ' ' + index++;

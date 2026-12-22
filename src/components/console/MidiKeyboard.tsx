@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, KeyboardMusic, X } from 'lucide-react';
 import { clamp, type Track } from '../../lib/console/model';
+import { padPitch, type SamplerPatch } from '../../lib/console/sampler';
 import { noteName, percussionName } from '../../lib/console/instrument';
 import { lastPosition, typingBase, visibleKeys, whiteSpan } from '../../lib/console/keyLayout';
 import {
@@ -25,7 +26,14 @@ function baseFor(drums: boolean) {
   const { drumBase, keyPosition } = performanceState();
   return drums ? drumBase : typingBase(keyPosition);
 }
-function octave(steps: number, drums: boolean) {
+function pageIndex(p: SamplerPatch, page: number) {
+  return Math.min(page, Math.floor((p.slices.length - 1) / 16));
+}
+function octave(steps: number, drums: boolean, pads?: SamplerPatch) {
+  if (pads) {
+    performanceUpdate((s) => ({ padPage: pageIndex(pads, Math.max(0, pageIndex(pads, s.padPage) + steps)) }));
+    return;
+  }
   if (drums) performanceUpdate((s) => ({ drumBase: clamp(s.drumBase + steps * 12, 24, 72) }));
   else performanceUpdate((s) => ({ keyPosition: clamp(s.keyPosition + steps * 7, 0, lastPosition) }));
 }
@@ -37,7 +45,8 @@ function enableKeyboard() {
   performanceUpdate((s) => ({ keyboard: !s.keyboard }));
 }
 export function useComputerKeys(track: Track, modal = false) {
-  const drums = track.instrument.patch.kit !== 'off';
+  const pads = track.instrument.sampler?.mode === 'slices' ? track.instrument.sampler : undefined;
+  const drums = !!pads || track.instrument.patch.kit !== 'off';
   useEffect(() => {
     const keyPrefix = gestureKey(modal) + 'pc:';
     const keys = new Set<string>();
@@ -63,8 +72,10 @@ export function useComputerKeys(track: Track, modal = false) {
       if (e.repeat || keys.has(e.code)) return;
       if (offset !== undefined) {
         keys.add(e.code);
-        noteOn(keyPrefix + e.code, baseFor(drums) + offset, velocity, track.id);
-      } else octave(e.code === 'KeyX' ? 1 : -1, drums);
+        const index = pads ? pageIndex(pads, performanceState().padPage) * 16 + offset : offset;
+        if (!pads || index < pads.slices.length)
+          noteOn(keyPrefix + e.code, pads ? padPitch(pads, index) : baseFor(drums) + offset, velocity, track.id);
+      } else octave(e.code === 'KeyX' ? 1 : -1, drums, pads);
     }
     function up(e: KeyboardEvent) {
       if (!keys.delete(e.code)) return;
@@ -82,7 +93,7 @@ export function useComputerKeys(track: Track, modal = false) {
       window.removeEventListener('blur', reset);
       releaseKeys(keyPrefix);
     };
-  }, [track.id, drums, modal]);
+  }, [track.id, drums, modal, pads?.base, pads?.mapping, pads?.slices.length]);
 }
 
 export function KeyboardToggle() {
@@ -121,15 +132,22 @@ export function KeyDock({ track, visible }: { track: Track; visible: boolean; ke
   return visible ? <MidiKeyboard track={track} /> : null;
 }
 export function MidiKeyboard({ track, modal = false, wheels }: { track: Track; modal?: boolean; wheels?: ReactNode }) {
-  const drums = track.instrument.patch.kit !== 'off';
+  const pads = track.instrument.sampler?.mode === 'slices' ? track.instrument.sampler : undefined;
+  const drums = !!pads || track.instrument.patch.kit !== 'off';
   const held = usePerformance((s) => s.held);
   const keys = usePerformance((s) => s.keyboard);
   const sustain = usePerformance((s) => s.sustain);
+  const bank = usePerformance((s) => (pads ? pageIndex(pads, s.padPage) : 0));
   const position = usePerformance((s) => (drums ? s.drumBase : s.keyPosition));
   const base = drums ? position : typingBase(position);
   const { play, release, events } = usePlayableKeys(track.id, drums, gestureKey(modal) + 'touch:');
   const pitches = drums
-    ? Array.from({ length: 16 }, (_, i) => ({ pitch: base + i, left: 0, width: 1, black: false }))
+    ? Array.from({ length: 16 }, (_, i) => ({
+        pitch: pads ? padPitch(pads, bank * 16 + i) : base + i,
+        left: 0,
+        width: 1,
+        black: false,
+      }))
     : visibleKeys(position);
   const panel = useRef<HTMLDivElement>(null);
   const preference = useDesk((s) => s.keysHeight);
@@ -161,20 +179,22 @@ export function MidiKeyboard({ track, modal = false, wheels }: { track: Track; m
           className="midi-ops"
           onTouchStart={tapAfterDrag}
           title="Octave down · Z"
-          aria-label="Octave down"
-          onClick={() => octave(-1, drums)}
-          disabled={position <= (drums ? 24 : 0)}
+          aria-label={pads ? 'Previous pads' : 'Octave down'}
+          onClick={() => octave(-1, drums, pads)}
+          disabled={pads ? bank === 0 : position <= (drums ? 24 : 0)}
         >
           <ChevronDown size={14} />
         </button>
-        <span>{noteName(base)}</span>
+        <span>
+          {pads ? 'Pads ' + (1 + bank * 16) + '–' + Math.min((bank + 1) * 16, pads.slices.length) : noteName(base)}
+        </span>
         <button
           className="midi-ops"
           onTouchStart={tapAfterDrag}
           title="Octave up · X"
-          aria-label="Octave up"
-          onClick={() => octave(1, drums)}
-          disabled={position >= (drums ? 72 : lastPosition)}
+          aria-label={pads ? 'Next pads' : 'Octave up'}
+          onClick={() => octave(1, drums, pads)}
+          disabled={pads ? bank >= Math.floor((pads.slices.length - 1) / 16) : position >= (drums ? 72 : lastPosition)}
         >
           <ChevronUp size={14} />
         </button>
@@ -205,15 +225,21 @@ export function MidiKeyboard({ track, modal = false, wheels }: { track: Track; m
       <div
         className={'midi-keys' + (drums ? ' drum-pads' : '')}
         role="group"
-        aria-label={drums ? 'Drum pads' : 'Play keys'}
+        aria-label={pads ? 'Slice pads' : drums ? 'Drum pads' : 'Play keys'}
         style={modal ? undefined : { height: size }}
         title={drums ? undefined : 'Slide with two fingers or drag with the right mouse button to change octaves'}
         {...events}
         onContextMenu={(e) => e.preventDefault()}
       >
-        {pitches.map(({ pitch, black, left, width }) => {
-          const name = drums ? percussionName(pitch) : noteName(pitch);
-          const typed = keys ? computer[pitch - base] : '';
+        {pitches.map(({ pitch, black, left, width }, i) => {
+          const pad = bank * 16 + i;
+          if (pads && pad >= pads.slices.length) return <span key={pitch} className="empty-pad" />;
+          const name = pads
+            ? 'Slice ' + (pad + 1) + ' · ' + noteName(pitch)
+            : drums
+              ? percussionName(pitch)
+              : noteName(pitch);
+          const typed = keys ? computer[pads ? i : pitch - base] : '';
           return (
             <button
               key={pitch}
@@ -244,7 +270,7 @@ export function MidiKeyboard({ track, modal = false, wheels }: { track: Track; m
               }}
               onBlur={() => release(-pitch - 1)}
             >
-              {drums ? <span>{name}</span> : null}
+              {drums ? <span>{pads ? 'S' + (pad + 1) + ' ' + noteName(pitch) : name}</span> : null}
               <b>{typed || (pitch % 12 === 0 ? name : '')}</b>
             </button>
           );

@@ -9,6 +9,9 @@ import { ordered } from './graph';
 import { analyze } from './documents';
 import { rackShape } from './rackSchema';
 import { midiDevicesSchema } from './midiDevicesSchema';
+import { sampleBlock } from './sampleData';
+import { finishSample } from './sampleJobs';
+import { samplerPreset, type SampleSource } from './sampler';
 import { instrumentSchema } from './instrumentSchema';
 import { validLane } from './automation';
 import { identifyVideos, videoLanesSchema } from './videoArchive';
@@ -212,6 +215,7 @@ export function validateSessionHeader(input: unknown) {
   ) {
     throw new Error('Invalid channel or clip references in session.');
   }
+  uniqueSamples(p.tracks);
   ordered(p.tracks);
   // JSON duplicates the same warp for each fragment of a split. Intern
   // equal recipes once on load so both playback and print use one render.
@@ -227,8 +231,24 @@ export function validateSessionHeader(input: unknown) {
 }
 
 const littleEndian = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
+// Stable first-use order also defines the binary layout on disk. A
+// copied part shares the same immutable sample and writes its PCM once.
+function uniqueSamples(tracks: { instrument?: { sample?: SampleSource } }[]) {
+  const seen = new Map<string, SampleSource>();
+  for (const t of tracks) {
+    const s = t.instrument?.sample;
+    if (!s) continue;
+    const prev = seen.get(s.id);
+    if (!prev) seen.set(s.id, s);
+    else if (s.frames !== prev.frames || s.channels !== prev.channels || s.rate !== prev.rate || s.name !== prev.name)
+      throw new Error('Conflicting sample metadata.');
+  }
+  return seen;
+}
 function sizeOf(header: Header) {
-  return header.documents.reduce((n, d) => n + 4 * d.frames * d.channels, 0);
+  let n = header.documents.reduce((n, d) => n + 4 * d.frames * d.channels, 0);
+  for (const d of uniqueSamples(header.project.tracks).values()) n += 4 * d.frames * d.channels;
+  return n;
 }
 
 // A reusable recording setup has no dependency on the original audio,
@@ -244,7 +264,23 @@ export function mixerTemplate(project: Project): Project {
     loop: false,
     tracks: project.tracks.map(({ source, edited, warp, ...t }) => ({
       ...t,
-      ...(t.instrument && { instrument: { ...t.instrument, notes: [] } }),
+      ...(t.instrument && {
+        instrument: {
+          ...t.instrument,
+          notes: [],
+          ...(t.instrument.sampler && {
+            sample: undefined,
+            sampler: {
+              ...t.instrument.sampler,
+              start: 0,
+              end: 1,
+              loopIn: 0,
+              loopOut: 1,
+              slices: samplerPreset().slices,
+            },
+          }),
+        },
+      }),
       ...(t.midiDevices && {
         midiDevices: {
           recorded: true,
@@ -329,6 +365,25 @@ export async function archive(
       }
     }
   }
+  for (const s of uniqueSamples(project.tracks).values()) {
+    if (s.planes?.length !== s.channels) throw new Error('Missing instrument sample.');
+    for (const plane of s.planes) {
+      if (plane.length !== s.frames) throw new Error('Invalid instrument sample size.');
+      for (let i = 0; i < s.frames; i += PAGE_SIZE * 128) {
+        signal.throwIfAborted();
+        // Blob rejects shared views. Only copy the current chunk.
+        const block = plane.subarray(i, i + PAGE_SIZE * 128);
+        parts.push(new Blob([block.buffer instanceof ArrayBuffer ? (block as BlobPart) : block.slice()]));
+        done += block.byteLength;
+        step(done / total);
+        if (done - lastYield >= PAGE_SIZE * 128 * 4 * 4) {
+          lastYield = done;
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+        }
+      }
+    }
+  }
+  signal.throwIfAborted();
   return new Blob(parts, { type: 'application/octet-stream' });
 }
 
@@ -350,6 +405,8 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
   signal.throwIfAborted();
   if (pos + sizeOf(header) !== file.size) throw new Error('The session is incomplete or damaged.');
   const { project, documents, title } = header;
+  const embedded = uniqueSamples(project.tracks);
+  const jobs = documents.length + embedded.size;
   const ids = new Map(documents.map((doc, i) => [doc.id, i]));
   const imports: ImportedRecording[] = [];
   const read = async (d: (typeof documents)[number]) => {
@@ -375,7 +432,7 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
   let pcm = documents.length ? await read(documents[0]) : undefined;
   for (const [i, d] of documents.entries()) {
     const [current, next] = await Promise.allSettled([
-      analyze(pcm, d.name, signal, (f) => step((i + f) / documents.length)),
+      analyze(pcm, d.name, signal, (f) => step((i + f) / jobs)),
       documents[i + 1] ? read(documents[i + 1]) : undefined,
     ]);
     if (current.status === 'rejected') throw current.reason;
@@ -385,6 +442,27 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
     audio.operation.id = d.version;
     imports.push({ audio, consolePrint: d.print });
   }
+  let done = documents.length;
+  for (const [id, info] of embedded) {
+    const inputs: Float32Array[] = [];
+    for (let c = 0; c < info.channels; c++) {
+      signal.throwIfAborted();
+      const plane = sampleBlock(info.frames);
+      for (let start = 0; start < info.frames; start += PAGE_SIZE * 128) {
+        signal.throwIfAborted();
+        const end = pos + 4 * Math.min(info.frames - start, PAGE_SIZE * 128);
+        const block = new Float32Array(await file.slice(pos, end).arrayBuffer());
+        for (let j = 0; j < block.length; j++)
+          if (!Number.isFinite(block[j])) throw new Error('Non-finite instrument sample.');
+        plane.set(block, start);
+        pos = end;
+      }
+      inputs.push(plane);
+    }
+    embedded.set(id, await finishSample(info, inputs, signal));
+    step(++done / jobs);
+  }
+  for (const t of project.tracks) if (t.instrument?.sample) t.instrument.sample = embedded.get(t.instrument.sample.id);
   for (const c of project.clips) c.source = ids.get(c.source);
   for (const v of project.videos ?? []) v.source = ids.get(v.source);
   if (project.trackOrder)

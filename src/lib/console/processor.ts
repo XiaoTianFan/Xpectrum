@@ -45,6 +45,7 @@ export type Clock = {
   input: Float32Array;
   channels: number;
   recordPeaks: Float32Array;
+  liveNotes?: boolean;
   scope?: RackReading;
 };
 export type Event =
@@ -334,9 +335,11 @@ export class ConsoleProcessor {
   }
 
   private tick() {
+    let liveNotes = false;
     if (this.mixer) {
       const nodes = this.mixer.channels;
       for (let i = 0; i < nodes.length; i++) {
+        if (!liveNotes && nodes[i].synth?.hasLiveNotes()) liveNotes = true;
         this.peaks[2 * i] = nodes[i].peakL;
         this.peaks[2 * i + 1] = nodes[i].peakR;
         nodes[i].peakL = nodes[i].peakR = 0;
@@ -353,6 +356,7 @@ export class ConsoleProcessor {
       input: this.inputPeak,
       channels: this.channels,
       recordPeaks: this.recordPeaks,
+      liveNotes,
       scope: this.scope.read(),
     });
     this.inputPeak.fill(0);

@@ -1,0 +1,257 @@
+import { tapAfterDrag } from './Controls';
+import { useMemo, useState } from 'react';
+import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
+import { cutDefaults, cutMethods, sampleCuts, type SampleAnalysis } from '../../lib/console/sampleAnalysis';
+import { mappings, padPitch, sliceEnd, sliceAt, type Slice } from '../../lib/console/sampler';
+import { noteName } from '../../lib/console/instrument';
+import type { Track } from '../../lib/console/model';
+import { useConsole } from '../../lib/console/session';
+import { Numeric, Choice } from './PatternFields';
+import { SamplerPhrases } from './SamplerPhrases';
+import { editSample } from './samplerEdit';
+import { DeviceKnob } from './DeviceControls';
+
+export function useSliceTools(track: Track, info: SampleAnalysis, snap: boolean) {
+  const { sample: s, sampler: p } = track.instrument;
+  const [o, change] = useState(cutDefaults);
+  const [tab, show] = useState('Slice');
+  const [pending, propose] = useState<Slice[]>();
+  const bpm = useConsole((s) => s.project.bpm);
+  const data = o.method === 'transients' || o.method === 'silence';
+  const cuts = useMemo(
+    () => (p.mode === 'slices' ? sampleCuts(s, p, { ...o, snap }, bpm, info) : []),
+    [info, o, s, snap, bpm, p.start, p.end, p.mode],
+  );
+  const preview =
+    tab === 'Slice' && (p.slices.length === 1 || pending === p.slices) && (!data || info)
+      ? cuts
+          .slice(1)
+          .filter((c) => !p.slices.some((s) => s.frame === c.frame))
+          .map((c) => c.frame)
+      : [];
+  return {
+    o,
+    tab,
+    show,
+    bpm,
+    data,
+    cuts,
+    preview,
+    setup: (opts: typeof o) => {
+      change(opts);
+      propose(p.slices);
+    },
+  };
+}
+
+export function SamplerSlices({
+  track,
+  info,
+  tools,
+  index,
+  select,
+  audition,
+}: {
+  track: Track;
+  info: SampleAnalysis;
+  tools: ReturnType<typeof useSliceTools>;
+  index: number;
+  select: (i: number) => void;
+  audition: (i: number) => void;
+}) {
+  const { sample: s, sampler: p } = track.instrument;
+  const zone = p.slices[index];
+  const { o, setup, tab, show, bpm, data, cuts } = tools;
+  function change(patch: Partial<Slice>, key?: string) {
+    const slices = p.slices.slice();
+    slices[index] = { ...zone, ...patch };
+    editSample(track, { slices }, key ? 'slice-' + index + '-' + key : undefined);
+  }
+  function go(i: number) {
+    select(i);
+    audition(i);
+  }
+  function knob(key: 'tune' | 'gain' | 'pan' | 'length', label: string, min: number, max: number, unit: string) {
+    return (
+      <DeviceKnob
+        label={label}
+        name={'Slice ' + label}
+        value={zone[key]}
+        min={min}
+        max={max}
+        step={key === 'tune' || key === 'gain' ? 0.1 : 1}
+        unit={unit}
+        neutral={sliceAt(0)[key]}
+        update={(v) => change({ [key]: v }, key)}
+      />
+    );
+  }
+  return (
+    <section className="sample-pads">
+      <div className="sample-pad-title">
+        <div className="sample-switch" role="group" aria-label="Slice tools">
+          {['Slice', 'Pad settings', 'Make pattern'].map((name) => (
+            <button onTouchStart={tapAfterDrag} key={name} aria-pressed={name === tab} onClick={() => show(name)}>
+              {name}
+            </button>
+          ))}
+        </div>
+        <div className="sample-nav">
+          <button
+            onTouchStart={tapAfterDrag}
+            aria-label="Previous slice"
+            onClick={() => go((index - 1 + p.slices.length) % p.slices.length)}
+          >
+            <ChevronLeft size={15} />
+          </button>
+          <button onTouchStart={tapAfterDrag} aria-label="Audition slice" onClick={() => audition(index)}>
+            <Play size={12} fill="currentColor" /> {index + 1}/{p.slices.length} · {noteName(padPitch(p, index))}
+          </button>
+          <button onTouchStart={tapAfterDrag} aria-label="Next slice" onClick={() => go((index + 1) % p.slices.length)}>
+            <ChevronRight size={15} />
+          </button>
+        </div>
+      </div>
+      {tab === 'Slice' ? (
+        <div className="sample-fields">
+          <Choice label="Slice by" options={cutMethods} value={o.method} update={(method) => setup({ ...o, method })} />
+          {o.method === 'transients' && (
+            <label>
+              Sensitivity · {o.sensitivity}%
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={o.sensitivity}
+                onChange={(e) => setup({ ...o, sensitivity: +e.target.value })}
+              />
+            </label>
+          )}
+          {o.method === 'silence' && (
+            <Numeric
+              label="Threshold dB"
+              min={-84}
+              max={-6}
+              value={o.threshold}
+              update={(threshold) => setup({ ...o, threshold })}
+            />
+          )}
+          {data ? (
+            <Numeric
+              label={o.method === 'transients' ? 'Min gap (ms)' : 'Silence (ms)'}
+              min={10}
+              max={2000}
+              value={o.gap}
+              update={(gap) => setup({ ...o, gap })}
+            />
+          ) : o.method === 'equal' ? (
+            <Numeric label="Parts" min={1} max={64} value={o.count} update={(count) => setup({ ...o, count })} />
+          ) : (
+            <label>
+              Beats · {bpm} BPM
+              <select value={o.beats} onChange={(e) => setup({ ...o, beats: +e.target.value })}>
+                {[0.25, 0.5, 1, 2, 3, 4, 8, 16].map((n) => (
+                  <option key={n}>{n}</option>
+                ))}
+              </select>
+            </label>
+          )}
+          <button
+            onTouchStart={tapAfterDrag}
+            className="utility-button primary"
+            disabled={(data && !info) || cuts.length < 2}
+            onClick={() => {
+              editSample(track, { slices: cuts }, undefined, 'Slice sample');
+              select(0);
+            }}
+          >
+            {data && !info ? 'Analyzing…' : cuts.length === 1 ? 'No cuts found' : 'Create ' + cuts.length + ' slices'}
+          </button>
+          <button
+            onTouchStart={tapAfterDrag}
+            className="utility-button"
+            disabled={p.slices.length === 1}
+            onClick={() => {
+              editSample(track, { slices: [sliceAt(p.start)] }, undefined, 'Remove slice markers');
+              select(0);
+            }}
+          >
+            Clear slices
+          </button>
+          <Choice
+            label="Pad layout"
+            options={mappings}
+            value={p.mapping}
+            update={(mapping) => editSample(track, { mapping })}
+          />
+          {p.mapping === 'keys' && (
+            <label>
+              First key
+              <select value={p.base} onChange={(e) => editSample(track, { base: +e.target.value })}>
+                {Array.from({ length: 65 }, (_, i) => (
+                  <option key={i} value={i}>
+                    {noteName(i)}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      ) : tab === 'Pad settings' ? (
+        <div className="sample-pad-settings">
+          {knob('gain', 'Gain', -60, 18, 'dB')}
+          {knob('tune', 'Tune', -24, 24, 'st')}
+          {knob('pan', 'Pan', -100, 100, '%')}
+          {knob('length', 'Length', 1, 100, '%')}
+          <div className="sample-fields">
+            <Numeric
+              label="At (s)"
+              min={(p.slices[index - 1]?.frame + 1 || 0) / s.rate}
+              max={(sliceEnd(p, index) - 1) / s.rate}
+              step={1 / s.rate}
+              value={zone.frame / s.rate}
+              update={(v) => {
+                const frame = Math.round(s.rate * v);
+                if (index) change({ frame }, 'position');
+                else
+                  editSample(
+                    track,
+                    {
+                      start: frame,
+                      slices: [{ ...zone, frame }, ...p.slices.slice(1)],
+                      loopIn: Math.max(frame, p.loopIn),
+                      loopOut: Math.max(frame + 1, p.loopOut),
+                    },
+                    'padStart',
+                  );
+              }}
+            />
+            <label>
+              Choke group
+              <select value={zone.group} onChange={(e) => change({ group: +e.target.value })}>
+                {Array.from({ length: 9 }, (_, i) => (
+                  <option key={i} value={i}>
+                    {i || 'Off'}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button
+              onTouchStart={tapAfterDrag}
+              className="utility-button"
+              aria-pressed={zone.reverse}
+              onClick={() => change({ reverse: !zone.reverse })}
+            >
+              Reverse pad
+            </button>
+            <button onTouchStart={tapAfterDrag} className="utility-button" onClick={() => change(sliceAt(zone.frame))}>
+              Reset pad
+            </button>
+          </div>
+        </div>
+      ) : (
+        <SamplerPhrases track={track} />
+      )}
+    </section>
+  );
+}

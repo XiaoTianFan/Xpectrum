@@ -1,3 +1,4 @@
+import { isKit } from '../../lib/console/instrument';
 import {
   useCallback,
   useEffect,
@@ -151,7 +152,13 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
     () => (overlay && notes.length ? notes.concat(performance) : overlay ? performance : notes),
     [notes, performance, overlay],
   );
-  const drums = track.instrument.patch.kit !== 'off';
+  const drums = isKit(track.instrument);
+  const p = track.instrument.sampler;
+  const centerPitch = drums
+    ? 41
+    : p?.mode === 'slices'
+      ? p.base + Math.min(6, Math.floor(p.slices.length / 2))
+      : (p?.root ?? 62);
   const active = useTransport((s) => s.midi);
   const bpm = useConsole((s) => s.project.bpm);
   const beats = useConsole((s) => s.project.beats);
@@ -165,7 +172,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
     const time = transport().seconds;
     return {
       left: Math.max(0, (time || (bounds.first < maxTime && bounds.first) || 0) - 0.4),
-      center: all.length ? (bounds.low + bounds.high) / 2 : drums ? 41 : 62,
+      center: all.length ? (bounds.low + bounds.high) / 2 : centerPitch,
       scale: Math.min(200, bpm),
       row: 16,
     };
@@ -181,11 +188,11 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
   const contacts = useRef(new Map<number, Point>());
   const playing = useRef(new Map<number, number>());
   const pinch = useRef<Pinch>(null);
-  const wasDrums = useRef(drums);
+  const wasDrums = useRef(centerPitch);
   useEffect(() => {
-    if (wasDrums.current !== drums && !notes.length) setView((v) => ({ ...v, center: drums ? 41 : 62 }));
-    wasDrums.current = drums;
-  }, [drums, notes.length]);
+    if (wasDrums.current !== centerPitch && !notes.length) setView((v) => ({ ...v, center: centerPitch }));
+    wasDrums.current = centerPitch;
+  }, [centerPitch, notes.length]);
   useEffect(() => () => releaseKeys('grid:'), [track.id]);
   useLayoutEffect(() => {
     paintBoard(ref.current, frame, visible, boxIds ?? selected, preview, pitches, generated, muted);
@@ -221,7 +228,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
       fit: () => {
         const { first, end, high, low } = noteBounds(all);
         if (!all.length) {
-          setView({ left: 0, center: drums ? 41 : 62, row: 16, scale: bpm });
+          setView({ left: 0, center: centerPitch, row: 16, scale: bpm });
           return;
         }
         const w = Math.max(0.25, end - first);
@@ -244,7 +251,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
         }));
       },
     }),
-    [frame, bpm, drums, all],
+    [frame, bpm, centerPitch, all],
   );
   useEffect(() => {
     const element = ref.current;

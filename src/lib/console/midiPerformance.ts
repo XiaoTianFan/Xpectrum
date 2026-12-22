@@ -45,6 +45,7 @@ type PerformanceState = {
   keyboard: boolean;
   keyPosition: number;
   drumBase: number;
+  padPage: number;
   velocity: number;
   sustain: boolean;
   wheels: typeof centered;
@@ -61,6 +62,7 @@ export const usePerformance = create<PerformanceState>(() => ({
   keyboard: true,
   keyPosition: 35, // Middle C, in white keys from MIDI 0.
   drumBase: 36,
+  padPage: 0,
   velocity: 98,
   sustain: false,
   wheels: centered,

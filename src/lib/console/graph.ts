@@ -124,7 +124,7 @@ export function neededMedia(plan: Plan | Revision) {
   return ids;
 }
 
-function compileWindows(project: Project, lib: Library, rate: number) {
+export function compileWindows(project: Project, lib: Library, rate: number) {
   const voices = new Map<string, Voice[]>();
   const ends = new Map<string, number>();
   let dry = 0;
@@ -214,7 +214,9 @@ function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
       !to ||
       !!from.curves.solo?.length !== !!to.curves.solo?.length ||
       (dst.mute && !!from.curves.mute?.length !== !!to.curves.mute?.length) ||
-      (dst.instrument && from.curves['synth.release'] !== to.curves['synth.release']) ||
+      (dst.instrument &&
+        (from.curves['synth.release'] !== to.curves['synth.release'] ||
+          (dst.instrument.sampler && from.curves !== to.curves))) ||
       (project.tail === 'auto' && insertTail(from) !== insertTail(to))
     )
       return;
@@ -330,6 +332,8 @@ export function planChanges(next: Plan, previous: Plan): Revision {
       if (c.instrument && old.instrument) {
         delta.instrument = {};
         if (c.instrument.patch !== old.instrument.patch) delta.instrument.patch = c.instrument.patch;
+        if (c.instrument.sampler !== old.instrument.sampler) delta.instrument.sampler = c.instrument.sampler;
+        if (c.instrument.sample !== old.instrument.sample) delta.instrument.sample = c.instrument.sample;
         const notes = c.instrument.notes,
           source = old.instrument.notes;
         if (notes !== source) {
@@ -549,7 +553,7 @@ export function revisionOf(plan: Plan, lib: Library, id: string) {
       ch.muted,
       ch.solo,
       ch.mono,
-      ch.instrument,
+      ch.instrument?.sample ? { ...ch.instrument, sample: ch.instrument.sample.id } : ch.instrument,
       routes,
       ch.voices.map(({ source, warped, ...window }) => [
         window,
