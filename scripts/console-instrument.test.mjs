@@ -319,8 +319,8 @@ test('MIDI chain saves a generated performance, exports it and prints to a new e
   await action('Step 3'); // Muting a polyphonic step preserves its values.
   assert.equal(await btn('Step 3').getAttribute('aria-pressed'), 'false');
   await action('Step 3');
-  await action('Add Neural melody');
-  await action('Open Neural melody');
+  await action('Add Sparks');
+  await action('Open Sparks');
   await modal.getByLabel('Scale').selectOption('minor');
   await action('After source');
   assert.equal(Number(await box('Start (s)').inputValue()), 4);
@@ -459,7 +459,7 @@ test('keys audition only the held chord while stopped, then Play runs the patter
   const { page, action } = await instrument(t);
   await action('Inserts');
   await action('Add Step sequencer');
-  await action('Add Neural melody');
+  await action('Add Sparks');
   await action('Add Chord generator');
   await action('Piano roll');
   await page.keyboard.down('a');
@@ -475,7 +475,7 @@ test('keys audition only the held chord while stopped, then Play runs the patter
   await page.getByLabel('Insert channel').selectOption({ label: 'Master' });
   await action('Piano roll');
   await action('Open MIDI chain');
-  await page.getByRole('button', { name: 'Open Neural melody', exact: true }).waitFor();
+  await page.getByRole('button', { name: 'Open Sparks', exact: true }).waitFor();
   assert.equal(await page.getByLabel('Insert channel').locator(':checked').textContent(), 'Instrument 1');
 });
 
@@ -570,4 +570,43 @@ test('clocked chords keep their locks across regeneration and print the heard se
   const { file } = await save();
   const { project } = JSON.parse(file.subarray(12, 12 + file.readUInt32LE(8)));
   assert.equal(project.tracks[1].instrument.notes.length, 64);
+});
+
+test('Sparks borrows chords, writes a bass part and prints the full drum performance', async (t) => {
+  const { page, action, save } = await instrument(t, true, 'grand');
+  await action('Inserts');
+  await action('Add Chord generator');
+  await action('Open Chord generator');
+  await action('Progression');
+  await action('Done');
+  const { track } = await save();
+  await action('Add Sparks');
+  await action('Open Sparks');
+  await action('Bass');
+  const dialog = page.locator('.pattern-dialog');
+  await dialog.getByLabel('Borrow chords').selectOption(track.id);
+  await dialog.getByLabel('Style').selectOption('walk');
+  await action('Use Finger bass');
+  await action('Done');
+  const { track: b } = await save();
+  assert.equal(b.midiDevices.melody.part, 'bass');
+  assert.deepEqual(b.midiDevices.melody.guide.degrees, track.midiDevices.chords.progression.degrees);
+  assert.ok(b.midiDevices.melody.tokens.some((x) => x > 1));
+  await action('Open Chord generator');
+  await action('Remove Chord generator');
+  await action('Open Sparks');
+  await action('Percussion');
+  await action('Use Studio kit');
+  await dialog.getByLabel('Groove').selectOption('funk');
+  await action('Done');
+  const { track: drum } = await save();
+  const m = drum.midiDevices.melody;
+  assert.equal(drum.instrument.patch.preset, 'studio');
+  assert.equal(m.part, 'percussion');
+  assert.ok(m.groove.some((hits) => hits.length > 1));
+  await action('Print MIDI to new track');
+  await page.locator('.midi-board').waitFor();
+  const { file } = await save();
+  const { project } = JSON.parse(file.subarray(12, 12 + file.readUInt32LE(8)));
+  assert.equal(project.tracks[1].instrument.notes.length, m.groove.flat().length * m.repeats);
 });

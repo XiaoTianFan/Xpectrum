@@ -1,5 +1,6 @@
 // Browser-only inference for the quantized recurrent network trained in
 // dsp/pattern. This module loads with the insert pane, never the worklet.
+import { guideDegree } from './sparksTypes';
 import { MELODY_WEIGHTS } from './melodyWeights';
 import type { MidiNote } from './instrument';
 import { clamp } from './model';
@@ -128,18 +129,41 @@ export function generateMelody(m: Melody, bpm: number, beats: number, prompt: re
     ]);
     if (i < primer) continue;
     const start = i === primer;
+    const pos = i - primer,
+      beat = pos / m.division;
+    const u = pos / (count - 1),
+      contour = m.contour;
+    const target =
+      !contour || contour === 'free'
+        ? undefined
+        : 9 +
+          (contour === 'rise'
+            ? u
+            : contour === 'fall'
+              ? 1 - u
+              : contour === 'arch'
+                ? Math.sin(Math.PI * u)
+                : 0.5 - 0.5 * Math.cos(4 * Math.PI * u)) *
+            Math.min(9, m.span ?? 9);
+    const guide = guideDegree(m.guide, beat + ((m.start - (m.guide?.start ?? 0)) * bpm) / 60);
     let total = 0;
     for (let k = 0; k < vocabulary; k++) {
       // Constrain the sampler to playable phrases. The first attack cannot
       // be a continuation of an unheard note in the prompt.
-      if ((k < 2 && start) || (k === 1 && prev === 0)) {
+      if ((k < 2 && start) || (k === 1 && prev === 0) || (k >= 2 && m.span != null && Math.abs(k - 9) > m.span)) {
         weights[k] = 0;
         continue;
       }
       let logit = y[k];
       if (k >= 2) {
         const degree = (k - 2) % 7;
-        if (i % bar === 0 && (degree === 0 || degree === 2 || degree === 4)) logit += 0.65;
+        const relative = (degree - guide + 7) % 7;
+        const chord = relative === 0 || relative === 2 || relative === 4;
+        if (i % bar === 0 && chord) logit += 0.65;
+        if (m.guide || m.pull)
+          logit += (((chord ? 1 : -1) * (m.pull ?? 65)) / 100) * (pos % m.division === 0 ? 1.9 : 0.52);
+        if (target !== undefined) logit += 1.4 - 0.54 * Math.abs(target - k);
+        if (m.motif && i >= bar && history[i - bar] === k) logit += m.motif * 0.042;
         if (start) logit -= Math.abs(k - 11) * 0.12;
         logit += (m.density - 2) * 0.24;
       }

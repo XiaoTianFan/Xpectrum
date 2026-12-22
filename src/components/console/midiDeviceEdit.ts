@@ -1,6 +1,6 @@
 import { change, commit, session, setSession } from '../../lib/console/session';
 import { addTrack, changeTrack, newTrack, type Track } from '../../lib/console/model';
-import { generateMelody } from '../../lib/console/melody';
+import { asPart, generateSparks } from '../../lib/console/sparks';
 import { expressionLimit, noteLimit, noteSummary } from '../../lib/console/instrument';
 import {
   chordDefault,
@@ -20,7 +20,7 @@ import { showPiano, adjust } from './desk';
 export type Unit = 'sequence' | 'melody' | 'chords';
 export const titles: Record<Unit, string> = {
   sequence: 'Step sequencer',
-  melody: 'Neural melody',
+  melody: 'Sparks',
   chords: 'Chord generator',
 };
 export const scaleTitles = {
@@ -60,7 +60,7 @@ function compose(m: Melody, track: Track) {
       : m.prompt === 'recorded'
         ? track.instrument.notes
         : [];
-  return { ...m, tokens: generateMelody(m, bpm, beats, prompt) };
+  return generateSparks(m, bpm, beats, prompt);
 }
 
 export function updateDevices(track: Track, patch: Partial<MidiDevices>, name: string, gesture?: string) {
@@ -84,10 +84,8 @@ export function insertDevice(track: Track, unit: Unit) {
   if (unit === 'melody') {
     const recorded = !!track.instrument.notes.length;
     const seq = track.midiDevices?.sequence;
-    patch.melody = compose(
-      { ...melodyDefault, seed: newSeed(), prompt: recorded ? 'recorded' : seq ? 'sequence' : 'fresh' },
-      track,
-    );
+    const m: Melody = { ...melodyDefault, seed: newSeed(), prompt: recorded ? 'recorded' : seq ? 'sequence' : 'fresh' };
+    patch.melody = compose(track.instrument.patch.kit !== 'off' ? asPart(m, 'percussion') : m, track);
   }
   updateDevices(track, patch, 'Add ' + titles[unit]);
 }

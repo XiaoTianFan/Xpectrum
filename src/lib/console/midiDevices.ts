@@ -1,6 +1,7 @@
 // The project owns the inputs, including a snapshot of a neural phrase.
 // Render plans only see ordinary notes. No random draws, model evaluation
 // or chord expansion on the audio thread or in an offline render block.
+import { drumPitches, type SparksOptions } from './sparksTypes';
 import { changedSpan, spliceItems } from './arrayEdit';
 import { type InstrumentState, type MidiNote, noteSummary } from './instrument';
 import { clamp, maxTime, type Project, type Track } from './model';
@@ -56,14 +57,15 @@ export type Sequencer = Clock & {
   muted?: number[];
   mode: 'forward' | 'reverse' | 'alternate' | 'shuffle';
 };
-export type Melody = Clock & {
-  root: number;
-  scale: Scale;
-  temperature: number;
-  density: number;
-  prompt: 'fresh' | 'recorded' | 'sequence';
-  tokens: number[];
-};
+export type Melody = Clock &
+  SparksOptions & {
+    root: number;
+    scale: Scale;
+    temperature: number;
+    density: number;
+    prompt: 'fresh' | 'recorded' | 'sequence';
+    tokens: number[];
+  };
 export type MidiDevices = {
   recorded: boolean;
   sequence?: Sequencer;
@@ -236,8 +238,11 @@ function hit(
   steps: number,
   pitch: number,
   velocity: number,
+  delay = 0,
 ) {
-  const start = stepTime(clock, i, bpm);
+  const grid = stepTime(clock, i, bpm);
+  const start =
+    delay && (i || delay > 0) ? grid + delay * Math.abs(stepTime(clock, i + Math.sign(delay), bpm) - grid) : grid;
   if (start >= maxTime) return;
   const span = stepTime(clock, i + steps, bpm) - start;
   notes.push({
@@ -292,14 +297,30 @@ export function melodyNotes(m: Melody, { bpm, beats }: Tempo) {
   const notes: MidiNote[] = [];
   for (let i = 0; i < m.tokens.length * m.repeats; i++) {
     const idx = i % m.tokens.length;
+    if (m.part === 'percussion') {
+      for (const h of m.groove?.[idx] ?? []) {
+        hit(
+          notes,
+          'drum-' + i + '-' + h.voice,
+          m,
+          bpm,
+          i,
+          1,
+          drumPitches[h.voice],
+          h.velocity,
+          (h.delay * (m.feel ?? 70)) / 100,
+        );
+      }
+      continue;
+    }
     const token = m.tokens[idx];
     if (token < 2) continue;
     let steps = 1;
     while (m.tokens[idx + steps] === 1) steps++;
-    const velocity = i % (m.division * beats) === 0 ? 107 : i % m.division === 0 ? 94 : 80;
+    const velocity = m.accents?.[idx] ?? (i % (m.division * beats) === 0 ? 107 : i % m.division === 0 ? 94 : 80);
     hit(notes, 'melody-' + i, m, bpm, i, steps, scalePitch(m.root, m.scale, token - 9), velocity);
   }
-  return notes;
+  return m.part === 'percussion' ? notes.sort((a, b) => a.start - b.start) : notes;
 }
 export function patternEnd(devices: MidiDevices, bpm: number) {
   if (!devices) return 0;

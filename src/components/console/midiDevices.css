@@ -393,21 +393,6 @@
     min-height: 35px;
   }
 }
-@media (max-width: 620px) {
-  .pattern-dialog .neural-fields {
-    grid-template-columns: repeat(6, minmax(0, 1fr));
-  }
-  .pattern-dialog .neural-fields label {
-    grid-column: span 3;
-  }
-  .pattern-dialog .neural-fields label:first-child {
-    grid-column: 1/-1;
-  }
-  .pattern-dialog .neural-fields .device-knob {
-    grid-column: span 3;
-  }
-}
-
 .pattern-seed {flex-wrap:wrap}
 .variation-edit {display:flex;gap:8px;align-items:center}
 .pattern-seed .variation-edit input {max-width:64px}
@@ -428,3 +413,13 @@
 .chord-focus select{min-height:34px;padding:4px;background:white;border:1px solid #c9c6bf;border-radius:5px;font:inherit}
 .chord-focus span{margin-left:auto;color:#005d54;font-size:13px;font-weight:700}
 .pattern-dialog .harmony{height:75px;min-height:70px}
+.pattern-scope:has(.part-label) {position:relative}
+.pattern-scope .part-label {position:absolute;left:3px;top:3px;background:#fffefbe3;color:#002b96;font-weight:650;font-size:11px;padding:1px 4px;border-radius:2px}
+.sparks-route {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;overflow-wrap:anywhere}
+.sparks-route .utility-button {flex:none;min-height:30px;font-size:12px}
+.sparks-knobs {display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:6px;background:#eae8e2;padding:7px;border-radius:5px}
+@media(max-width:620px){
+ .sparks-fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .sparks-knobs{grid-template-columns:repeat(3,minmax(0,1fr))}
+ .sparks-knobs .device-knob{font-size:11px;min-width:0}
+}

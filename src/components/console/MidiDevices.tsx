@@ -1,3 +1,4 @@
+import { parts } from '../../lib/console/sparksTypes';
 import { lazy, Suspense, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioLines, Cable, ChevronRight, Dices, ListMusic, Network, Piano, Plus, Power, Rows3 } from 'lucide-react';
@@ -237,13 +238,19 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
       )}
       {unit === 'melody' && (
         <>
-          <button type="button" className="pattern-scope" onClick={open} aria-label="View neural phrase">
+          <button
+            type="button"
+            className="pattern-scope"
+            onClick={open}
+            aria-label={'View Sparks · ' + parts[m.part ?? 'melody']}
+          >
             <PhraseDisplay m={m} />
+            <span className="part-label">{parts[m.part ?? 'melody']}</span>
           </button>
           <DeviceControls>
             <DeviceKnob
               label="Variation"
-              name="Neural melody temperature"
+              name="Sparks temperature"
               min={25}
               max={170}
               step={1}
@@ -254,7 +261,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
             />
             <DeviceKnob
               label="Density"
-              name="Neural melody density"
+              name="Sparks density"
               min={1}
               max={5}
               value={m.density + 1}

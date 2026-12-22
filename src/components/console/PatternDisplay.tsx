@@ -1,3 +1,4 @@
+import { parts, drumNames } from '../../lib/console/sparksTypes';
 import { useEffect, useMemo, useState } from 'react';
 import { usePerformance } from '../../lib/console/midiPerformance';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
@@ -89,6 +90,39 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
 export function PhraseDisplay({ m }: { m: Melody }) {
   const n = m.tokens.length,
     current = useStep(m, n);
+  if (m.part === 'percussion') {
+    const slot = 640 / n;
+    return (
+      <svg viewBox="0 0 640 108" preserveAspectRatio="none" role="img" aria-label="Sparks · Percussion">
+        {m.tokens.map((_, i) => (
+          <g key={i}>
+            <rect
+              x={slot * i}
+              width={slot}
+              height={108}
+              fill={i === current ? '#f2cd7a' : i % m.division === 0 ? '#edece7' : 'transparent'}
+            />
+            {m.groove?.[i]?.map((h) => (
+              <rect
+                key={h.voice}
+                x={slot * i + 1}
+                y={(7 - h.voice) * 13 + 3}
+                width={slot - 2}
+                height={11}
+                rx={2}
+                fill={['#113ba6', '#00786c', '#b86019', '#dc8022', '#6750a8', '#ad3871', '#147fa1', '#147fa1'][h.voice]}
+                opacity={0.23 + h.velocity * 0.006}
+              >
+                <title>
+                  {drumNames[h.voice]} · {h.velocity}
+                </title>
+              </rect>
+            ))}
+          </g>
+        ))}
+      </svg>
+    );
+  }
   const pitches = m.tokens.map((t) =>
     t > 1 ? clamp(scalePitch(m.root, m.scale, t - 9) + m.transpose, 0, 127) : undefined,
   );
@@ -102,7 +136,7 @@ export function PhraseDisplay({ m }: { m: Melody }) {
       viewBox="0 0 640 108"
       preserveAspectRatio="none"
       role="img"
-      aria-label={'Neural melody · ' + sounding.length + ' notes'}
+      aria-label={'Sparks · ' + parts[m.part ?? 'melody'] + ' · ' + sounding.length + ' notes'}
     >
       {m.tokens.map((t, i) => {
         let length = 1;

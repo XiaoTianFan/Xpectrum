@@ -11,11 +11,11 @@ import {
   starterSequence,
   type Chords,
   type Clock,
-  type Melody,
   type Sequencer,
   type Step,
 } from '../../lib/console/midiDevices';
 import { Numeric, Choice, names } from './PatternFields';
+import { SparksEditor } from './SparksEditor';
 import { ProgressionEditor } from './ProgressionEditor';
 import { progressionDefault, composeDegrees } from '../../lib/console/progression';
 import { Dialog } from './Controls';
@@ -23,7 +23,7 @@ import { DeviceControls, DeviceKnob } from './DeviceControls';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
 import { chordTitles, editDevice, newSeed, scaleTitles, titles, updateDevices, type Unit } from './midiDeviceEdit';
 import { presetOf } from '../../lib/console/variation';
-import { ChordDisplay, PhraseDisplay, useStep, useVoicing } from './PatternDisplay';
+import { ChordDisplay, useStep, useVoicing } from './PatternDisplay';
 
 type Props = { unit: Unit; track: Track; close: () => void };
 function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' | 'melody'; children: ReactNode }) {
@@ -372,80 +372,6 @@ function Sequence({ track }: { track: Track }) {
     </>
   );
 }
-function Neural({ track }: { track: Track }) {
-  const m = track.midiDevices.melody;
-  const generate = (patch: Partial<Melody>, key?: string) => editDevice(track, 'melody', patch, key, true);
-  const noPrompt =
-    (m.prompt === 'recorded' && !track.instrument.notes.length) ||
-    (m.prompt === 'sequence' && !track.midiDevices.sequence?.steps.some((g) => g.length));
-  return (
-    <>
-      <div className="pattern-graph">
-        <PhraseDisplay m={m} />
-      </div>
-      <div className="pattern-fields neural-fields">
-        <label>
-          Start from
-          <select value={m.prompt} onChange={(e) => generate({ prompt: e.target.value as Melody['prompt'] })}>
-            <option value="fresh">New melody</option>
-            <option value="recorded" disabled={!track.instrument.notes.length}>
-              Piano roll
-            </option>
-            <option value="sequence" disabled={!track.midiDevices.sequence?.steps.some((g) => g.length)}>
-              Step sequencer
-            </option>
-          </select>
-        </label>
-        <label>
-          Tonic
-          <select value={m.root} onChange={(e) => editDevice(track, 'melody', { root: +e.target.value })}>
-            {Array.from({ length: 73 }, (_, i) => (
-              <option key={i} value={i + 24}>
-                {noteName(i + 24)}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Choice label="Scale" options={scaleTitles} value={m.scale} update={(scale) => generate({ scale })} />
-        <DeviceKnob
-          label="Temperature"
-          min={25}
-          max={170}
-          unit="%"
-          neutral={95}
-          value={m.temperature}
-          update={(temperature) => generate({ temperature }, 'temperature')}
-        />
-        <DeviceKnob
-          label="Density"
-          min={1}
-          max={5}
-          neutral={3}
-          value={m.density + 1}
-          update={(n) => generate({ density: n - 1 }, 'density')}
-        />
-      </div>
-      <ClockPanel unit="melody" track={track}>
-        <Numeric
-          label="Steps"
-          value={m.tokens.length}
-          min={4}
-          max={64}
-          update={(n) => generate({ tokens: Array(n).fill(0) }, 'count')}
-        />
-      </ClockPanel>
-      <p className="studio-note">
-        {noPrompt
-          ? 'The source is empty. New variations will start fresh. '
-          : m.prompt !== 'fresh'
-            ? 'New variations use up to two bars of the last phrase. '
-            : ''}
-        Higher temperature adds variety. The local melody model learned from OpenScore Lieder (CC0). The session stores
-        the exact notes.
-      </p>
-    </>
-  );
-}
 function ChordPanel({ track }: { track: Track }) {
   const c = track.midiDevices.chords;
   const mode = c.mode ?? 'manual';
@@ -629,7 +555,17 @@ export default function PatternEditor({ unit, track, close }: Props) {
       {unit === 'sequence' ? (
         <Sequence track={track} />
       ) : unit === 'melody' ? (
-        <Neural track={track} />
+        <SparksEditor track={track}>
+          <ClockPanel unit="melody" track={track}>
+            <Numeric
+              label="Steps"
+              value={track.midiDevices.melody.tokens.length}
+              min={4}
+              max={64}
+              update={(n) => editDevice(track, 'melody', { tokens: Array(n).fill(0) }, 'count', true)}
+            />
+          </ClockPanel>
+        </SparksEditor>
       ) : (
         <ChordPanel track={track} />
       )}

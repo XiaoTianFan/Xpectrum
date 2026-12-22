@@ -206,7 +206,7 @@ async function route(ctx) {
   );
   for (const [id, title] of [
     ['sequence', 'Step sequencer'],
-    ['melody', 'Neural melody'],
+    ['melody', 'Sparks'],
     ['chords', 'Chord generator'],
   ]) {
     await lane.press('Home');

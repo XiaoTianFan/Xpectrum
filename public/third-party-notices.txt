@@ -2483,7 +2483,7 @@ provided free with no restrictions on use, provided the authors
 are cited when the data is used in any research or commercial
 application.
 
-Neural melody training data
+Sparks melody training data
 
 OpenScore Lieder Corpus, released under CC0 1.0
 https://musescore.com/openscore-lieder-corpus
@@ -2492,3 +2492,17 @@ https://creativecommons.org/publicdomain/zero/1.0/
 
 Xpectrum trained its own small melody model on the symbolic scores.
 Only the trained weights are bundled with the app.
+
+Sparks percussion training data
+
+Groove MIDI Dataset v1.0.0, made available by Google LLC under CC BY 4.0
+https://magenta.tensorflow.org/datasets/groove
+https://creativecommons.org/licenses/by/4.0/
+
+Jon Gillick, Adam Roberts, Jesse Engel, Douglas Eck, David Bamman.
+Learning to Groove with Inverse Sequence Transformations. ICML, 2019.
+https://proceedings.mlr.press/v97/gillick19a.html
+
+Xpectrum mapped MIDI performances to eight percussion voices and
+trained a new rhythm, velocity and timing model. The app includes
+quantized model weights. No audio or original MIDI files are bundled.
