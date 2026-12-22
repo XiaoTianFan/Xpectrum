@@ -224,6 +224,8 @@ export function paintBoard(
   active: Set<string>,
   preview: Preview | undefined,
   held: Set<number>,
+  generated?: MidiNote[],
+  muted = false,
 ) {
   if (!l.width || !l.height) return;
   const { ruler, bottom, row, width, height, keys, drums } = l;
@@ -270,11 +272,33 @@ export function paintBoard(
   ctx.rect(keys, 0, width - keys, height);
   ctx.clip();
   timing(ctx, l);
+  // Ghosts are deliberately absent from hit testing. Keep the editable
+  // input on top, including when chord voicings overlap the original note.
+  if (generated?.length) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(keys, ruler, width - keys, bottom - ruler);
+    ctx.clip();
+    ctx.fillStyle = '#7c43ab54';
+    ctx.strokeStyle = '#69339c';
+    ctx.lineWidth = 1;
+    for (const n of generated) {
+      const top = lineY(l, n.pitch);
+      if (top >= bottom || top + row <= ruler) continue;
+      const x = lineX(l, n.start),
+        y = top + 2,
+        w = noteWidth(l, n) - 1,
+        h = Math.max(2, row - 4);
+      ctx.fillRect(x, y, w, h);
+      ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1);
+    }
+    ctx.restore();
+  }
   const showNames = visible.length < 3500;
   for (const n of visible)
     if (!preview?.removed.has(n.id)) {
       const selected = active.has(n.id);
-      paintNote(ctx, l, n, selected ? '#0036b2' : '#007768', selected, showNames);
+      paintNote(ctx, l, n, selected ? '#0036b2' : muted ? '#7d7770' : '#007768', selected, showNames);
     }
   if (preview) {
     for (const n of preview.added) if (inView(l, n)) paintNote(ctx, l, n, '#0036b2', true, showNames);

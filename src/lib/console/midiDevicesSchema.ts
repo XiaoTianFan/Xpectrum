@@ -1,0 +1,70 @@
+import { z } from 'zod';
+import { chordIntervals, scales } from './midiDevices';
+import { maxTime } from './model';
+
+const integer = (min: number, max: number) => z.int().min(min).max(max);
+const enabled = z.boolean();
+const clock = {
+  enabled,
+  start: z.number().min(0).max(maxTime),
+  division: integer(1, 8).refine((n) => [1, 2, 3, 4, 6, 8].includes(n)),
+  repeats: integer(1, 32),
+  gate: integer(5, 150),
+  swing: integer(0, 75),
+  transpose: integer(-36, 36),
+  velocity: integer(1, 150),
+  seed: integer(0, 0xffffffff),
+};
+const scale = z.enum(Object.keys(scales) as (keyof typeof scales)[]);
+const step = z.object({
+  pitch: integer(0, 127),
+  velocity: integer(1, 127),
+  chance: integer(0, 100),
+  length: integer(1, 16),
+});
+export const midiDevicesSchema = z.object({
+  recorded: z.boolean(),
+  sequence: z
+    .object({
+      ...clock,
+      count: integer(1, 64),
+      muted: z.array(integer(0, 63)).max(64).optional(),
+      mode: z.enum(['forward', 'reverse', 'alternate', 'shuffle']),
+      steps: z
+        .array(
+          z
+            .array(step)
+            .max(8)
+            .refine((group) => group.length === new Set(group.map((note) => note.pitch)).size),
+        )
+        .max(64),
+    })
+    .optional(),
+  melody: z
+    .object({
+      ...clock,
+      division: integer(1, 4),
+      root: integer(24, 96),
+      scale,
+      temperature: integer(25, 170),
+      density: integer(0, 4),
+      prompt: z.enum(['fresh', 'recorded', 'sequence']),
+      tokens: z
+        .array(integer(0, 22))
+        .min(4)
+        .max(64)
+        .refine((tokens) => tokens.every((t, i) => t !== 1 || !!tokens[i - 1])),
+    })
+    .optional(),
+  chords: z
+    .object({
+      enabled,
+      shape: z.enum(Object.keys(chordIntervals) as (keyof typeof chordIntervals)[]),
+      key: integer(0, 11),
+      scale,
+      inversion: integer(-3, 3),
+      spread: integer(0, 2),
+      level: integer(1, 125),
+    })
+    .optional(),
+});

@@ -23,6 +23,9 @@ export function keyboardPlan(track: string, rate: number) {
     click: false,
     tracks: project.tracks.map((t) => ({
       ...t,
+      // Keys have already gone through the live chord processor. A
+      // stopped transport must never start a sequencer or melody here.
+      midiDevices: undefined,
       instrument: t.id === track && t.instrument ? { notes: [], patch: t.instrument.patch } : undefined,
     })),
   };

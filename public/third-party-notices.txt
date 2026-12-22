@@ -2482,3 +2482,13 @@ This data is Copyright 1994 by the MIT Media Laboratory. It is
 provided free with no restrictions on use, provided the authors
 are cited when the data is used in any research or commercial
 application.
+
+Neural melody training data
+
+OpenScore Lieder Corpus, released under CC0 1.0
+https://musescore.com/openscore-lieder-corpus
+https://github.com/OpenScore/Lieder/tree/38c5db510224d9facdc4b08d741fc788cfb58ea8
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Xpectrum trained its own small melody model on the symbolic scores.
+Only the trained weights are bundled with the app.

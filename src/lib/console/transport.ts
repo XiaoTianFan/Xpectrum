@@ -207,6 +207,7 @@ class Driver {
     readonly capture: boolean,
     readonly midi = false,
     private readonly audition?: Project,
+    private readonly quickCapture = false,
   ) {}
 
   private playable(plan: Plan): Plan {
@@ -361,7 +362,7 @@ class Driver {
     } else {
       this.release();
       set({ error: message });
-      if (!this.capture) warn(message);
+      if (!this.capture || this.quickCapture) warn(message);
     }
   };
 
@@ -927,14 +928,20 @@ export function setVolume(db: number) {
   set({ volume: db });
   current?.volume(db);
 }
-export function checkInput(prefs: DeviceConfig, monitor: number, options?: RecordOptions, maps?: string[]) {
+export function checkInput(
+  prefs: DeviceConfig,
+  monitor: number,
+  options?: RecordOptions,
+  maps?: string[],
+  quick = false,
+) {
   if (useAppStore.getState().isProcessing) return;
   if (options && current?.capture && transport().phase === 'ready') {
     void current.recordChecked(prefs, options, monitor);
     return;
   }
   current?.release();
-  current = new Driver(true);
+  current = new Driver(true, false, undefined, quick);
   void current.start(prefs, options, monitor, maps);
 }
 export function monitorInput(level: number, map: string) {

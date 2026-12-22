@@ -1,5 +1,5 @@
 import {
-  EncodedPacket, EncodedAudioPacketSource, AudioSample, AudioSampleSource, canEncodeAudio, EncodedPacketSink, EncodedVideoPacketSource,
+  BufferTarget, EncodedPacket, EncodedAudioPacketSource, AudioSample, AudioSampleSource, canEncodeAudio, EncodedPacketSink, EncodedVideoPacketSource,
   MovOutputFormat, Mp4OutputFormat, Output, Quality, QUALITY_HIGH, StreamTarget, VideoSample,
   VideoSampleSink, VideoSampleSource, WebMOutputFormat, type InputVideoTrack, type StreamTargetChunk,
 } from 'mediabunny';
@@ -9,11 +9,15 @@ import type { VideoSource } from '../importAudio';
 import type { PcmAudio } from '../dsp/pcm';
 import { PlaybackLoop, type PlaybackSource } from '../dsp/playbackLoop';
 import { openVideoInput } from '../videoAudio';
-import { chunks, exportPlan, Resampler, sourceBlock } from './render';
+import { chunks, exportPlan, outputGain, Resampler, sourceBlock } from './render';
 import { pcmBlock, type ExportOptions } from './pcm';
 
 export type MovieFormat = 'mp4' | 'mov' | 'webm';
-type MovieOptions = Omit<ExportOptions, 'format'>;
+type MovieOptions = Omit<ExportOptions, 'format'> & {
+  // The Console supplies an absolute, already-trimmed timeline. Do not
+  // remux extra frames after a short cut near the end of the picture.
+  exactDuration?: boolean;
+};
 type Range = { start: number; end: number };
 type Tick = (time: number) => Promise<void>;
 
@@ -82,7 +86,7 @@ function* audioBlocks(pcm: PlaybackSource, ranges: (Range & { offset: number })[
   for (const range of ranges) {
     for (const chunk of chunks(range.end - range.start, ratio)) {
       const planes = sourceBlock(pcm, range.offset + chunk.start, chunk.length, options.channel);
-      const channels = resample.convert(planes, chunk);
+      const channels = outputGain(resample.convert(planes, chunk), options.gain);
       for (let start = 0; start < chunk.count;) {
         const n = Math.min(size - used, chunk.count - start);
         channels.forEach((channel, i) => buffer[i].set(channel.subarray(start, start + n), used));
@@ -93,6 +97,33 @@ function* audioBlocks(pcm: PlaybackSource, ranges: (Range & { offset: number })[
     }
   }
   if (used) yield flush();
+}
+
+// Encode a short soundtrack-only preview through the actual movie encoder.
+// No picture decode or video codec is needed for this audition.
+export async function previewSoundtrack(pcm: PcmAudio, options: MovieOptions,
+  format: 'mp4' | 'webm', signal: AbortSignal) {
+  const audio = await soundtrack(format, options, pcm.planes.length);
+  if (!(audio instanceof AudioSampleSource)) throw new Error('Expected a compressed soundtrack.');
+  signal.throwIfAborted();
+  const target = new BufferTarget();
+  const output = new Output({ target, format: format === 'mp4' ? new Mp4OutputFormat() : new WebMOutputFormat() });
+  output.addAudioTrack(audio);
+  try {
+    await output.start();
+    for (const sample of audioBlocks(pcm, [{ start: 0, end: pcm.length, offset: 0 }], options, format)) {
+      try {
+        signal.throwIfAborted();
+        if (sample instanceof AudioSample) await audio.add(sample);
+      } finally { sample.close(); }
+    }
+    audio.close();
+    await output.finalize();
+    return target.buffer;
+  } catch (error) {
+    if (output.state === 'started') await output.cancel().catch(() => {});
+    throw error;
+  }
 }
 
 async function copyPicture(track: InputVideoTrack, destination: EncodedVideoPacketSource, origin: number, tick: Tick) {
@@ -200,7 +231,7 @@ export async function exportMovie(video: VideoSource, pcm: PcmAudio, selections:
     const whole = ranges.length === 1 && !ranges[0].start && ranges[0].end === pcm.length;
     const compatible = format === 'webm' ? ['vp8','vp9','av1'].includes(codec) : ['avc','hevc'].includes(codec);
     const copy = !map && whole && compatible && Math.abs(await track.getFirstTimestamp() - video.audioStart) < .00001 &&
-      Math.abs(await track.computeDuration() - video.audioStart - duration) < .05;
+      Math.abs(await track.computeDuration() - video.audioStart - duration) < (options.exactDuration ? 1 / pcm.sampleRate : .05);
     const picture = copy ? new EncodedVideoPacketSource(codec)
       : new VideoSampleSource({ codec: format === 'webm' ? 'vp9' : 'avc', quality: QUALITY_HIGH });
     if (!copy && (typeof VideoEncoder === 'undefined' || (track && !await track.canDecode()))) {

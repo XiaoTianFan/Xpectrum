@@ -16,6 +16,7 @@ import { applyCurvePatch, curvePatch, type CurvePatch } from './pointOps';
 import { insertTail } from './rack';
 import { AudioEditBuffers, changedSpan, spliceItems } from './arrayEdit';
 export { AudioEditBuffers };
+import { patternEnd, performedInstrument } from './midiDevices';
 import { instrumentEnd, type MidiNote, type InstrumentState } from './instrument';
 
 const destinations = (t: Track) => [t.output, ...t.sends.map((s) => s.to)].filter(Boolean);
@@ -195,6 +196,7 @@ function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
       src.kind !== dst.kind ||
       src.channels !== dst.channels ||
       src.instrument !== dst.instrument ||
+      src.midiDevices !== dst.midiDevices ||
       src.live !== dst.live ||
       src.warp !== dst.warp ||
       src.mute !== dst.mute ||
@@ -449,7 +451,7 @@ export function buildPlan(
   for (const t of sorted) {
     const print = replace.get(t.id);
     const strip = print ? (t.edited ?? newStrip()) : t.mix;
-    const instrument = print ? undefined : t.instrument;
+    const instrument = print ? undefined : performedInstrument(t, project);
     const warp = t.kind === 'instrument' ? undefined : t.warp;
     const incoming: Voice[] = print
       ? [
@@ -467,7 +469,11 @@ export function buildPlan(
         ]
       : (voices.get(t.id) ?? noClips);
     let end = print ? incoming[0].last : Math.max(ends.get(t.id) ?? 0, arrangement.ends.get(t.id) ?? 0);
-    if (instrument) end = Math.max(end, samples(instrumentEnd(instrument, strip.curves), rate));
+    if (instrument)
+      end = Math.max(
+        end,
+        samples(Math.max(patternEnd(t.midiDevices, project.bpm), instrumentEnd(instrument, strip.curves)), rate),
+      );
     if (end && project.tail === 'auto') end += samples(insertTail(strip), rate);
     ends.set(t.id, end);
     const routes: Route[] = [];

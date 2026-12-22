@@ -1,223 +1,553 @@
-import { useMemo, useState } from 'react';
-import { ChevronLeft, ChevronRight, Piano, RotateCcw } from 'lucide-react';
-import { Dialog, Slider, NumberField } from './Controls';
-import { change } from '../../lib/console/session';
-import type { Track } from '../../lib/console/model';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { ArrowRight, ChevronLeft, ChevronRight, Piano, RotateCcw, Spline } from 'lucide-react';
+import { Dialog, NumericEntry, tapAfterDrag } from './Controls';
+import { DeviceKnob, DeviceControls } from './DeviceControls';
+import { change, finishChange, session } from '../../lib/console/session';
+import { valueAt, type Track } from '../../lib/console/model';
+import { useTransport } from '../../lib/console/transport';
 import {
   instrumentPresets as presets,
   instrumentAutomation,
+  instrumentDiscreteAutomation,
   newInstrument,
   noteName,
   percussionName,
-  waveforms,
-  kits,
-  filterModes,
-  maxVoices,
+  modSlots,
   type SynthParameter,
+  type SynthSwitch,
   type SynthPatch,
 } from '../../lib/console/instrument';
-import { Synth } from '../../lib/console/synth';
 import { usePerformance } from '../../lib/console/midiPerformance';
+import { parameterReset } from '../parameterReset';
+import { automate } from './desk';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
+import { BodyPlot, EnvelopePlot, FilterPlot, MotionPlot, OutputPlot, WaveStrip } from './SynthPlots';
+import { SynthWheels } from './SynthWheels';
+import './synth.css';
 
-const groups = [...new Set(presets.map((p) => p.group))];
-const sections = {
-  Voice: ['balance', 'interval', 'detune', 'pitch', 'spread', 'volume', 'sensitivity'],
-  Envelope: ['attack', 'decay', 'sustain', 'release', 'cutoff', 'resonance', 'filterAmount', 'tracking'],
-  Modulation: ['fm', 'ratio', 'fmDecay', 'noise', 'noiseDecay', 'sweep', 'sweepTime', 'rate', 'vibrato', 'tremolo'],
-} satisfies Record<string, SynthParameter[]>;
+const banks = [...new Set(presets.map((p) => p.group))].map((group) => ({
+  group,
+  items: presets.filter((p) => p.group === group),
+}));
+const numberControls = Object.fromEntries(instrumentAutomation.map((p) => [p.key, p])) as Record<
+  SynthParameter,
+  (typeof instrumentAutomation)[number]
+>;
+const selectors = Object.fromEntries(instrumentDiscreteAutomation.map((p) => [p.key, p])) as Record<
+  SynthSwitch,
+  (typeof instrumentDiscreteAutomation)[number]
+>;
+const polyphony = Array.from({ length: selectors.polyphony.max }, (_, i) => String(i + 1));
 const names: Record<string, string> = {
-  saw: 'Sawtooth',
-  reed: 'Reed',
+  saw: 'Saw',
   lowpass: 'Low pass',
   highpass: 'High pass',
   bandpass: 'Band pass',
   off: 'Off',
+  lfo1: 'LFO 1',
+  lfo2: 'LFO 2',
+  aux: 'Mod env',
+  amp: 'Amp env',
+  fm: 'FM depth',
+  level: 'Volume',
+  key: 'Key tracking',
+  wheel: 'Mod wheel',
+  balance: 'A / B mix',
+  body: 'Body mix',
+  unison: 'Unison',
+  morph: 'A morph',
+  skin: 'Membrane',
+  strike: 'Strike position',
+  hammer: 'Hammered string',
+  pluck: 'Plucked string',
+  bow: 'Bowed string',
+  rise: 'Ramp up',
+  fall: 'Ramp down',
+  random: 'Random',
+  smooth: 'Soft random',
 };
-const options = { a: waveforms, b: waveforms, filter: filterModes, kit: kits };
-const labels = { a: 'Oscillator A', b: 'Oscillator B', filter: 'Filter', kit: 'Percussion map' };
+const groups = ['Oscillators', 'Resonator', 'Filter', 'Voice', 'Envelopes', 'Motion', 'Modulation matrix'] as const;
+type SectionName = (typeof groups)[number];
 
-function SoundGraph({ track }: { track: Track }) {
-  const { patch } = track.instrument;
-  const drum = patch.kit !== 'off';
-  const pitch = usePerformance((s) => s.held.find((h) => h.track === track.id)?.event.pitch ?? (drum ? 36 : 60));
-  const synth = useMemo(() => new Synth(48000), []);
-  const wave = useMemo(() => {
-    const n = 1152;
-    const l = new Float64Array(n),
-      r = new Float64Array(n);
-    const start = Math.round(48 * patch.attack);
-    synth.configure({ patch, notes: [{ id: 'preview', pitch, start: 0, duration: 8, velocity: 100 }] });
-    synth.seek();
-    synth.render(l, r, start, n);
-    const scale =
-      24 /
-      Math.max(
-        0.001,
-        l.reduce((a, b) => Math.max(a, Math.abs(b)), 0),
-      );
-    let path = '';
-    for (let i = 0; i < n; i += 3) path += (i ? 'L' : 'M') + i / 3 + ' ' + (29 - scale * l[i]).toFixed(2);
-    return path;
-  }, [synth, patch, pitch]);
-  const a = 15 + Math.sqrt(patch.attack),
-    d = a + 38 + Math.sqrt(patch.decay),
-    s = d + 65;
-  const r = s + 38 + Math.sqrt(patch.release);
-  const at = (x: number) => (x * 383) / r;
-  const sustain = 54 - 0.49 * patch.sustain;
-  const points = ['M0 54', 'L' + at(a) + ' 5'];
-  for (let i = 1; i <= 36; i++)
-    points.push('L' + at(a + ((d - a) * i) / 36) + ' ' + (sustain + (5 - sustain) * 0.001 ** (i / 36)));
-  points.push('L' + at(s) + ' ' + sustain);
-  for (let i = 1; i <= 36; i++)
-    points.push('L' + at(s + ((r - s) * i) / 36) + ' ' + (54 + (sustain - 54) * 0.001 ** (i / 36)));
+function Section({ title, aside, children }: { title: SectionName; aside?: ReactNode; children: ReactNode }) {
   return (
-    <div className="midi-sound-graphs">
-      <figure>
-        <figcaption>Wave · {drum ? percussionName(pitch) : noteName(pitch)}</figcaption>
-        <svg viewBox="0 0 384 58" preserveAspectRatio="none" aria-label="Synthesized waveform at attack peak">
-          <path d="M0 29h384" stroke="#d4d0c9" />
-          <path d={wave} stroke="currentColor" fill="none" vectorEffect="non-scaling-stroke" strokeWidth="1.35" />
-        </svg>
-      </figure>
-      <figure>
-        <figcaption>Amplitude envelope</figcaption>
-        <svg viewBox="0 0 384 58" preserveAspectRatio="none" aria-label="Attack, decay, sustain and release">
-          {[a, d, s].map((x) => (
-            <line key={x} x1={at(x)} x2={at(x)} y1="0" y2="58" stroke="#c4c0ba" strokeDasharray="3 3" />
-          ))}
-          <path
-            d={points.join(' ')}
-            stroke="currentColor"
-            fill="#0035bd12"
-            strokeWidth="1.5"
-            vectorEffect="non-scaling-stroke"
-          />
-        </svg>
-      </figure>
+    <section className="synth-panel" aria-label={title} data-section={groups.indexOf(title)}>
+      <h3>
+        {title}
+        {aside && <span>{aside}</span>}
+      </h3>
+      {children}
+    </section>
+  );
+}
+
+// Locked controls show the effective value of the lane. Updating a
+// running transport is throttled independently of worklet automation.
+function usePatch(track: Track) {
+  const { patch } = track.instrument,
+    curves = track.mix.curves;
+  const active = useMemo(() => Object.keys(curves).some((k) => k.startsWith('synth.') && curves[k]?.length), [curves]);
+  const t = useTransport((s) => (active ? (s.phase === 'playing' ? Math.floor(s.seconds * 12) / 12 : s.seconds) : 0));
+  return useMemo(() => {
+    if (!active) return patch;
+    const out = { ...patch };
+    for (const item of instrumentAutomation) {
+      const points = curves[item.id];
+      if (points?.length) out[item.key] = valueAt(points, t, patch[item.key]);
+    }
+    for (const item of instrumentDiscreteAutomation) {
+      const points = curves[item.id];
+      if (!points?.length) continue;
+      let start = 0,
+        end = points.length;
+      while (end - start > 1) {
+        const mid = (end + start) >>> 1;
+        if (points[mid].time <= t) start = mid;
+        else end = mid;
+      }
+      const index = Math.round(points[start].value);
+      Object.assign(out, { [item.key]: item.choices ? item.choices[index] : index });
+    }
+    return out;
+  }, [patch, curves, active, t]);
+}
+
+function RouteButton({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      className="synth-route"
+      data-automated={active}
+      onTouchStart={tapAfterDrag}
+      aria-label={'Automate ' + label}
+      title={(active ? 'Edit ' : 'Draw ') + label + ' automation'}
+      onClick={onClick}
+    >
+      <Spline size={13} />
+    </button>
+  );
+}
+
+type RailProps = {
+  key?: string;
+  control: SynthParameter;
+  label?: string;
+  value: number;
+  neutral: number;
+  locked: boolean;
+  update: (value: number) => void;
+  lane: () => void;
+};
+function Rail({ control, label, value, neutral, locked, update, lane }: RailProps) {
+  const { min, max, step, unit, log, label: name } = numberControls[control];
+  const precision = step >= 1 ? 0 : 1;
+  const fraction = log ? Math.log(value / min) / Math.log(max / min) : (value - min) / (max - min);
+  const origin = min < 0 ? 50 : 0;
+  const pct = fraction * 100;
+  const fill =
+    'linear-gradient(to right,#d6d3cd ' +
+    Math.min(origin, pct) +
+    '%,var(--synth-accent) ' +
+    Math.min(origin, pct) +
+    '% ' +
+    Math.max(origin, pct) +
+    '%,#d6d3cd ' +
+    Math.max(origin, pct) +
+    '%)';
+  function reset() {
+    update(neutral);
+    finishChange();
+  }
+  return (
+    <div className="synth-rail">
+      {label && <span title={name}>{label}</span>}
+      <input
+        aria-label={name}
+        type="range"
+        min={log ? 0 : min}
+        max={log ? 10000 : max}
+        step={log ? 1 : step}
+        value={log ? Math.round(10000 * fraction) : value}
+        aria-valuetext={Number(value.toFixed(precision)) + unit}
+        disabled={locked}
+        style={{ backgroundImage: fill }}
+        {...parameterReset(reset, locked)}
+        onChange={(e) => {
+          const v = e.currentTarget.valueAsNumber;
+          update(log ? Math.round((min * (max / min) ** (v / 10000)) / step) * step : v);
+        }}
+        onKeyDown={(e) => {
+          if (!log) return;
+          const dir =
+            e.key === 'ArrowLeft' || e.key === 'ArrowDown' ? -1 : e.key === 'ArrowRight' || e.key === 'ArrowUp' ? 1 : 0;
+          if (!dir) return;
+          e.preventDefault();
+          update(Math.max(min, Math.min(max, value + dir * step)));
+        }}
+        onPointerUp={finishChange}
+        onPointerCancel={finishChange}
+        onKeyUp={finishChange}
+        onBlur={finishChange}
+      />
+      <div className="synth-rail-value" title={name}>
+        <NumericEntry
+          label={name + ' value'}
+          value={value}
+          precision={precision}
+          step={step}
+          min={min}
+          max={max}
+          neutral={neutral}
+          disabled={locked}
+          update={(v) => update(Number((Math.round(v / step) * step).toFixed(precision)))}
+        />
+        <span>{unit}</span>
+      </div>
+      <RouteButton label={name} active={locked} onClick={lane} />
     </div>
   );
 }
 
 export default function InstrumentEditor({ track, close }: { track: Track; close: () => void }) {
-  const [section, setSection] = useState<keyof typeof sections>('Voice');
   useComputerKeys(track, true);
-  const { patch } = track.instrument;
-  const factory = newInstrument(patch.preset).patch;
-  const index = presets.findIndex((p) => p.id === patch.preset);
+  const grid = useRef<HTMLDivElement>(null);
+  const [shortcuts, showShortcuts] = useState(true);
+  const p = usePatch(track);
+  const hold = usePerformance((s) => s.held.find((h) => h.track === track.id));
+  const key = hold?.voices?.[0] ?? hold?.event;
+  const velocity = usePerformance((s) => key?.velocity ?? s.velocity);
+  const pitch = key?.pitch ?? (p.kit === 'off' ? 60 : 36);
+  const played = { patch: p, pitch, velocity };
+  const index = presets.findIndex((preset) => preset.id === p.preset);
+  const factory = (presets[index] ?? presets[0]).patch;
+  const modified = Object.keys(factory).some((k) => factory[k] !== track.instrument.patch[k]);
+  const locked = (k: SynthParameter | SynthSwitch) => !!track.mix.curves['synth.' + k]?.length;
+  const automated = Object.keys(track.mix.curves).filter(
+    (k) => k.startsWith('synth.') && track.mix.curves[k]?.length,
+  ).length;
   function update(edit: Partial<SynthPatch>, gesture?: string) {
+    // A captured pointer can outlive a rerender or a MIDI note edit.
+    const instrument = session().project.tracks.find((t) => t.id === track.id)?.instrument;
+    if (!instrument || Object.keys(edit).every((k) => instrument.patch[k] === edit[k])) return;
     change(
       track.id,
-      { instrument: { ...track.instrument, patch: { ...patch, ...edit } } },
+      { instrument: { ...instrument, patch: { ...instrument.patch, ...edit } } },
       'Edit synthesizer',
-      gesture,
+      gesture ? 'synth:' + track.id + ':' + gesture : undefined,
     );
   }
   function next(direction: number) {
     update(presets[(index + direction + presets.length) % presets.length].patch);
   }
-  function choose(key: keyof typeof options) {
+  function lane(k: SynthSwitch | SynthParameter) {
+    finishChange();
+    close();
+    automate(track.id, 'synth.' + k);
+  }
+  function choose(k: SynthSwitch, label?: string) {
+    const { label: name, choices } = selectors[k];
+    const active = locked(k);
     return (
-      <label>
-        {labels[key]}
-        <select aria-label={labels[key]} value={patch[key]} onChange={(e) => update({ [key]: e.target.value })}>
-          {options[key].map((value: string) => (
+      <div className="synth-choice">
+        {label && <span title={name}>{label}</span>}
+        <select
+          aria-label={name}
+          disabled={active}
+          value={p[k]}
+          {...parameterReset(() => update({ [k]: factory[k] }), active)}
+          onChange={(e) => update({ [k]: k === 'polyphony' ? Number(e.target.value) : e.target.value })}
+        >
+          {(choices ?? polyphony).map((value) => (
             <option key={value} value={value}>
               {names[value] ?? value[0].toUpperCase() + value.slice(1)}
             </option>
           ))}
         </select>
-      </label>
+        <RouteButton label={name} active={active} onClick={() => lane(k)} />
+      </div>
     );
   }
+  function knob(k: SynthParameter, label?: string, disabled = false) {
+    const { min, max, step, unit, label: name, log } = numberControls[k];
+    const continuous = k === 'noiseDecay' || k === 'fmDecay';
+    return (
+      <DeviceKnob
+        key={k}
+        name={name}
+        label={label ?? name}
+        min={min}
+        max={max}
+        step={step}
+        unit={unit}
+        value={p[k]}
+        neutral={factory[k]}
+        log={log || continuous || k === 'lfoFade'}
+        disabled={disabled}
+        display={continuous && !p[k] ? (k === 'noiseDecay' && p.kit !== 'off' ? 'Kit' : 'Hold') : undefined}
+        automated={locked(k)}
+        automate={() => lane(k)}
+        update={(v) => update({ [k]: v }, k)}
+      />
+    );
+  }
+  function rail(k: SynthParameter, label?: string) {
+    return (
+      <Rail
+        key={k}
+        control={k}
+        label={label}
+        value={p[k]}
+        neutral={factory[k]}
+        locked={locked(k)}
+        update={(v) => update({ [k]: v }, k)}
+        lane={() => lane(k)}
+      />
+    );
+  }
+  function wave(k: 'a' | 'b' | 'frameWave', label: string) {
+    const morph = k === 'frameWave';
+    return (
+      <div className="synth-wave">
+        {choose(k, label)}
+        <WaveStrip shape={morph ? p.a : p[k]} target={morph ? p[k] : undefined} mix={morph ? p.morph * 0.01 : 0} />
+      </div>
+    );
+  }
+  function envelope(aux: boolean) {
+    const keys = aux
+      ? (['auxAttack', 'auxDecay', 'auxSustain', 'auxRelease'] as const)
+      : (['attack', 'decay', 'sustain', 'release'] as const);
+    return (
+      <div className="synth-env">
+        <div>
+          <span>{aux ? 'Mod' : 'Amp'}</span>
+          <EnvelopePlot attack={p[keys[0]]} decay={p[keys[1]]} sustain={p[keys[2]]} release={p[keys[3]]} />
+        </div>
+        <div>{keys.map((k, i) => rail(k, 'ADSR'[i]))}</div>
+      </div>
+    );
+  }
+  function modulator(first: boolean) {
+    const shape = first ? 'motionA' : 'motionB',
+      rate = first ? 'rate' : 'lfo2Rate';
+    return (
+      <div className="synth-lfo">
+        <div>
+          {choose(shape, first ? 'LFO 1' : 'LFO 2')}
+          <MotionPlot shape={p[shape]} rate={p[rate]} fade={first ? p.lfoFade : 0} />
+        </div>
+        {knob(rate, 'Rate')}
+      </div>
+    );
+  }
+  const off = p.filter === 'off';
   return (
     <Dialog
       title={'Synthesizer · ' + track.name}
       icon={<Piano size={20} />}
       close={close}
-      className="midi-voice"
+      className="midi-voice synth"
       footer={
         <div>
           <MidiMessage />
-          <MidiKeyboard track={track} modal />
+          <MidiKeyboard track={track} modal wheels={<SynthWheels key={track.id} />} />
         </div>
       }
     >
-      <div className="midi-voice-presets">
-        <button className="midi-ops" onClick={() => next(-1)} aria-label="Previous preset">
+      <div className="synth-bank">
+        <button className="midi-ops" onTouchStart={tapAfterDrag} onClick={() => next(-1)} aria-label="Previous preset">
           <ChevronLeft size={16} />
         </button>
         <select
           aria-label="Instrument preset"
-          value={patch.preset}
+          value={p.preset}
           onChange={(e) => update(newInstrument(e.target.value).patch)}
         >
-          {groups.map((g) => (
-            <optgroup key={g} label={g}>
-              {presets
-                .filter((p) => p.group === g)
-                .map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
+          {banks.map(({ group, items }) => (
+            <optgroup key={group} label={group}>
+              {items.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.name}
+                </option>
+              ))}
             </optgroup>
           ))}
         </select>
-        <button className="midi-ops" onClick={() => next(1)} aria-label="Next preset">
+        <button className="midi-ops" onTouchStart={tapAfterDrag} onClick={() => next(1)} aria-label="Next preset">
           <ChevronRight size={16} />
         </button>
-        <button className="midi-ops" onClick={() => update(factory)} title="Restore preset">
+        <button
+          className="midi-ops"
+          onTouchStart={tapAfterDrag}
+          title="Restore factory preset"
+          aria-label="Reset preset"
+          disabled={!modified}
+          onClick={() => update(factory)}
+        >
           <RotateCcw size={14} />
-          Reset
+          <span>Reset</span>
         </button>
+        <span className="synth-bank-label">
+          {presets[index]?.group}
+          {modified ? ' · Edited' : ''}
+        </span>
+        <button
+          type="button"
+          className="synth-hint"
+          onTouchStart={tapAfterDrag}
+          aria-label="Show automation shortcuts"
+          aria-pressed={shortcuts}
+          title={
+            automated
+              ? 'Automated values follow the playhead. Toggle other automation shortcuts.'
+              : 'Toggle automation shortcuts beside each control'
+          }
+          onClick={() => showShortcuts((v) => !v)}
+        >
+          <Spline size={14} />
+          Automation{automated ? ' · ' + automated : ''}
+        </button>
+        <select
+          aria-label="Jump to synth section"
+          value=""
+          onChange={(e) => {
+            const target = grid.current.children[Number(e.target.value)];
+            target?.scrollIntoView({ block: 'start' });
+          }}
+        >
+          <option value="" disabled>
+            Go to
+          </option>
+          {groups.map((item, i) => (
+            <option key={item} value={i}>
+              {item}
+            </option>
+          ))}
+        </select>
       </div>
-      <SoundGraph track={track} />
-      <div className="midi-tabs" role="group" aria-label="Synthesizer section">
-        {(Object.keys(sections) as (keyof typeof sections)[]).map((name) => (
-          <button key={name} aria-pressed={name === section} onClick={() => setSection(name)}>
-            {name}
-          </button>
-        ))}
-      </div>
-      <div className="midi-voice-controls">
-        {section === 'Voice' && (
-          <>
-            {choose('a')}
-            {choose('b')}
-            {choose('kit')}
-            <NumberField
-              label="Polyphony"
-              min={1}
-              max={maxVoices}
-              value={patch.polyphony}
-              step={1}
-              precision={0}
-              neutral={factory.polyphony}
-              update={(v) => update({ polyphony: Math.round(v) })}
+
+      <div className="synth-grid" ref={grid} data-shortcuts={shortcuts}>
+        <Section title="Oscillators" aside="A → Morph">
+          <div className="synth-visual">
+            {wave('a', 'A')}
+            {wave('b', 'B')}
+            {wave('frameWave', 'Morph')}
+          </div>
+          <DeviceControls columns={4}>
+            {knob('balance', 'A / B mix')}
+            {knob('morph', 'A morph')}
+            {knob('interval', 'B interval')}
+            {knob('detune', 'B fine')}
+            {knob('unison', 'Unison')}
+            {knob('unisonTune', 'Detune')}
+            {knob('sub', 'Sub')}
+            {knob('ring', 'Ring')}
+          </DeviceControls>
+        </Section>
+
+        <Section title="Resonator" aside="8 modes">
+          <div className="synth-visual">
+            {choose('bodyModel', 'Material')}
+            <BodyPlot {...played} />
+          </div>
+          <DeviceControls columns={4}>
+            {knob('body', 'Body')}
+            {knob('strike', 'Strike')}
+            {knob('stiffness', 'Stiffness')}
+            {knob('damping', 'Damping')}
+            {knob('bodyTime', 'Ring time')}
+            {knob('noise')}
+            {knob('noiseDecay', 'Decay')}
+            {knob('noiseColor', 'Color')}
+          </DeviceControls>
+        </Section>
+
+        <Section
+          title="Filter"
+          aside={!off && !locked('cutoff') && !locked('resonance') ? 'Drag cutoff + Q' : undefined}
+        >
+          <div className="synth-visual">
+            {choose('filter', 'Type')}
+            <FilterPlot
+              {...played}
+              locked={locked('cutoff') || locked('resonance')}
+              update={(cutoff, resonance) => update({ cutoff, resonance }, 'filterXY')}
             />
-          </>
-        )}
-        {section === 'Envelope' && choose('filter')}
-        {sections[section].map((parameter) => {
-          const { key, ...p } = instrumentAutomation.find((item) => item.key === parameter);
-          const disabled = ['cutoff', 'filterAmount', 'tracking', 'resonance'].includes(key) && patch.filter === 'off';
-          return (
-            <Slider
-              {...p}
-              key={key}
-              disabled={disabled}
-              value={patch[key]}
-              neutral={factory[key]}
-              update={(v) => update({ [key]: v }, 'synth:' + track.id + ':' + key)}
-            />
-          );
-        })}
+          </div>
+          <DeviceControls columns={4}>
+            {knob('cutoff', undefined, off)}
+            {knob('resonance', 'Q', off)}
+            {knob('filterAmount', 'Env', off)}
+            {knob('drive', 'Drive')}
+            {knob('tracking', 'Key track', off)}
+            {knob('velocityTone', 'Velocity', off)}
+            {knob('sweep', 'Pitch env')}
+            {knob('sweepTime', 'Decay')}
+          </DeviceControls>
+        </Section>
+
+        <Section title="Voice" aside={(p.kit === 'off' ? noteName(pitch) : percussionName(pitch)) + ' · ' + velocity}>
+          <div className="synth-visual">
+            <div className="synth-map">
+              {choose('kit', 'Kit')}
+              {choose('polyphony', 'Poly')}
+            </div>
+            <OutputPlot {...played} />
+          </div>
+          <DeviceControls columns={4}>
+            {knob('volume')}
+            {knob('pitch')}
+            {knob('spread', 'Width')}
+            {knob('sensitivity', 'Velocity')}
+            {knob('fm')}
+            {knob('ratio')}
+            {knob('fmDecay')}
+            {knob('drift', 'Drift')}
+          </DeviceControls>
+        </Section>
+
+        <Section title="Envelopes" aside="ADSR">
+          {envelope(false)}
+          {envelope(true)}
+        </Section>
+        <Section title="Motion" aside="LFO 1 + 2">
+          {modulator(true)}
+          {modulator(false)}
+          <DeviceControls columns={4}>
+            {knob('vibrato')}
+            {knob('tremolo')}
+            {knob('lfoFade', 'Fade-in')}
+            {knob('wheelVibrato', 'Wheel vib')}
+          </DeviceControls>
+        </Section>
+
+        <Section title="Modulation matrix" aside={modSlots.filter((i) => p['depth' + i]).length + ' / 4 active'}>
+          <div className="synth-matrix">
+            <div className="synth-matrix-row">
+              <span />
+              <span>Source</span>
+              <span />
+              <span>Destination</span>
+              <span>Depth</span>
+            </div>
+            {modSlots.map((i) => {
+              const source = ('source' + i) as SynthSwitch,
+                dest = ('dest' + i) as SynthSwitch,
+                depth = ('depth' + i) as SynthParameter;
+              return (
+                <div key={i} className="synth-matrix-row" data-active={!!p[depth]}>
+                  <b>{i}</b>
+                  {choose(source)}
+                  <ArrowRight size={13} />
+                  {choose(dest)}
+                  {rail(depth)}
+                </div>
+              );
+            })}
+            <p>Negative depth reverses the modulation. Set depth to zero to bypass a route.</p>
+          </div>
+        </Section>
       </div>
-      {section === 'Modulation' && (
-        <p className="midi-help">Set FM decay or noise decay to zero for continuous modulation.</p>
-      )}
     </Dialog>
   );
 }

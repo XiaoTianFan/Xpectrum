@@ -99,15 +99,6 @@
   color: var(--color-brand-blue);
   background: #e1e6f2;
 }
-.desk-button.desk-primary {
-  background: var(--color-brand-blue);
-  border-color: var(--color-brand-blue);
-  color: white;
-  padding-inline: 20px;
-}
-.desk-button.desk-primary:hover:enabled {
-  background: var(--color-brand-blue-hover);
-}
 .snap-button {
   padding-right: 5px;
   font-size: 14px;
@@ -645,15 +636,6 @@
   gap: 4px;
   font-size: 14px;
   padding-inline: 16px;
-}
-.mixer-heading {
-  display: flex;
-  align-items: center;
-  font-size: clamp(16px, 1.34vw, 21px);
-  font-weight: 800;
-  gap: 9px;
-  min-height: 32px;
-  margin-right: 10px;
 }
 .mixer-header .desk-action + .desk-action {
   margin-left: -8px;
@@ -1248,10 +1230,6 @@
     min-height: 32px;
     padding-inline: 8px;
     font-size: 12px;
-  }
-  .mixer-heading {
-    gap: 3px;
-    margin-right: 2px;
   }
   .mixer-header .desk-action + .desk-action {
     margin-left: 0;

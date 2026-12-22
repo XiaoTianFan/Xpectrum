@@ -287,8 +287,7 @@ test('Editor return feeds a bus exactly once and the saved session can switch ba
   const render = async (level) => {
     await button('Mixdown').click();
     await page.getByLabel('Render rate').selectOption('48000');
-    await button('Render and export').click();
-    const wav = await download('Export WAV');
+    const wav = await download('Render and export');
     await button('Done').click();
     const at = wav.indexOf('data', 36) + 8;
     assert.equal(wav.readUInt16LE(20), 3);
@@ -711,7 +710,7 @@ test('digital loopback calibration places a later stereo overdub exactly on the 
   await button('Release input').click();
   await button('Apply settings').click();
   await button('Record').click();
-  await button('Start recording').click();
+  assert.equal(await button('Start recording').count(), 0);
   await button('Finish recording').waitFor();
   await page.waitForTimeout(1100);
   await button('Stop and keep').click();
@@ -743,8 +742,7 @@ test('mixed-rate playback matches the float mixdown even if the conversion helpe
   await load(...[44100, 44100, 44100, 44100, 96000, 48000].map((rate, i) => file('Rate ' + i, 2, rate)));
   await button('Mixdown').click();
   await page.getByLabel('Render rate').selectOption('48000');
-  await button('Render and export').click();
-  const rendered = await download('Export WAV');
+  const rendered = await download('Render and export');
   await button('Done').click();
   const pcm = rendered.subarray(rendered.indexOf('data', 36) + 8);
   assert.equal(rendered.readUInt16LE(20), 3);
@@ -1066,8 +1064,7 @@ test('interval pins, tape varispeed and hand-drawn time curves reach playback, p
   await button('Stop').click();
   await button('Mixdown').click();
   await page.getByLabel('Render rate').selectOption('48000');
-  await button('Render and export').click();
-  const rendered = await download('Export WAV');
+  const rendered = await download('Render and export');
   await button('Done').click();
   const pcm = rendered.subarray(rendered.indexOf('data', 36) + 8);
   assert.equal(pcm.length, 48000 * 4 * 8);
@@ -1451,7 +1448,7 @@ test('touch rail resizing keeps all track views aligned, bounded and independent
   }
 });
 
-test('the single tools row keeps Mixdown and region actions visible when the clipboard fills', async (t) => {
+test('the header keeps Mixdown beside Open while the tools row has room for clipboard and region actions', async (t) => {
   const { page, button, load } = await workspace(t, true);
   await page.setViewportSize({ width: 1366, height: 780 });
   await load(file('Guide', 12), file('Double', 12));
@@ -1466,7 +1463,7 @@ test('the single tools row keeps Mixdown and region actions visible when the cli
   await button('Paste at playhead').waitFor();
   await button('Expand timeline').click();
   for (const width of [
-    320, 375, 660, 667, 720, 768, 844, 889, 899, 1024, 1181, 1194, 1280, 1291, 1366, 1441, 1680, 1920,
+    320, 375, 416, 460, 660, 667, 720, 768, 844, 889, 899, 1024, 1181, 1194, 1280, 1291, 1366, 1441, 1680, 1920,
   ]) {
     await page.setViewportSize({ width, height: width >= 660 ? Math.min(width - 1, 780) : 780 });
     await page.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
@@ -1494,6 +1491,14 @@ test('the single tools row keeps Mixdown and region actions visible when the cli
       }
       assert.ok(await toolbar.getByLabel('Snap', { exact: true }).isVisible());
     } else assert.ok(await button('More tools').isVisible());
+    assert.equal(await toolbar.getByRole('button', { name: 'Mixdown' }).count(), 0);
+    const openBox = await page.locator('.app-header .open-button').boundingBox();
+    const mixBox = await page.locator('.app-header .mixdown-launch').boundingBox();
+    assert.ok(openBox.x + openBox.width <= mixBox.x && openBox.y === mixBox.y && openBox.height === mixBox.height);
+    const logo = await page.locator('.app-header .wordmark').boundingBox();
+    const clock = await page.locator('.app-header .playback-time').boundingBox();
+    if (clock && clock.x < logo.x + logo.width)
+      assert.ok(logo.y + logo.height <= clock.y + 0.5, 'time overlaps logo at ' + width);
     for (const title of ['Select region', 'Region settings', 'Track height', 'Mixdown']) {
       const r = await button(title).boundingBox();
       assert.ok(r.x >= 0 && r.x + r.width <= width + 1, title + ' at ' + width);
@@ -1735,4 +1740,126 @@ test('dense automation targets the nearest handle, selects beyond the viewport a
   const { project } = await save();
   assert.equal(project.tracks[0].mix.curves.gain.length, 12000 - count);
   assert.deepEqual(project.clips, doc.project.clips);
+});
+
+test('confirmed I/O records from the footer and R, follows newly armed punch targets and never opens setup', async (t) => {
+  const { page, button, load, range, save, states } = await workspace(t);
+  await load(file('Keys', 4), file('Guitar', 4));
+  await range();
+  await button('Arm Keys').click();
+  await button('Audio I/O').first().click();
+  await page.getByLabel('Punch range').check();
+  await page.getByLabel('Sample rate').selectOption('48000');
+  await page.getByLabel('Channels').selectOption('1');
+  await button('Apply settings').click();
+  assert.equal(await page.evaluate(() => window.requests.length), 0);
+  for (let i = 0; i < 2; i++) {
+    if (!i) await button('Record').click();
+    else {
+      await button('Arm Keys').click();
+      await button('Arm Guitar').click();
+      await page.locator('body').click({ position: { x: 2, y: 2 } });
+      await page.keyboard.press('r');
+    }
+    await button('Finish recording').waitFor();
+    assert.equal(await page.locator('dialog[open]').count(), 0);
+    await button('Record').waitFor();
+    await page
+      .locator('.audio-clip')
+      .nth(2 + i)
+      .waitFor();
+  }
+  assert.deepEqual(await states(), ['ended', 'ended']);
+  const { project, documents } = await save();
+  assert.deepEqual(
+    project.clips.slice(2).map((c) => c.track),
+    project.tracks.slice(0, 2).map((t) => t.id),
+  );
+  for (const c of project.clips.slice(2)) assert.ok(Math.abs(c.start - project.range.start) < 1 / 48000);
+  for (const d of documents.slice(2)) {
+    assert.equal(d.channels, 1);
+    assert.equal(d.rate, 48000);
+    assert.ok(Math.abs(d.frames - (project.range.end - project.range.start) * 48000) < 1.01);
+  }
+});
+
+test('remembered recording settings survive refresh with monitoring off, and pending input can be stopped', async (t) => {
+  const { page, button, states } = await workspace(t, true);
+  await button('Open or record').tap();
+  await button('Audio I/O').tap();
+  await page.getByLabel('Sample rate').selectOption('44100');
+  await page.getByLabel('Input monitoring').check();
+  await button('Apply settings').tap();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await button('Open or record').tap();
+  await button('Audio I/O').tap();
+  assert.equal(await page.getByLabel('Input monitoring').isChecked(), false);
+  assert.equal(await page.getByLabel('Sample rate').inputValue(), '44100');
+  await button('Close').tap();
+  assert.deepEqual(await states(), []);
+  await page.evaluate(() => (window.access = 'wait'));
+  await button('Open or record').tap();
+  await button('Record audio').tap();
+  await page.waitForFunction(() => !!window.grant);
+  await button('Cancel').tap();
+  await page.evaluate(() => window.grant());
+  await page.waitForFunction(() => window.inputs[0]?.readyState === 'ended');
+  await page.evaluate(() => (window.access = 'allow'));
+  await button('Open or record').tap();
+  await button('Record audio').tap();
+  await button('Stop and keep').waitFor();
+  assert.equal(await button('Start recording').count(), 0);
+  await page.waitForTimeout(430);
+  await button('Stop and keep').tap();
+  await button('Open another').waitFor();
+  assert.deepEqual(await states(), ['ended', 'ended']);
+  await button('Console').tap();
+  await page.evaluate(() => (window.access = 'deny'));
+  await button('Record').tap();
+  await page.getByText(/Audio access was blocked/).waitFor();
+  assert.deepEqual(await states(), ['ended', 'ended']);
+  await page.evaluate(() => (window.access = 'wait'));
+  await page.evaluate(() => delete window.grant);
+  await button('Record').tap();
+  await page.waitForFunction(() => !!window.grant);
+  await button('Connecting input').waitFor();
+  assert.equal(await button('Open another').isDisabled(), true);
+  assert.equal(await button('Mixdown').isDisabled(), true);
+  await page.keyboard.press('Control+s');
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+  await button('Stop').tap();
+  await page.evaluate(() => window.grant());
+  await page.waitForFunction(() => window.inputs[2]?.readyState === 'ended');
+  assert.equal(await page.locator('dialog[open]').count(), 0);
+});
+
+test('Editor falls back to editable I/O after a blocked quick take, then records without setup', async (t) => {
+  const { page, button, states } = await workspace(t, true);
+  await button('Open or record').tap();
+  await button('Audio I/O').tap();
+  await button('Apply settings').tap();
+  await page.evaluate(() => (window.access = 'deny'));
+  await button('Open or record').tap();
+  await button('Record audio').tap();
+  await page
+    .getByText(/Audio access was blocked/)
+    .first()
+    .waitFor();
+  await page.getByLabel('Latency mode').selectOption('balanced');
+  await page.evaluate(() => (window.access = 'allow'));
+  await button('Check input').tap();
+  await button('Release input').waitFor();
+  await button('Start recording').tap();
+  await button('Stop and keep').waitFor();
+  await page.waitForTimeout(430);
+  await button('Stop and keep').tap();
+  await button('Open another').waitFor();
+  assert.deepEqual(await states(), ['ended']);
+  await button('Open another').tap();
+  await button('Record audio').tap();
+  await button('Stop and keep').waitFor();
+  await page.waitForTimeout(430);
+  await button('Stop and keep').tap();
+  await page.waitForFunction(() => window.inputs[1]?.readyState === 'ended');
+  assert.deepEqual(await states(), ['ended', 'ended']);
 });

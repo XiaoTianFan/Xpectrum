@@ -1,0 +1,58 @@
+import { create } from 'zustand';
+import { newStrip, stripFor, type Insert } from '../../lib/console/model';
+import { mix, session } from '../../lib/console/session';
+import { insertGroups, resolveInsert, toneKeys, type BandKey, type InsertId } from '../../lib/console/rack';
+
+// Keep the active band when opening the editor from the compact device.
+// Only the latest selection is needed, never a registry of closed tracks.
+const useBand = create<{ track?: string; band?: BandKey }>(() => ({}));
+export function useEQBand(track: string, fallback: BandKey = 'highpass') {
+  const selected = useBand((s) => (s.track === track ? s.band : undefined));
+  return [selected ?? fallback, (band: BandKey) => useBand.setState({ track, band })] as const;
+}
+
+// A preset or multi-axis drag must never overwrite an automated control.
+// Read the latest base strip on each change so rapid gestures compose.
+export function updateInsert(track: string, delta: Partial<Insert>, gesture?: string) {
+  const { project, library } = session();
+  const current = project.tracks.find((t) => t.id === track);
+  if (!current) return;
+  const { fx, curves } = stripFor(current, library);
+  const changes = Object.entries(delta).filter(([key, v]) => !curves['fx.' + key]?.length && v !== fx[key]);
+  if (!changes.length) return;
+  mix(track, { fx: { ...fx, ...Object.fromEntries(changes) } }, gesture && 'insert-' + track + '-' + gesture);
+}
+
+const neutral = resolveInsert(newStrip().fx);
+export function resetInsert(track: string, id: InsertId) {
+  const delta = Object.fromEntries(Object.keys(insertGroups[id]).map((key) => [key, neutral[key]]));
+  if (id === 'eq') for (const key of toneKeys) delta[key + 'Shape'] = neutral[key + 'Shape'];
+  updateInsert(track, delta);
+}
+
+export const bands = {
+  highpass: 'Low cut',
+  bass: 'Bass',
+  body: 'Low mid',
+  mid: 'Mid',
+  presence: 'High mid',
+  treble: 'Treble',
+  lowpass: 'High cut',
+};
+export const settings: Record<Exclude<InsertId, 'eq'>, { name: string; patch: Partial<Insert> }[]> = {
+  compressor: [
+    { name: 'Vocal', patch: { threshold: -21, ratio: 3, attack: 6, release: 85, knee: 8, makeup: 2, blend: 100 } },
+    { name: 'Drums', patch: { threshold: -17, ratio: 5, attack: 24, release: 76, knee: 3, makeup: 1, blend: 72 } },
+    { name: 'Mix bus', patch: { threshold: -14, ratio: 2, attack: 30, release: 220, knee: 10, makeup: 1, blend: 100 } },
+  ],
+  echo: [
+    { name: 'Slap', patch: { echo: 16, delayMs: 93, feedback: 8, pingPong: 0, echoTone: 5800 } },
+    { name: 'Tape', patch: { echo: 20, delayMs: 270, feedback: 44, pingPong: 10, echoTone: 3200 } },
+    { name: 'Ping-pong', patch: { echo: 30, delayMs: 375, feedback: 60, pingPong: 100, echoTone: 8000 } },
+  ],
+  reverb: [
+    { name: 'Room', patch: { room: 16, decay: 0.6, predelay: 5, damping: 4500, roomWidth: 95 } },
+    { name: 'Chamber', patch: { room: 21, decay: 1.5, predelay: 18, damping: 7300, roomWidth: 105 } },
+    { name: 'Hall', patch: { room: 24, decay: 3.2, predelay: 32, damping: 5400, roomWidth: 125 } },
+  ],
+};

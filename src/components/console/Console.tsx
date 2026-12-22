@@ -1,5 +1,5 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
-import { Maximize2, Minimize2, Piano, SlidersVertical, ChevronDown, ChevronUp } from 'lucide-react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
+import { AddTracks } from './AddTracks';
 import { stageConsole, useTransport } from '../../lib/console/transport';
 import { useConsole } from '../../lib/console/session';
 import { clamp } from '../../lib/console/model';
@@ -9,10 +9,12 @@ import { Inspector } from './Inspector';
 import { Mixer, MixerHeader } from './Mixer';
 import { Timeline } from './Timeline';
 import type { LaneSize } from './TimelineTools';
-import { Action, Toolbar } from './Toolbar';
+import { Toolbar } from './Toolbar';
 import { PianoRoll } from './PianoRoll';
 import './console.css';
 import './studio.css';
+
+const Inserts = lazy(() => import('./Inserts'));
 
 function Loading() {
   const percent = useTransport((s) => (s.phase === 'preparing' ? Math.round(s.progress * 100) : null));
@@ -30,16 +32,37 @@ export default function Console() {
   const pane = useDesk((s) => s.pane),
     ratio = useDesk((s) => s.ratio);
   const [ref, { height }] = useSize<HTMLDivElement>();
-  const track = useConsole((s) => s.project.tracks.find((t) => t.id === s.track));
+  const track = useConsole((s) => s.project.tracks.find((t) => t.id === s.track) ?? s.project.tracks[0]);
   const bottom = useDesk((s) => s.bottom);
   const reveal = useDesk((s) => s.reveal);
-  const piano = !!track?.instrument && bottom === 'piano';
+  // An audio lane has no MIDI. Keep the last keyboard available while
+  // arranging other tracks, without replacing the focused audio or its rack.
+  const [lastKeys, setLastKeys] = useState<string>();
+  useEffect(() => {
+    if (track?.instrument) setLastKeys(track.id);
+  }, [track?.id, !!track?.instrument]);
+  const keys = useConsole((s) =>
+    bottom !== 'piano'
+      ? undefined
+      : track?.instrument
+        ? track
+        : (s.project.tracks.find((t) => t.id === lastKeys && t.instrument) ??
+          s.project.tracks.find((t) => t.instrument)),
+  );
   const small = height > 0 && height < 345;
   const layout = small && pane === 'both' ? 'timeline' : pane;
   // A phone in landscape already swaps the two panels. Explicit expansion
   // frees the mixer switcher row, with the ruler button still available.
   const focusTimeline = small && pane === 'timeline';
-  const split = clamp(Math.max(ratio === 0.4 ? 260 : 0, Math.round(height * ratio)), 150, Math.max(150, height - 192));
+  // At the initial split, leave enough room for both the keyboard and
+  // editable notes, or for the last row of the device cards. A custom
+  // divider position still takes precedence.
+  const reserve = ratio === 0.4 && bottom !== 'mixer' ? 292 : 192;
+  const split = clamp(
+    Math.max(ratio === 0.4 ? 260 : 0, Math.round(height * ratio)),
+    150,
+    Math.max(150, height - reserve),
+  );
   useLayoutEffect(() => {
     if (!reveal) return;
     const rows = ref.current?.querySelectorAll<HTMLElement>('[data-strip-id],[data-track-id]');
@@ -91,52 +114,30 @@ export default function Console() {
             }}
           />
         )}
-        {piano ? (
-          <div className="mixer-header piano-header">
-            <button
-              className="mixer-heading"
-              onClick={() => adjust({ bottom: 'mixer', pane: small || layout === 'mixer' ? 'mixer' : 'both' })}
-              title="Back to mixer"
-            >
-              <SlidersVertical size={16} />
-              Mixer
-            </button>
-            <button
-              className="desk-button"
-              aria-expanded={layout !== 'timeline'}
-              data-on={layout !== 'timeline'}
-              onClick={() =>
-                adjust({ pane: layout === 'timeline' ? (small ? 'mixer' : 'both') : small ? 'both' : 'timeline' })
+        <MixerHeader short={small} track={bottom === 'piano' ? keys : track} />
+        {layout !== 'timeline' &&
+          (bottom === 'piano' ? (
+            keys ? (
+              <PianoRoll track={keys} />
+            ) : (
+              <div className="piano-empty">
+                <p>Choose an instrument to play and edit MIDI notes.</p>
+                <AddTracks instrument />
+              </div>
+            )
+          ) : bottom === 'inserts' && track ? (
+            <Suspense
+              fallback={
+                <div className="midi-loading" role="status">
+                  Opening inserts…
+                </div>
               }
-              title={layout === 'timeline' ? 'Show piano roll' : 'Hide piano roll'}
             >
-              {layout === 'timeline' ? <ChevronUp size={16} /> : <ChevronDown size={16} />}Piano roll
-            </button>
-            <span style={{ color: track.color }}>{track.name}</span>
-            <Action
-              small
-              icon={layout === 'mixer' ? Minimize2 : Maximize2}
-              label={layout === 'mixer' ? 'Show timeline' : 'Expand piano roll'}
-              run={() => adjust({ pane: layout === 'mixer' ? 'both' : 'mixer' })}
-            />
-          </div>
-        ) : (
-          <MixerHeader
-            short={small}
-            extra={
-              track?.instrument && (
-                <button
-                  className="desk-button"
-                  onClick={() => adjust({ bottom: 'piano', pane: small || pane === 'mixer' ? 'mixer' : 'both' })}
-                >
-                  <Piano size={16} />
-                  Piano roll
-                </button>
-              )
-            }
-          />
-        )}
-        {layout !== 'timeline' && (piano ? <PianoRoll track={track} /> : <Mixer />)}
+              <Inserts track={track} />
+            </Suspense>
+          ) : (
+            <Mixer />
+          ))}
       </div>
       <Loading />
       <Inspector />

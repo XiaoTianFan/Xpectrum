@@ -2,6 +2,18 @@
 
 Each channel has a single ordered chain with an equalizer, compressor, delay and reverb. The same chain is used during Console playback, channel monitoring, rendering to Editor and mixdown. **Save session** retains the settings, order and automation with the project.
 
+## Work in the horizontal Inserts panel
+
+Choose **Inserts** beside **Mixer** and **Piano roll**. Select an audio track, instrument, bus, aux or Master on the timeline or in the channel menu. The cards show the path from left to right. The mixer and the horizontal panel edit the same effects.
+
+- On an instrument, enable **Recorded notes** to hear the piano roll. Add a step sequencer or a generated melody from **MIDI input**. The optional chord generator acts on the resulting notes before they reach the synthesizer. Click the synth title to edit its sound.
+- Drag a knob up or down. Hold Shift for finer changes, double-click or double-tap for its default, or select the value below it to enter a number. From the keyboard, arrows adjust one step, Page Up and Page Down adjust ten steps, and Enter edits the number. Home and End reach the limits.
+- Click the small curve beside a knob to automate it. A blue curve button identifies an active lane. Gain and pan remain adjustable as trims, with a green tick showing the effective value. Other automated knobs follow the timeline.
+- Choose an EQ band or an effect preset from the card header. The EQ graph shows the configured response, the compressor graph shows steady output, and the delay and reverb graphs estimate repeats and decay. Click the title or graph for all controls and the live scope. Enlarge the panel vertically to expose another row of controls.
+- Drag the dotted handle to change the order of the four audio effects. The other cards move to show the landing position. Escape cancels a drag. With the handle focused, Left and Right move one position and Home and End move to the first or last position. Click the handle for move commands, bypass automation and reset.
+- Use the power icon to bypass one effect. **FX** on **Output** switches the audio effects chain while preserving individual bypass settings. **Add send** on Output creates the first send. Add further sends on the **Sends** card. The destination menu on Output routes the direct signal. Click the Output title for channel settings.
+- Swipe the graph or use a trackpad to scroll along the chain. A vertical mouse wheel scrolls horizontally if the row fits vertically. For a short panel, use Shift-wheel for horizontal travel. With the panel itself focused, use Left and Right to browse cards or Home and End to reach either end.
+
 ## Mix a channel
 
 - Scroll horizontally to reach more channels or vertically to move between the inserts and faders. A touch gesture or trackpad scroll locks to one direction. Shift-wheel scrolls sideways. On a short mixer, **Jump to faders** and **Jump to inserts** switch ends without changing the horizontal position. All strips use the narrow layout. The channel names stay visible while you scroll.
@@ -53,7 +65,7 @@ Gain and pan automation offset the channel controls. Insert and send lanes set a
 - Integer delay taps read a single sample. Fractional echo and room pre-delay use a shared 32-tap windowed sinc with phase interpolation. For sub-16-sample pre-delay the renderer shortens the filter to stay causal. No look-ahead or extra output buffering is needed.
 - The compressor has a stereo-linked peak detector, a quadratic knee and a smoothed log-gain envelope without look-ahead. The room uses four delays, orthogonal feedback and frequency-dependent loss. Session auto tails include pre-delay and use the upper envelope of automated delay and decay settings. The existing 30-second cap on delay tails still applies.
 - Only the visible [insert scope](../src/lib/console/rackMeter.ts) collects slot-level measurements. Only EQ requests raw audio windows. The display uses a 2,048-sample Hann window and mean channel power so opposite-polarity stereo signals remain visible. A packed complex FFT handles both channels together. Audio and analysis stay in the browser.
-- Run `npm run test:console` for DSP and routing tests. After a production build, run `node --test scripts/console-mixer.test.mjs` for the mouse and touch workflows. `npm run bench:console` measures the shared render kernel on the current machine. It does not measure driver latency.
+- Run `npm run test:console` for DSP and routing tests. After a production build, run `node --test --test-concurrency=1 scripts/console-mixer.test.mjs scripts/console-devices.test.mjs` for the mouse and touch workflows in both panels. `npm run bench:console` measures the shared render kernel on the current machine. Driver latency requires a separate measurement.
 
 ### References
 

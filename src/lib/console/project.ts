@@ -8,6 +8,7 @@ import { MASTER, maxTime, type Library, type Project } from './model';
 import { ordered } from './graph';
 import { analyze } from './documents';
 import { rackShape } from './rackSchema';
+import { midiDevicesSchema } from './midiDevicesSchema';
 import { instrumentSchema } from './instrumentSchema';
 import { validLane } from './automation';
 import { identifyVideos, videoLanesSchema } from './videoArchive';
@@ -92,6 +93,7 @@ const track = z.object({
   kind: z.enum(['audio', 'instrument', 'aux', 'bus', 'master']),
   channels: z.union([z.literal(1), z.literal(2)]).optional(),
   instrument: instrumentSchema.optional(),
+  midiDevices: midiDevicesSchema.optional(),
   warp: warp.optional(),
   source: number.optional(),
   name: label,
@@ -186,6 +188,7 @@ export function validateSessionHeader(input: unknown) {
     p.tracks.some(
       (t) =>
         (t.kind === 'instrument') !== !!t.instrument ||
+        (t.midiDevices && !t.instrument) ||
         (t.kind === 'audio' && t.warp) ||
         (t.kind === 'master' && t.channels === 1) ||
         [t.mix, t.edited].some(
@@ -242,6 +245,25 @@ export function mixerTemplate(project: Project): Project {
     tracks: project.tracks.map(({ source, edited, warp, ...t }) => ({
       ...t,
       ...(t.instrument && { instrument: { ...t.instrument, notes: [] } }),
+      ...(t.midiDevices && {
+        midiDevices: {
+          recorded: true,
+          chords: t.midiDevices.chords,
+          sequence: t.midiDevices.sequence && {
+            ...t.midiDevices.sequence,
+            start: 0,
+            steps: [],
+            muted: undefined,
+            enabled: false,
+          },
+          melody: t.midiDevices.melody && {
+            ...t.midiDevices.melody,
+            start: 0,
+            tokens: t.midiDevices.melody.tokens.map(() => 0),
+            enabled: false,
+          },
+        },
+      }),
       live: false,
       solo: false,
       mix: { ...t.mix, curves: { gain: [], pan: [] } },

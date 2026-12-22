@@ -15,6 +15,13 @@ export function read(table: Float32Array, phase: number) {
   return table[i] + (table[i + 1] - table[i]) * (x - i);
 }
 export const sin = (phase: number) => read(sine, phase);
+// The phase accumulators already wrap at one cycle. Avoid a floor and
+// range check for each of the resonator's up to eight partials per sample.
+export function sinUnit(phase: number) {
+  const pos = phase * size,
+    i = pos | 0;
+  return sine[i] + (sine[i + 1] - sine[i]) * (pos - i);
+}
 
 const spectra = {
   piano: [1, 0.57, 0.41, -0.21, 0.19, 0.22, -0.055, 0.083, 0.09, 0.072, -0.07, 0.025, 0.043, 0.02, -0.02, 0.02, 0.008],
@@ -27,6 +34,14 @@ const spectra = {
   reed: [1, 0.033, 0.64, 0.044, 0.36, 0.041, 0.244, 0.024, 0.12, 0.01, 0.058, 0.02, 0.04, 0.02, 0.021],
   brass: [0.81, 1, 0.89, 0.64, 0.55, 0.41, 0.25, 0.22, 0.18, 0.1, 0.09, 0.055, 0.043, 0.026, 0.018, 0.011],
   organ: [1, 0.85, 0.48, 0.42, 0.27, 0.22, 0, 0.22],
+  hollow: [1, 0, -0.59, 0, 0.48, 0, -0.28, 0, 0.39, 0, -0.22, 0, 0.15, 0, -0.09, 0, 0.08, 0, -0.03],
+  vowel: [0.65, 0.35, 0.69, 1, 0.57, 0.17, 0.11, 0.18, 0.31, 0.57, 0.72, 0.4, 0.19, 0.11, 0.06, 0.03],
+  choir: [1, 0.44, 0.72, 0.28, 0.14, 0.21, 0.41, 0.63, 0.32, 0.16, 0.15, 0.29, 0.39, 0.13, 0.06, 0.07, 0.04],
+  wire: [
+    0.85, -0.34, 0.28, 0.05, 0.49, 0.19, -0.33, 0.14, 0.09, 0.32, 0.26, -0.28, 0.15, 0.33, 0.1, -0.24, 0.09, 0.08, 0.14,
+    0.12, 0.07, -0.09,
+  ],
+  bloom: [0.61, 0.81, 0.17, 0.33, 0.11, 0.13, 0.36, 0.55, 0.26, 0.08, 0.1, 0.21, 0.24, 0.09, 0.04, 0.04, 0.03, 0.02],
 };
 
 function harmonic(shape: Waveform, n: number) {

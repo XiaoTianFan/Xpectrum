@@ -1,0 +1,470 @@
+/* One scroll surface for the source, MIDI processors and the audio path. */
+.device-lane {
+  container: devices / size;
+  display: flex;
+  align-items: stretch;
+  gap: 14px;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding: 8px;
+  scrollbar-width: thin;
+  padding: 8px;
+  background: #e6e3dd;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.device-lane:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.device-lane > .device-card {
+  position: relative;
+}
+.device-lane > :is(.chain-insert, .device-output, .device-sends) {
+  flex-grow: 1;
+  max-width: 380px;
+}
+.device-lane > .device-card + .device-card::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 3px);
+  left: -12px;
+  width: 7px;
+  height: 7px;
+  border-top: 1.5px solid #878179;
+  border-right: 1.5px solid #878179;
+  transform: rotate(45deg);
+}
+@container devices (min-height:170px) {
+  .device-lane .device-head {
+    position: sticky;
+    top: -8px;
+    z-index: 1;
+  }
+}
+.device-lane .device-grip {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 27px;
+  flex: none;
+  border-radius: 4px;
+  color: #68625c;
+  cursor: grab;
+  touch-action: none;
+}
+.device-grip:hover {
+  background: #fffefa;
+  color: var(--blue);
+}
+.device-lane[data-arrange='true'] .device-card::before {
+  display: none;
+}
+.device-lane[data-arrange='true'] .chain-insert {
+  transition: transform 0.11s ease;
+}
+.device-lane[data-arrange='true'] .chain-insert[data-grabbed] {
+  z-index: 3;
+  transition: none;
+  outline: 2px solid var(--blue);
+  box-shadow: 0 5px 22px #201c1633;
+  opacity: 0.94;
+  pointer-events: none;
+}
+.device-lane[data-arrange='true'] {
+  cursor: grabbing;
+}
+@media (prefers-reduced-motion: reduce) {
+  .device-lane[data-arrange='true'] .chain-insert {
+    transition: none;
+  }
+}
+.chain-insert select,
+.device-sends select,
+.device-destination :is(select, button),
+.device-filter button,
+.device-rack-switch {
+  height: 25px;
+  min-width: 0;
+  padding-inline: 5px;
+  border-radius: 4px;
+  border: 1px solid var(--device-rule);
+  background: var(--device-paper);
+  color: #46423d;
+  font: 650 11px/1.2 var(--font-manrope);
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+.chain-insert select:enabled:hover,
+.device-sends select:enabled:hover,
+.device-destination :is(select, button):enabled:hover,
+.device-filter button:enabled:hover,
+.device-rack-switch:enabled:hover {
+  border-color: #97a6c5;
+  color: var(--blue);
+}
+.chain-insert .device-head {
+  padding-inline: 4px;
+  gap: 3px;
+}
+.chain-compressor .device-head .device-title {
+  font-size: 12px;
+  gap: 2px;
+}
+.chain-insert .device-head select {
+  padding-inline: 3px;
+  width: 73px;
+  background-color: #f7f5f2;
+  border-color: #d1cdc7;
+}
+.chain-eq .device-head select {
+  width: 82px;
+}
+.chain-echo .device-head select,
+.chain-reverb .device-head select {
+  width: 92px;
+}
+.device-lane .device-rack-switch,
+.device-output .mute-solo button {
+  width: 27px;
+  padding: 0;
+  height: 25px;
+  min-height: 25px;
+  border-radius: 4px;
+  font-size: 11px;
+  font-weight: 750;
+}
+.device-output .mute-solo {
+  gap: 4px;
+}
+.device-filter button[aria-pressed='true'],
+.device-rack-switch[aria-pressed='true'] {
+  color: var(--blue);
+  background: #edf2ff;
+  border-color: #bac8e3;
+}
+.device-plot {
+  display: flex;
+  position: relative;
+  flex: 1;
+  min-height: 54px;
+  max-height: 280px;
+  border: 1px solid var(--device-rule);
+  background-color: var(--device-paper);
+  background-image:
+    linear-gradient(to right, #38312910 1px, transparent 1px),
+    linear-gradient(to bottom, #38312910 1px, transparent 1px);
+  background-size: 12.5% 25%;
+  background-position: -1px -1px;
+  border-radius: 5px;
+  overflow: hidden;
+  color: var(--blue);
+}
+.device-plot:hover {
+  border-color: currentColor;
+}
+.device-plot > svg {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.device-plot > span {
+  pointer-events: none;
+  position: absolute;
+  color: #56524e;
+  bottom: 1px;
+  padding: 1px 3px;
+  background: #fffefad9;
+  border-radius: 3px;
+  font: 650 9px/1.15 var(--font-manrope);
+}
+.device-plot span:first-of-type {
+  left: 1px;
+}
+.device-plot span:last-of-type {
+  right: 1px;
+}
+.device-plot path {
+  vector-effect: non-scaling-stroke;
+  fill: none;
+  stroke: currentColor;
+}
+.device-plot .plot-guide {
+  stroke: #8d8983;
+  stroke-dasharray: 3 3;
+  opacity: 0.78;
+}
+.device-plot .plot-area {
+  fill: currentColor;
+  opacity: 0.12;
+  stroke: none;
+}
+.device-plot .plot-line {
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+}
+.device-plot .plot-point {
+  stroke-width: 5;
+  stroke-linecap: round;
+}
+.device-plot .plot-tap {
+  stroke-width: 3;
+}
+.device-plot .plot-tap.ghost {
+  opacity: 0.19;
+}
+.device-plot .plot-tap.secondary,
+.device-plot .plot-point.active {
+  stroke: #c24d2f;
+}
+.device-plot .plot-point.active {
+  stroke-width: 8;
+}
+.device-lane[data-bypass='true'] .chain-insert .device-plot,
+.chain-insert[data-enabled='false'] .device-plot {
+  filter: grayscale(1);
+  color: #77716b;
+}
+.device-lane[data-bypass='true'] .chain-insert .device-title {
+  text-decoration: line-through;
+  color: #716b66;
+}
+.device-more {
+  display: none;
+}
+.device-filter {
+  display: grid;
+  align-content: center;
+  gap: 5px;
+  height: 100%;
+}
+.device-filter button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+.device-filter:only-child {
+  grid-column: 1 / -1;
+  grid-auto-flow: column;
+}
+.device-sends .device-head select,
+.device-destination select + select {
+  width: 88px;
+}
+.device-sends {
+  --strip-control: var(--device-paper);
+  --strip-line: var(--device-rule);
+}
+.device-sends .device-body {
+  min-height: 0;
+}
+.device-sends .strip-sends {
+  flex: 1;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  min-height: 0;
+  height: 0;
+}
+.device-sends .strip-send {
+  padding: 1px 5px;
+  height: 55px;
+}
+.device-sends .strip-send:first-child {
+  margin-top: 0;
+}
+.device-sends .strip-send button {
+  height: 24px;
+  padding-inline: 4px;
+}
+.device-output .device-body {
+  gap: 6px;
+}
+.device-destination {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.device-destination > :first-child {
+  flex: 1;
+}
+.device-destination button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+}
+.device-peak {
+  display: flex;
+  flex: 1;
+  min-height: 36px;
+  max-height: 280px;
+  background: var(--device-paper);
+  align-items: center;
+  border: 1px solid var(--device-rule);
+  border-radius: 5px;
+  gap: 4px;
+  padding: 4px;
+  color: var(--blue);
+}
+.device-peak:hover {
+  border-color: currentColor;
+}
+.device-peak-bars {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  max-height: 62px;
+  display: grid;
+  gap: 3px;
+  margin-left: 13px;
+}
+.device-peak-bars span {
+  position: relative;
+  background: #e5e2dd;
+  border-radius: 2px;
+}
+.device-peak-bars span::before {
+  position: absolute;
+  left: -12px;
+  top: 50%;
+  transform: translateY(-50%);
+  content: attr(data-channel);
+  font-size: 10px;
+  color: #5a5650;
+}
+.device-peak-bars small {
+  position: absolute;
+  top: calc(100% + 3px);
+  width: 100%;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+  color: #716d68;
+  display: none;
+}
+.device-peak-bars b {
+  position: absolute;
+  transform: translateX(-50%);
+}
+.device-peak-bars i {
+  overflow: hidden;
+  position: absolute;
+  inset: 0;
+  background: var(--blue);
+  transform: scaleX(0);
+  transform-origin: left;
+}
+.device-peak-bars span::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(to right, #fffefa66 1px, transparent 1px) 0 0 / 9.09% 100%,
+    linear-gradient(to right, transparent 90.9%, #dd593333 90.9%);
+}
+.device-peak-value {
+  width: 46px;
+  color: #6b645d;
+  font-size: 9px;
+  font-variant-numeric: tabular-nums;
+}
+@container devices (min-height:284px) {
+  .device-peak-bars small {
+    display: block;
+  }
+}
+.device-peak output {
+  display: block;
+  color: var(--blue);
+  font-size: 12px;
+  line-height: 16px;
+  font-weight: 750;
+}
+.device-peak[data-over='true'] output {
+  background: #b42c29;
+  color: white;
+  border-radius: 3px;
+}
+@container devices (min-height:300px) {
+  .device-more {
+    display: block;
+  }
+  .device-output .device-body {
+    gap: 8px;
+  }
+  .device-destination {
+    height: 71px;
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: center;
+  }
+  .device-destination > :first-child {
+    flex: none;
+  }
+  .device-destination select + select {
+    width: 100%;
+  }
+}
+@container devices (min-height:390px) {
+  .device-lane > :is(.chain-insert, .device-output) > .device-body {
+    justify-content: center;
+    gap: 14px;
+  }
+  .device-destination {
+    height: 86px;
+  }
+  .device-lane .device-dial,
+  .device-lane .device-dial svg {
+    height: 46px;
+    width: 46px;
+  }
+  .device-lane .device-label,
+  .device-lane .device-number {
+    font-size: 12px;
+    line-height: 20px;
+    height: 20px;
+  }
+  .device-lane .device-automate {
+    right: -5px;
+    width: 20px;
+    height: 23px;
+  }
+  .device-lane [data-device='synth'] .device-label {
+    font-size: 11px;
+  }
+}
+
+/* A phone in landscape often has just 190 px for the signal chain.
+   Keep one row of controls visible without shrinking the dial hit areas. */
+@container devices (max-height: 200px) {
+  .device-card {
+    min-height: 176px;
+  }
+  .device-card .device-body {
+    gap: 3px;
+    padding-block: 4px;
+  }
+  .device-card .device-head {
+    height: 31px;
+    padding-block: 1px;
+  }
+  .device-card .device-plot {
+    min-height: 38px;
+  }
+  .device-card .device-peak {
+    min-height: 22px;
+  }
+  .device-card.midi-device .source-select,
+  .device-card.midi-device .pattern-link,
+  .device-card.midi-device .pattern-select {
+    min-height: 24px;
+    padding-block: 2px;
+  }
+  .device-card.midi-device .pattern-scope {
+    height: 32px;
+  }
+}

@@ -26,4 +26,11 @@ export function sourceBlock(audio: PlaybackSource, start: number, count: number,
   return [left];
 }
 
-export { chunks, Resampler, type Chunk } from '../dsp/resample';
+// Both export and audition own these blocks. Apply file gain exactly once
+// after sample-rate conversion and before either rounding or compression.
+export function outputGain(planes: Float32Array[], gain = 1) {
+  if (gain !== 1) for (const p of planes) for (let i = 0; i < p.length; i++) p[i] *= gain;
+  return planes;
+}
+
+export { chunks, convertedFrames, Resampler, type Chunk } from '../dsp/resample';

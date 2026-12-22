@@ -9,6 +9,8 @@
 3. For one microphone, select its mono channel. For a stereo pair, select both channels. Auto uses the first one or two channels. Set levels at the interface, leaving headroom for the loudest passage. If the interface provides direct monitoring, leave **Input monitoring** off. For software monitoring, use headphones.
 4. Choose **Start recording**, then **Stop and keep**. The recording opens in Editor and appears in Console. **Discard** requires confirmation. If analysis fails after capture, use the recovery download to keep a WAV.
 
+After the first **Start recording** or **Apply settings**, Record starts the next take immediately. Use **Open → Audio I/O** to change the defaults. The settings belong to this tab. If available, session storage keeps them across a page reload. Monitoring comes back off after a reload. Recheck latency when you change hardware. Your browser still controls permission and can ask again.
+
 **Open → Audio I/O** changes the tab's settings without starting a take. Interactive requests low latency. Try Balanced or Playback if the device cannot keep up. The browser controls the actual buffer size, channel count, rate and driver processing. Xpectrum asks for unprocessed input with echo cancellation, noise suppression and automatic gain disabled. It reports processing when the browser exposes it. Audio is held as 32-bit float PCM. This cannot recover clipping at the preamp or converter.
 
 The Console uses one interface input stream and one stereo output pair. The device can expose several input channels. A browser may restrict them to mono or stereo. After testing an output, choose a pair under **Routing and timing** if available. Where output selection is unavailable, use the OS sound settings. Regular playback never requests microphone permission. The Editor plays files at their own sample rate. The Console converts sources to its shared mix rate.
@@ -21,8 +23,8 @@ For live playing, start with Interactive, wired headphones and the interface's n
 
 ## Overdub and punch
 
-- In **Console**, open a track's settings, choose **Record input** and arm the track with the red dot. Arm several tracks for simultaneous inputs from the same device. Choose the red Record button or press R. **Record to** selects those tracks or a new lane.
-- Set the playhead or drag a range on the ruler and enable **Punch range**. **Count-in** follows the session tempo. **Play mix** plays the backing tracks. The click, backing mix and headphone cue stay out of the captured samples.
+- In **Console**, open a track's settings, choose **Record input** and arm the track with the red dot. Arm several tracks for simultaneous inputs from the same device. In **Audio I/O**, set **Record to** to use armed tracks or a new lane. Choose the red Record button or press R. Each take checks which lanes are armed now.
+- Set the playhead or drag a range on the ruler and enable **Punch range** in **Audio I/O**. Keep this on to punch into the current ruler range with Record. **Count-in** follows the session tempo. **Play mix** plays the backing tracks. The click, backing mix and headphone cue stay out of the captured samples.
 - **Layer** keeps both clips audible. **Replace recorded interval** cuts only the recorded interval on armed lanes, with adjustable crossfades. Stopping early preserves the rest. Undo restores the old arrangement and keeps the takes in Editor. Use **Add track → Place at playhead** to place one again.
 - With monitoring enabled, choose a dry input or monitor armed inputs through their mixer channels when playing the mix. Channel effects, mutes, solos and edited returns affect the latter. The headphone button mutes the input cue mid-take. **Meters** can inspect each raw input without monitoring.
 - Keep the page active. A browser or OS can suspend the audio device in the background. The editor, capture and session save use memory proportional to the open audio. Save between takes, especially on small devices.
@@ -39,7 +41,7 @@ Calibration follows the reported device, output pair, rate and buffer settings. 
 
 Choose **+** at the top of the track list or in the mixer to open **Add tracks**. Pick Audio, Instrument, Bus or Aux, mono or stereo, an optional name and a count from 1 to 64. A batch has independent channels and one undo step. An empty audio track is ready to record or receive a clip. You can also start with an empty session and play an instrument without opening a file.
 
-- **Instrument** opens the [piano roll and synthesizer](CONSOLE-INSTRUMENTS.md). Play the on-screen keyboard or pads, type notes, connect a supported MIDI device or import a MIDI file. Record stores editable MIDI notes. The instrument feeds the same channel strip, effects, sends and mixdown as audio. Select the instrument to switch the lower pane between **Piano roll** and **Mixer**.
+- **Instrument** opens the [piano roll and synthesizer](CONSOLE-INSTRUMENTS.md) with the keys visible. Play the on-screen keyboard or pads, type notes, connect a supported MIDI device or import a MIDI file. Record stores editable MIDI notes. The instrument feeds the same channel strip, effects, sends and mixdown as audio. Choose [**Inserts**](CONSOLE-MIDI.md) to add step sequences, neural melodies and chords before the synth. Switch among **Mixer**, **Piano roll** and **Inserts** from any channel. The roll targets a named instrument when you select an audio channel.
 - **Bus** groups channels. Set each source's Output to the bus. **Aux** receives a parallel signal from a send. Both have tracks in the timeline, as does Master. The router excludes feedback paths.
 - **Video** opens as a picture lane and a separate extracted audio track. Click the picture lane or its name to show or hide the floating picture. Choosing another video switches the one enabled preview. The picture follows Console playback, seeks and loops, including while checking the mix in Meters. Drag the picture clip or its edges to line up or trim video independently of the sound. Drag the floating viewer to move it and resize it from a corner. The viewer is muted.
 
@@ -72,14 +74,14 @@ Individual height ratios and track order are saved in the session. Undo and redo
 
 The edit region and ruler range are independent. **A region contained in one automation lane selects points on its active curve.** Use Arrange for a clip edit on that lane, or drag across several tracks for a multi-track region. Drag the region edges or open its duration to enter exact times. Split at both edges, copy, cut, duplicate or delete the covered audio and MIDI. Paste at the playhead. A single-lane copy can go to another compatible lane. Use **Set playback loop to region** to copy the selection to the ruler explicitly.
 
-Toggle Time/Bars, set tempo, adjust Snap and hold Shift to bypass snapping during a drag. Loop repeats the ruler range or the full mix. Drag the divider or expand either pane. In landscape, clip and region actions, marker, Snap, tempo, zoom, audio I/O and Mixdown share one row from 660 CSS pixels wide. Smaller screens and narrow portrait views retain **More tools**.
+Toggle Time/Bars, set tempo, adjust Snap and hold Shift to bypass snapping during a drag. Loop repeats the ruler range or the full mix. Drag the divider or expand either pane. In landscape, clip and region actions, marker, Snap, tempo, zoom and audio I/O share one row from 660 CSS pixels wide. Smaller screens and narrow portrait views retain **More tools**.
 
 Use **Playhead on pause** in the footer to choose **Stay at paused position** (default) or **Return to play start**. Editor and Console share this listening preference in the current browser. The latter returns to the point where the pass began, including after looping. Stop in Console still rewinds.
 
 | Action | Console shortcut |
 | --- | --- |
 | Play or pause | Space |
-| Record setup, add marker, toggle loop | R, M, L |
+| Record, add marker, toggle loop | R, M, L |
 | Split at playhead | S or Ctrl/Cmd + E |
 | Edit selected clip, clear selection | Enter, Escape |
 | Select all, cut, copy, paste, duplicate | Ctrl/Cmd + A, X, C, V, D |
@@ -120,13 +122,13 @@ The first applied edit feeds that document into the channel in place of the live
 
 ## Save and export
 
-**Open → Save session** downloads a local `.xpectrum` project. It includes current audio, edits, output documents, clips, timing, automation and mixer settings. **Open session** reopens it. MIDI notes, synth patches, picture placement and trim are included. The file excludes video pictures, undo history, permission grants and device IDs. Choose **Relink** on a video lane and select the original movie to restore its picture. It is a snapshot of the current audio, so keep your original media. There is no automatic cloud save.
+**Open → Save session** downloads a local `.xpectrum` project. It includes current audio, edits, output documents, clips, timing, automation and mixer settings. **Open session** reopens it. MIDI notes, sequencer steps, generated melody, chord settings, synth patches, picture placement and trim are included. The file excludes video pictures, undo history, permission grants and device IDs. Choose **Relink** on a video lane and select the original movie to restore its picture. It is a snapshot of the current audio, so keep your original media. There is no automatic cloud save.
 
-For a repeating setup, check **Mixer template only**. This saves the named channels, input assignments, armed lanes, live inserts, sends, faders and tempo in a separate `.xpectrum` file. It leaves out recordings, edited returns, clips, automation, solos, markers and loop ranges. Open it with **Open session** and check Audio I/O before the next take. A template never requests microphone access. Save the full session separately to keep the audio.
+For a repeating setup, check **Mixer template only**. This saves the named channels, input assignments, armed lanes, live inserts, sends, faders and tempo in a separate `.xpectrum` file. It leaves out recordings, edited returns, clips, MIDI notes, automation, solos, markers and loop ranges. The synth and chord settings remain. Sequencer and melody devices retain their settings with empty patterns and playback disabled. Open it with **Open session** and check Audio I/O before the next take. A template never requests microphone access. Save the full session separately to keep the audio.
 
 Closing a recording removes its clips. Armed tracks, manually created lanes, buses, aux channels and the Master setup remain available even after closing the last source. Choose **Open → New session** or **Close all** to clear the arrangement and mixer together.
 
-Use **Mixdown** to render Master or an individual channel. Select the timeline or ruler range, render rate and effect tail. Current mutes and solos apply. A selected range includes the prior processing history up to its start and ends at its boundary. The export dialog controls format, bit depth and dither. A 32-bit float WAV preserves overs. Reduce level before fixed-point export if necessary.
+Open [**Mixdown**](CONSOLE-MIXDOWN.md) next to **Open** in the app header to render Master or an individual channel. Choose the time range, processing, channel format, level, sample rate, file format and, where appropriate, bit depth, dither or bit rate. Check the audition before rendering. You can include the enabled video in a single file. A 32-bit float WAV preserves overs. Reduce level before fixed-point export if necessary.
 
 ## Implementation and verification
 

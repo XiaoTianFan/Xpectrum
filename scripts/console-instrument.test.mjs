@@ -30,6 +30,7 @@ async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand')
   await page.addInitScript((mobile) => {
     window.inputs = [];
     window.events = [];
+    window.sentMidi = [];
     window.frame = 0;
     window.loudest = 0;
     const input = {
@@ -57,6 +58,13 @@ async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand')
       constructor(ctx, name, ...rest) {
         super(ctx, name, ...rest);
         if (name !== 'xpectrum-console') return;
+        const send = this.port.postMessage.bind(this.port);
+        this.port.postMessage = (msg, ...rest) => {
+          if (msg.type === 'midi') window.sentMidi.push(msg.event);
+          if (msg.type === 'load')
+            window.scheduled = msg.plan.channels.flatMap((c) => c.instrument?.notes ?? []).length;
+          return send(msg, ...rest);
+        };
         this.port.addEventListener('message', ({ data }) => {
           if (data.type === 'midi') window.events.push(data.frame);
           if (data.type === 'clock') window.frame = data.position;
@@ -185,7 +193,7 @@ test('touch instrument can play and record a drum pad without external MIDI supp
 
 test('keys resize, right drag moves by fractional white keys and typing follows the displayed octave', async (t) => {
   const { page, action, save } = await instrument(t);
-  await action('Show playable keys');
+  assert.equal(await page.getByLabel('Show playable keys').getAttribute('aria-pressed'), 'true');
   const keys = page.locator('.midi-keys');
   const grip = page.getByRole('separator', { name: 'Resize playable keys' });
   const base = await keys.boundingBox(),
@@ -240,7 +248,7 @@ test('keys resize, right drag moves by fractional white keys and typing follows 
 test('two-finger glide retracts provisional notes, works under sustain and keeps real chords and taps', async (t) => {
   const { page, action, save } = await instrument(t, true, 'grand');
   await page.setViewportSize({ width: 889, height: 1111 });
-  await action('Show playable keys');
+  assert.equal(await page.getByLabel('Show playable keys').getAttribute('aria-pressed'), 'true');
   const pad = page.locator('.midi-keys');
   const handle = page.getByRole('separator', { name: 'Resize playable keys' });
   const cdp = await page.context().newCDPSession(page);
@@ -285,4 +293,171 @@ test('two-finger glide retracts provisional notes, works under sustain and keeps
   await action('Stop MIDI recording');
   const { track } = await save();
   assert.deepEqual(track.instrument.notes.map((n) => n.pitch).sort(), [72, 76, 79]);
+});
+
+test('MIDI chain saves a generated performance, exports it and prints to a new editable track without doubling the sound', async (t) => {
+  const { page, action, save, download } = await instrument(t);
+  const btn = (name) => page.getByRole('button', { name, exact: true });
+  const modal = page.locator('dialog[open]');
+  const box = (name) => modal.getByRole('spinbutton', { name, exact: true });
+  const render = async () => {
+    await action('Mixdown');
+    await page.getByLabel('Render rate').selectOption('48000');
+    const file = await download('Render and export');
+    await action('Done');
+    return file.subarray(file.indexOf('data', 36) + 8);
+  };
+  await action('Inserts');
+  await action('Add Step sequencer');
+  await action('Open Step sequencer');
+  await page.getByLabel('Load sequence').selectOption('progression');
+  await btn('Step 5 · G3').waitFor();
+  await action('Step 3 · E4');
+  await box('Chance (%)').fill('68');
+  await box('Chance (%)').blur();
+  await action('Done');
+  await action('Step 3'); // Muting a polyphonic step preserves its values.
+  assert.equal(await btn('Step 3').getAttribute('aria-pressed'), 'false');
+  await action('Step 3');
+  await action('Add Neural melody');
+  await action('Open Neural melody');
+  await modal.getByLabel('Scale').selectOption('minor');
+  await action('After source');
+  assert.equal(Number(await box('Start (s)').inputValue()), 4);
+  await action('At cursor');
+  assert.equal(Number(await box('Start (s)').inputValue()), 0);
+  await box('Seed').fill('984019');
+  await box('Seed').blur();
+  await action('Done');
+  const original = await save();
+  assert.equal(original.track.midiDevices.sequence.steps[2][0].chance, 68);
+  assert.equal(original.track.midiDevices.melody.seed, 984019);
+  assert.equal(original.track.midiDevices.melody.prompt, 'sequence');
+  assert.equal(original.track.midiDevices.melody.scale, 'minor');
+  await action('Generate variation');
+  const variation = await save();
+  assert.notEqual(original.track.midiDevices.melody.seed, variation.track.midiDevices.melody.seed);
+  await page.keyboard.press('Control+z');
+  await action('Add Chord generator');
+  await page.getByLabel('Chord shape', { exact: true }).selectOption('minor7');
+  await page.getByLabel('Synthesizer preset', { exact: true }).selectOption('tines');
+  const { file, track } = await save();
+  assert.deepEqual(track.midiDevices.melody, original.track.midiDevices.melody);
+  assert.equal(track.midiDevices.chords.shape, 'minor7');
+  assert.equal(track.instrument.notes.length, 0);
+  assert.deepEqual(
+    await page
+      .locator('.device-lane > .device-card')
+      .evaluateAll((els) => els.slice(0, 5).map((e) => e.dataset.device)),
+    ['midi', 'sequence', 'melody', 'chords', 'synth'],
+  );
+  await action('Play');
+  await page.waitForFunction(() => window.loudest > 0.005);
+  await action('Stop');
+  await action('Piano roll');
+  await btn('Open MIDI chain').waitFor();
+  await action('MIDI input and files');
+  await modal.getByLabel('Export notes').selectOption('raw');
+  assert.equal(await btn('Export .mid').isEnabled(), false);
+  await modal.getByLabel('Export notes').selectOption('output');
+  const performance = await download('Export .mid');
+  assert.equal(performance.toString('ascii', 0, 4), 'MThd');
+  await action('Close');
+  const before = await render();
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await action('Console');
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({ name: 'Pattern.xpectrum', mimeType: 'application/octet-stream', buffer: file });
+  await page.locator('.midi-clip').waitFor();
+  await action('Inserts');
+  assert.ok(before.equals(await render()), 'saved phrase changed on reload');
+  await action('Print MIDI to new track');
+  await page.locator('.midi-keys').waitFor();
+  const printed = await save();
+  const manifest = JSON.parse(printed.file.subarray(12, 12 + printed.file.readUInt32LE(8)));
+  const [originalTrack, destination] = manifest.project.tracks;
+  assert.equal(originalTrack.mute, true);
+  assert.deepEqual(originalTrack.midiDevices, track.midiDevices);
+  assert.equal(destination.midiDevices, undefined);
+  assert.equal(destination.instrument.patch.preset, 'tines');
+  assert.ok(destination.instrument.notes.length > 16);
+  assert.ok(before.equals(await render()), 'printing MIDI changed or doubled the mix');
+  await page.keyboard.press('Control+z');
+  await page.waitForFunction(() => document.querySelectorAll('.midi-clip').length === 1);
+});
+
+test('one played key can produce a chord live, with clean releases and one original note recorded', async (t) => {
+  const { page, action, save } = await instrument(t);
+  await action('Inserts');
+  await action('Add Chord generator');
+  await action('Open Chord generator');
+  await page.locator('.pattern-dialog .midi-keys').waitFor();
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => document.querySelectorAll('.midi-key[aria-pressed=true]').length === 3);
+  await page.waitForFunction(() => window.loudest > 0.005);
+  await page.locator('.pattern-dialog').getByRole('button', { name: 'Enable Chord generator' }).click();
+  await page.keyboard.up('a');
+  await page.waitForFunction(() => !document.querySelector('.midi-key[aria-pressed=true]'));
+  await action('Done');
+  await action('Enable Chord generator');
+  await action('Piano roll');
+  await action('Record MIDI');
+  await page.waitForFunction(() => window.frame > 0);
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.events.length >= 1 && window.frame > window.events[0] + 1000);
+  await page.keyboard.up('a');
+  await page.waitForFunction(() => window.events.length >= 2);
+  assert.equal(
+    await page.evaluate(() => window.events.length),
+    2,
+    'only one physical key should enter the recorded take',
+  );
+  const sent = await page.evaluate(() => window.sentMidi.filter((e) => e.type === 'on' || e.type === 'off'));
+  assert.equal(sent.length, 12);
+  for (let i = 0; i < sent.length; i += 6) {
+    assert.deepEqual(
+      sent.slice(i, i + 3).map((v) => v.pitch),
+      [60, 64, 67],
+    );
+    assert.deepEqual(
+      sent.slice(i + 3, i + 6).map((v) => v.id),
+      sent.slice(i, i + 3).map((v) => v.id),
+    );
+  }
+  await action('Stop MIDI recording');
+  await page.locator('.midi-clip').waitFor();
+  const { track } = await save();
+  assert.equal(track.instrument.notes.length, 1);
+  assert.equal(track.instrument.notes[0].pitch, 60);
+  assert.equal(track.midiDevices.chords.enabled, true);
+  await action('Inserts');
+  await action('Play recorded MIDI');
+  assert.equal(await page.locator('.midi-clip').count(), 0);
+  await action('Play recorded MIDI');
+  await page.locator('.midi-clip').waitFor();
+});
+
+test('keys audition only the held chord while stopped, then Play runs the pattern', async (t) => {
+  const { page, action } = await instrument(t);
+  await action('Inserts');
+  await action('Add Step sequencer');
+  await action('Add Neural melody');
+  await action('Add Chord generator');
+  await action('Piano roll');
+  await page.keyboard.down('a');
+  await page.waitForFunction(() => window.loudest > 0.005);
+  assert.equal(await page.evaluate(() => window.scheduled), 0);
+  assert.equal(await page.evaluate(() => window.sentMidi.filter((m) => m.type === 'on').length), 3);
+  await page.keyboard.up('a');
+  await action('Play');
+  await page.waitForFunction(() => window.scheduled > 3 && window.frame > 500);
+  await action('Stop');
+  // The roll can remain on the last instrument while the Master has focus.
+  await action('Inserts');
+  await page.getByLabel('Insert channel').selectOption({ label: 'Master' });
+  await action('Piano roll');
+  await action('Open MIDI chain');
+  await page.getByRole('button', { name: 'Open Neural melody', exact: true }).waitFor();
+  assert.equal(await page.getByLabel('Insert channel').locator(':checked').textContent(), 'Instrument 1');
 });

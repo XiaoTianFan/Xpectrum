@@ -1,98 +1,15 @@
 import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Download, FilePlus, FolderOpen, FolderSync, Headphones, Mic, Save, SlidersVertical } from 'lucide-react';
-import { ExportDialog } from '../ExportDialog';
+import { Download, FilePlus, FolderOpen, FolderSync, Headphones, Mic, Save } from 'lucide-react';
+import { Mixdown } from './Mixdown';
 import { encodePcmWav } from '../../lib/exportAudio';
-import { MASTER, timecode, type Project } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
-import { mixRate, useTransport } from '../../lib/console/transport';
-import { warmMixdown } from '../../lib/console/prepare';
-import { useStudio, onConsole, newSession, openSession, popup, saveSession, mixdown } from '../../lib/console/actions';
+import { useTransport } from '../../lib/console/transport';
+import { useStudio, onConsole, newSession, openSession, popup, saveSession } from '../../lib/console/actions';
 import { Dialog, Popover } from './Controls';
 import AudioSetup from './AudioSetup';
 import './dialogs.css';
 
 const close = () => popup(null);
-function Mixdown() {
-  useEffect(warmMixdown, []);
-  const project = useConsole((s) => s.project);
-  const [track, setTrack] = useState(MASTER);
-  const [rate, setRate] = useState(mixRate);
-  const [range, setRange] = useState(false);
-  const [tail, setTail] = useState<Project['tail']>(project.tail);
-  return (
-    <Dialog
-      title="Mixdown"
-      icon={<SlidersVertical />}
-      close={close}
-      footer={
-        <>
-          <button className="utility-button" onClick={close}>
-            Cancel
-          </button>
-          <button className="utility-button primary" onClick={() => mixdown(track, rate, range, tail)}>
-            Render and export
-          </button>
-        </>
-      }
-    >
-      <div className="device-grid">
-        <label className="field-wide">
-          Channel
-          <select value={track} onChange={(e) => setTrack(e.target.value)}>
-            {project.tracks.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        </label>
-        <label className="field-wide">
-          Range
-          <select value={range ? 'range' : 'all'} onChange={(e) => setRange(e.target.value === 'range')}>
-            <option value="all">Entire timeline</option>
-            {project.range && (
-              <option value="range">
-                {timecode(project.range.start, true)} – {timecode(project.range.end, true)}
-              </option>
-            )}
-          </select>
-        </label>
-        <label>
-          Render rate
-          <select value={rate} onChange={(e) => setRate(+e.target.value)}>
-            {[...new Set([44100, 48000, 88200, 96000, rate])]
-              .sort((a, b) => a - b)
-              .map((n) => (
-                <option key={n} value={n}>
-                  {n / 1000} kHz
-                </option>
-              ))}
-          </select>
-        </label>
-        <label>
-          Effect tails
-          <select
-            value={tail}
-            disabled={range}
-            onChange={(e) => setTail(e.target.value === 'auto' ? 'auto' : +e.target.value)}
-          >
-            <option value="auto">Automatic</option>
-            <option value={0}>Trim to clips</option>
-            {[1, 2, 5, 10, 20, 30].map((n) => (
-              <option key={n} value={n}>
-                Add {n} s
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="field-wide studio-note">
-          Includes faders, inserts, mutes and solos. Monitor volume and the metronome stay out of the mix.
-        </p>
-      </div>
-    </Dialog>
-  );
-}
-
 function SaveSession() {
   const [title, rename] = useState(useConsole((s) => s.title));
   const [template, setTemplate] = useState(false);
@@ -168,7 +85,7 @@ function Recovery() {
 }
 
 export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputElement> }) {
-  const { popup: panel, anchor, busy, exportMix } = useStudio();
+  const { popup: panel, anchor, busy } = useStudio();
   const consoleMode = useStudio(onConsole);
   const project = useRef<HTMLInputElement>(null);
   const saving = useTransport((s) => (s.phase === 'saving' ? Math.round(s.progress * 100) : null));
@@ -232,17 +149,11 @@ export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputEle
           </button>
         </Popover>
       )}
-      {(panel === 'io' || panel === 'record') && <AudioSetup record={panel === 'record'} consoleMode={consoleMode} />}
+      {(panel === 'io' || panel === 'record' || panel === 'take') && (
+        <AudioSetup record={panel !== 'io'} quick={panel === 'take'} consoleMode={consoleMode} />
+      )}
       {panel === 'save' && <SaveSession />}
       {panel === 'mixdown' && <Mixdown />}
-      {exportMix && (
-        <ExportDialog
-          audio={exportMix}
-          selections={[]}
-          mix
-          close={() => useStudio.setState({ exportMix: undefined })}
-        />
-      )}
       {(busy || saving !== null) && (
         <div className="processing-overlay import-progress" role="status">
           <span className="import-spinner" />

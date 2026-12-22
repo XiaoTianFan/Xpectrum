@@ -15,7 +15,8 @@ import { useConsole, session, change, setSession } from '../../lib/console/sessi
 import { useTransport, recordingPhase } from '../../lib/console/transport';
 import { type Track, clamp, maxTime, snapped } from '../../lib/console/model';
 import { presetName } from '../../lib/console/instrument';
-import { moveNotes, noteBounds } from '../../lib/console/midiNotes';
+import { performedNotes, shiftPerformance } from '../../lib/console/midiDevices';
+import { noteBounds } from '../../lib/console/midiNotes';
 import { usePerformance, toggleMidiTake } from '../../lib/console/midiPerformance';
 import { useSize, tapAfterDrag } from './Controls';
 import { showPiano } from './desk';
@@ -101,8 +102,9 @@ type Move = { pointer: number; x: number; y: number; moved: boolean; offset: num
 export const MidiLane = memo(function MidiLane(props: LaneProps) {
   const recording = usePerformance((s) => s.recording?.track === props.track.id);
   const selected = useConsole((s) => s.track === props.track.id);
+  const notes = useConsole((s) => performedNotes(props.track, s.project));
   if (!props.track.instrument) return null;
-  if (!props.track.instrument.notes.length && !recording) {
+  if (!notes.length && !recording) {
     return (
       <button
         className="midi-empty"
@@ -133,7 +135,7 @@ function NoteClip({
   const [button, size] = useSize<HTMLButtonElement>();
   const move = useRef<Move>(null);
   const [offset, setOffset] = useState(0);
-  const notes = track.instrument.notes;
+  const notes = useConsole((s) => performedNotes(track, s.project));
   const bounds = useMemo(() => noteBounds(notes), [notes]);
   const take = usePerformance((s) => (recording ? s.recording : undefined));
   const revision = usePerformance((s) => (recording ? s.revision : 0));
@@ -216,9 +218,10 @@ function NoteClip({
       return;
     }
     if (m.offset && !recording) {
-      const instrument = session().project.tracks.find((t) => t.id === track.id)?.instrument;
-      if (instrument?.notes === notes) {
-        change(track.id, { instrument: { ...instrument, notes: moveNotes(notes, m.offset, 0) } }, 'Move MIDI clip');
+      const project = session().project;
+      const current = project.tracks.find((t) => t.id === track.id);
+      if (current?.instrument && performedNotes(current, project) === notes) {
+        change(track.id, shiftPerformance(current, m.offset, project), 'Move MIDI clip');
         setSession({ track: track.id, selected: [] });
       }
     }

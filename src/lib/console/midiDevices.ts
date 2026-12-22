@@ -1,0 +1,473 @@
+// The project owns the inputs, including a snapshot of a neural phrase.
+// Render plans only see ordinary notes. No random draws, model evaluation
+// or chord expansion on the audio thread or in an offline render block.
+import { changedSpan, spliceItems } from './arrayEdit';
+import { type InstrumentState, type MidiNote, noteSummary } from './instrument';
+import { clamp, maxTime, type Project, type Track } from './model';
+
+export const scales = {
+  major: [0, 2, 4, 5, 7, 9, 11],
+  minor: [0, 2, 3, 5, 7, 8, 10],
+  harmonic: [0, 2, 3, 5, 7, 8, 11],
+  dorian: [0, 2, 3, 5, 7, 9, 10],
+  mixolydian: [0, 2, 4, 5, 7, 9, 10],
+  lydian: [0, 2, 4, 6, 7, 9, 11],
+  phrygian: [0, 1, 3, 5, 7, 8, 10],
+} as const;
+export type Scale = keyof typeof scales;
+export const chordIntervals = {
+  diatonic: [0, 2, 4],
+  diatonic7: [0, 2, 4, 6],
+  major: [0, 4, 7],
+  minor: [0, 3, 7],
+  major7: [0, 4, 7, 11],
+  minor7: [0, 3, 7, 10],
+  dominant: [0, 4, 7, 10],
+  sus2: [0, 2, 7],
+  sus4: [0, 5, 7],
+  diminished: [0, 3, 6],
+  augmented: [0, 4, 8],
+  add9: [0, 4, 7, 14],
+  fifth: [0, 7],
+  octaves: [0, 12],
+} as const;
+export type Chords = {
+  enabled: boolean;
+  shape: keyof typeof chordIntervals;
+  key: number;
+  scale: Scale;
+  inversion: number;
+  spread: number;
+  level: number;
+};
+export type Clock = {
+  enabled: boolean;
+  start: number; // seconds on the absolute project timeline
+  division: number; // slots per quarter note
+  repeats: number;
+  gate: number;
+  swing: number;
+  transpose: number;
+  velocity: number;
+  seed: number;
+};
+export type Step = { pitch: number; velocity: number; chance: number; length: number };
+export type Sequencer = Clock & {
+  count: number;
+  steps: Step[][];
+  muted?: number[];
+  mode: 'forward' | 'reverse' | 'alternate' | 'shuffle';
+};
+export type Melody = Clock & {
+  root: number;
+  scale: Scale;
+  temperature: number;
+  density: number;
+  prompt: 'fresh' | 'recorded' | 'sequence';
+  tokens: number[];
+};
+export type MidiDevices = {
+  recorded: boolean;
+  sequence?: Sequencer;
+  melody?: Melody;
+  chords?: Chords;
+};
+export const midiDefault: MidiDevices = { recorded: true };
+export const chordDefault: Chords = {
+  enabled: true,
+  shape: 'major',
+  key: 0,
+  scale: 'major',
+  inversion: 0,
+  spread: 0,
+  level: 80,
+};
+const clockDefault: Clock = {
+  enabled: true,
+  start: 0,
+  division: 4,
+  repeats: 2,
+  gate: 85,
+  swing: 0,
+  transpose: 0,
+  velocity: 100,
+  seed: 7351,
+};
+export const melodyDefault: Melody = {
+  ...clockDefault,
+  division: 2,
+  root: 60,
+  scale: 'major',
+  temperature: 95,
+  density: 2,
+  prompt: 'fresh',
+  tokens: Array(16).fill(0),
+};
+export const sequenceDefault: Sequencer = {
+  ...clockDefault,
+  mode: 'forward',
+  count: 16,
+  steps: [],
+};
+export const grids: Record<number, string> = { 1: '1/4', 2: '1/8', 3: '1/8 T', 4: '1/16', 6: '1/16 T', 8: '1/32' };
+export const starterNames = {
+  pulse: 'Pulse',
+  arp: 'Glass arpeggio',
+  bass: 'Syncopated bass',
+  progression: 'Four chords',
+  kit: 'Backbeat',
+  blank: 'Empty',
+};
+export function starterSequence(kind: keyof typeof starterNames): Sequencer {
+  const steps: Step[][] = Array.from({ length: 16 }, () => []);
+  function hit(i: number, pitch: number, velocity: number, length = 1, chance = 100) {
+    steps[i].push({ pitch, velocity, length, chance });
+  }
+  switch (kind) {
+    case 'pulse':
+      for (let i = 0; i < 16; i += 2) hit(i, 60, i % 4 ? 74 : 106);
+      break;
+    case 'arp':
+      [60, 64, 67, 71, 62, 65, 69, 72, 59, 62, 67, 74, 57, 60, 64, 71].forEach((p, i) =>
+        hit(i, p, [108, 68, 89, 74][i % 4]),
+      );
+      break;
+    case 'bass':
+      for (const [i, p, len] of [
+        [0, 36, 3],
+        [3, 43, 1],
+        [5, 48, 1],
+        [6, 43, 2],
+        [8, 41, 3],
+        [11, 43, 2],
+        [14, 34, 1],
+        [15, 35, 1],
+      ])
+        hit(i, p, i % 4 ? 87 : 110, len);
+      break;
+    case 'progression':
+      [60, 55, 57, 53].forEach((p, i) => hit(4 * i, p, 90, 4));
+      break;
+    case 'kit':
+      for (let i = 0; i < 16; i += 2) hit(i, i === 14 ? 46 : 42, i % 4 ? 63 : 82);
+      for (const i of [0, 7, 10]) hit(i, 36, 110);
+      for (const i of [4, 12]) hit(i, 38, 102);
+      hit(15, 38, 45, 1, 50);
+      break;
+  }
+  return { ...sequenceDefault, steps };
+}
+
+export function randomSequence(seed: number) {
+  // Mulberry32. The seed, not the number of times the user opens the
+  // session, determines probabilistic hits and shuffled step order.
+  return () => {
+    let x = (seed = (seed + 0x6d2b79f5) | 0);
+    x = Math.imul(x ^ (x >>> 15), x | 1);
+    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
+    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export function scalePitch(root: number, scale: Scale, degree: number) {
+  return root + Math.floor(degree / 7) * 12 + scales[scale][((degree % 7) + 7) % 7];
+}
+export function nearestDegree(pitch: number, root: number, scale: Scale) {
+  const octave = Math.floor((pitch - root) / 12);
+  let best = 0,
+    error = Infinity;
+  for (let i = 0; i <= 7; i++) {
+    const degree = octave * 7 + i;
+    const e = Math.abs(scalePitch(root, scale, degree) - pitch);
+    if (e < error) {
+      best = degree;
+      error = e;
+    }
+  }
+  return best;
+}
+
+// Diatonic chords use the nearest scale degree and preserve accidentals
+// on the incoming voice. Fixed shapes transpose every interval chromatically.
+function chordShape(pitch: number, c: Chords) {
+  const inKey = c.shape === 'diatonic' || c.shape === 'diatonic7';
+  const degree = inKey ? nearestDegree(pitch, c.key, c.scale) : 0;
+  const notes = chordIntervals[c.shape].map((step, i) => ({
+    pitch: !i || !inKey ? pitch + step : scalePitch(c.key, c.scale, degree + step),
+    root: i === 0,
+  }));
+  // Invert both ways, preserving the voice accent when it changes octaves.
+  for (let i = 0; i < Math.abs(c.inversion); i++) {
+    if (c.inversion > 0) {
+      const voice = notes.shift();
+      do voice.pitch += 12;
+      while (voice.pitch <= notes.at(-1).pitch);
+      notes.push(voice);
+    } else {
+      const voice = notes.pop();
+      do voice.pitch -= 12;
+      while (voice.pitch >= notes[0].pitch);
+      notes.unshift(voice);
+    }
+  }
+  const used = new Set<number>();
+  return notes
+    .map((n, i) => {
+      const shift = c.spread === 1 && i % 2 ? 12 : c.spread === 2 ? i * 12 : 0;
+      let p = n.pitch + shift;
+      while (p > 127) p -= 12;
+      while (p < 0) p += 12;
+      if (used.has(p)) {
+        let distance = 12;
+        while (true) {
+          if (p - distance >= 0 && !used.has(p - distance)) {
+            p -= distance;
+            break;
+          }
+          if (p + distance <= 127 && !used.has(p + distance)) {
+            p += distance;
+            break;
+          }
+          distance += 12;
+        }
+      }
+      used.add(p);
+      return { ...n, pitch: p };
+    })
+    .sort((a, b) => a.pitch - b.pitch);
+}
+
+function accent(velocity: number, c: Chords) {
+  return clamp(Math.round((velocity * c.level) / 100), 1, 127);
+}
+
+export function chordVoices(pitch: number, velocity: number, c: Chords) {
+  if (!c?.enabled) return [{ pitch, velocity }];
+  const extra = accent(velocity, c);
+  return chordShape(pitch, c).map((n) => ({ pitch: n.pitch, velocity: n.root ? velocity : extra }));
+}
+
+type Tempo = Pick<Project, 'bpm' | 'beats'>;
+export function stepTime(clock: Clock, i: number, bpm: number) {
+  const offbeat = clock.division % 2 === 0 && i % 2 === 1;
+  return clock.start + ((i + (offbeat ? clock.swing / 100 : 0)) * 60) / (bpm * clock.division);
+}
+export function currentStep(clock: Clock, time: number, bpm: number, count: number) {
+  let index = Math.floor(((time - clock.start) * clock.division * bpm) / 60 + 1e-8);
+  if (index % 2 === 1 && time < stepTime(clock, index, bpm) - 1e-8) index--;
+  if (index < 0 || index >= clock.repeats * count) return -1;
+  return 'mode' in clock ? stepOrder(clock as Sequencer)[index] : index % count;
+}
+function hit(
+  notes: MidiNote[],
+  id: string,
+  clock: Clock,
+  bpm: number,
+  i: number,
+  steps: number,
+  pitch: number,
+  velocity: number,
+) {
+  const start = stepTime(clock, i, bpm);
+  if (start >= maxTime) return;
+  const span = stepTime(clock, i + steps, bpm) - start;
+  notes.push({
+    id,
+    start,
+    duration: Math.min(maxTime - start, (span * clock.gate) / 100),
+    pitch: clamp(pitch + clock.transpose, 0, 127),
+    velocity: clamp(Math.round((velocity * clock.velocity) / 100), 1, 127),
+  });
+}
+// The same order drives note scheduling and the moving play indicator.
+// Random skips never shift the order or change the timing of other hits.
+const orders = new WeakMap<Sequencer, Uint8Array>();
+function stepOrder(s: Sequencer) {
+  const cached = orders.get(s);
+  if (cached) return cached;
+  const result = new Uint8Array(s.count * s.repeats);
+  const order = Array.from({ length: s.count }, (_, i) => i);
+  const rng = randomSequence(s.seed);
+  if (s.mode === 'reverse') order.reverse();
+  for (let repeat = 0; repeat < s.repeats; repeat++) {
+    if (s.mode === 'shuffle')
+      for (let i = s.count - 1; i >= 1; i--) {
+        const j = Math.floor(rng() * (i + 1));
+        [order[i], order[j]] = [order[j], order[i]];
+      }
+    if (s.mode === 'alternate' && repeat) order.reverse();
+    result.set(order, repeat * s.count);
+  }
+  orders.set(s, result);
+  return result;
+}
+export function sequenceNotes(s: Sequencer, bpm: number) {
+  const notes: MidiNote[] = [];
+  const order = stepOrder(s);
+  const muted = new Set(s.muted);
+  for (let slot = 0; slot < order.length; slot++) {
+    const index = order[slot];
+    if (muted.has(index)) continue;
+    for (const step of s.steps[index] ?? []) {
+      if (
+        step.chance < 100 &&
+        randomSequence(s.seed ^ Math.imul(slot + 1, 0x9e3779b1) ^ step.pitch)() * 100 >= step.chance
+      )
+        continue;
+      hit(notes, 'step-' + slot + '-' + step.pitch, s, bpm, slot, step.length, step.pitch, step.velocity);
+    }
+  }
+  return notes;
+}
+export function melodyNotes(m: Melody, { bpm, beats }: Tempo) {
+  const notes: MidiNote[] = [];
+  for (let i = 0; i < m.tokens.length * m.repeats; i++) {
+    const idx = i % m.tokens.length;
+    const token = m.tokens[idx];
+    if (token < 2) continue;
+    let steps = 1;
+    while (m.tokens[idx + steps] === 1) steps++;
+    const velocity = i % (m.division * beats) === 0 ? 107 : i % m.division === 0 ? 94 : 80;
+    hit(notes, 'melody-' + i, m, bpm, i, steps, scalePitch(m.root, m.scale, token - 9), velocity);
+  }
+  return notes;
+}
+export function patternEnd(devices: MidiDevices, bpm: number) {
+  if (!devices) return 0;
+  const { sequence, melody } = devices;
+  return Math.min(
+    maxTime,
+    Math.max(
+      sequence?.enabled ? stepTime(sequence, sequence.count * sequence.repeats, bpm) : 0,
+      melody?.enabled ? stepTime(melody, melody.tokens.length * melody.repeats, bpm) : 0,
+    ),
+  );
+}
+
+const empty: MidiNote[] = [];
+// Undo retains inputs for many gestures. Retaining every derived voicing
+// too would keep hundreds of thousands of notes alive per channel. A
+// visible timeline, session plan or export owns its current output. Older
+// harmonies can be reclaimed and deterministically rebuilt on demand.
+type Collection = { inputs: MidiNote[]; output: WeakRef<MidiNote[]>; bpm: number; beats: number };
+const rendered = new WeakMap<MidiDevices, Collection>();
+const harmonies = new WeakMap<Chords, WeakRef<MidiNote[]>>();
+const sources = new WeakMap<MidiNote[], MidiNote[]>();
+
+function harmony(notes: MidiNote[], chords: Chords) {
+  if (!chords?.enabled || !notes.length) return notes;
+  const prev = harmonies.get(chords)?.deref();
+  const source = prev && sources.get(prev);
+  if (source === notes) return prev;
+  // One note edit changes exactly one fixed-size group. Reuse the rest
+  // by reference so the worklet receives only that group, even on undo.
+  const { start, tail } = source ? changedSpan(source, notes) : { start: 0, tail: 0 };
+  const width = chordIntervals[chords.shape].length;
+  const patch = new Array<MidiNote>((notes.length - start - tail) * width);
+  const shapes: ReturnType<typeof chordShape>[] = [];
+  let dst = 0;
+  for (let i = start; i < notes.length - tail; i++) {
+    const n = notes[i];
+    const shape = (shapes[n.pitch] ??= chordShape(n.pitch, chords));
+    const extra = accent(n.velocity, chords);
+    for (let v = 0; v < width; v++) {
+      const tone = shape[v];
+      const velocity = tone.root ? n.velocity : extra;
+      if (!v && n.pitch === tone.pitch && n.velocity === velocity) {
+        patch[dst++] = n;
+        continue;
+      }
+      const out: MidiNote = {
+        id: v ? n.id + '-v' + v : n.id,
+        start: n.start,
+        duration: n.duration,
+        pitch: tone.pitch,
+        velocity,
+      };
+      if (n.expression) out.expression = n.expression;
+      patch[dst++] = out;
+    }
+  }
+  const output = start || tail ? spliceItems(prev, start * width, prev.length - tail * width, patch) : patch;
+  harmonies.set(chords, new WeakRef(output));
+  sources.set(output, notes);
+  return output;
+}
+
+export function performedNotes(track: Track, tempo: Tempo) {
+  const raw = track.instrument?.notes ?? empty;
+  const d = track.midiDevices;
+  if (!d || (d.recorded && !d.sequence?.enabled && !d.melody?.enabled && !d.chords?.enabled)) return raw;
+  const inputs = d.recorded ? raw : empty;
+  const known = rendered.get(d);
+  if (known && known.inputs === inputs && known.bpm === tempo.bpm && known.beats === tempo.beats) {
+    const output = known.output.deref();
+    if (output) return output;
+  }
+  const step = d.sequence?.enabled ? sequenceNotes(d.sequence, tempo.bpm) : empty;
+  const melody = d.melody?.enabled ? melodyNotes(d.melody, tempo) : empty;
+  const notes = step.length || melody.length ? inputs.concat(step, melody).sort((a, b) => a.start - b.start) : inputs;
+  const output = harmony(notes, d.chords);
+  rendered.set(d, { inputs, output: new WeakRef(output), bpm: tempo.bpm, beats: tempo.beats });
+  return output;
+}
+// Display the most recent input chord at the cursor, including through
+// inversions. The compiler keeps the root notes with the voiced output,
+// so the display needs no independent playback clock or rescheduling.
+export function chordReadout(output: MidiNote[]) {
+  const source = sources.get(output) ?? empty;
+  const notes = noteSummary(source).ordered ? source : [...source].sort((a, b) => a.start - b.start);
+  return (seconds: number): number | undefined => {
+    let lo = 0,
+      hi = notes.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (notes[mid].start <= seconds) lo = mid + 1;
+      else hi = mid;
+    }
+    const note = notes[lo - 1];
+    return note && seconds < note.start + note.duration ? note.pitch : undefined;
+  };
+}
+
+export function replyStart(track: Track, { bpm, beats }: Tempo) {
+  const { melody, sequence } = track.midiDevices ?? {};
+  if (!melody || melody.prompt === 'fresh') return;
+  if (melody.prompt === 'sequence') {
+    if (!sequence) return;
+    const notes = sequenceNotes(sequence, bpm);
+    if (!notes.length) return;
+    return Math.max(stepTime(sequence, sequence.count * sequence.repeats, bpm), noteSummary(notes).end);
+  }
+  const end = noteSummary(track.instrument.notes).end;
+  if (!end) return;
+  const bar = (60 * beats) / bpm;
+  return Math.ceil(end / bar - 1e-7) * bar;
+}
+
+export function performedInstrument(track: Track, tempo: Tempo): InstrumentState | undefined {
+  if (!track.instrument) return;
+  const notes = performedNotes(track, tempo);
+  return notes === track.instrument.notes ? track.instrument : { patch: track.instrument.patch, notes };
+}
+export function shiftPerformance(track: Track, offset: number, tempo: Tempo): Partial<Track> {
+  const d = track.midiDevices;
+  const notes = track.instrument.notes;
+  const start = Math.min(
+    ...[d?.sequence?.start, d?.melody?.start].filter((n) => n != null),
+    notes.reduce((a, n) => Math.min(a, n.start), Infinity),
+  );
+  const end = Math.max(
+    noteSummary(notes).end,
+    noteSummary(performedNotes(track, tempo)).end,
+    patternEnd(d, tempo.bpm),
+    d?.sequence?.start ?? 0,
+    d?.melody?.start ?? 0,
+  );
+  const delta = clamp(offset, -start, maxTime - end);
+  const shift = <T extends Clock>(item: T) => (item ? { ...item, start: item.start + delta } : undefined);
+  return {
+    instrument: { ...track.instrument, notes: notes.map((n) => ({ ...n, start: n.start + delta })) },
+    ...(d && { midiDevices: { ...d, sequence: shift(d.sequence), melody: shift(d.melody) } }),
+  };
+}

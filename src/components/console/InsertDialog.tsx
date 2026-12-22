@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { bands, resetInsert, settings, updateInsert, useEQBand } from './insertControls';
 import {
   ArrowLeft,
   ArrowRight,
@@ -14,7 +14,7 @@ import {
 } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { eqMaxHz, hasGain, shapes, type Shape } from '../../lib/processors/eq';
-import { newStrip, type Insert, type Track, type Strip } from '../../lib/console/model';
+import { type Insert, type Track, type Strip } from '../../lib/console/model';
 import {
   bandFor,
   bandKeys,
@@ -23,10 +23,8 @@ import {
   insertNames,
   insertOn,
   moveInsert,
-  resolveInsert,
   toneKeys,
   toneShapes,
-  type BandKey,
   type FxKey,
   type InsertId,
 } from '../../lib/console/rack';
@@ -39,16 +37,6 @@ import { InsertDisplay } from './InsertDisplay';
 
 const icons = { eq: ChartSpline, compressor: SlidersHorizontal, reverb: Waves, echo: AudioWaveform };
 const labels = { eq: 'EQ', compressor: 'Comp', reverb: 'Reverb', echo: 'Delay' };
-const bands = {
-  highpass: 'Low cut',
-  bass: 'Bass',
-  body: 'Low mid',
-  mid: 'Mid',
-  presence: 'High mid',
-  treble: 'Treble',
-  lowpass: 'High cut',
-};
-const neutral = resolveInsert(newStrip().fx);
 const abbreviations = {
   highpass: 'LC',
   bass: 'Bass',
@@ -58,24 +46,6 @@ const abbreviations = {
   treble: 'High',
   lowpass: 'HC',
 };
-const settings: Record<Exclude<InsertId, 'eq'>, { name: string; patch: Partial<Insert> }[]> = {
-  compressor: [
-    { name: 'Vocal', patch: { threshold: -21, ratio: 3, attack: 6, release: 85, knee: 8, makeup: 2, blend: 100 } },
-    { name: 'Drums', patch: { threshold: -17, ratio: 5, attack: 24, release: 76, knee: 3, makeup: 1, blend: 72 } },
-    { name: 'Mix bus', patch: { threshold: -14, ratio: 2, attack: 30, release: 220, knee: 10, makeup: 1, blend: 100 } },
-  ],
-  echo: [
-    { name: 'Slap', patch: { echo: 16, delayMs: 93, feedback: 8, pingPong: 0, echoTone: 5800 } },
-    { name: 'Tape', patch: { echo: 20, delayMs: 270, feedback: 44, pingPong: 10, echoTone: 3200 } },
-    { name: 'Ping-pong', patch: { echo: 30, delayMs: 375, feedback: 60, pingPong: 100, echoTone: 8000 } },
-  ],
-  reverb: [
-    { name: 'Room', patch: { room: 16, decay: 0.6, predelay: 5, damping: 4500, roomWidth: 95 } },
-    { name: 'Chamber', patch: { room: 21, decay: 1.5, predelay: 18, damping: 7300, roomWidth: 105 } },
-    { name: 'Hall', patch: { room: 24, decay: 3.2, predelay: 32, damping: 5400, roomWidth: 125 } },
-  ],
-};
-
 function Audition() {
   const phase = useTransport((s) => s.phase);
   const busy = useAppStore((s) => s.isProcessing);
@@ -98,7 +68,7 @@ function Audition() {
 
 type Props = { track: Track; strip: Strip; id: InsertId; close: () => void };
 export function InsertDialog({ track, strip, id, close }: Props) {
-  const [selected, select]: [BandKey, (value: BandKey) => void] = useState<BandKey>('highpass');
+  const [selected, select] = useEQBand(track.id);
   const bpm = useConsole((s) => s.project.bpm);
   const rate = useTransport((s) => s.rate) || mixRate();
   const fx = useInsertValues(strip);
@@ -108,19 +78,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
   const position = fx.order.indexOf(id);
   const automated = (key: FxKey) => !!strip.curves['fx.' + key]?.length;
   function update(delta: Partial<Insert>, gesture?: string) {
-    // A preset or multi-axis drag must not write through an automated control.
-    const changes = Object.entries(delta).filter(([key]) => !strip.curves['fx.' + key]?.length);
-    if (!changes.length) return;
-    mix(
-      track.id,
-      { fx: { ...strip.fx, ...Object.fromEntries(changes) } },
-      gesture && 'insert-' + track.id + '-' + gesture,
-    );
-  }
-  function reset() {
-    const delta = Object.fromEntries(Object.keys(insertGroups[id]).map((key) => [key, neutral[key]]));
-    if (id === 'eq') for (const key of toneKeys) delta[key + 'Shape'] = neutral[key + 'Shape'];
-    update(delta);
+    updateInsert(track.id, delta, gesture);
   }
   function reorder(to: number) {
     mix(track.id, { fx: moveInsert(strip.fx, id, to) });
@@ -292,7 +250,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
           />
           Bypass all
         </label>
-        <button className="studio-link" onClick={reset}>
+        <button className="studio-link" onClick={() => resetInsert(track.id, id)}>
           <RotateCcw size={14} />
           Reset
         </button>

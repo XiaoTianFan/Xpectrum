@@ -182,7 +182,7 @@ export function auditionProject(source: Project, include: Set<string>, changes: 
       solo: false,
       live: true,
       mix: { ...track.mix, curves: { ...track.mix.curves, mute: [], solo: [] } },
-      ...(track.instrument && { instrument: { ...track.instrument, notes: [] } }),
+      ...(track.instrument && { instrument: { ...track.instrument, notes: [] }, midiDevices: undefined }),
     })),
   };
 }

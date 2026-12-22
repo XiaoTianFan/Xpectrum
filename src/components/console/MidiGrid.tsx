@@ -10,6 +10,7 @@ import {
   type KeyboardEvent,
   type PointerEvent,
 } from 'react';
+import { performedNotes } from '../../lib/console/midiDevices';
 import { useConsole } from '../../lib/console/session';
 import { transport, useTransport, seek } from '../../lib/console/transport';
 import { type Track, clamp, maxTime } from '../../lib/console/model';
@@ -140,21 +141,31 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
   const [hover, setHover] = useState('');
   const [hint, setHint] = useState('');
   const notes = track.instrument.notes;
+  const performance = useConsole((s) => performedNotes(track, s.project));
+  const overlay = useMemo(
+    () => (performance !== notes && performance.length ? noteIndex(performance) : undefined),
+    [notes, performance],
+  );
+  const muted = track.midiDevices?.recorded === false;
+  const all = useMemo(
+    () => (overlay && notes.length ? notes.concat(performance) : overlay ? performance : notes),
+    [notes, performance, overlay],
+  );
   const drums = track.instrument.patch.kit !== 'off';
   const active = useTransport((s) => s.midi);
   const bpm = useConsole((s) => s.project.bpm);
   const beats = useConsole((s) => s.project.beats);
   const held = usePerformance((s) => s.held);
   const pitches = useMemo(
-    () => new Set<number>(held.filter((h) => h.track === track.id).map((h) => h.event.pitch)),
+    () => new Set<number>(held.filter((h) => h.track === track.id).flatMap((h) => h.voices.map((v) => v.pitch))),
     [held, track.id],
   );
   const [view, setView] = useState<RollView>(() => {
-    const bounds = noteBounds(notes);
+    const bounds = noteBounds(all);
     const time = transport().seconds;
     return {
       left: Math.max(0, (time || (bounds.first < maxTime && bounds.first) || 0) - 0.4),
-      center: notes.length ? (bounds.low + bounds.high) / 2 : drums ? 41 : 62,
+      center: all.length ? (bounds.low + bounds.high) / 2 : drums ? 41 : 62,
       scale: Math.min(200, bpm),
       row: 16,
     };
@@ -165,6 +176,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
   );
   const index = useMemo(() => noteIndex(notes), [notes]);
   const visible = useMemo(() => index(frame), [index, frame]);
+  const generated = useMemo(() => overlay?.(frame), [overlay, frame]);
   const drag = useRef<Drag>(null);
   const contacts = useRef(new Map<number, Point>());
   const playing = useRef(new Map<number, number>());
@@ -176,8 +188,8 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
   }, [drums, notes.length]);
   useEffect(() => () => releaseKeys('grid:'), [track.id]);
   useLayoutEffect(() => {
-    paintBoard(ref.current, frame, visible, boxIds ?? selected, preview, pitches);
-  }, [frame, visible, boxIds, selected, preview, pitches]);
+    paintBoard(ref.current, frame, visible, boxIds ?? selected, preview, pitches, generated, muted);
+  }, [frame, visible, boxIds, selected, preview, pitches, generated, muted]);
   const follow = useCallback(
     (time: number) => {
       if (!drag.current && !pinch.current) setView((v) => ({ ...v, left: time - 0.05 * (frame.right - frame.left) }));
@@ -207,8 +219,8 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
       },
       rows: (factor) => setView((v) => ({ ...v, row: clamp(v.row * factor, 10, 44) })),
       fit: () => {
-        const { first, end, high, low } = noteBounds(notes);
-        if (!notes.length) {
+        const { first, end, high, low } = noteBounds(all);
+        if (!all.length) {
           setView({ left: 0, center: drums ? 41 : 62, row: 16, scale: bpm });
           return;
         }
@@ -232,7 +244,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
         }));
       },
     }),
-    [frame, bpm, drums, notes],
+    [frame, bpm, drums, all],
   );
   useEffect(() => {
     const element = ref.current;

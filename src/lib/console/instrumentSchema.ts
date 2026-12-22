@@ -7,6 +7,11 @@ import {
   noteLimit,
   expressionLimit,
   maxVoices,
+  bodyModels,
+  lfoShapes,
+  modSources,
+  modTargets,
+  synthDefaults,
   type SynthParameter,
 } from './instrument';
 
@@ -36,11 +41,23 @@ const note = z
       .optional(),
   })
   .refine((n) => n.start + n.duration <= seconds + 1e-8);
-export const instrumentSchema = z.object({
+const instrumentData = z.object({
   patch: z.object({
     preset: z.string().min(1).max(64),
     a: z.enum(waveforms),
     b: z.enum(waveforms),
+    frameWave: z.enum(waveforms),
+    bodyModel: z.enum(bodyModels),
+    motionA: z.enum(lfoShapes),
+    motionB: z.enum(lfoShapes),
+    source1: z.enum(modSources),
+    source2: z.enum(modSources),
+    source3: z.enum(modSources),
+    source4: z.enum(modSources),
+    dest1: z.enum(modTargets),
+    dest2: z.enum(modTargets),
+    dest3: z.enum(modTargets),
+    dest4: z.enum(modTargets),
     filter: z.enum(filterModes),
     kit: z.enum(kits),
     polyphony: z.int().min(1).max(maxVoices),
@@ -55,3 +72,10 @@ export const instrumentSchema = z.object({
         ns.reduce((count, n) => count + (n.expression?.length ?? 0), 0) <= expressionLimit,
     ),
 });
+
+export const instrumentSchema = z.preprocess((value) => {
+  if (!value || typeof value !== 'object' || !('patch' in value)) return value;
+  const { patch } = value;
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return value;
+  return { ...value, patch: { ...synthDefaults, ...patch } };
+}, instrumentData);

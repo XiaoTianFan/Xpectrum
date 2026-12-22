@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, KeyboardMusic, X } from 'lucide-react';
 import { clamp, type Track } from '../../lib/console/model';
 import { noteName, percussionName } from '../../lib/console/instrument';
@@ -48,7 +48,8 @@ export function useComputerKeys(track: Track, modal = false) {
         e.metaKey ||
         e.altKey ||
         e.isComposing ||
-        (e.target instanceof Element && e.target.closest('input,textarea,select,[contenteditable],[role=slider]'))
+        (e.target instanceof Element &&
+          e.target.closest('input,textarea,select,[contenteditable],[role=slider]:not([data-midi-wheel])'))
       )
         return;
       const dialog = document.querySelector('dialog[open]');
@@ -113,7 +114,7 @@ export function MidiMessage() {
   ) : null;
 }
 
-export function MidiKeyboard({ track, modal = false }: { track: Track; modal?: boolean }) {
+export function MidiKeyboard({ track, modal = false, wheels }: { track: Track; modal?: boolean; wheels?: ReactNode }) {
   const drums = track.instrument.patch.kit !== 'off';
   const held = usePerformance((s) => s.held);
   const keys = usePerformance((s) => s.keyboard);
@@ -176,7 +177,7 @@ export function MidiKeyboard({ track, modal = false }: { track: Track; modal?: b
           <ChevronUp size={14} />
         </button>
         {modal || space.compact ? (
-          <span className="midi-key-gap" />
+          <span className="midi-key-gap">{wheels}</span>
         ) : (
           <SizeHandle
             label="Resize playable keys"
@@ -224,7 +225,9 @@ export function MidiKeyboard({ track, modal = false }: { track: Track; modal?: b
                   : { left: ((left - position) * 100) / whiteSpan + '%', width: (width * 100) / whiteSpan + '%' }
               }
               title={name + (typed ? ' · ' + typed : '')}
-              aria-pressed={held.some((h) => h.track === track.id && h.event.pitch === pitch)}
+              aria-pressed={held.some(
+                (h) => h.track === track.id && (h.event.pitch === pitch || h.voices.some((v) => v.pitch === pitch)),
+              )}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();

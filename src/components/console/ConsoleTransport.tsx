@@ -14,11 +14,16 @@ const MidiRecord = lazy(() => import('./PianoRoll').then((module) => ({ default:
 function Clock() {
   const duration = useConsole((s) => s.duration);
   const seconds = useTransport((s) => s.seconds);
+  const connecting = useTransport((s) => s.phase === 'checking');
   const capturing = useTransport((s) => recordingPhase(s.phase));
   const end = Math.max(duration, seconds);
   return (
     <div className="seek">
-      {capturing ? (
+      {connecting ? (
+        <span className="take-status" role="status">
+          Connecting…
+        </span>
+      ) : capturing ? (
         <TakeStatus />
       ) : (
         <span>
@@ -79,6 +84,7 @@ export function ConsoleTransport() {
   const processing = useAppStore((s) => s.isProcessing);
   const playing = phase === 'playing' || phase === 'preparing';
   const recording = phase === 'recording';
+  const connecting = phase === 'checking';
   const finishing = phase === 'stopping' || phase === 'saving';
   return (
     <footer aria-label="Console playback" className="transport console-transport with-seek">
@@ -94,7 +100,7 @@ export function ConsoleTransport() {
             <button
               className="blue-play"
               aria-label={playing ? 'Pause' : 'Play'}
-              disabled={processing || !hasAudio}
+              disabled={processing || connecting || !hasAudio}
               onClick={toggleConsole}
             >
               {playing ? (
@@ -113,7 +119,7 @@ export function ConsoleTransport() {
         >
           <Square size={19} fill="currentColor" />
         </button>
-        {midi || (track && !recording && !finishing) ? (
+        {midi || (track && !recording && !finishing && !connecting) ? (
           <Suspense
             fallback={
               <button className="red-record" aria-label="Loading MIDI" disabled>
@@ -126,9 +132,25 @@ export function ConsoleTransport() {
         ) : (
           <button
             className="red-record"
-            aria-label={recording ? 'Finish recording' : finishing ? 'Finishing recording' : 'Record'}
-            title={recording ? 'Finish recording' : finishing ? 'Finishing recording' : 'Record audio'}
-            disabled={processing && !recording}
+            aria-label={
+              connecting
+                ? 'Connecting input'
+                : recording
+                  ? 'Finish recording'
+                  : finishing
+                    ? 'Finishing recording'
+                    : 'Record'
+            }
+            title={
+              connecting
+                ? 'Connecting input…'
+                : recording
+                  ? 'Finish recording'
+                  : finishing
+                    ? 'Finishing recording'
+                    : 'Record audio'
+            }
+            disabled={connecting || finishing || (processing && !recording)}
             aria-pressed={recording}
             onClick={() => (recording ? stopConsole() : popup('record'))}
           >
@@ -144,7 +166,7 @@ export function ConsoleTransport() {
             aria-label="Loop"
             title="Loop time range or entire timeline"
             aria-pressed={loop}
-            disabled={processing || !hasAudio}
+            disabled={processing || connecting || !hasAudio}
             onClick={() => commit('Toggle loop', (p) => ({ ...p, loop: !p.loop }))}
           >
             <Repeat size={22} />

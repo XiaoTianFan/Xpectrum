@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, GripVertical, Power } from 'lucide-react';
 import { coefficients, eqMaxHz, magnitude } from '../../lib/processors/eq';
 import { clamp, dB, faderLabel, mutedDb, type Track, type Strip } from '../../lib/console/model';
@@ -138,14 +138,54 @@ export function InsertSlots({ t, strip }: { t: Track; strip: Strip }) {
   );
 }
 
-export function SendStack({ t, tracks, strip }: { t: Track; tracks: Track[]; strip: Strip }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const time = useSendTime(strip, ref);
+export function AddSend({ t, tracks, named = false }: { t: Track; tracks: Track[]; named?: boolean }) {
   const choices = useMemo(() => sendTargets(tracks, t.id), [tracks, t.id]);
+  return (
+    <select
+      aria-label={'Add send · ' + t.name}
+      title="Add a send"
+      value=""
+      disabled={!canAddSend(t) || (!canAddAux(tracks) && !choices.length)}
+      onChange={(e) => {
+        const id = e.target.value;
+        commit('Add send', (p) => appendSend(p, t.id, id === 'new' ? undefined : id));
+      }}
+    >
+      <option disabled value="">
+        {named ? 'Add send' : '+'}
+      </option>
+      {canAddAux(tracks) && <option value="new">Send to new aux</option>}
+      {choices.map((d) => (
+        <option key={d.id} value={d.id}>
+          {d.name}
+        </option>
+      ))}
+    </select>
+  );
+}
+
+export function SendStack({
+  t,
+  tracks,
+  strip,
+  rowsOnly = false,
+}: {
+  t: Track;
+  tracks: Track[];
+  strip: Strip;
+  rowsOnly?: boolean;
+}) {
+  const ref = useRef<HTMLDivElement>(null);
+  const previous = useRef(t.sends.length);
+  useLayoutEffect(() => {
+    if (rowsOnly && t.sends.length > previous.current) ref.current.scrollTop = ref.current.scrollHeight;
+    previous.current = t.sends.length;
+  }, [rowsOnly, t.sends.length]);
+  const time = useSendTime(strip, ref);
   const show = () => inspect(t.id, 'Sends');
   return (
     <div className="strip-sends" ref={ref}>
-      {t.kind === 'master' ? (
+      {rowsOnly ? null : t.kind === 'master' ? (
         <button className="send-stack-head" onClick={() => inspect(t.id)}>
           <AudioLines size={13} />
           Master
@@ -155,26 +195,7 @@ export function SendStack({ t, tracks, strip }: { t: Track; tracks: Track[]; str
           <button aria-label={'Sends · ' + t.name} title="Manage sends" onClick={show}>
             Sends
           </button>
-          <select
-            aria-label={'Add send · ' + t.name}
-            title="Add a send"
-            value=""
-            disabled={!canAddSend(t) || (!canAddAux(tracks) && !choices.length)}
-            onChange={(e) => {
-              const id = e.target.value;
-              commit('Add send', (p) => appendSend(p, t.id, id === 'new' ? undefined : id));
-            }}
-          >
-            <option disabled value="">
-              +
-            </option>
-            {canAddAux(tracks) && <option value="new">Send to new aux</option>}
-            {choices.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name}
-              </option>
-            ))}
-          </select>
+          <AddSend t={t} tracks={tracks} />
         </div>
       )}
       {t.sends.map((s, i) => {

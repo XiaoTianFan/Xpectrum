@@ -1,0 +1,810 @@
+/* The instrument has one signal path. The patch strip stays in reach
+   when the rack wraps to fewer columns, with the keys below it. */
+.studio-dialog.midi-voice.synth {
+  --synth-rule: #c9c5bf;
+  --synth-accent: var(--color-brand-blue);
+  --synth-pad: 8px;
+  --synth-gap: 7px;
+  --synth-bank: 43px;
+  --synth-visual: 87px;
+  --synth-key-height: 72px;
+  --synth-dial: 37px;
+  width: min(1376px, calc(100vw - 20px));
+  max-width: calc(100vw - 12px);
+  max-height: calc(100dvh - 18px);
+  font-size: 12px;
+}
+.studio-dialog.synth > section {
+  max-height: calc(100dvh - 20px);
+}
+/* Coarse-pointer dialogs ordinarily reserve 41px per form field.
+   The dials have separate touch targets. Keep the overlaid number input
+   within its 18px readout so it cannot cover the next control. */
+.studio-dialog.midi-voice.synth .studio-body :is(select, input[type='number']) {
+  min-height: 0;
+}
+.studio-dialog.synth header {
+  padding: 8px 14px;
+  gap: 8px;
+}
+.studio-dialog.synth header h2 {
+  font-size: 17px;
+}
+.studio-dialog.synth header > svg {
+  width: 20px;
+  height: 20px;
+}
+.studio-dialog.synth footer {
+  display: block;
+  min-width: 0;
+  padding: 6px 10px 10px;
+}
+.synth .midi-keys {
+  height: var(--synth-key-height);
+}
+.synth .midi-keyboard {
+  position: relative;
+  padding-left: 94px;
+}
+.synth .midi-key-tools {
+  overflow: visible;
+}
+.synth-wheels {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 84px;
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 4px;
+}
+.synth-wheel {
+  --wheel-ink: var(--synth-accent);
+  width: 100%;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  align-items: stretch;
+  justify-items: center;
+  gap: 2px;
+  color: #504c47;
+  font-size: 11px;
+  line-height: 1.1;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  cursor: ns-resize;
+  border-radius: 5px;
+  -webkit-tap-highlight-color: transparent;
+}
+.synth-wheel[data-midi-wheel='modulation'] {
+  --wheel-ink: #007e70;
+}
+.synth-wheel:focus-visible {
+  outline: 2px solid var(--wheel-ink);
+}
+.synth-wheel b {
+  color: var(--wheel-ink);
+  font-weight: inherit;
+}
+.synth-wheel-rail {
+  position: relative;
+  width: 30px;
+  margin-block: 6px;
+}
+.synth-wheel-rail::before {
+  content: '';
+  position: absolute;
+  inset: -6px 0;
+  border-radius: 5px;
+  box-shadow:
+    inset 0 0 0 1px #bcb7ae,
+    inset 0 2px 4px #0001;
+  background: repeating-linear-gradient(to bottom, transparent 0 3px, #504c4714 3px 4px), #ece9e3;
+}
+.synth-wheel-rail > span {
+  position: absolute;
+  inset-inline: 2px;
+  margin-bottom: -5px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--wheel-ink);
+  box-shadow: 0 1px 1px #2119002b;
+}
+.synth-wheel-rail > span::after {
+  content: '';
+  position: absolute;
+  inset: 45% 13%;
+  background: #fff;
+  opacity: 0.9;
+}
+/* Preserve all the keys on small screens. The readouts become vertical
+   drag targets in the gap between octave and typing controls. */
+@media (max-width: 510px) {
+  .synth .midi-keyboard {
+    padding-left: 0;
+  }
+  .synth-wheels {
+    position: static;
+    width: min(100%, 120px);
+    margin-inline: auto;
+  }
+  .synth-wheel {
+    grid-template-columns: minmax(0, 1fr) 6px;
+    grid-template-rows: 1fr 1fr;
+    font-size: 10px;
+    gap: 1px;
+    padding: 1px 3px;
+    border: 1px solid #d4d0c7;
+    background: #fffefa;
+  }
+  .synth-wheel-rail {
+    grid-area: 1 / 2 / 3 / 3;
+    width: 6px;
+    margin-block: 2px;
+  }
+  .synth-wheel-rail::before {
+    inset: -2px 0;
+  }
+  .synth-wheel-rail > span {
+    margin-bottom: -2px;
+    height: 4px;
+    inset-inline: 0;
+  }
+}
+@media (max-width: 367px) {
+  .synth .midi-key-tools button.midi-ops span {
+    display: none;
+  }
+}
+.synth .studio-body {
+  gap: 0;
+  background: #eae7e2;
+  padding: 0 var(--synth-pad) var(--synth-pad);
+  scroll-padding-top: var(--synth-bank);
+}
+.synth-bank {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  height: var(--synth-bank);
+  background: #eae7e2;
+}
+.synth .synth-bank .midi-ops {
+  height: 29px;
+  min-width: 29px;
+}
+.synth-bank .midi-ops span {
+  padding-top: 2px;
+}
+.synth-bank .midi-ops:disabled {
+  opacity: 0.52;
+}
+.synth .synth-bank select {
+  width: min(237px, 35vw);
+  height: 29px;
+  font-size: 13px;
+  font-weight: 740;
+  color: var(--synth-accent);
+  border-color: #aab7d8;
+}
+.synth-bank .synth-hint,
+.synth-bank .synth-bank-label {
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  color: #655f58;
+  margin-left: 5px;
+  gap: 5px;
+}
+.synth-bank .synth-hint {
+  margin-left: auto;
+  padding-inline: 8px;
+  height: 28px;
+  border: 1px solid #c5c2bc;
+  background: #fffefa;
+  border-radius: 4px;
+}
+.synth-bank .synth-hint[aria-pressed='true'] {
+  border-color: #aab7d8;
+  background: #edf2ff;
+  color: var(--color-brand-blue);
+}
+.synth-grid[data-shortcuts='false']
+  :is(.synth-route[data-automated='false'], .device-knob[data-automated='false'] .device-automate) {
+  visibility: hidden;
+}
+.synth .synth-bank select:last-child {
+  display: none;
+  margin-left: auto;
+  width: 91px;
+  font-weight: 620;
+  color: #3c3832;
+  border-color: var(--synth-rule);
+  padding-inline: 5px;
+}
+.synth-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  align-items: stretch;
+  gap: var(--synth-gap);
+}
+.synth-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: var(--synth-pad);
+  gap: 6px;
+  background: #faf9f6;
+  border: 1px solid var(--synth-rule);
+  border-radius: 7px;
+  box-shadow: 0 1px 2px #382f1b09;
+  --synth-accent: var(--color-brand-blue);
+}
+.synth-panel[data-section='1'],
+.synth-panel[data-section='5'] {
+  --synth-accent: #087d6e;
+}
+.synth-panel[data-section='2'] {
+  --synth-accent: #b4461a;
+}
+.synth-panel[data-section='6'] {
+  grid-column: span 2;
+}
+.synth-panel:focus-within {
+  border-color: color-mix(in srgb, var(--synth-accent) 55%, white);
+}
+.synth-panel h3 {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  margin: 0;
+  font: 780 13px/17px var(--font-manrope);
+  letter-spacing: -0.012em;
+}
+.synth-panel h3::before {
+  content: '';
+  height: 8px;
+  border-radius: 2px;
+  width: 4px;
+  flex: none;
+  margin-right: -3px;
+  background: var(--synth-accent);
+}
+.synth-panel h3 span {
+  margin-left: auto;
+  font: 620 10.5px/1.1 var(--font-manrope);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #66625c;
+}
+.synth-grid .device-controls {
+  gap: 3px 5px;
+}
+.synth-panel .device-dial {
+  width: var(--synth-dial);
+  height: var(--synth-dial);
+  color: var(--synth-accent);
+}
+.synth-panel .device-dial svg {
+  width: calc(var(--synth-dial) - 1px);
+  height: calc(var(--synth-dial) - 1px);
+}
+.synth-panel .device-automate {
+  right: -2px;
+}
+.synth-panel .device-number {
+  color: var(--synth-accent);
+}
+.synth-visual {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 3px;
+  height: var(--synth-visual);
+}
+.synth-choice,
+.synth-rail {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 2px;
+}
+.synth-choice > span,
+.synth-rail > span {
+  flex: none;
+  color: #564e46;
+  font-size: 11px;
+  font-weight: 680;
+  padding-right: 4px;
+}
+.synth-panel .synth-choice select {
+  flex: 1;
+  height: 25px;
+  padding: 0 2px 0 5px;
+  font-size: 11.5px;
+  font-weight: 620;
+  border: 1px solid var(--synth-rule);
+  border-radius: 4px;
+  min-width: 0;
+}
+.synth-choice select:focus-visible,
+.synth-panel button:focus-visible {
+  outline: 2px solid var(--synth-accent);
+  outline-offset: 1px;
+}
+.synth-route {
+  width: 19px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  color: #7d776e;
+  border-radius: 4px;
+}
+.synth-route[data-automated='true'] {
+  color: white;
+  background: var(--color-brand-blue);
+}
+.synth-route:enabled:hover {
+  background: #dee6f9;
+  color: var(--color-brand-blue);
+}
+.synth-wave {
+  display: grid;
+  grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr);
+  align-items: center;
+  gap: 6px;
+}
+.synth-wave .synth-choice > span,
+.synth-lfo .synth-choice > span {
+  width: 43px;
+}
+.synth-map {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 3px;
+}
+.synth-trace,
+.synth-chart {
+  width: 100%;
+  display: block;
+  height: 26px;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--synth-accent);
+  border-radius: 4px;
+  border: 1px solid #dfdcd6;
+  background: #fffefa;
+}
+.synth-chart {
+  height: calc(var(--synth-visual) - 28px);
+  min-height: 0;
+}
+.synth-chart text {
+  fill: #66625c;
+  font-size: 10px;
+}
+.synth-ink,
+.synth-zero {
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.55;
+  vector-effect: non-scaling-stroke;
+}
+.synth-zero {
+  stroke: #dad6ce;
+  stroke-width: 1;
+}
+.synth-ink.synth-right {
+  stroke: #008b76;
+  stroke-width: 1.4;
+}
+.synth-xy[data-locked='false'] {
+  touch-action: none;
+  cursor: crosshair;
+}
+.synth-xy[data-locked='false']:hover svg {
+  border-color: var(--synth-accent);
+}
+.synth-xy > svg {
+  pointer-events: none;
+}
+.synth-env {
+  display: grid;
+  grid-template-columns: 33% minmax(0, 1fr);
+  align-items: stretch;
+  gap: 7px;
+  flex: 1;
+}
+.synth-env + .synth-env {
+  --synth-accent: #087d6e;
+  padding-top: 6px;
+  border-top: 1px solid #d8d4ce;
+}
+.synth-env > div {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-around;
+}
+.synth-env > div:first-child {
+  gap: 4px;
+  color: var(--synth-accent);
+  padding: 4px 0;
+}
+.synth-env > div:first-child > span {
+  font-size: 11px;
+  font-weight: 750;
+  line-height: 14px;
+}
+.synth-env .synth-chart {
+  flex: 1;
+  height: 55px;
+}
+.synth-rail {
+  gap: 3px;
+  height: 24px;
+}
+.synth-rail > span {
+  width: 10px;
+  padding-right: 0;
+  font-size: 10.5px;
+}
+.synth .synth-rail input[type='range'] {
+  appearance: none;
+  flex: 1;
+  min-width: 0;
+  height: 20px;
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  background-size: 100% 4px;
+  background-repeat: no-repeat;
+  background-position: center;
+  cursor: ew-resize;
+}
+.synth-rail input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  width: 11px;
+  height: 15px;
+  border: 1px solid #837f78;
+  border-radius: 3px;
+  background: #fffefa;
+  box-shadow: 0 1px 1px #2b271f20;
+}
+.synth-rail input[type='range']::-moz-range-thumb {
+  width: 10px;
+  height: 14px;
+  border: 1px solid #837f78;
+  border-radius: 3px;
+  background: #fffefa;
+}
+.synth-rail-value {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  width: 59px;
+  min-width: 0;
+  font-size: 10px;
+  color: #686059;
+}
+.studio-dialog.synth .synth-rail .synth-rail-value input[type='number'] {
+  appearance: textfield;
+  text-align: right;
+  width: 43px;
+  padding: 0 3px;
+  height: 20px;
+  background: #f6f5f0;
+  border: 1px solid #dfdcd7;
+  color: var(--synth-accent);
+  border-radius: 4px;
+  font-size: 10.7px;
+}
+.synth-rail-value input::-webkit-inner-spin-button,
+.synth-rail-value input::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.synth-lfo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 24%;
+  gap: 6px;
+  align-items: center;
+}
+.synth-lfo > div:first-child {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.synth-lfo .synth-trace {
+  height: calc(var(--synth-dial) - 2px);
+}
+.synth-matrix {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  justify-content: space-between;
+}
+.synth-matrix-row {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) 15px minmax(0, 1fr) minmax(0, 1.5fr);
+  align-items: center;
+  gap: 5px;
+}
+.synth-matrix-row b {
+  color: #726e67;
+  font-size: 11px;
+  background: #eae8e3;
+  border-radius: 4px;
+  text-align: center;
+  line-height: 21px;
+}
+.synth-matrix-row[data-active='true'] b {
+  color: #fff;
+  background: var(--synth-accent);
+}
+.synth-matrix-row > svg {
+  color: #979288;
+}
+.synth-matrix-row:first-child,
+.synth-matrix p {
+  color: #69635a;
+  font-size: 11px;
+}
+.synth-matrix p {
+  margin: 0;
+  padding: 4px 0 1px;
+}
+.synth-matrix .synth-choice select {
+  height: 29px;
+  font-size: 12px;
+}
+.synth-matrix .synth-rail-value input {
+  width: 44px;
+}
+@media (max-height: 800px) and (min-width: 990px) {
+  .studio-dialog.midi-voice.synth {
+    --synth-visual: 79px;
+    --synth-key-height: 56px;
+    --synth-pad: 6px;
+    --synth-bank: 37px;
+    --synth-dial: 34px;
+  }
+  .studio-dialog.synth header {
+    padding-block: 6px;
+  }
+  .synth-panel {
+    gap: 4px;
+  }
+  .synth-panel .synth-choice select {
+    height: 23px;
+  }
+  .synth-trace {
+    height: 23px;
+  }
+  .synth-rail {
+    height: 22px;
+  }
+  .synth-panel .device-number {
+    line-height: 16px;
+    height: 16px;
+  }
+  .synth .synth-matrix select {
+    height: 27px;
+  }
+  .studio-dialog.synth footer {
+    padding-block: 4px 7px;
+  }
+}
+@media (min-width: 990px) and (max-width: 1129px) {
+  .studio-dialog.midi-voice.synth {
+    --synth-dial: 33px;
+    --synth-gap: 5px;
+    --synth-pad: 6px;
+  }
+  .synth-panel .device-label,
+  .synth-panel .device-number {
+    font-size: 10.5px;
+  }
+  .synth-panel .device-knob .device-automate {
+    width: 16px;
+    height: 18px;
+    right: -3px;
+    bottom: -2px;
+  }
+  .synth-panel .device-knob .device-automate svg {
+    width: 11px;
+    height: 11px;
+  }
+  .synth-matrix-row {
+    gap: 3px;
+    grid-template-columns: 16px minmax(0, 1fr) 12px minmax(0, 1fr) minmax(0, 1.43fr);
+  }
+  .synth-env {
+    grid-template-columns: 30% minmax(0, 1fr);
+    gap: 5px;
+  }
+  .synth-rail-value {
+    width: 55px;
+  }
+}
+@media (max-width: 989px) {
+  .studio-dialog.synth .synth-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .synth .synth-bank select:last-child {
+    display: block;
+    margin-left: 1px;
+  }
+  .synth-bank .synth-hint {
+    margin-right: 0;
+  }
+  .synth .synth-lfo {
+    grid-template-columns: minmax(0, 1fr) minmax(64px, 19%);
+  }
+  .synth-panel .device-label,
+  .synth-panel .device-number,
+  .synth-panel .synth-choice select {
+    font-size: 12px;
+  }
+  .synth-panel .device-automate {
+    right: 0;
+  }
+  .synth-panel[data-section='6'] {
+    min-height: 221px;
+  }
+}
+@media (min-width: 850px) and (max-width: 989px) {
+  .studio-dialog.synth .synth-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .synth-panel[data-section='6'] {
+    grid-column: span 3;
+  }
+}
+@media (min-width: 850px) and (max-width: 1129px) {
+  .synth-wave .synth-choice > span,
+  .synth-lfo .synth-choice > span {
+    width: 37px;
+    font-size: 10px;
+  }
+  .synth-panel .synth-choice select {
+    font-size: 11px;
+  }
+  .synth-wave {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+    gap: 3px;
+  }
+  .synth-map {
+    grid-template-columns: minmax(0, 1fr) 99px;
+  }
+}
+@media (max-width: 640px) {
+  .synth-bank .synth-bank-label,
+  .synth-bank .synth-hint {
+    display: none;
+  }
+  .synth .synth-bank select:last-child {
+    margin-left: auto;
+  }
+  .synth-grid[data-shortcuts='false']
+    :is(.synth-route[data-automated='false'], .device-knob[data-automated='false'] .device-automate) {
+    visibility: visible;
+  }
+}
+@media (max-width: 578px) {
+  .studio-dialog.midi-voice.synth {
+    --synth-visual: 99px;
+    --synth-bank: 45px;
+    --synth-key-height: 67px;
+    --synth-dial: 40px;
+    width: calc(100vw - 10px);
+    --synth-pad: 6px;
+  }
+  .studio-dialog.synth .synth-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .synth-panel .synth-choice select,
+  .synth-trace {
+    height: 30px;
+  }
+  .synth-chart {
+    height: calc(var(--synth-visual) - 33px);
+  }
+  .synth-panel .device-automate,
+  .synth-route {
+    height: 25px;
+    width: 22px;
+  }
+  .synth-panel .device-automate {
+    right: -1px;
+  }
+  .synth .synth-bank select {
+    width: 0;
+    flex: 1;
+    font-size: 12px;
+    padding-inline: 3px;
+  }
+  .synth .synth-bank select:last-child {
+    flex: none;
+    width: 81px;
+  }
+  .synth .synth-bank button:nth-of-type(3) span {
+    display: none;
+  }
+  .synth-panel[data-section='6'] {
+    grid-column: auto;
+  }
+  .synth-matrix-row:first-child {
+    display: none;
+  }
+  .synth-matrix-row {
+    grid-template-columns: 18px minmax(0, 1fr) 13px minmax(0, 1fr);
+    row-gap: 4px;
+    border-top: 1px solid #dedad3;
+    padding-top: 6px;
+  }
+  .synth-matrix-row .synth-rail {
+    grid-column: 2 / -1;
+  }
+  .synth .midi-keys.drum-pads {
+    height: 112px;
+  }
+  .studio-dialog.synth footer {
+    padding: 6px;
+  }
+  .synth-env .synth-rail {
+    height: 28px;
+  }
+  .synth-bank .midi-ops svg {
+    flex-shrink: 0;
+  }
+}
+@media (max-width: 360px) {
+  .studio-dialog.synth header h2 {
+    font-size: 15px;
+  }
+  .synth-bank {
+    gap: 3px;
+  }
+  .synth .synth-bank .midi-ops {
+    width: 27px;
+    min-width: 27px;
+    padding-inline: 4px;
+  }
+  .synth .synth-bank select:last-child {
+    width: 68px;
+  }
+  .synth-panel .synth-choice select {
+    font-size: 11px;
+    padding-inline: 3px;
+  }
+  .synth-panel .device-label,
+  .synth-panel .device-number {
+    font-size: 11px;
+  }
+}
+@media (max-height: 470px) {
+  .studio-dialog.midi-voice.synth {
+    --synth-bank: 36px;
+    --synth-key-height: 49px;
+  }
+  .synth .midi-keys.drum-pads {
+    height: 60px;
+  }
+  .studio-dialog.synth footer,
+  .studio-dialog.synth header {
+    padding-block: 5px;
+  }
+}

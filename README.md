@@ -4,7 +4,7 @@ Xpectrum is a browser-based audio workstation. Record into **Editor**, arrange c
 
 Choose **Open → Open files** for local audio or video, **Record audio** for a new take, or **Audio I/O** to set up an interface. The empty Editor offers the same options under **Open or record**.
 
-[Recording and Console](docs/CONSOLE.md) covers input monitoring, overdubs, video tracks, region editing, clip alignment, stretching and mixdown. Start with **Console → Add tracks** to record audio or [play and sequence MIDI](docs/CONSOLE-INSTRUMENTS.md). The [mixer](docs/CONSOLE-MIXER.md) has reorderable inserts, sends and per-track automation. Use **Save session** to download the arrangement, mixer and current audio as a local `.xpectrum` project before leaving the page.
+[Recording and Console](docs/CONSOLE.md) covers input monitoring, overdubs, video tracks, region editing, clip alignment, stretching and mixdown. Start with **Console → Add tracks** to record audio or [play and sequence MIDI](docs/CONSOLE-INSTRUMENTS.md). The [mixer](docs/CONSOLE-MIXER.md) has reorderable inserts, sends and per-track automation. Open **Inserts** for any channel. On an instrument you can [sequence steps, generate melodies locally and play chords](docs/CONSOLE-MIDI.md) through the synth and effects. Choose [Mixdown](docs/CONSOLE-MIXDOWN.md) in the header to audition or render a mix, a stem or a movie. Use **Save session** to download the arrangement, mixer and current audio as a local `.xpectrum` project before leaving the page.
 
 ## Local agent access
 
@@ -462,7 +462,7 @@ On phones and tablets, **Play** requests media playback where supported. Opening
 
 ## Current Limitations
 
-- Recording requires HTTPS or localhost, microphone permission and AudioWorklet. Device selection and available channel pairs depend on the browser. Console mixes audio to stereo. It does not host MIDI instruments or external plug-ins.
+- Recording requires HTTPS or localhost, microphone permission and AudioWorklet. Device selection and available channel pairs depend on the browser. Console mixes to stereo and includes its own MIDI instruments and effects. External plug-ins are unsupported.
 - Editing is mono or stereo. Supported multichannel WAVs and surround soundtracks with up to eight channels are mixed to stereo. There is no fixed file-size cap. Support for compressed formats depends on the browser.
 - Decoding and full-track operations still scale with the length of the recording. Large files and long histories can exhaust browser memory, especially on phones.
 - Watermark robustness is experimental and should be validated for your target audio workflow.

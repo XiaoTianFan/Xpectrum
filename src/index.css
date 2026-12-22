@@ -159,7 +159,7 @@
 .wordmark {
   justify-self: start;
   cursor: pointer;
-  font: 900 clamp(25px, 2.65vw, 42px)/1 var(--font-epilogue);
+  font: 900 clamp(25px, 2.65vw, 42px)/1.14 var(--font-epilogue);
   color: var(--color-brand-blue);
   letter-spacing: -.065em;
   padding-top: .1em;
@@ -235,7 +235,7 @@
 @media (max-width:405px), (max-width:460px) and (min-height:501px), (max-height:500px) and (min-width:550px) and (max-width:660px) {
   .app-header { position:relative; }
   .app-header .wordmark { margin-bottom:14px; }
-  .app-header .playback-time { position:absolute; top:31px; left:11px; font-size:10px; }
+  .app-header .playback-time { position:absolute; top:33px; left:11px; font-size:10px; }
 }
 .audio-tracks {
   display:flex;
@@ -579,6 +579,25 @@
 @media (max-width:360px) {
   .app-header .view-switch button {font-size:12px;}
   .app-header .view-switch button svg {display:none;}
+}
+/* Keep the center tabs stable as a session gains files. */
+.app-header .mixdown-launch { height:var(--header-control); }
+.app-header.has-mixdown .app-actions { gap:clamp(6px,0.75vw,11px); }
+@media (max-width:1170px) {
+  .app-header.has-mixdown .open-button svg:last-child,
+  .app-header.has-mixdown .mixdown-launch svg { display:none; }
+  .app-header.has-mixdown .mixdown-launch { padding:0 12px; font-size:13px; }
+}
+@media (min-width:711px) and (max-width:936px), (max-width:710px) and (max-height:500px), (max-width:366px) {
+  .app-header.has-mixdown .mixdown-launch span { display:none; }
+  .app-header.has-mixdown .mixdown-launch { width:var(--header-control); padding:0; }
+  .app-header.has-mixdown .mixdown-launch svg { display:block; }
+  .app-header.has-mixdown .open-button svg { display:none; }
+}
+@media (min-width:550px) and (max-width:675px) and (max-height:500px), (max-width:366px) {
+  .app-header.has-mixdown .open-button { padding-inline:6px; font-size:12px; }
+  .app-header.has-mixdown .playback-time { display:none; }
+  .app-header.has-mixdown .wordmark { margin-bottom:0; }
 }
 .console-transport .seek {max-width:40vw;width:100%;gap:18px;}
 .console-transport .seek span {font-weight:750;font-size:clamp(13px,1.16vw,18px);color:#24211f;white-space:nowrap;}

@@ -25,7 +25,7 @@ export type Region = TrackRegion;
 export type InspectorSection = 'Channel' | 'Sends' | 'Inserts' | 'Automation';
 type Desk = {
   pane: Pane;
-  bottom: 'mixer' | 'piano';
+  bottom: 'mixer' | 'piano' | 'inserts';
   railWidth?: number;
   keysHeight?: number;
   rowHeight?: number;

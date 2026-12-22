@@ -12,6 +12,7 @@ import {
   transport,
   useTransport,
 } from './transport';
+import { chordVoices } from './midiDevices';
 import { closePreview, previewInstrument } from './midiPreview';
 import {
   noteLimit,
@@ -24,8 +25,19 @@ import {
 } from './instrument';
 
 type Pending = { id: string; pitch: number; velocity: number; start: number; end?: number; expression?: Expression[] };
-type Held = { event: Pending; key: string; track: string; pedal: string; down: boolean };
+type Held = {
+  voices: { pitch: number; velocity: number }[];
+  event: Pending;
+  key: string;
+  track: string;
+  pedal: string;
+  down: boolean;
+};
 type Take = { track: string; notes: Pending[]; full: boolean; points: number };
+const centered = { bend: 0, modulation: 0 };
+// Synth reserves -1 for local live voices. The 16 hardware channels keep
+// independent controllers, even when a take uses both kinds of keys.
+const localChannel = -1;
 type PerformanceState = {
   held: Held[];
   revision: number;
@@ -35,6 +47,7 @@ type PerformanceState = {
   drumBase: number;
   velocity: number;
   sustain: boolean;
+  wheels: typeof centered;
   ports: { id: string; label: string }[];
   device?: string;
   channel: number;
@@ -50,6 +63,7 @@ export const usePerformance = create<PerformanceState>(() => ({
   drumBase: 36,
   velocity: 98,
   sustain: false,
+  wheels: centered,
   ports: [],
   channel: -1,
   listening: false,
@@ -93,7 +107,7 @@ function release(key: Held) {
   const draft = take;
   sound(
     track,
-    { type: 'off', id: event.id, pitch: event.pitch, velocity: 0 },
+    { type: 'off', id: event.id, pitch: key.voices[0].pitch, velocity: 0 },
     draft
       ? (time) => {
           if (take !== draft) return;
@@ -102,6 +116,10 @@ function release(key: Held) {
         }
       : undefined,
   );
+  // Release precisely the notes we started even if the chord is edited,
+  // disabled or removed while sustain is down.
+  for (let i = 1; i < key.voices.length; i++)
+    sound(track, { type: 'off', id: event.id + '-v' + i, pitch: key.voices[i].pitch, velocity: 0 });
 }
 
 export function noteOff(key: string) {
@@ -134,7 +152,7 @@ export function noteOn(
   velocity: number,
   selected: string,
   pedal = 'local',
-  channel?: number,
+  channel = localChannel,
 ) {
   if (!Number.isFinite(pitch) || !Number.isFinite(velocity) || velocity < 1 || pitch < 0 || pitch > 127) return;
   if (!onConsole(useStudio.getState()) || document.hidden) return;
@@ -167,16 +185,17 @@ export function noteOn(
     pitch: Math.round(pitch),
     velocity: Math.min(127, Math.round(velocity)),
   };
-  const controls = channels[channel];
+  const controls = channel === localChannel ? performanceState().wheels : channels[channel];
   const initial = controls && (controls.bend || controls.modulation) ? { at: event.start, ...controls } : undefined;
   if (draft && initial && draft.points >= expressionLimit) {
     stopConsole();
     warning('MIDI expression storage is full. Continue on another instrument track.');
     return;
   }
+  const voices = chordVoices(event.pitch, event.velocity, t.midiDevices?.chords);
   const play = sound(
     track,
-    { ...event, ...controls, channel, type: 'on' },
+    { ...event, ...voices[0], ...controls, channel, type: 'on' },
     draft
       ? (time) => {
           if (take !== draft) return;
@@ -187,6 +206,8 @@ export function noteOn(
       : undefined,
   );
   if (!play) return;
+  for (let i = 1; i < voices.length; i++)
+    sound(track, { ...voices[i], ...controls, channel, type: 'on', id: event.id + '-v' + i });
   if (performanceState().warning) warning('');
   if (draft) {
     if (initial) {
@@ -195,7 +216,7 @@ export function noteOn(
     }
     draft.notes.push(event);
   }
-  held.set(event.id, { track, key, event, pedal, down: true });
+  held.set(event.id, { track, key, event, voices, pedal, down: true });
   announce();
 }
 
@@ -203,11 +224,15 @@ export function noteOn(
 // recorded note carries its own copy after normalization, so splitting,
 // moving or stretching it cannot affect its neighbors.
 function controller(channel: number, bend: number, modulation: number) {
-  const state = channels[channel];
+  const local = channel === localChannel;
+  const state = local ? performanceState().wheels : channels[channel];
   if (state.bend === bend && state.modulation === modulation) return;
-  state.bend = bend;
-  state.modulation = modulation;
-  const pedal = 'midi:' + channel;
+  if (local) performanceUpdate({ wheels: { bend, modulation } });
+  else {
+    state.bend = bend;
+    state.modulation = modulation;
+  }
+  const pedal = local ? 'local' : 'midi:' + channel;
   const draft = take;
   const point: Expression = { at: position(), bend, modulation };
   let track: string;
@@ -233,6 +258,16 @@ function controller(channel: number, bend: number, modulation: number) {
           }
         : undefined,
     );
+}
+
+export function playWheel(kind: keyof typeof centered, value: number) {
+  if (!Number.isFinite(value)) return;
+  const { bend, modulation } = performanceState().wheels;
+  if (kind === 'bend') controller(localChannel, Math.round(clamp(value, -2, 2) * 100) / 100, modulation);
+  else controller(localChannel, bend, Math.round(clamp(value, 0, 127)));
+}
+export function resetWheels() {
+  controller(localChannel, 0, 0);
 }
 
 function lift(pedal: string) {
@@ -261,7 +296,7 @@ export function panic() {
   for (const track of tracks) sound(track, { type: 'panic', id: '', pitch: 0, velocity: 0 });
   held.clear();
   pedals.clear();
-  performanceUpdate({ sustain: false });
+  performanceUpdate({ sustain: false, wheels: centered });
   announce();
 }
 
@@ -272,7 +307,7 @@ function finish(end: number) {
   const track = session().project.tracks.find((t) => t.id === draft.track);
   held.clear();
   pedals.clear();
-  performanceUpdate({ recording: undefined, held: [], sustain: false });
+  performanceUpdate({ recording: undefined, held: [], sustain: false, wheels: centered });
   if (!track?.instrument || !draft.notes.length) return;
   const existing = track.instrument.notes;
   const notes: MidiNote[] = [];
@@ -332,6 +367,7 @@ useConsole.subscribe((s, prev) => {
   if (take && s.project !== prev.project && !s.project.tracks.some((t) => t.id === take.track)) stopConsole();
   if (s.track !== prev.track) {
     if (held.size || pedals.size) panic();
+    else resetWheels();
     closePreview();
   }
 });

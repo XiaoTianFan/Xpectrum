@@ -1,3 +1,4 @@
+import { adjust } from './desk';
 import { tapAfterDrag } from './Controls';
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import {
@@ -20,7 +21,7 @@ import {
 import { InstrumentPanel } from './PianoRoll';
 import { MidiGrid, type GridHandle, type Tool } from './MidiGrid';
 import { MidiKeyboard, MidiMessage, KeyboardToggle, useComputerKeys } from './MidiKeyboard';
-import { change, session, useConsole } from '../../lib/console/session';
+import { change, session, setSession, useConsole } from '../../lib/console/session';
 import { type Track, clamp, editedSource, maxTime } from '../../lib/console/model';
 import { useTransport, transport, recordingPhase } from '../../lib/console/transport';
 import { toggleMidiTake, performanceUpdate, usePerformance } from '../../lib/console/midiPerformance';
@@ -99,7 +100,7 @@ export default function MidiEditor({ track }: { track: Track }) {
   const external = usePerformance((s) => !!s.device);
   const notes = track.instrument.notes;
   const [mode, setMode] = useState<Tool>('draw');
-  const [keyboard, setKeyboard] = useState(false);
+  const [keyboard, setKeyboard] = useState(true);
   const [ports, setPorts] = useState(false);
   const [velocityLane, setVelocityLane] = useState(false);
   const [division, setDivision] = useState(() => session().project.snap || 16);
@@ -209,6 +210,23 @@ export default function MidiEditor({ track }: { track: Track }) {
     <section className="midi-roll" data-keys={keyboard} aria-label="Piano roll">
       <div className="midi-roll-bar">
         <InstrumentPanel track={track} />
+        {track.midiDevices &&
+          (!track.midiDevices.recorded ||
+            track.midiDevices.sequence?.enabled ||
+            track.midiDevices.melody?.enabled ||
+            track.midiDevices.chords?.enabled) && (
+            <button
+              className="roll-sources"
+              aria-label="Open MIDI chain"
+              title="Purple outlines show insert output. Print MIDI in Inserts to edit the generated notes."
+              onClick={() => {
+                if (session().track !== track.id) setSession({ track: track.id, selected: [] });
+                adjust({ bottom: 'inserts' });
+              }}
+            >
+              {track.midiDevices.recorded ? 'MIDI out' : 'Roll muted'}
+            </button>
+          )}
         <button
           type="button"
           className="midi-record"

@@ -1,0 +1,43 @@
+# Local melody model
+
+The **Neural melody** insert generates a monophonic MIDI phrase in the browser. [Xpectrum's sampler](../../src/lib/console/melody.ts) runs a single 64-unit gated recurrent unit (GRU) and a 23-way projection. The [weights](../../src/lib/console/melodyWeights.ts) use signed 8-bit matrices with per-row scales. The payload occupies 39,672 bytes before base64. It ships with the instrument devices, needs no inference service and runs only when creating or revising a phrase. The audio renderer receives scheduled notes.
+
+## Rebuild
+
+The app builds from the checked-in weights. To retrain, run the following from the repository root. The reference run used Linux x86-64, Python 3.12.14, NumPy 2.3.5 and PyTorch 2.8.0+cpu. Use a recent Python environment with about 200 MB for the score ZIP plus space for dependencies. The ZIP can stay compressed.
+
+```sh
+python -m venv /tmp/xpectrum-melody
+. /tmp/xpectrum-melody/bin/activate
+python -m pip install numpy==2.3.5
+python -m pip install torch==2.8.0 --index-url https://download.pytorch.org/whl/cpu
+curl -fL 'https://codeload.github.com/OpenScore/Lieder/zip/38c5db510224d9facdc4b08d741fc788cfb58ea8' -o /tmp/lieder.zip
+OPENBLAS_NUM_THREADS=1 python dsp/pattern/train.py /tmp/xpectrum-grid.npz --prepare /tmp/lieder.zip --output /tmp/melodyWeights.ts
+cmp /tmp/melodyWeights.ts src/lib/console/melodyWeights.ts
+npm run test:console
+```
+
+The reference corpus ZIP had SHA-256 `51248b7ba04e3ab674532a7f74016e96c1642b4f027622759009a2ff8852b690`. GitHub can regenerate archives, so the pinned commit identifies the score contents.
+
+Omit `--prepare` for later runs with the same prepared data. Use the first logit fixture printed at the end of training to check JS inference in [the tests](../../src/lib/console/midiDevices.test.ts). Keep the CPU implementation, seed and thread count fixed for comparisons. Different math libraries can yield slightly different weights.
+
+## Data and evaluation
+
+The [OpenScore Lieder Corpus](https://musescore.com/openscore-lieder-corpus) is available under [CC0](https://github.com/OpenScore/Lieder/tree/38c5db510224d9facdc4b08d741fc788cfb58ea8). The [training script](train.py) reads the vocal line from MuseScore scores, checks measure lengths, combines ties and estimates major or minor from the signature, pitch durations and cadence. It maps pitches to the nearest of 21 relative scale degrees. A step can also be a rest or a continuation. The same music is sampled on grids of one to four steps per beat. All versions of a score stay in the same partition.
+
+We held out every tenth sorted score file. Of 1,352 candidates, 772 produced usable sequences. Training used 14,175 sequences of 64 steps from 689 scores. Validation used 1,817 sequences from 83 other scores. We selected the best checkpoint on this validation partition over 24 epochs.
+
+| Validation measure | Result |
+| --- | ---: |
+| Previous symbol, subdivision and density frequency table | 1.4175 nats per step |
+| Quantized model | 1.0452 nats per step |
+| Correct top symbol including holds and rests | 67.37% |
+| Correct pitch when told there is an attack | 34.34% |
+
+These are conditional next-step results. Each example supplies its density category and previous symbols. Validation guided checkpoint selection. These scores do not measure perceived musical quality or predict accuracy on an independent test set. The corpus emphasizes nineteenth-century European art song. Expect tonal, singable lines and less stylistic range than in a model trained on many genres. Generated phrases can resemble existing material.
+
+## Inference
+
+The model sees the previous symbol, last sounded pitch, one- and two-bar lookbacks, position in the bar, density, subdivision and mode. The sampler accepts the top line of a local MIDI prompt. It constrains invalid ties, starts on an attack, favors chord tones on downbeats and uses temperature and a seeded draw. The selected scale maps degree tokens back to pitches. Velocity, chord voicing and timing come from the downstream devices. A session stores the tokens so reopening a song requires no regeneration.
+
+[Magenta Melody RNN](https://github.com/magenta/magenta/tree/main/magenta/models/melody_rnn) informed the use of melodic continuations and bar lookbacks. The implementation and weights here were developed for Xpectrum.

@@ -142,7 +142,7 @@ async function trial(browser, url, file) {
           if (!b) return;
           const label = (b.ariaLabel || b.innerText).trim();
           if (label === 'Play') state.start = performance.now();
-          if (label === 'Render and export') visible('button[aria-label="Export WAV"]', 1, 'render');
+          if (label === 'Render and export') visible('.mix-dialog a[download]', 1, 'render');
         },
         true,
       );
@@ -219,9 +219,12 @@ async function trial(browser, url, file) {
     }
     await button('Mixdown').click();
     await page.getByLabel('Render rate').selectOption('48000');
-    await page.getByRole('dialog', { name: 'Mixdown' }).getByLabel('Range').selectOption('range');
+    await page
+      .getByRole('dialog', { name: 'Mixdown' })
+      .getByRole('combobox', { name: 'Range', exact: true })
+      .selectOption('range');
     await button('Render and export').click();
-    await button('Export WAV').waitFor();
+    await page.locator('.mix-dialog a[download]').waitFor();
     const { sounds, faders, render, restore } = await page.evaluate(() => metrics);
     assert.equal(sounds.length, 3);
     assert.ok(restore > 0 && render > 0 && faders.length >= 10);
@@ -273,7 +276,7 @@ test(
         restore: median('restore'),
         firstSound: median('cold'),
         repeat: median('repeats'),
-        rangeToExportDialog: median('render'),
+        rangeToDownloadReady: median('render'),
         faderToSend: median('faders'),
       }),
     );

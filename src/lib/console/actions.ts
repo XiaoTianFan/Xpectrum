@@ -1,11 +1,13 @@
 import { create } from 'zustand';
-import { useAppStore, type AudioHistoryState } from '../../store';
+import { recordingConfigured, capturePlan } from './recordDefaults';
+import { devices } from './devices';
+import { useAppStore } from '../../store';
 import { stopLiveInput } from '../audioSession';
 import { selectRecording } from '../useAudioPlayback';
 import { buildPlan, revisionOf } from './graph';
-import { MASTER, newProject, printFor, type Project } from './model';
+import { newProject, printFor } from './model';
 import { session, change, setSession, restoreProject } from './session';
-import { levels, mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
+import { checkInput, levels, mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
 import { renderChannel } from './prepare';
 import { analyze } from './documents';
 import { GrowingSpectrum } from '../audioEngine';
@@ -14,19 +16,46 @@ export type View = 'spectrogram' | 'console' | 'metering';
 type Studio = {
   view: View;
   consoleMeters: boolean;
-  popup: 'open' | 'record' | 'io' | 'mixdown' | 'save' | null;
+  popup: 'open' | 'record' | 'take' | 'io' | 'mixdown' | 'save' | null;
   anchor?: DOMRect;
   busy?: { label: string; progress: number; controller: AbortController };
-  exportMix?: Pick<AudioHistoryState, 'sampleRate' | 'channels' | 'audioBuffer' | 'sourceDepth' | 'sourceFileName'> & {
-    position: number;
-  };
 };
 export const useStudio = create<Studio>(() => ({ view: 'spectrogram', consoleMeters: false, popup: null }));
 const set = useStudio.setState;
 export const onConsole = (s: Studio) => s.view === 'console' || (s.view === 'metering' && s.consoleMeters);
 export const showChooser = (button: Element) => set({ popup: 'open', anchor: button.getBoundingClientRect() });
 export function popup(next: Studio['popup']) {
+  if (next === 'record') {
+    const { phase, midi } = transport();
+    if (phase === 'recording') {
+      stopConsole();
+      return;
+    }
+    if (midi || recordingPhase(phase) || phase === 'checking' || useAppStore.getState().isProcessing) return;
+    if (recordingConfigured()) {
+      const consoleMode = onConsole(useStudio.getState());
+      const app = useAppStore.getState();
+      const plan = capturePlan(
+        session().project,
+        consoleMode,
+        transport().seconds,
+        'Take ' + (app.recordings.length + 1),
+      );
+      stopLiveInput();
+      stopConsole();
+      app.setIsPlaying(false);
+      if (!consoleMode) navigate('spectrogram');
+      set({ popup: consoleMode ? null : 'take' });
+      // Preserve transient user activation for getUserMedia and the output.
+      checkInput(devices(), plan.monitorLevel, plan, undefined, consoleMode);
+      return;
+    }
+  }
   if (next) {
+    // Opening setup or saving via a shortcut must not terminate a live
+    // take or leave a permission request recording behind a second dialog.
+    const { phase, midi } = transport();
+    if (midi || phase === 'checking' || recordingPhase(phase)) return;
     stopLiveInput();
     stopConsole();
     useAppStore.getState().setIsPlaying(false);
@@ -167,28 +196,6 @@ export async function editOutput(id: string, refresh = false, stayInConsole = fa
         'Refresh live mix',
       );
     if (!stayInConsole) set({ view: 'spectrogram', consoleMeters: false });
-  });
-}
-
-export async function mixdown(channel: string, rate: number, range: boolean, tail: Project['tail']) {
-  const { project, library, title } = session();
-  await task('Rendering mixdown', async (signal, step) => {
-    const plan = buildPlan({ ...project, tail }, library, rate);
-    const region = range ? project.range : undefined;
-    const { audio } = await renderChannel(plan, library, channel, signal, step, region);
-    signal.throwIfAborted();
-    const name = channel === MASTER ? title : project.tracks.find((t) => t.id === channel).name;
-    const position = transport().seconds - (region?.start ?? 0);
-    set({
-      exportMix: {
-        sourceFileName: name + '.wav',
-        sourceDepth: 32,
-        sampleRate: rate,
-        channels: 2,
-        audioBuffer: audio,
-        position: position >= 0 && position < audio.duration ? position : 0,
-      },
-    });
   });
 }
 

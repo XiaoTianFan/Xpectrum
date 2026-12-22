@@ -5,6 +5,12 @@ import { claimAudioSession, releaseAudioSession } from '../lib/audioSession';
 import type { PcmAudio } from '../lib/dsp/pcm';
 import { excerpt } from '../lib/export/audition';
 import type { ExportOptions } from '../lib/export/pcm';
+import type { LossyFile } from '../lib/export/compressedAudition';
+
+export type PrepareAudition = (
+  signal: AbortSignal,
+  step: (fraction: number) => void,
+) => Promise<{ audio: PcmAudio; options: ExportOptions }>;
 
 type Session = { context: AudioContext; controller: AbortController; gains: GainNode[]; stop: () => void };
 const modes = ['Source', 'Export', 'Difference'];
@@ -13,24 +19,37 @@ export function ExportAudition({
   options,
   selections,
   mixPosition,
+  compressed,
+  onPreparing,
 }: {
-  audio: PcmAudio;
+  audio: PcmAudio | PrepareAudition;
   options: ExportOptions;
   selections: SelectionArea[];
   mixPosition?: number;
+  compressed?: LossyFile;
+  onPreparing?: (busy: boolean) => void;
 }) {
-  const [tail, end] = useState(false);
+  const [range, setRange] = useState('cursor');
+  const [progress, setProgress] = useState(0);
+  const plain = !compressed && options.depth === 32 && options.format === 'wav';
+
   const [mode, select] = useState(1);
+  const selected = plain || (compressed && mode === 2) ? 1 : mode;
   const [status, set] = useState<'idle' | 'preparing' | 'playing'>('idle');
   const [boost, hold] = useState(false);
   const [message, warn] = useState('');
+  useEffect(() => {
+    if (status !== 'preparing' || !onPreparing) return;
+    onPreparing(true);
+    return () => onPreparing(false);
+  }, [status, onPreparing]);
   const current = useRef<Session>(null);
   const cache = useRef<{ position: number | 'tail'; result: Awaited<ReturnType<typeof excerpt>> }>(null);
   useEffect(() => {
     warn('');
     cache.current = null;
     return () => current.current?.stop();
-  }, [audio, options, selections, tail]);
+  }, [audio, options, selections, range, compressed, mixPosition]);
   useEffect(() => {
     const cancel = () => hold(false);
     window.addEventListener('blur', cancel);
@@ -46,9 +65,9 @@ export function ExportAudition({
     const time = s.context.currentTime;
     s.gains.forEach(({ gain }, i) => {
       gain.cancelScheduledValues(time);
-      gain.setTargetAtTime(i === (mode === 2 && boost ? 3 : mode) ? 1 : 0, time, 0.004);
+      gain.setTargetAtTime(i === (selected === 2 && boost ? 3 : selected) ? 1 : 0, time, 0.004);
     });
-  }, [mode, boost, status]);
+  }, [selected, boost, status]);
   async function play() {
     if (current.current) {
       current.current.stop();
@@ -66,26 +85,55 @@ export function ExportAudition({
       set('idle');
     };
     try {
-      const position = tail ? 'tail' : mixPosition ?? (useAppStore.getState().playheadProgress * audio.duration) / 100;
+      const position =
+        range === 'tail'
+          ? 'tail'
+          : range === 'head'
+            ? 0
+            : typeof audio === 'function'
+              ? (mixPosition ?? 0)
+              : (useAppStore.getState().playheadProgress * audio.duration) / 100;
       claimAudioSession('playback', stop);
       const context = createOutput();
       const controller = new AbortController(),
         gains: GainNode[] = [];
       current.current = { context, controller, gains, stop };
       set('preparing');
+      setProgress(0);
       await resumeOutput(context);
       controller.signal.throwIfAborted();
-      const result =
-        cache.current?.position === position
-          ? cache.current.result
-          : await excerpt(audio, selections, options, position, controller.signal);
-      controller.signal.throwIfAborted();
-      cache.current = { position, result };
+      const { signal } = controller;
+      let result = cache.current?.position === position ? cache.current.result : undefined;
+      if (!result) {
+        const ready =
+          typeof audio === 'function'
+            ? await audio(signal, (f) => setProgress(Math.round(f * 0.9 * 100)))
+            : { audio, options };
+        signal.throwIfAborted();
+        const pcm: ExportOptions = compressed
+          ? { ...ready.options, format: 'wav', depth: 32, dither: 'off' }
+          : ready.options;
+        result = await excerpt(ready.audio, selections, pcm, position, signal);
+        if (compressed) {
+          setProgress(95);
+          const { compressedAudition } = await import('../lib/export/compressedAudition');
+          try {
+            result.wet = await compressedAudition(result.dry, ready.options, compressed, signal);
+          } catch (e) {
+            signal.throwIfAborted();
+            throw new Error((e as Error).message || 'This browser cannot decode the compressed audition.');
+          }
+        }
+        signal.throwIfAborted();
+        cache.current = { position, result };
+      }
       if (result.saturated)
         warn(
           result.saturated.toLocaleString() + ' samples hit the integer limit in this loop. Lower gain before export.',
         );
-      const sources = [result.dry, result.wet, result.error, result.error].map((planes, index) => {
+      const signals =
+        plain || compressed ? [result.dry, result.wet] : [result.dry, result.wet, result.error, result.error];
+      const sources = signals.map((planes, index) => {
         const buffer = context.createBuffer(planes.length, planes[0].length, options.rate);
         planes.forEach((plane, c) => {
           const data = buffer.getChannelData(c);
@@ -112,37 +160,55 @@ export function ExportAudition({
     }
   }
   return (
-    <section className="export-audition" aria-label="PCM audition">
+    <section className="export-audition" aria-label={compressed ? 'Codec audition' : 'PCM audition'}>
       <div>
-        <select
-          aria-label="Audition range"
-          value={tail ? 'tail' : 'cursor'}
-          onChange={(e) => end(e.target.value === 'tail')}
-        >
+        <select aria-label="Audition range" value={range} onChange={(e) => setRange(e.target.value)}>
           <option value="cursor">Playhead · 6 s</option>
+          {typeof audio === 'function' && <option value="head">First 6 s</option>}
           <option value="tail">Last 6 s</option>
         </select>
-        <button type="button" className="audition-play" onClick={play}>
-          {status === 'idle' ? 'Play audition' : status === 'preparing' ? 'Cancel audition' : 'Stop audition'}
+        <button
+          type="button"
+          className="audition-play"
+          onClick={play}
+          aria-label={status === 'preparing' ? 'Cancel audition' : undefined}
+        >
+          {status === 'idle'
+            ? 'Play audition'
+            : status === 'preparing'
+              ? progress
+                ? 'Cancel · ' + progress + '%'
+                : 'Cancel audition'
+              : 'Stop audition'}
         </button>
       </div>
-      <div>
-        {modes.map((name, i) => (
-          <button
-            type="button"
-            key={name}
-            aria-label={'Audition ' + name}
-            aria-pressed={mode === i}
-            onClick={() => {
-              hold(false);
-              select(i);
-            }}
-          >
-            {name}
-          </button>
-        ))}
-      </div>
-      {mode === 2 ? (
+      {!plain && (
+        <div>
+          {(compressed ? modes.slice(0, 2) : modes).map((name, i) => (
+            <button
+              type="button"
+              key={name}
+              aria-label={'Audition ' + name}
+              aria-pressed={selected === i}
+              onClick={() => {
+                hold(false);
+                select(i);
+              }}
+            >
+              {name}
+            </button>
+          ))}
+        </div>
+      )}
+      {plain ? (
+        <p>Listen to the rendered floating-point mix before downloading.</p>
+      ) : compressed ? (
+        <p>
+          {selected === 0
+            ? 'Mix before compression.'
+            : 'This excerpt is encoded and decoded at the chosen bit rate. Packet boundaries can differ in the full file.'}
+        </p>
+      ) : selected === 2 ? (
         <>
           <p>Rounding error and dither only. Keep your usual listening volume.</p>
           <button

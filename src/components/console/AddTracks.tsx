@@ -14,29 +14,30 @@ const kinds = [
 ] as const;
 const groups = Array.from(new Set(instrumentPresets.map((p) => p.group)));
 
-export function AddTracks({ mixer = false }: { mixer?: boolean }) {
+export function AddTracks({ mixer = false, instrument = false }: { mixer?: boolean; instrument?: boolean }) {
   const [open, setOpen] = useState(false);
   return (
     <>
       <button
         type="button"
-        className={mixer ? 'desk-action' : 'desk-action compact add-lane'}
-        aria-label={mixer ? 'Add mixer tracks' : 'Add tracks'}
+        className={instrument ? 'utility-button' : mixer ? 'desk-action' : 'desk-action compact add-lane'}
+        aria-label={instrument ? 'Add instrument' : mixer ? 'Add mixer tracks' : 'Add tracks'}
         title="Add tracks"
         aria-haspopup="dialog"
         onClick={() => setOpen(true)}
       >
         <Plus size={19} />
+        {instrument && 'Add instrument'}
       </button>
-      {open && <TrackDialog close={() => setOpen(false)} />}
+      {open && <TrackDialog instrument={instrument} close={() => setOpen(false)} />}
     </>
   );
 }
 
-function TrackDialog({ close }: { close: () => void }) {
+function TrackDialog({ close, instrument }: { close: () => void; instrument: boolean }) {
   const library = useConsole((s) => s.library);
   const available = useConsole((s) => Math.min(64, 512 - s.project.tracks.length));
-  const [kind, setKind] = useState<(typeof kinds)[number][0]>('audio');
+  const [kind, setKind] = useState<(typeof kinds)[number][0]>(instrument ? 'instrument' : 'audio');
   const [amount, setAmount] = useState('1');
   const [channels, setChannels] = useState<1 | 2>(2);
   const [name, setName] = useState('');

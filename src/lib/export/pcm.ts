@@ -1,6 +1,8 @@
 import type { AudioHistoryState } from '../../store';
 export type Dither = 'off' | 'triangular' | 'highpass';
 export type ExportOptions = {
+  /** Linear file gain, applied after channel conversion and resampling. */
+  gain?: number;
   seed?: number;
   dither?: Dither;
   format: 'wav' | 'aiff' | 'mp3';

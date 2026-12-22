@@ -1,0 +1,653 @@
+import { useMemo, useState, type ReactNode } from 'react';
+import { ChevronLeft, ChevronRight, Dices, Music2, Play, Power, Square, Trash2 } from 'lucide-react';
+import { blackKey, noteName, percussionName } from '../../lib/console/instrument';
+import { clamp, maxTime, type Track } from '../../lib/console/model';
+import { finishChange, useConsole } from '../../lib/console/session';
+import { seek, stopConsole, toggleConsole, transport, useTransport } from '../../lib/console/transport';
+import {
+  replyStart,
+  grids,
+  starterNames,
+  starterSequence,
+  type Chords,
+  type Clock,
+  type Melody,
+  type Sequencer,
+  type Step,
+} from '../../lib/console/midiDevices';
+import { Dialog } from './Controls';
+import { DeviceControls, DeviceKnob } from './DeviceControls';
+import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
+import { chordTitles, editDevice, newSeed, scaleTitles, titles, updateDevices, type Unit } from './midiDeviceEdit';
+import { ChordDisplay, PhraseDisplay, useStep, useVoicing } from './PatternDisplay';
+
+type Props = { unit: Unit; track: Track; close: () => void };
+const names = Array.from({ length: 12 }, (_, i) => noteName(i + 60).slice(0, -1));
+function Choice<T extends string>({
+  label,
+  options,
+  value,
+  update,
+}: {
+  label: string;
+  value: T;
+  options: Record<T, string>;
+  update: (value: T) => void;
+}) {
+  return (
+    <label>
+      {label}
+      <select value={value} onChange={(e) => update(e.target.value as T)}>
+        {Object.entries(options).map(([k, v]) => (
+          <option key={k} value={k}>
+            {String(v)}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+function Numeric({
+  label,
+  value,
+  min,
+  max,
+  step = 1,
+  update,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  update: (value: number) => void;
+}) {
+  const [edit, set] = useState<string>();
+  return (
+    <label>
+      {label}
+      <input
+        type="number"
+        min={min}
+        max={max}
+        step={step}
+        value={edit ?? Number(value.toFixed(5))}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => {
+          const n = e.target.valueAsNumber;
+          set(e.target.value);
+          if (n >= min && n <= max && (step !== 1 || Number.isInteger(n))) update(n);
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+        }}
+        onBlur={() => {
+          set(undefined);
+          finishChange();
+        }}
+      />
+    </label>
+  );
+}
+function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' | 'melody'; children: ReactNode }) {
+  const device = track.midiDevices[unit];
+  const bpm = useConsole((s) => s.project.bpm);
+  const beats = useConsole((s) => s.project.beats);
+  const after = useMemo(
+    () => (unit === 'melody' ? replyStart(track, { bpm, beats }) : undefined),
+    [unit, track.midiDevices.sequence, track.midiDevices.melody?.prompt, track.instrument.notes, bpm, beats],
+  );
+  const change = (values: Partial<Clock>, key?: string, generate = false) =>
+    editDevice(track, unit, values, key, generate);
+  return (
+    <>
+      <div className="pattern-fields">
+        {children}
+        <label>
+          Rate
+          <select
+            value={device.division}
+            onChange={(e) => change({ division: +e.target.value }, undefined, unit === 'melody')}
+          >
+            {Object.entries(grids)
+              .filter(([k]) => unit === 'sequence' || +k <= 4)
+              .map(([k, v]) => (
+                <option key={k} value={k}>
+                  {v}
+                </option>
+              ))}
+          </select>
+        </label>
+        <Numeric
+          label="Repeats"
+          min={1}
+          max={32}
+          value={device.repeats}
+          update={(v) => change({ repeats: v }, 'repeats')}
+        />
+        <div className="pattern-start">
+          <Numeric
+            label="Start (s)"
+            min={0}
+            max={maxTime}
+            step={0.001}
+            value={device.start}
+            update={(v) => change({ start: v }, 'start')}
+          />
+          <button onClick={() => change({ start: clamp(transport().seconds, 0, maxTime) })}>At cursor</button>
+          {after !== undefined && after < maxTime && (
+            <button
+              title={'Start after the prompt at ' + after.toFixed(3) + ' s'}
+              onClick={() => change({ start: after })}
+            >
+              After source
+            </button>
+          )}
+        </div>
+      </div>
+      <div className="pattern-knobs">
+        <DeviceControls columns={4}>
+          <DeviceKnob
+            label="Gate"
+            min={5}
+            max={150}
+            unit="%"
+            neutral={85}
+            value={device.gate}
+            update={(v) => change({ gate: v }, 'gate')}
+          />
+          <DeviceKnob
+            label="Swing"
+            min={0}
+            max={75}
+            unit="%"
+            disabled={device.division % 2 !== 0}
+            value={device.swing}
+            update={(v) => change({ swing: v }, 'swing')}
+          />
+          <DeviceKnob
+            label="Transpose"
+            min={-36}
+            max={36}
+            unit="st"
+            neutral={0}
+            value={device.transpose}
+            update={(v) => change({ transpose: v }, 'transpose')}
+          />
+          <DeviceKnob
+            label="Velocity"
+            min={1}
+            max={150}
+            unit="%"
+            neutral={100}
+            value={device.velocity}
+            update={(v) => change({ velocity: v }, 'velocity')}
+          />
+        </DeviceControls>
+      </div>
+      <div className="pattern-seed">
+        <Numeric
+          label="Seed"
+          min={0}
+          max={4294967295}
+          value={device.seed}
+          update={(v) => change({ seed: v }, 'seed', unit === 'melody')}
+        />
+        <button className="utility-button" onClick={() => change({ seed: newSeed() }, undefined, unit === 'melody')}>
+          <Dices size={15} />
+          {unit === 'melody' ? 'Generate variation' : 'New seed'}
+        </button>
+      </div>
+    </>
+  );
+}
+
+function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
+  const kit = track.instrument.patch.kit !== 'off';
+  const [base, setBase] = useState(() =>
+    kit ? 35 : clamp(Math.floor((s.steps.flat()[0]?.pitch ?? 60) / 12) * 12, 0, 115),
+  );
+  const [first, page] = useState(0);
+  const lo = Math.min(first, Math.floor((s.count - 1) / 16) * 16),
+    cols = Math.min(s.count - lo, 16);
+  const [current, focus] = useState({ step: lo, pitch: base });
+  const play = useStep(s, s.count);
+  const change = (patch: Partial<Sequencer>, gesture?: string) => editDevice(track, 'sequence', patch, gesture);
+  const step = clamp(current.step, lo, lo + cols - 1),
+    pitch = current.pitch;
+  const visibleSteps = s.steps.slice(lo, lo + cols);
+  // Keep outlying hits visible when the input octave changes. Folding
+  // avoids dozens of empty rows between a kick and a pitched accent.
+  const rows = [
+    ...new Set([...Array.from({ length: 13 }, (_, n) => base + n), ...visibleSteps.flat().map((n) => n.pitch)]),
+  ].sort((a, b) => b - a);
+  const selection = s.steps[step]?.find((n) => n.pitch === pitch);
+  const patchNote = (i: number, n: number, values?: Partial<Step>, gesture?: string) => {
+    const steps = Array.from({ length: Math.max(s.count, s.steps.length) }, (_, index) => s.steps[index] ?? []);
+    const target = steps[i].find((v) => v.pitch === n);
+    if (target)
+      steps[i] = values
+        ? steps[i].map((v) => (v === target ? { ...v, ...values } : v))
+        : steps[i].filter((v) => v !== target);
+    else if (steps[i].length < 8)
+      steps[i] = steps[i].concat({ pitch: n, velocity: 96, length: 1, chance: 100, ...values });
+    else return;
+    change({ steps, muted: s.muted?.filter((slot) => slot !== i) }, gesture);
+  };
+  const row = (n: number) => (kit ? percussionName(n) : noteName(n));
+  const label = step + 1 + ' · ' + row(pitch);
+  return (
+    <>
+      <div className="pattern-browser">
+        <label>
+          Pattern
+          <select
+            aria-label="Load sequence"
+            value=""
+            onChange={(e) => {
+              const next = starterSequence(e.currentTarget.value as keyof typeof starterNames);
+              const p = next.steps.flat()[0]?.pitch;
+              change({ steps: next.steps, count: next.count, muted: undefined });
+              setBase(kit ? 35 : clamp(Math.floor((p ?? 60) / 12) * 12, 0, 115));
+              page(0);
+              focus({ step: 0, pitch: p ?? 60 });
+            }}
+          >
+            <option value="" disabled>
+              Load pattern…
+            </option>
+            {Object.entries(starterNames).map(([k, v]) => (
+              <option value={k} key={k}>
+                {v}
+              </option>
+            ))}
+          </select>
+        </label>
+        <div className="pattern-pages">
+          <button aria-label="Lower octave" disabled={!base} onClick={() => setBase(Math.max(0, base - 12))}>
+            <ChevronLeft size={16} />
+          </button>
+          {noteName(base)} – {noteName(base + 12)}
+          <button aria-label="Higher octave" disabled={base >= 115} onClick={() => setBase(Math.min(115, base + 12))}>
+            <ChevronRight size={16} />
+          </button>
+        </div>
+        <div className="pattern-pages">
+          <button aria-label="Earlier steps" disabled={!lo} onClick={() => page(lo - 16)}>
+            <ChevronLeft size={16} />
+          </button>
+          Steps {lo + 1} – {lo + cols}
+          <button aria-label="Later steps" disabled={lo + cols >= s.count} onClick={() => page(lo + 16)}>
+            <ChevronRight size={16} />
+          </button>
+        </div>
+      </div>
+      <div className="draw-sequence">
+        <div style={{ gridTemplateColumns: (kit ? '98px' : '46px') + ' repeat(' + cols + ', minmax(29px,1fr))' }}>
+          <span />
+          {Array.from({ length: cols }, (_, i) => (
+            <button
+              className="step-index"
+              key={i}
+              data-play={play === lo + i}
+              aria-label={'Mute step ' + (lo + i + 1)}
+              aria-pressed={!!s.muted?.includes(lo + i)}
+              title="Mute or restore this step"
+              onClick={() =>
+                change({
+                  muted: s.muted?.includes(lo + i) ? s.muted.filter((n) => n !== lo + i) : [...(s.muted ?? []), lo + i],
+                })
+              }
+            >
+              {lo + i + 1}
+            </button>
+          ))}
+          {rows.map((n) => {
+            return (
+              <div className="step-row" key={n}>
+                <span data-black={blackKey(n)} title={row(n)}>
+                  {row(n)}
+                </span>
+                {Array.from({ length: cols }, (_, j) => {
+                  const i = lo + j;
+                  const group = s.steps[i] ?? [],
+                    note = group.find((v) => v.pitch === n),
+                    selected = step === i && pitch === n;
+                  const title = 'Step ' + (i + 1) + ' · ' + row(n);
+                  return (
+                    <button
+                      key={i}
+                      data-beat={i % s.division === 0}
+                      data-play={play === i}
+                      data-muted={s.muted?.includes(i)}
+                      data-selected={selected}
+                      title={title + (note ? ' · ' + note.velocity + ' · ' + note.chance + '%' : '')}
+                      aria-label={title}
+                      aria-pressed={!!note}
+                      disabled={!note && group.length >= 8}
+                      onClick={(e) => {
+                        focus({ step: i, pitch: n });
+                        if (!note || (selected && !e.shiftKey)) patchNote(i, n);
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        focus({ step: i, pitch: n });
+                      }}
+                    >
+                      {note && (
+                        <i style={{ opacity: 0.32 + (0.68 * note.velocity) / 127 }}>
+                          {note.length > 1 ? note.length : note.chance < 100 ? '%' : ''}
+                        </i>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      <div className="pattern-note">
+        <div>
+          <b>{label}</b>
+          <button onClick={() => patchNote(step, pitch)} disabled={!selection && s.steps[step]?.length >= 8}>
+            {selection ? 'Remove note' : 'Add note'}
+          </button>
+        </div>
+        {selection ? (
+          <>
+            <Numeric
+              label="Hit velocity"
+              min={1}
+              max={127}
+              value={selection.velocity}
+              update={(velocity) => patchNote(step, pitch, { velocity }, 'velocity')}
+            />
+            <Numeric
+              label="Hold (steps)"
+              min={1}
+              max={16}
+              value={selection.length}
+              update={(length) => patchNote(step, pitch, { length }, 'length')}
+            />
+            <Numeric
+              label="Chance (%)"
+              min={0}
+              max={100}
+              value={selection.chance}
+              update={(chance) => patchNote(step, pitch, { chance }, 'chance')}
+            />
+          </>
+        ) : (
+          <p>Tap a cell to add a note. Select an existing hit to adjust its velocity, length or chance.</p>
+        )}
+      </div>
+    </>
+  );
+}
+
+function Sequence({ track }: { track: Track }) {
+  const s = track.midiDevices.sequence;
+  return (
+    <>
+      <NoteGrid s={s} track={track} />
+      <ClockPanel unit="sequence" track={track}>
+        <Numeric
+          label="Steps"
+          value={s.count}
+          min={1}
+          max={64}
+          update={(count) => editDevice(track, 'sequence', { count }, 'count')}
+        />
+        <Choice
+          label="Order"
+          options={{ forward: 'Forward', reverse: 'Reverse', alternate: 'Alternate', shuffle: 'Shuffle' }}
+          value={s.mode}
+          update={(mode) => editDevice(track, 'sequence', { mode })}
+        />
+      </ClockPanel>
+    </>
+  );
+}
+function Neural({ track }: { track: Track }) {
+  const m = track.midiDevices.melody;
+  const generate = (patch: Partial<Melody>, key?: string) => editDevice(track, 'melody', patch, key, true);
+  const noPrompt =
+    (m.prompt === 'recorded' && !track.instrument.notes.length) ||
+    (m.prompt === 'sequence' && !track.midiDevices.sequence?.steps.some((g) => g.length));
+  return (
+    <>
+      <div className="pattern-graph">
+        <PhraseDisplay m={m} />
+      </div>
+      <div className="pattern-fields neural-fields">
+        <label>
+          Start from
+          <select value={m.prompt} onChange={(e) => generate({ prompt: e.target.value as Melody['prompt'] })}>
+            <option value="fresh">New melody</option>
+            <option value="recorded" disabled={!track.instrument.notes.length}>
+              Piano roll
+            </option>
+            <option value="sequence" disabled={!track.midiDevices.sequence?.steps.some((g) => g.length)}>
+              Step sequencer
+            </option>
+          </select>
+        </label>
+        <label>
+          Tonic
+          <select value={m.root} onChange={(e) => editDevice(track, 'melody', { root: +e.target.value })}>
+            {Array.from({ length: 73 }, (_, i) => (
+              <option key={i} value={i + 24}>
+                {noteName(i + 24)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <Choice label="Scale" options={scaleTitles} value={m.scale} update={(scale) => generate({ scale })} />
+        <DeviceKnob
+          label="Temperature"
+          min={25}
+          max={170}
+          unit="%"
+          neutral={95}
+          value={m.temperature}
+          update={(temperature) => generate({ temperature }, 'temperature')}
+        />
+        <DeviceKnob
+          label="Density"
+          min={1}
+          max={5}
+          neutral={3}
+          value={m.density + 1}
+          update={(n) => generate({ density: n - 1 }, 'density')}
+        />
+      </div>
+      <ClockPanel unit="melody" track={track}>
+        <Numeric
+          label="Steps"
+          value={m.tokens.length}
+          min={4}
+          max={64}
+          update={(n) => generate({ tokens: Array(n).fill(0) }, 'count')}
+        />
+      </ClockPanel>
+      <p className="studio-note">
+        {noPrompt
+          ? 'The source is empty. New variations will start fresh. '
+          : m.prompt !== 'fresh'
+            ? 'New variations use up to two bars of the last phrase. '
+            : ''}
+        Higher temperature adds variety. The local melody model learned from OpenScore Lieder (CC0). The session stores
+        the exact notes.
+      </p>
+    </>
+  );
+}
+function ChordPanel({ track }: { track: Track }) {
+  const c = track.midiDevices.chords;
+  const [root, set] = useState(60 + c.key);
+  const voicing = useVoicing(track, root);
+  const change = (patch: Partial<Chords>, key?: string) => editDevice(track, 'chords', patch, key);
+  const diatonic = c.shape === 'diatonic' || c.shape === 'diatonic7';
+  useComputerKeys(track, true);
+  return (
+    <>
+      <div className="pattern-graph">
+        <ChordDisplay c={c} {...voicing} />
+      </div>
+      <div className="pattern-fields">
+        <Choice label="Shape" options={chordTitles} value={c.shape} update={(shape) => change({ shape })} />
+        {diatonic && (
+          <>
+            <label>
+              Key
+              <select
+                value={c.key}
+                onChange={(e) => {
+                  change({ key: +e.target.value });
+                  set(60 + +e.target.value);
+                }}
+              >
+                {names.map((n, i) => (
+                  <option key={n} value={i}>
+                    {n}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <Choice label="Scale" options={scaleTitles} value={c.scale} update={(scale) => change({ scale })} />
+          </>
+        )}
+        <label>
+          Example note
+          <select value={root} onChange={(e) => set(+e.target.value)}>
+            {names.map((n, i) => (
+              <option key={n} value={i + 60}>
+                {n}4
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <DeviceControls>
+        <DeviceKnob
+          label="Inversion"
+          min={-3}
+          max={3}
+          value={c.inversion}
+          neutral={0}
+          update={(inversion) => change({ inversion }, 'inversion')}
+        />
+        <DeviceKnob
+          label="Spread"
+          min={0}
+          max={2}
+          value={c.spread}
+          display={['Close', 'Open', 'Wide'][c.spread]}
+          update={(spread) => change({ spread }, 'spread')}
+        />
+        <DeviceKnob
+          label="Voice velocity"
+          min={1}
+          max={125}
+          value={c.level}
+          neutral={80}
+          unit="%"
+          update={(level) => change({ level }, 'level')}
+        />
+      </DeviceControls>
+      <p className="studio-note">
+        <strong>{voicing.voices.map(noteName).join(' · ')}</strong> · The chord follows live keys, piano roll and
+        generators. Recording keeps your original notes.
+      </p>
+      <MidiKeyboard track={track} modal />
+      <MidiMessage />
+    </>
+  );
+}
+
+function Listen({ track, unit }: { track: Track; unit: Unit }) {
+  const length = useConsole((s) => s.duration);
+  const playing = useTransport((s) => s.phase === 'playing' || s.phase === 'preparing');
+  const blocked = useTransport((s) => s.midi || !['playing', 'preparing', 'paused', 'idle'].includes(s.phase));
+  return (
+    <button
+      className="utility-button"
+      disabled={blocked || !length}
+      onClick={() => {
+        if (playing) stopConsole();
+        else {
+          if (unit !== 'chords') seek(track.midiDevices[unit].start);
+          else if (transport().seconds >= length) seek(0);
+          toggleConsole();
+        }
+      }}
+    >
+      {playing ? (
+        <>
+          <Square size={13} fill="currentColor" />
+          Stop
+        </>
+      ) : (
+        <>
+          <Play size={13} fill="currentColor" />
+          Play
+        </>
+      )}
+    </button>
+  );
+}
+export default function PatternEditor({ unit, track, close }: Props) {
+  const device = track.midiDevices[unit];
+  const bpm = useConsole((s) => s.project.bpm);
+  const beats = useConsole((s) => s.project.beats);
+  const after = useMemo(
+    () => (unit === 'melody' ? replyStart(track, { bpm, beats }) : undefined),
+    [unit, track.midiDevices.sequence, track.midiDevices.melody?.prompt, track.instrument.notes, bpm, beats],
+  );
+  return (
+    <Dialog
+      title={titles[unit]}
+      close={close}
+      icon={<Music2 />}
+      className={unit === 'chords' ? 'pattern-dialog midi-voice' : 'pattern-dialog'}
+      footer={
+        <>
+          <button
+            className="utility-button"
+            aria-label={'Remove ' + titles[unit]}
+            onClick={() => {
+              updateDevices(track, { [unit]: undefined }, 'Remove ' + titles[unit]);
+              close();
+            }}
+          >
+            <Trash2 size={15} />
+            <span>Remove</span>
+          </button>
+          <button
+            className="utility-button"
+            aria-label={'Enable ' + titles[unit]}
+            aria-pressed={device.enabled}
+            onClick={() => editDevice(track, unit, { enabled: !device.enabled })}
+          >
+            <Power size={15} />
+            {device.enabled ? 'On' : 'Off'}
+          </button>
+          <div style={{ flex: 1 }} />
+          <Listen track={track} unit={unit} />
+          <button className="utility-button primary" onClick={close}>
+            Done
+          </button>
+        </>
+      }
+    >
+      {unit === 'sequence' ? (
+        <Sequence track={track} />
+      ) : unit === 'melody' ? (
+        <Neural track={track} />
+      ) : (
+        <ChordPanel track={track} />
+      )}
+    </Dialog>
+  );
+}

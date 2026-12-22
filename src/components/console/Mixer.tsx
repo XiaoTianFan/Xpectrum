@@ -1,9 +1,11 @@
 import { orderKey, orderPointer } from './TrackLayout';
 import { displayedTracks } from '../../lib/console/trackLayout';
-import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  Piano,
+  PanelsTopLeft,
   GitMerge,
   Layers,
   Maximize2,
@@ -443,24 +445,72 @@ const ChannelStrip = memo(function ChannelStrip({
   );
 });
 
-export function MixerHeader({ short, extra }: { short: boolean; extra?: ReactNode }) {
+const panelViews = [
+  ['mixer', 'Mixer', SlidersVertical],
+  ['piano', 'Piano roll', Piano],
+  ['inserts', 'Inserts', PanelsTopLeft],
+] as const;
+
+export function MixerHeader({ short, track }: { short: boolean; track?: Track }) {
   const pane = useDesk((s) => s.pane);
+  const bottom = useDesk((s) => s.bottom);
+  const tracks = useConsole((s) => displayedTracks(s.project));
   const { show, toTop, jump } = useMixerJump();
   const destination = toTop ? 'Inserts' : 'Faders';
+  const visible = short ? pane === 'mixer' : pane !== 'timeline';
+  const label = panelViews.find(([id]) => id === bottom)[1].toLowerCase();
+  const locked = useTransport((s) => s.midi);
   return (
-    <div className="mixer-header">
-      <button
-        className="mixer-heading"
-        onClick={() =>
-          adjust({ pane: short ? (pane === 'mixer' ? 'both' : 'mixer') : pane === 'timeline' ? 'both' : 'timeline' })
-        }
-      >
-        {(short ? pane !== 'mixer' : pane === 'timeline') ? <ChevronUp size={18} /> : <ChevronDown size={18} />}Mixer
-      </button>
-      {extra}
-      <AddTracks mixer />
+    <div className="mixer-header panel-views" data-view={bottom}>
+      {panelViews.map(([id, title, Icon]) => {
+        const active = bottom === id && visible;
+        return (
+          <button
+            key={id}
+            className="desk-button panel-switch"
+            data-on={active}
+            aria-pressed={active}
+            aria-label={title}
+            onClick={() =>
+              adjust({
+                bottom: id,
+                pane: active ? (short ? 'both' : 'timeline') : short || pane === 'mixer' ? 'mixer' : 'both',
+              })
+            }
+            title={(active ? 'Hide ' : 'Show ') + title.toLowerCase()}
+          >
+            {active ? <ChevronDown size={16} /> : bottom === id ? <ChevronUp size={16} /> : <Icon size={15} />}
+            <span>{title}</span>
+          </button>
+        );
+      })}
+      {bottom === 'mixer' && <AddTracks mixer />}
+      {bottom !== 'mixer' && track && (
+        <select
+          className="panel-track"
+          aria-label={bottom === 'inserts' ? 'Insert channel' : 'Piano roll instrument'}
+          value={track.id}
+          style={{ color: track.color }}
+          disabled={locked}
+          title={track.name}
+          onChange={(event) => {
+            const id = event.target.value;
+            setSession({ track: id, selected: [], pointSelection: undefined });
+            adjust({ reveal: id });
+          }}
+        >
+          {tracks.map(
+            (t) =>
+              (bottom === 'inserts' || t.instrument) && (
+                <option key={t.id} value={t.id}>
+                  {t.name}
+                </option>
+              ),
+          )}
+        </select>
+      )}
       <div />
-      {show && (
+      {show && bottom === 'mixer' && (
         <button
           className="desk-button mixer-jump"
           onClick={jump}
@@ -468,12 +518,12 @@ export function MixerHeader({ short, extra }: { short: boolean; extra?: ReactNod
           aria-label={'Jump to ' + destination.toLowerCase()}
         >
           {toTop ? <Layers size={15} /> : <SlidersVertical size={15} />}
-          <span>{destination}</span>
+          <span>{toTop ? 'Top' : destination}</span>
         </button>
       )}
       <Action
         small
-        label={pane === 'mixer' ? 'Show timeline' : 'Expand mixer'}
+        label={pane === 'mixer' ? 'Show timeline' : 'Expand ' + label}
         icon={pane === 'mixer' ? Minimize2 : Maximize2}
         run={() => adjust({ pane: pane === 'mixer' ? 'both' : 'mixer' })}
       />

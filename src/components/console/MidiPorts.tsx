@@ -14,7 +14,8 @@ import {
 import { midiFileLimit, readMidi, writeMidi } from '../../lib/console/midiFile';
 import { type MidiNote } from '../../lib/console/instrument';
 import { type Track } from '../../lib/console/model';
-import { session } from '../../lib/console/session';
+import { performedNotes } from '../../lib/console/midiDevices';
+import { session, useConsole } from '../../lib/console/session';
 import { transport, useTransport } from '../../lib/console/transport';
 
 type Props = { track: Track; close: () => void; add: (notes: MidiNote[]) => boolean; showKeys: () => void };
@@ -27,6 +28,9 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
   const channel = usePerformance((s) => s.channel);
   const active = useTransport((s) => s.midi);
   const [origin, setOrigin] = useState('start');
+  const output = useConsole((s) => performedNotes(track, s.project));
+  const [source, chooseSource] = useState(output.length ? 'output' : 'raw');
+  const notes = source === 'output' ? output : track.instrument.notes;
   const [loading, setLoading] = useState(false);
   function error(reason: unknown) {
     performanceUpdate({ warning: reason instanceof Error ? reason.message : 'Unable to read this MIDI file.' });
@@ -52,7 +56,7 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
   function save() {
     try {
       const { bpm, beats } = session().project;
-      const data = writeMidi(track.instrument.notes, bpm, beats, track.instrument.patch.kit !== 'off');
+      const data = writeMidi(notes, bpm, beats, track.instrument.patch.kit !== 'off');
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([data], { type: 'audio/midi' }));
       link.download = track.name.replace(/[\\/:*?"<>|]/g, '-') + '.mid';
@@ -136,6 +140,15 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
           <option value="cursor">Playhead</option>
         </select>
       </label>
+      {output !== track.instrument.notes && (
+        <label>
+          Export notes
+          <select value={source} onChange={(e) => chooseSource(e.target.value)}>
+            <option value="output">MIDI output · {output.length} notes</option>
+            <option value="raw">Piano roll · {track.instrument.notes.length} notes</option>
+          </select>
+        </label>
+      )}
       <p className="midi-help">
         Import merges the file’s notes into this instrument using their original timing. Export saves this track’s notes
         at the project tempo.
@@ -152,7 +165,7 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
             onChange={(e) => void load(e)}
           />
         </label>
-        <button className="midi-ops" disabled={!track.instrument.notes.length || active} onClick={save}>
+        <button className="midi-ops" disabled={!notes.length || active} onClick={save}>
           <ArrowUpFromLine size={15} />
           Export .mid
         </button>

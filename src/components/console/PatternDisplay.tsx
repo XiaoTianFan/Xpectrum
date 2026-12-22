@@ -1,0 +1,190 @@
+import { useEffect, useMemo, useState } from 'react';
+import { usePerformance } from '../../lib/console/midiPerformance';
+import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { blackKey, noteName } from '../../lib/console/instrument';
+import {
+  chordVoices,
+  chordReadout,
+  performedNotes,
+  currentStep,
+  scalePitch,
+  type Clock,
+  type Chords,
+  type Melody,
+  type Sequencer,
+} from '../../lib/console/midiDevices';
+import { clamp, type Track } from '../../lib/console/model';
+import { useConsole } from '../../lib/console/session';
+import { useTransport } from '../../lib/console/transport';
+import { editDevice } from './midiDeviceEdit';
+
+export function useStep(clock: Clock, count: number) {
+  const bpm = useConsole((s) => s.project.bpm);
+  return useTransport((s) =>
+    clock.enabled && (s.phase === 'playing' || s.phase === 'recording')
+      ? currentStep(clock, s.seconds, bpm, count)
+      : -1,
+  );
+}
+
+export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
+  const [start, set] = useState(0);
+  const offset = Math.min(start, Math.floor((s.count - 1) / 16) * 16);
+  const current = useStep(s, s.count);
+  // Follow playback a page at a time, leaving manual paging available.
+  // A shuffled order would keep flipping the panel between distant pages.
+  const page = s.mode === 'shuffle' || current < 0 ? -1 : Math.floor(current / 16);
+  useEffect(() => {
+    if (page >= 0) set(page * 16);
+  }, [page]);
+  const pitch = track.instrument.patch.kit === 'off' ? 60 : 36;
+  return (
+    <div className="mini-steps">
+      {s.count > 16 && (
+        <button aria-label="Previous 16 steps" onClick={() => set(offset - 16)} disabled={!offset}>
+          <ChevronLeft size={14} />
+        </button>
+      )}
+      <div>
+        {Array.from({ length: Math.min(16, s.count - offset) }, (_, j) => {
+          const i = j + offset;
+          const notes = s.steps[i] ?? [];
+          return (
+            <button
+              key={i}
+              aria-label={'Step ' + (i + 1)}
+              title={'Step ' + (i + 1) + (notes.length ? ' · ' + notes.map((n) => noteName(n.pitch)).join(' ') : '')}
+              aria-pressed={!!notes.length && !s.muted?.includes(i)}
+              data-current={i === current}
+              onClick={() => {
+                const steps = Array.from(
+                  { length: Math.max(s.count, s.steps.length) },
+                  (_, index) => s.steps[index] ?? [],
+                );
+                const muted = new Set(s.muted);
+                if (!notes.length) steps[i] = [{ pitch, velocity: 96, length: 1, chance: 100 }];
+                if (!notes.length || muted.has(i)) muted.delete(i);
+                else muted.add(i);
+                editDevice(track, 'sequence', { steps, muted: [...muted] });
+              }}
+            >
+              {i + 1}
+            </button>
+          );
+        })}
+      </div>
+      {s.count > 16 && (
+        <button aria-label="Next 16 steps" onClick={() => set(offset + 16)} disabled={offset + 16 >= s.count}>
+          <ChevronRight size={14} />
+        </button>
+      )}
+    </div>
+  );
+}
+
+export function PhraseDisplay({ m }: { m: Melody }) {
+  const n = m.tokens.length,
+    current = useStep(m, n);
+  const pitches = m.tokens.map((t) =>
+    t > 1 ? clamp(scalePitch(m.root, m.scale, t - 9) + m.transpose, 0, 127) : undefined,
+  );
+  const sounding = pitches.filter((p) => p !== undefined);
+  const max = (sounding.length ? Math.max(...sounding) : 0) + 1,
+    min = (sounding.length ? Math.min(...sounding) : 0) - 1;
+  const slot = 640 / n,
+    dy = 108 / (max - min + 1);
+  return (
+    <svg
+      viewBox="0 0 640 108"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={'Neural melody · ' + sounding.length + ' notes'}
+    >
+      {m.tokens.map((t, i) => {
+        let length = 1;
+        while (m.tokens[i + length] === 1) length++;
+        return (
+          <g key={i}>
+            <rect
+              x={slot * i}
+              width={slot}
+              height={108}
+              fill={current === i ? '#f2cd7a' : i % m.division === 0 ? '#edece7' : 'transparent'}
+            />
+            {t > 1 && (
+              <rect
+                x={slot * i + 1}
+                y={(max - pitches[i]) * dy}
+                width={Math.max(1, slot * length - 2)}
+                height={dy * 0.88}
+                rx={2}
+                fill="#1745b6"
+              >
+                <title>{noteName(pitches[i])}</title>
+              </rect>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+}
+
+export function useVoicing(track: Track, example: number) {
+  const c = track.midiDevices.chords;
+  const performance = useConsole((s) => performedNotes(track, s.project));
+  const read = useMemo(() => chordReadout(performance), [performance]);
+  const held = usePerformance((s) => s.held.find((h) => h.track === track.id));
+  const active = useTransport((s) =>
+    c.enabled && (s.phase === 'playing' || s.phase === 'recording' || s.phase === 'paused')
+      ? read(s.seconds)
+      : undefined,
+  );
+  const root = held?.event.pitch ?? active ?? example;
+  return { root, voices: (held?.voices ?? chordVoices(root, 100, { ...c, enabled: true })).map((n) => n.pitch) };
+}
+
+export function CurrentChord({ track }: { track: Track }) {
+  const c = track.midiDevices.chords;
+  const voicing = useVoicing(track, 60 + c.key);
+  return <ChordDisplay c={c} {...voicing} />;
+}
+
+export function ChordDisplay({ c, root = 60 + c.key, voices: held }: { c: Chords; root?: number; voices?: number[] }) {
+  const voices = held ?? chordVoices(root, 100, { ...c, enabled: true }).map((n) => n.pitch);
+  const bottom = Math.min(root, voices[0]);
+  const lo = bottom - (bottom % 12);
+  const hi = Math.max(root + 12, voices.at(-1));
+  let x = 0;
+  const keys = Array.from({ length: hi - lo + 1 }, (_, i) => {
+    const pitch = lo + i,
+      black = blackKey(pitch),
+      left = x;
+    if (!black) x += 20;
+    return { pitch, black, left };
+  });
+  return (
+    <svg
+      viewBox={'0 0 ' + x + ' 64'}
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={'Chord · ' + voices.map(noteName).join(' ')}
+    >
+      {keys
+        .sort((a, b) => Number(a.black) - Number(b.black))
+        .map(({ pitch, black, left }) => (
+          <rect
+            key={pitch}
+            x={left - (black ? 6 : 0)}
+            width={black ? 12 : 20}
+            height={black ? 39 : 64}
+            stroke={black ? '#34312c' : '#c5c0b9'}
+            fill={voices.includes(pitch) ? (pitch === root ? '#067d72' : '#1748bd') : black ? '#35322f' : '#fffefa'}
+            rx={1}
+          >
+            <title>{noteName(pitch)}</title>
+          </rect>
+        ))}
+    </svg>
+  );
+}

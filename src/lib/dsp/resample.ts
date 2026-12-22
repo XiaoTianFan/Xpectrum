@@ -2,10 +2,18 @@ export type Chunk = { offset: number; count: number; start: number; length: numb
 
 const radius = (ratio: number, lobes = 48) => Math.ceil(lobes * Math.max(1, ratio));
 
+// A rounded rate ratio can put an exact half-frame one floating-point
+// step below the tie (e.g. 66,000 samples from 48 to 44.1 kHz). Keep
+// headers, packet boundaries, peak scans and auditions on one sample grid.
+export function convertedFrames(length: number, ratio: number) {
+  const count = length / ratio;
+  return Math.max(1, Math.round(count + count * Number.EPSILON));
+}
+
 // Bound memory even for long exports. Never extend a resampler's input
 // window into the gap between disjoint selections.
 export function* chunks(length: number, ratio: number): Generator<Chunk> {
-  const frames = Math.max(1, Math.round(length / ratio));
+  const frames = convertedFrames(length, ratio);
   const pad = ratio === 1 ? 0 : radius(ratio);
   const step = Math.floor(32768 / Math.max(1, ratio));
   for (let offset = 0; offset < frames; offset += step) {

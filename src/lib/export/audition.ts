@@ -2,7 +2,7 @@ import type { SelectionArea } from '../../store';
 import type { PcmAudio } from '../dsp/pcm';
 import { PlaybackLoop } from '../dsp/playbackLoop';
 import { pcmBlock, type ExportOptions } from './pcm';
-import { chunks, exportPlan, Resampler, sourceBlock } from './render';
+import { chunks, convertedFrames, exportPlan, outputGain, Resampler, sourceBlock } from './render';
 
 // Use the same range boundaries, resampling phase and absolute output frame
 // as the file writer. Only allocate and quantize the requested six seconds.
@@ -19,7 +19,7 @@ export async function excerpt(
   signal.throwIfAborted();
   const ratio = audio.sampleRate / rate;
   const resampler = new Resampler(ratio);
-  const frameCount = (len: number) => Math.max(1, Math.round(len / ratio));
+  const frameCount = (len: number) => convertedFrames(len, ratio);
   let total = 0,
     cursor = 0;
   const sample = position === 'tail' ? audio.length : position * audio.sampleRate;
@@ -52,18 +52,23 @@ export async function excerpt(
         signal.throwIfAborted();
         const input = sourceBlock(source, r.offset + chunk.start, chunk.length, channel);
         const start = Math.max(0, first - index);
-        const data = resampler.convert(input, chunk).map((p) => p.subarray(start, first + count - index));
+        const data = outputGain(
+          resampler.convert(input, chunk).map((p) => p.subarray(start, first + count - index)), options.gain,
+        );
         const bytes = new DataView(pcmBlock(data, depth, !little, options.dither, index + start, options.seed, stats));
         let offset = 0;
         for (let i = 0; i < data[0].length; i++)
           for (let c = 0; c < data.length; c++) {
             const j = index + start + i - first;
-            const code =
-              depth === 16
+            dry[c][j] = data[c][i];
+            if (depth === 32) {
+              wet[c][j] = little ? bytes.getFloat32(offset, true) : bytes.getInt32(offset) / 2147483648;
+            } else {
+              const code = depth === 16
                 ? bytes.getInt16(offset, little)
                 : (bytes.getInt16(offset + Number(little), little) << 8) | bytes.getUint8(offset + (little ? 0 : 2));
-            dry[c][j] = data[c][i];
-            wet[c][j] = code / (depth === 16 ? 32768 : 8388608);
+              wet[c][j] = code / (depth === 16 ? 32768 : 8388608);
+            }
             error[c][j] = wet[c][j] - dry[c][j];
             offset += depth / 8;
           }

@@ -7,6 +7,7 @@ import {
   ChartNoAxesColumn,
   ChevronDown,
   FolderOpen,
+  FileDown,
   Video,
   X,
   ArrowUpRight,
@@ -17,7 +18,7 @@ import { AgentButton } from './agent/AgentButton';
 import { RecordingBar } from './RecordingBar';
 import { formatTime } from '../lib/spectrogramView';
 
-import { onConsole, showChooser, useStudio, type View } from '../lib/console/actions';
+import { onConsole, popup, showChooser, useStudio, type View } from '../lib/console/actions';
 import { useConsole } from '../lib/console/session';
 import { recordingPhase, useTransport } from '../lib/console/transport';
 
@@ -28,6 +29,23 @@ function ConsoleTime() {
     <>
       {formatTime(seconds)} / {formatTime(Math.max(seconds, duration))}
     </>
+  );
+}
+
+function MixdownButton({ disabled }: { disabled: boolean }) {
+  const available = useConsole((s) => s.duration > 0);
+  return (
+    <button
+      className="utility-button primary mixdown-launch"
+      disabled={disabled || !available}
+      aria-label="Mixdown"
+      aria-haspopup="dialog"
+      title="Mixdown"
+      onClick={() => popup('mixdown')}
+    >
+      <FileDown size={18} aria-hidden="true" />
+      <span>Mixdown</span>
+    </button>
   );
 }
 
@@ -45,7 +63,7 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
   const hasFiles = useAppStore((state) => state.recordings.length > 0);
   const tracks = useAppStore((state) => state.audioTracks);
   const consoleMode = useStudio(onConsole);
-  const capturing = useTransport((s) => recordingPhase(s.phase));
+  const capturing = useTransport((s) => s.midi || s.phase === 'checking' || recordingPhase(s.phase));
   const video = useAppStore((state) => state.video) && !consoleMode;
   const videoVisible = useAppStore((state) => state.videoVisible);
   // Subscribe to the displayed second, so playhead ticks only move the cursor.
@@ -67,7 +85,7 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
 
   return (
     <>
-      <header className={'app-header' + (video ? ' has-video' : '')}>
+      <header className={'app-header' + (video ? ' has-video' : '') + (view === 'console' ? ' has-mixdown' : '')}>
         <div className="app-brand">
           <button
             className="wordmark"
@@ -131,13 +149,14 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
             className="utility-button open-button"
             title="Open files, record audio or set up devices"
             aria-haspopup="dialog"
-            disabled={isProcessing}
+            disabled={isProcessing || capturing}
             onClick={(e) => showChooser(e.currentTarget)}
           >
             <FolderOpen size={18} aria-hidden="true" />
             <span>{hasFiles ? 'Open another' : 'Open'}</span>
             <ChevronDown size={15} />
           </button>
+          {view === 'console' && <MixdownButton disabled={isProcessing || capturing} />}
         </div>
         {progress && (
           <div className="processing-overlay import-progress" role="status">

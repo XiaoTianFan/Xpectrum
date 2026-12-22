@@ -8,7 +8,6 @@ import {
   ClipboardPaste,
   Copy,
   CopyPlus,
-  FileDown,
   Ellipsis,
   Gauge,
   Headphones,
@@ -27,7 +26,7 @@ import { pointAction } from './automationEdit';
 import { clipLength } from '../../lib/console/model';
 import { commit, history, useConsole } from '../../lib/console/session';
 import { popup } from '../../lib/console/actions';
-import { stopConsole, useTransport } from '../../lib/console/transport';
+import { recordingPhase, stopConsole, useTransport } from '../../lib/console/transport';
 import { Popover, NumberField, tapAfterDrag } from './Controls';
 import { adjust, clipAction, marker, useDesk, zoom } from './desk';
 
@@ -144,7 +143,7 @@ const onNarrow = (refresh: () => void) => {
   narrow.addEventListener('change', refresh);
   return () => narrow.removeEventListener('change', refresh);
 };
-function More() {
+function More({ recording }: { recording: boolean }) {
   const [anchor, set] = useState<DOMRect>();
   const region = useConsole((s) => s.region);
   const selected = useConsole((s) => s.selected[0]);
@@ -229,7 +228,7 @@ function More() {
               Timeline and mixer
             </button>
           )}
-          <button onClick={() => act(() => popup('io'))}>
+          <button disabled={recording} onClick={() => act(() => popup('io'))}>
             <Headphones />
             Audio I/O
           </button>
@@ -248,7 +247,7 @@ export function Toolbar({ size }: { size?: LaneSize }) {
     for (const c of clipsForMatch) if (clipLength(c, mediaForMatch) > 0 && ++count === 2) return true;
     return false;
   }, [clipsForMatch, mediaForMatch]);
-  const recording = useTransport((s) => !!s.recording || s.midi);
+  const recording = useTransport((s) => s.phase === 'checking' || recordingPhase(s.phase) || s.midi);
   const multiple = useDesk((s) => s.multiple);
   const count = useConsole((s) => s.selected.length);
   const compact = useSyncExternalStore(onNarrow, () => narrow.matches);
@@ -261,7 +260,6 @@ export function Toolbar({ size }: { size?: LaneSize }) {
   const clipboard = useConsole((s) => s.clipboard);
   const snap = useConsole((s) => s.project.snap);
   const busy = useAppStore((s) => s.isProcessing);
-  const hasAudio = useConsole((s) => s.duration > 0);
   const scale = useDesk((s) => s.zoom);
   const pane = useDesk((s) => s.pane);
   return (
@@ -319,7 +317,7 @@ export function Toolbar({ size }: { size?: LaneSize }) {
         <>
           <i />
           {size && <TrackHeight {...size} />}
-          <More />
+          <More recording={recording} />
         </>
       ) : (
         <>
@@ -386,6 +384,7 @@ export function Toolbar({ size }: { size?: LaneSize }) {
           {size && <TrackHeight {...size} />}
           <button
             className="desk-button io-launch"
+            disabled={recording}
             title="Audio I/O"
             aria-label="Audio I/O"
             onClick={() => popup('io')}
@@ -395,16 +394,6 @@ export function Toolbar({ size }: { size?: LaneSize }) {
           </button>
         </>
       )}
-      <button
-        className="desk-button desk-primary"
-        aria-label="Mixdown"
-        title="Mixdown"
-        onClick={() => popup('mixdown')}
-        disabled={!hasAudio}
-      >
-        <FileDown size={18} />
-        <span>Mixdown</span>
-      </button>
     </fieldset>
   );
 }

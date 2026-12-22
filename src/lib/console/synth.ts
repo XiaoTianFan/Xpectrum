@@ -6,8 +6,14 @@ import {
   instrumentAutomation,
   instrumentDiscreteAutomation,
   waveforms,
+  bodyModels,
   filterModes,
   kits,
+  lfoShapes,
+  modSources,
+  modTargets,
+  modSlots,
+  synthDefaults,
   maxVoices,
   midiFrequency,
   type InstrumentCurves,
@@ -20,8 +26,10 @@ import {
   type SynthPatch,
 } from './instrument';
 import { changedSpan } from './arrayEdit';
-import { Oscillator, sin, tables } from './synthWaves';
+import { Oscillator, sin, sinUnit, tables } from './synthWaves';
 import { drumMap, type Drum } from './synthDrums';
+import { Layers } from './synthLayer';
+import { keyedNoise as noise, Matrix, motion, soften } from './synthMotion';
 
 const TAU = 2 * Math.PI;
 const cutoffDepth = 6.907755278982137; // -60 dB
@@ -29,7 +37,8 @@ const limit = (x: number, lo: number, hi: number) => (x < lo ? lo : x > hi ? hi 
 const decay = (ms: number, t: number) => (!ms ? 1 : Math.exp((-cutoffDepth * t) / ms));
 const frame = (seconds: number, rate: number) => Math.round(seconds * rate + 1e-5);
 // Live input, an initial controller value and recorded CC1 all carry the
-// original seven-bit value. A full wheel adds one semitone of vibrato.
+// original seven-bit value. The wheel defaults to one semitone of vibrato
+// and can also act independently as a unipolar source in the matrix.
 const vibratoCents = (cc1: number) => (cc1 * 100) / 127;
 
 function envelope(p: SynthPatch, t: number, hold: number, drum?: Drum) {
@@ -41,17 +50,10 @@ function envelope(p: SynthPatch, t: number, hold: number, drum?: Drum) {
   return gain;
 }
 
-// Hash the sample index within the voice. Seeking into a hat or a pick
-// attack should not change its noise texture or depend on the other notes.
-function noise(index: number) {
-  let x = Math.imul(index ^ (index >>> 16), 0x21f0aaad);
-  x = Math.imul(x ^ (x >>> 15), 0x735a2d97);
-  return (x ^ (x >>> 15)) / 2147483648;
-}
-
 class Tone {
   a: ReturnType<typeof tables>;
   b: ReturnType<typeof tables>;
+  frame: ReturnType<typeof tables>;
   kit?: Drum[];
   patch: SynthPatch;
   gain: number;
@@ -59,14 +61,17 @@ class Tone {
   overtone: number;
   wobble: number;
   sweep: number;
+  detune: number;
+  layered = false;
   constructor(patch: SynthPatch) {
     this.set(patch);
   }
   set(p: SynthPatch) {
-    this.patch = { ...p };
+    this.patch = { ...synthDefaults, ...p };
     this.tuning();
     this.a = tables(p.a);
     this.b = tables(p.b);
+    this.frame = tables(this.patch.frameWave);
     this.kit = p.kit === 'off' ? undefined : drumMap(p.kit === 'electronic');
   }
   // Derive pitch and level ratios once per patch revision for every voice.
@@ -77,6 +82,7 @@ class Tone {
     this.overtone = 2 ** ((p.interval + p.detune / 100) / 12);
     this.wobble = 2 ** (p.vibrato / 1200) - 1;
     this.sweep = 2 ** (p.sweep / 12) - 1;
+    this.detune = 2 ** (p.unisonTune / 1200);
   }
 }
 
@@ -91,7 +97,30 @@ class Voice {
   private nextExpression = 0;
   private bend = 0;
   private modulation = 0;
+  private rateA = 0;
+  private rateB = 0;
+  private biasA = 0;
+  private biasB = 0;
   private velocityDrop = 0;
+  private velocity = 0;
+  private route = new Matrix();
+  private layers?: Layers;
+  private layerActive = false;
+  private panL = 1;
+  private panR = 1;
+  private panStepL = 0;
+  private panStepR = 0;
+  private drive = 0;
+  private dryDrive = 1;
+  private wetDrive = 0;
+  private driveL = 0;
+  private driveR = 0;
+  private noiseLP = 0;
+  private noiseLow = 0;
+  private noiseDry = 1;
+  private noiseHigh = 0;
+  private noisePole: number;
+  private noiseGain: number;
   private baseHz = 440;
   private hold = 0;
   private seed = 0;
@@ -104,6 +133,7 @@ class Voice {
   private frequency = 0;
   private increment = 0;
   private depth = 0;
+  private depthStep = 0;
   private modStep = 0;
   private overtone = 1;
   private air = 0;
@@ -113,6 +143,12 @@ class Voice {
   private aR = 0;
   private bL = 0;
   private bR = 0;
+  private mixRamp = false;
+  private stepAL = 0;
+  private stepAR = 0;
+  private stepBL = 0;
+  private stepBR = 0;
+  private modulated = false;
   private mode = 0;
   private blend = 0;
   private input = 0;
@@ -131,7 +167,15 @@ class Voice {
   constructor(
     private rate: number,
     private control: number,
-  ) {}
+  ) {
+    this.noisePole = Math.exp((-TAU * 1500) / rate);
+    this.noiseGain = Math.sqrt((1 + this.noisePole) / (1 - this.noisePole));
+  }
+
+  prepareLayers(body: boolean) {
+    if (!this.layers) this.layers = new Layers();
+    if (body) this.layers.prepareBody();
+  }
 
   begin(
     id: string,
@@ -155,16 +199,23 @@ class Voice {
     this.channel = gesture?.channel ?? -1;
     this.bend = gesture?.bend ?? 0;
     this.modulation = vibratoCents(gesture?.modulation ?? 0);
+    this.biasA = this.biasB = 0;
+    this.rateA = 0.001 * p.rate;
+    this.rateB = 0.001 * p.lfo2Rate;
     this.expression = expression;
     this.nextExpression = 0;
     this.pitch = pitch;
     this.hold = hold;
     this.velocityDrop = (1 - (velocity / 127) ** 1.35) * 0.01;
+    this.velocity = velocity;
     this.baseHz = midiFrequency(pitch);
     this.seed = pitch * 65537 + velocity * 131;
     this.remaining = 0;
-    this.amp = NaN;
+    this.amp = this.frequency = NaN;
     this.z1L = this.z2L = this.z1R = this.z2R = this.prev = 0;
+    this.noiseLP = this.driveL = this.driveR = 0;
+    this.panL = this.panR = 1;
+    this.layerActive = tone.layered;
     this.a.phase = this.b.phase = this.mod = 0;
 
     // Warm a bounded history on arbitrary seeks. Never walk through the
@@ -178,14 +229,16 @@ class Voice {
         t = from / this.rate;
       const base = (drum?.frequency ?? this.baseHz) * 2 ** ((p.pitch + this.bend) / 12);
       const hz = TAU * p.rate;
-      const advance = t + ((2 ** ((p.vibrato + this.modulation) / 1200) - 1) * (1 - Math.cos(hz * t))) / hz;
+      const advance =
+        t + ((2 ** ((p.vibrato + this.modulation * p.wheelVibrato * 0.01) / 1200) - 1) * (1 - Math.cos(hz * t))) / hz;
       const slope = (drum?.sweepMs ?? p.sweepTime) / (1000 * cutoffDepth);
       const sweep = slope ? (2 ** (((drum?.sweep ?? 0) + p.sweep) / 12) - 1) * slope * (1 - Math.exp(-t / slope)) : 0;
       const phase = base * (advance + sweep);
       this.a.phase = phase % 1;
       this.b.phase = (phase * 2 ** ((p.interval + p.detune / 100) / 12)) % 1;
       this.mod = (phase * (drum?.ratio ?? 1) * p.ratio) % 1;
-    }
+      if (tone.layered) this.layers.reset(phase);
+    } else if (tone.layered) this.layers.reset();
     if (age > from) this.write(tone, null, null, 0, age - from);
   }
   off() {
@@ -255,23 +308,68 @@ class Voice {
       hold = this.hold * ms;
     const env = envelope(p, t, hold, drum),
       envEnd = envelope(p, end, hold, drum);
+    // A rate edit changes the phase slope. Preserve accumulated cycles
+    // so that speeding up a long held note never jumps to a new phase.
     const speed = 0.001 * p.rate,
-      s = sin(speed * t),
-      e = sin(speed * end);
+      second = 0.001 * p.lfo2Rate;
+    if (speed !== this.rateA) {
+      this.biasA += t * (this.rateA - speed);
+      this.rateA = speed;
+    }
+    if (second !== this.rateB) {
+      this.biasB += t * (this.rateB - second);
+      this.rateB = second;
+    }
+    const s = motion(p.motionA, speed * t + this.biasA, this.seed) * (p.lfoFade ? Math.min(1, t / p.lfoFade) : 1),
+      e = motion(p.motionA, speed * end + this.biasA, this.seed) * (p.lfoFade ? Math.min(1, end / p.lfoFade) : 1);
+    const m = p.depth1 || p.depth2 || p.depth3 || p.depth4 ? this.route : undefined;
+    m?.evaluate(
+      p,
+      end,
+      hold,
+      e,
+      second * end + this.biasB,
+      envEnd,
+      this.velocity,
+      this.pitch,
+      this.modulation,
+      this.seed,
+    );
+    const panL = 1 - limit(m?.pan ?? 0, 0, 1),
+      panR = 1 + limit(m?.pan ?? 0, -1, 0);
+    const fresh = !Number.isFinite(this.amp);
+    const glide = !fresh && (!!m || this.modulated);
+    this.modulated = !!m;
+    if (fresh) {
+      this.panL = panL;
+      this.panR = panR;
+    }
+    this.panStepL = (panL - this.panL) / count;
+    this.panStepR = (panR - this.panR) / count;
     const velocity = 1 - this.velocityDrop * p.sensitivity;
-    const strength = tone.gain * velocity;
+    const strength = tone.gain * velocity * limit(1 + (m?.level ?? 0), 0, 2);
     const tremolo = 0.005 * p.tremolo;
     // Preserve the previous sample ramp across automation/control ticks.
     // Recalculating both endpoints would step the output on gain changes.
-    if (!Number.isFinite(this.amp)) this.amp = strength * env * (1 - tremolo * (1 + s));
+    if (fresh) this.amp = strength * env * (1 - tremolo * (1 + s));
     this.ampStep = (strength * envEnd * (1 - tremolo * (1 + e)) - this.amp) / count;
 
-    const ratio = this.bend ? 2 ** ((p.pitch + this.bend) / 12) : tone.transpose;
+    // Independent, slow pitch wander per key, repeatable on export.
+    const drift = p.drift
+      ? 0.01 *
+        p.drift *
+        (0.65 * sin(0.000173 * end + this.seed * 0.013) + 0.35 * sin(0.000317 * end + this.seed * 0.047))
+      : 0;
+    const bend = this.bend + drift + (m?.pitch ?? 0);
+    const ratio = bend ? 2 ** ((p.pitch + bend) / 12) : tone.transpose;
     const fundamental = ((drum?.frequency ?? this.baseHz) * ratio) / this.rate;
     const sweep = drum?.sweep ? 2 ** ((drum.sweep + p.sweep) / 12) - 1 : tone.sweep;
     const pitchTime = drum?.sweepMs ?? p.sweepTime;
-    const wobble = this.modulation ? 2 ** ((p.vibrato + this.modulation) / 1200) - 1 : tone.wobble;
-    this.frequency = fundamental * Math.max(0, 1 + (sweep ? sweep * decay(pitchTime, t) : 0) + wobble * s);
+    const wobble = this.modulation
+      ? 2 ** ((p.vibrato + this.modulation * 0.01 * p.wheelVibrato) / 1200) - 1
+      : tone.wobble;
+    if (fresh || !(p.drift || m?.pitch))
+      this.frequency = fundamental * Math.max(0, 1 + (sweep ? sweep * decay(pitchTime, t) : 0) + wobble * s);
     const target = fundamental * Math.max(0, 1 + (sweep ? sweep * decay(pitchTime, end) : 0) + wobble * e);
     this.increment = (target - this.frequency) / count;
     this.overtone = tone.overtone;
@@ -280,32 +378,100 @@ class Voice {
     // Bound FM according to the carrier and estimated significant
     // sidebands. Keep the unmodulated fundamental at high pitches.
     const maxDepth = Math.max(0, (0.46 / edge - 1) / this.modStep - 1);
-    const depth = p.fm ? Math.min(maxDepth, p.fm * (drum?.depth ?? 1) * decay(p.fmDecay, t)) : 0;
-    this.depth = depth / TAU;
-    const effective = edge * (1 + depth * this.modStep);
-    const volA = this.a.tune(tone.a, effective) * (1 - 0.01 * p.balance);
-    const volB = this.b.tune(tone.b, edge * this.overtone) * 0.01 * p.balance;
+    const fm = limit(p.fm + (m?.fm ?? 0), 0, 8);
+    const depth = fm ? Math.min(maxDepth, fm * (drum?.depth ?? 1) * decay(p.fmDecay, t)) : 0;
+    if (glide && Math.abs(depth / TAU - this.depth) > 1e-9) {
+      this.depth = Math.min(this.depth, maxDepth / TAU);
+      this.depthStep = (depth / TAU - this.depth) / count;
+    } else {
+      this.depth = depth / TAU;
+      this.depthStep = 0;
+    }
+    const bandDepth = this.depthStep ? Math.max(depth, this.depth * TAU) : depth;
+    const effective = edge * (1 + bandDepth * this.modStep);
+    const balance = limit(0.01 * p.balance + (m?.balance ?? 0), 0, 1);
+    const volA = this.a.tune(tone.a, effective) * (1 - balance);
+    const volB = this.b.tune(tone.b, edge * this.overtone) * balance;
     const pan = 0.01 * p.spread;
-    const noiseMix = drum ? Math.min(1, 0.02 * p.noise * drum.noise) : 0.01 * p.noise;
+    const amount = limit(0.01 * p.noise + (m?.noise ?? 0), 0, 1);
+    const noiseMix = drum ? Math.min(1, 2 * amount * drum.noise) : amount;
     const mixL = (1 - noiseMix) * (drum ? 1 - Math.max(0, pan * drum.pan) : 1);
     const mixR = (1 - noiseMix) * (drum ? 1 + Math.min(0, pan * drum.pan) : 1);
-    this.aL = volA * mixL;
-    this.aR = volA * mixR * (drum ? 1 : 1 - pan);
-    this.bL = volB * mixL * (drum ? 1 : 1 - pan);
-    this.bR = volB * mixR;
+    const width = pan * (1 - limit(0.01 * p.unison + (m?.unison ?? 0), 0, 1));
+    const aL = volA * mixL,
+      aR = volA * mixR * (drum ? 1 : 1 - width),
+      bL = volB * mixL * (drum ? 1 : 1 - pan),
+      bR = volB * mixR;
+    // A random or square modulator can jump between extremes. Interpolate
+    // both stereo gains over the tick instead of switching source samples.
+    this.mixRamp =
+      glide &&
+      edge < 0.46 &&
+      edge * this.overtone < 0.46 &&
+      Math.abs(aL - this.aL) + Math.abs(aR - this.aR) + Math.abs(bL - this.bL) + Math.abs(bR - this.bR) > 1e-8;
+    if (this.mixRamp) {
+      this.stepAL = (aL - this.aL) / count;
+      this.stepAR = (aR - this.aR) / count;
+      this.stepBL = (bL - this.bL) / count;
+      this.stepBR = (bR - this.bR) / count;
+    } else {
+      this.aL = aL;
+      this.aR = aR;
+      this.bL = bL;
+      this.bR = bR;
+    }
+    if (tone.layered) {
+      if (!this.layerActive) this.layers.reset(this.a.phase);
+      this.layers.tune(
+        p,
+        m,
+        tone.a,
+        tone.frame,
+        edge,
+        effective,
+        this.overtone,
+        tone.detune,
+        this.a.phase,
+        this.b.phase,
+        this.pitch,
+        this.velocity,
+        t,
+        end,
+        count,
+      );
+    }
+    this.layerActive = tone.layered;
+    // Blend with a low-pass or decorrelated difference, with energy
+    // compensation so adjusting color does not also act as a volume dial.
+    const tint = 0.01 * p.noiseColor;
+    this.noiseLow = Math.max(0, -tint) * this.noiseGain;
+    this.noiseHigh = Math.max(0, tint) * Math.SQRT1_2;
+    this.noiseDry = 1 - Math.abs(tint) + this.noiseHigh;
     const noiseTime = p.noiseDecay || drum?.noiseMs || 0;
-    this.air = noiseMix ? noiseMix * decay(noiseTime, t) : 0;
-    this.airStep = noiseMix ? (noiseMix * decay(noiseTime, end) - this.air) / count : 0;
+    if (!glide || drum?.clap) this.air = noiseMix ? noiseMix * decay(noiseTime, t) : 0;
+    this.airStep = ((noiseMix ? noiseMix * decay(noiseTime, end) : 0) - this.air) / count;
     if (drum?.clap && t < 54) this.air *= 0.35 + 0.65 * decay(32, t % 14);
 
-    this.mode = p.filter === 'off' ? 0 : p.filter === 'lowpass' ? 1 : p.filter === 'bandpass' ? 2 : 3;
+    const drive = limit(p.drive + (m?.drive ?? 0), 0, 30);
+    if (drive) {
+      const wet = Math.min(1, drive / 8);
+      this.drive = 10 ** (drive / 20);
+      this.dryDrive = 1 - wet;
+      this.wetDrive = wet / this.drive ** 0.29;
+    } else this.drive = 0;
+    this.mode =
+      p.filter === 'off' ? 0 : p.filter === 'lowpass' ? 1 : p.filter === 'bandpass' ? 2 : p.filter === 'notch' ? 4 : 3;
     if (this.mode) {
       // Two trapezoidally integrated states per side. Solve the feedback
       // at the current sample so sweeping a resonant filter stays stable.
-      const semis = (this.pitch - 60) * 0.01 * p.tracking + p.filterAmount * (env + envEnd) * 0.5 * velocity;
+      const semis =
+        (this.pitch - 60) * 0.01 * p.tracking +
+        p.filterAmount * (env + envEnd) * 0.5 * velocity +
+        (this.velocity / 127 - 0.7) * p.velocityTone +
+        (m?.cutoff ?? 0);
       const cutoff = limit(p.cutoff * 2 ** (semis / 12), 20, this.rate * 0.46);
       const g = Math.tan((Math.PI * cutoff) / this.rate);
-      this.damping = 1 / p.resonance;
+      this.damping = 1 / limit(p.resonance + (m?.resonance ?? 0), 0.5, 8);
       this.blend = 1 / (1 + g * (g + this.damping));
       this.input = g;
     }
@@ -318,15 +484,26 @@ class Voice {
       if (!this.active) return;
       const stop = Math.min(end, offset + this.remaining);
       const treble = tone.kit?.[this.pitch]?.treble ?? 0;
+      const layers = this.layerActive ? this.layers : undefined;
       this.remaining -= stop - offset;
       // Keep the two filter integrators and envelope ramps in registers
       // for a control interval. No per-sample writes to shared voice state.
       let mod = this.mod,
+        depth = this.depth,
+        aL = this.aL,
+        aR = this.aR,
+        bL = this.bL,
+        bR = this.bR,
         frequency = this.frequency,
         amp = this.amp,
         age = this.age,
         air = this.air,
         prev = this.prev,
+        lp = this.noiseLP,
+        driveL = this.driveL,
+        driveR = this.driveR,
+        panL = this.panL,
+        panR = this.panR,
         z1L = this.z1L,
         z2L = this.z2L,
         z1R = this.z1R,
@@ -335,33 +512,72 @@ class Voice {
         lastR = this.lastR,
         fading = this.fading;
       for (; offset < stop; offset++, age++) {
-        const phaseOffset = this.depth ? sin(mod) * this.depth : 0;
+        const phaseOffset = depth ? sinUnit(mod) * depth : 0;
+        depth += this.depthStep;
         mod += frequency * this.modStep;
         if (mod >= 1) mod -= Math.floor(mod);
-        const a = this.a.sample(frequency, phaseOffset);
+        let a = this.a.sample(frequency, phaseOffset);
         const b = this.b.sample(frequency * this.overtone, 0);
         let hiss = 0;
         if (air > 0) {
           const fresh = noise(age + this.seed);
-          hiss = (fresh - treble * prev) * air;
+          if (this.noiseLow) lp = fresh + this.noisePole * (lp - fresh);
+          hiss = (fresh * this.noiseDry + this.noiseLow * lp - (treble + this.noiseHigh) * prev) * air;
           prev = fresh;
         }
-        let x = a * this.aL + b * this.bL + hiss,
-          y = a * this.aR + b * this.bR + hiss;
+        let x: number, y: number;
+        if (layers) {
+          a = layers.sample(a, frequency, phaseOffset);
+          x = ((a + layers.side) * aL + b * bL) * layers.dry + layers.mid + hiss;
+          y = ((a - layers.side) * aR + b * bR) * layers.dry + layers.mid + hiss;
+        } else {
+          x = a * aL + b * bL + hiss;
+          y = a * aR + b * bR + hiss;
+        }
+        if (this.mixRamp) {
+          aL += this.stepAL;
+          aR += this.stepAR;
+          bL += this.stepBL;
+          bR += this.stepBR;
+        }
+        if (this.drive) {
+          const preL = x * this.drive,
+            preR = y * this.drive;
+          x = x * this.dryDrive + soften(preL, driveL) * this.wetDrive;
+          y = y * this.dryDrive + soften(preR, driveR) * this.wetDrive;
+          driveL = preL;
+          driveR = preR;
+        }
         if (this.mode) {
           const u = (z1L + this.input * (x - z2L)) * this.blend;
           const v = z2L + this.input * u;
           z1L = 2 * u - z1L;
           z2L = 2 * v - z2L;
-          x = this.mode === 1 ? v : this.mode === 2 ? u * this.damping : x - v - u * this.damping;
+          x =
+            this.mode === 1
+              ? v
+              : this.mode === 2
+                ? u * this.damping
+                : this.mode === 4
+                  ? x - u * this.damping
+                  : x - v - u * this.damping;
           const j = (z1R + this.input * (y - z2R)) * this.blend;
           const k = z2R + this.input * j;
           z1R = 2 * j - z1R;
           z2R = 2 * k - z2R;
-          y = this.mode === 1 ? k : this.mode === 2 ? j * this.damping : y - k - j * this.damping;
+          y =
+            this.mode === 1
+              ? k
+              : this.mode === 2
+                ? j * this.damping
+                : this.mode === 4
+                  ? y - j * this.damping
+                  : y - k - j * this.damping;
         }
-        x *= amp;
-        y *= amp;
+        x *= amp * panL;
+        y *= amp * panR;
+        panL += this.panStepL;
+        panR += this.panStepR;
         if (this.switched) {
           this.previousL = lastL - x;
           this.previousR = lastR - y;
@@ -384,11 +600,21 @@ class Voice {
         air += this.airStep;
       }
       this.mod = mod;
+      this.depth = depth;
+      this.aL = aL;
+      this.aR = aR;
+      this.bL = bL;
+      this.bR = bR;
       this.frequency = frequency;
       this.amp = amp;
       this.age = age;
       this.air = air;
       this.prev = prev;
+      this.noiseLP = lp;
+      this.driveL = driveL;
+      this.driveR = driveR;
+      this.panL = panL;
+      this.panR = panR;
       this.z1L = z1L;
       this.z2L = z2L;
       this.z1R = z1R;
@@ -523,6 +749,7 @@ export class Synth {
   private inOrder = false;
   configure(state: InstrumentState, curves?: InstrumentCurves) {
     const prior = this.tone?.patch;
+    const wasLayered = this.tone?.layered;
     if (!this.tone) this.tone = new Tone(state.patch);
     else this.tone.set(state.patch);
     if (!sameNotes(state.notes, this.notes)) this.schedule(state.notes);
@@ -544,7 +771,7 @@ export class Synth {
         if (!lane?.length) continue;
         // Keep the original sorted data. Only the current and next
         // switch need conversion to the device clock.
-        if (param.key === 'a' || param.key === 'b') {
+        if (param.key === 'a' || param.key === 'b' || param.key === 'frameWave') {
           let seen = 0;
           for (const pt of lane) {
             const index = limit(Math.round(pt.value), param.min, param.max);
@@ -557,12 +784,41 @@ export class Synth {
         if (param.key === 'kit') for (const v of [true, false]) drumMap(v);
         this.switches.push({ key: param.key, points: lane, min: param.min, max: param.max });
       }
+    // Reserve all oscillators for the active polyphony before the
+    // callback, including layers that can be brought in by automation.
+    const p = this.tone.patch;
+    const routed = (target: 'morph' | 'body' | 'unison') =>
+      modSlots.some((i) => {
+        if (!p[`depth${i}`] && !curves?.[`synth.depth${i}`]?.length) return false;
+        return (
+          p[`dest${i}`] === target ||
+          curves?.[`synth.dest${i}`]?.some((pt) => modTargets[Math.round(pt.value)] === target)
+        );
+      });
+    const body = !!(p.body || curves?.['synth.body']?.length || routed('body'));
+    this.tone.layered = !!(
+      body ||
+      p.morph ||
+      p.sub ||
+      p.ring ||
+      p.unison ||
+      this.curves.some((c) => c.key === 'morph' || c.key === 'sub' || c.key === 'ring' || c.key === 'unison') ||
+      routed('morph') ||
+      routed('unison')
+    );
+    if (this.tone.layered) {
+      const voices = curves?.['synth.polyphony']?.length ? maxVoices : p.polyphony;
+      for (let i = 0; i < voices; i++) this.voices[i].prepareLayers(body);
+    }
     this.nextSwitch = this.switches.length ? -1 : Infinity;
     if (this.switches.length && Number.isFinite(this.until)) this.switchAt(this.until, false);
     if (prior)
       this.revoice(
         prior.a !== this.tone.patch.a ||
           prior.b !== this.tone.patch.b ||
+          wasLayered !== this.tone.layered ||
+          prior.bodyModel !== this.tone.patch.bodyModel ||
+          prior.frameWave !== this.tone.patch.frameWave ||
           prior.filter !== this.tone.patch.filter ||
           prior.kit !== this.tone.patch.kit,
       );
@@ -624,10 +880,7 @@ export class Synth {
     this.nextSwitch = Infinity;
     const tone = this.tone,
       p = tone.patch;
-    const a = p.a,
-      b = p.b,
-      kit = p.kit,
-      filter = p.filter;
+    let changed = false;
     for (const lane of this.switches) {
       const points = lane.points;
       let k = 0,
@@ -639,6 +892,7 @@ export class Synth {
       }
       const value = limit(Math.round(points[k].value), lane.min, lane.max);
       if (k + 1 < points.length) this.nextSwitch = Math.min(this.nextSwitch, frame(points[k + 1].time, this.rate));
+      const prior = p[lane.key];
       switch (lane.key) {
         case 'a':
           p.a = waveforms[value];
@@ -647,6 +901,29 @@ export class Synth {
         case 'b':
           p.b = waveforms[value];
           tone.b = tables(p.b);
+          break;
+        case 'frameWave':
+          p.frameWave = waveforms[value];
+          tone.frame = tables(p.frameWave);
+          break;
+        case 'bodyModel':
+          p.bodyModel = bodyModels[value];
+          break;
+        case 'motionA':
+        case 'motionB':
+          p[lane.key] = lfoShapes[value];
+          break;
+        case 'source1':
+        case 'source2':
+        case 'source3':
+        case 'source4':
+          p[lane.key] = modSources[value];
+          break;
+        case 'dest1':
+        case 'dest2':
+        case 'dest3':
+        case 'dest4':
+          p[lane.key] = modTargets[value];
           break;
         case 'kit':
           p.kit = kits[value];
@@ -659,8 +936,9 @@ export class Synth {
           p.polyphony = value;
           break;
       }
+      if (lane.key !== 'polyphony' && prior !== p[lane.key]) changed = true;
     }
-    if (notify) this.revoice(a !== p.a || b !== p.b || kit !== p.kit || filter !== p.filter);
+    if (notify) this.revoice(changed);
   }
   private automate(t: number) {
     const seconds = t / this.rate;
@@ -690,6 +968,7 @@ export class Synth {
         key === 'volume' ||
         key === 'vibrato' ||
         key === 'interval' ||
+        key === 'unisonTune' ||
         key === 'detune';
     }
     if (retune) this.tone.tuning();

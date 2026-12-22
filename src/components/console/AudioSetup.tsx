@@ -15,7 +15,6 @@ import {
   lastRoute,
   outputPicker,
   resumeOutput,
-  setDevices,
   type DeviceConfig,
   type RouteInfo,
 } from '../../lib/console/devices';
@@ -34,6 +33,7 @@ import {
   transport,
   useTransport,
 } from '../../lib/console/transport';
+import { configureRecording, captureDefaults, capturePlan } from '../../lib/console/recordDefaults';
 import { navigate, popup } from '../../lib/console/actions';
 import { Dialog, Slider } from './Controls';
 
@@ -198,8 +198,18 @@ export function discard() {
   if (window.confirm('Discard this take?')) discardTake();
 }
 
-export default function AudioSetup({ consoleMode, record }: { consoleMode: boolean; record: boolean }) {
+export default function AudioSetup({
+  consoleMode,
+  record,
+  quick,
+}: {
+  consoleMode: boolean;
+  record: boolean;
+  quick?: boolean;
+}) {
+  const defaults = captureDefaults();
   const [prefs, update] = useState<DeviceConfig>(devices);
+  const [connecting, setConnecting] = useState(!!quick);
   const files = useAppStore((s) => s.recordings.length);
   const [name, rename] = useState('Take ' + (files + 1));
   const [advanced, expand] = useState(false);
@@ -210,16 +220,17 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
   const list = useDevices();
   const project = useConsole((s) => s.project);
   const armed = consoleMode ? project.tracks.filter((t) => t.kind === 'audio' && t.armed) : [];
-  const [toArmed, setArmed] = useState(!!armed.length);
-  const [replace, setReplace] = useState(false);
-  const [crossfade, setCrossfade] = useState(4);
-  const [backing, setBacking] = useState(consoleMode);
-  const [punch, setPunch] = useState(false);
-  const [bars, setBars] = useState(0);
-  const [monitor, setMonitor] = useState(false);
-  const [through, useStrips] = useState(false);
-  const [cue, setCue] = useState(0);
-  const [trim, setTrim] = useState(-12);
+  const [preferArmed, setArmed] = useState(defaults.preferArmed);
+  const toArmed = preferArmed && !!armed.length;
+  const [replace, setReplace] = useState(defaults.replace);
+  const [crossfade, setCrossfade] = useState(defaults.crossfade);
+  const [backing, setBacking] = useState(defaults.backing);
+  const [punch, setPunch] = useState(defaults.punch);
+  const [bars, setBars] = useState(defaults.bars);
+  const [monitor, setMonitor] = useState(defaults.monitor);
+  const [through, useStrips] = useState(defaults.through);
+  const [cue, setCue] = useState(!consoleMode || defaults.cue < armed.length ? defaults.cue : 0);
+  const [trim, setTrim] = useState(defaults.trim);
   const [error, report] = useState('');
   const recording = useRef(false);
   const phase = useTransport((s) => s.phase);
@@ -241,6 +252,9 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
   const [extra, addOutput] = useState<MediaDeviceInfo>();
   if (extra && !outputs.some((o) => o.deviceId === extra.deviceId)) outputs.push(extra);
   useEffect(() => {
+    // A denied or disconnected device hands control back to setup. Keep
+    // that recovery form open when the user changes a field or checks input.
+    if (phase !== 'checking') setConnecting(false);
     if (phase === 'recording') {
       recording.current = true;
       if (consoleMode) popup(null);
@@ -248,12 +262,12 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
     if (recording.current && phase === 'idle' && !transport().error) popup(null);
   }, [phase, consoleMode]);
   useEffect(() => {
-    useTransport.setState({ error: '' });
+    if (!quick) useTransport.setState({ error: '' });
     return () => {
-      closeCheck();
+      if (!quick) closeCheck();
       void test.current?.close().catch(() => {});
     };
-  }, []);
+  }, [quick]);
   useEffect(() => {
     if (ready) monitorInput(monitoring, first);
   }, [ready, monitoring, first]);
@@ -329,38 +343,33 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
   }
 
   function confirm() {
+    const options = { preferArmed, replace, crossfade, backing, punch, bars, monitor, through, cue, trim };
+    configureRecording(prefs, options);
     if (!record) {
-      setDevices(prefs);
       close();
       return;
     }
     if (!consoleMode) navigate('spectrogram');
     const take = name.trim() || 'Take ' + (files + 1);
-    const targets = toArmed
-      ? armed.map((t, i) => ({ name: t.name + ' · ' + take, lane: t.id, map: maps[i] }))
-      : [{ name: take, map: prefs.inputMap }];
-    if (!targets.length) return;
-    setDevices(prefs);
-    const range = consoleMode && punch ? project.range : null;
-    const origin = consoleMode ? (range?.start ?? transport().seconds) : 0;
-    const length = range ? range.end - range.start : 0;
-    const timed = !!bars || (backing && (!!project.clips.length || project.click));
-    checkInput(prefs, monitoring, {
-      targets,
-      monitorMap: first,
-      monitorLevel: monitoring,
-      through: monitor && backing && toArmed && through,
-      origin,
-      length,
-      backing,
-      timed,
-      bars,
-      bpm: project.bpm,
-      beats: project.beats,
-      replace: toArmed && replace,
-      crossfade: crossfade / 1000,
-    });
+    const plan = capturePlan(project, consoleMode, transport().seconds, take, options, prefs);
+    checkInput(prefs, monitoring, plan);
   }
+
+  if (connecting && checking && !status)
+    return (
+      <Dialog
+        title="Connecting input…"
+        icon={<Mic />}
+        close={close}
+        footer={
+          <button className="utility-button" onClick={close}>
+            Cancel
+          </button>
+        }
+      >
+        <p role="status">{name}</p>
+      </Dialog>
+    );
 
   const actions = locked ? (
     <>
@@ -497,7 +506,7 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
               ms
             </span>
           </label>
-          {consoleMode && record && armed.length > 0 && (
+          {consoleMode && armed.length > 0 && (
             <label className="field-wide">
               Record to
               <select
@@ -512,7 +521,7 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
               </select>
             </label>
           )}
-          {record && toArmed && (
+          {toArmed && (
             <>
               <label className={replace ? '' : 'field-wide'}>
                 Overlap
@@ -560,29 +569,29 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
               <input type="checkbox" checked={monitor} onChange={(e) => setMonitor(e.target.checked)} />
               Input monitoring
             </label>
-            {record && (
+            {
               <label>
                 <input type="checkbox" checked={!!bars} onChange={(e) => setBars(e.target.checked ? 1 : 0)} />
                 Count-in
               </label>
-            )}
-            {record && consoleMode && (
+            }
+            {consoleMode && (
               <label>
                 <input type="checkbox" checked={backing} onChange={(e) => setBacking(e.target.checked)} />
                 Play mix
               </label>
             )}
-            {record && consoleMode && project.range && (
+            {consoleMode && (
               <label>
                 <input type="checkbox" checked={punch} onChange={(e) => setPunch(e.target.checked)} />
-                Punch range
+                Punch range{!project.range && ' when set'}
               </label>
             )}
           </div>
           {monitor && (
             <div className="field-wide">
               <p className="studio-note">Use headphones to prevent feedback. Monitoring does not affect the take.</p>
-              {record && toArmed && backing && (
+              {toArmed && backing && (
                 <label>
                   Monitor path
                   <select value={through ? 'mix' : 'direct'} onChange={(e) => useStrips(e.target.value === 'mix')}>
@@ -591,7 +600,7 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
                   </select>
                 </label>
               )}
-              {record && toArmed && backing && through && (
+              {toArmed && backing && through && (
                 <p className="studio-note">
                   Check input is dry. During recording, each armed input follows its strip, effects and routing.
                 </p>
@@ -599,7 +608,7 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
               <Slider label="Monitor level" value={trim} unit=" dB" min={-48} max={0} update={setTrim} neutral={-12} />
             </div>
           )}
-          {record && !!bars && (
+          {!!bars && (
             <label className="field-wide">
               Count-in at {project.bpm} BPM
               <select value={bars} onChange={(e) => setBars(+e.target.value)}>
@@ -609,11 +618,12 @@ export default function AudioSetup({ consoleMode, record }: { consoleMode: boole
               </select>
             </label>
           )}
-          {toArmed && record && (
+          {toArmed && (
             <p className="field-wide studio-note">
               {armed.map((t, i) => t.name + ' · ' + inputLabel(maps[i])).join('  /  ')}
             </p>
           )}
+          <p className="field-wide studio-note">Record reuses these settings in this tab. Change them in Audio I/O.</p>
           <div className="field-wide device-actions">
             <button className="studio-link" aria-expanded={advanced} onClick={() => expand(!advanced)}>
               Routing and timing <ChevronDown size={15} />

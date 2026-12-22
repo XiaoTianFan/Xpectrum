@@ -4,7 +4,7 @@ import { PlaybackLoop } from './dsp/playbackLoop';
 import type { PcmAudio } from './dsp/pcm';
 import type { Encoder, EncodeJob } from './export/encode';
 import { pcmBlock, pcmHeader, type ExportOptions } from './export/pcm';
-import { chunks, exportPlan, sourceBlock } from './export/render';
+import { chunks, convertedFrames, exportPlan, sourceBlock } from './export/render';
 
 export function exportName(name: string, format: ExportOptions['format'] | MovieFormat) {
   const base = name.trim().replace(/\.(wav|aiff?|mp3|mp4|mov|webm)$/i, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '-')
@@ -36,7 +36,7 @@ export async function exportRecording(audio: PcmAudio, selections: SelectionArea
   const { format, channel, rate, depth } = options;
   const { ranges, source } = exportPlan(audio, selections, options);
   const ratio = audio.sampleRate / rate;
-  const frames = ranges.reduce((sum, r) => sum + Math.max(1, Math.round((r.end - r.start) / ratio)), 0);
+  const frames = ranges.reduce((sum, r) => sum + convertedFrames(r.end - r.start, ratio), 0);
   const channels = channel === 'source' ? audio.numberOfChannels : 1;
   const pcm = format === 'mp3' ? null : pcmHeader(frames, channels, rate, depth, format === 'aiff');
   const parts: BlobPart[] = pcm ? [pcm.header] : [];

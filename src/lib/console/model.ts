@@ -4,6 +4,7 @@ import type { PcmAudio } from '../dsp/pcm';
 import type { VideoSource } from '../importAudio';
 import type { VideoLane } from './video';
 import type { RackOptions } from './rack';
+import type {MidiDevices} from './midiDevices';
 import { newInstrument, type InstrumentState } from './instrument';
 import { stretchFrames, type Stretch } from '../processors/warp';
 
@@ -50,6 +51,7 @@ export type Track = {
   kind: Kind;
   channels?: 1 | 2;
   instrument?: InstrumentState;
+  midiDevices?:MidiDevices;
   warp?: ClipWarp;
   // Document that originally generated this lane. Other documents can
   // also be placed on the lane, e.g. another take recorded while armed.

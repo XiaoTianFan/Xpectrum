@@ -21,6 +21,7 @@
     "bench:console:automation": "node --import tsx bench/console-automation.mjs",
     "bench:console:delay": "node --import tsx bench/console-delay.mjs",
     "bench:console:controls": "node --import tsx bench/console-controls.mjs",
+    "bench:console:patterns": "node --expose-gc --import tsx bench/console-patterns.mjs",
     "bench:console:conversion": "node --import tsx bench/console-conversion.mjs",
     "bench:console:recording": "node bench/console-recording.mjs",
     "bench:console:browser": "node --import tsx bench/console-browser.mjs",
@@ -28,7 +29,7 @@
     "bench:dsp": "node bench/serve.mjs",
     "agent:mcp": "node scripts/xpectrum-mcp.mjs",
     "test:agent": "node --test --test-concurrency=1 scripts/agent.test.mjs scripts/companion.test.mjs",
-    "test:console:browser": "node --test --test-concurrency=1 scripts/console.test.mjs scripts/console-video.test.mjs scripts/console-instrument.test.mjs scripts/console-mixer.test.mjs",
+    "test:console:browser": "node --test --test-concurrency=1 scripts/console*.test.mjs",
     "test:console": "node --import tsx --test src/lib/console/*.test.ts"
   },
   "dependencies": {
