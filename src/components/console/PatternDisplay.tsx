@@ -16,6 +16,7 @@ import {
 import { clamp, type Track } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
 import { useTransport } from '../../lib/console/transport';
+import { voiceProgression } from '../../lib/console/progression';
 import { editDevice } from './midiDeviceEdit';
 
 export function useStep(clock: Clock, count: number) {
@@ -188,6 +189,54 @@ export function ChordDisplay({ c, root = 60 + c.key, voices: held }: { c: Chords
             <title>{noteName(pitch)}</title>
           </rect>
         ))}
+    </svg>
+  );
+}
+
+export function useProgressionPosition(c: Chords) {
+  const bpm = useConsole((s) => s.project.bpm);
+  const p = c.progression;
+  return useTransport((s) => {
+    if (!p || !c.enabled || !['playing', 'recording', 'paused'].includes(s.phase)) return -1;
+    const i = Math.floor(((s.seconds - p.start) * bpm) / 60 / p.beats + 1e-7);
+    return i < 0 || i >= p.degrees.length * p.repeats ? -1 : i % p.degrees.length;
+  });
+}
+
+export function ProgressionDisplay({ c }: { c: Chords }) {
+  const steps = voiceProgression(c),
+    current = useProgressionPosition(c);
+  const pitches = steps.flatMap((s) => s.pitches);
+  const lo = Math.min(...pitches) - 1;
+  const dy = 108 / (Math.max(...pitches) - lo + 2),
+    dx = 640 / steps.length;
+  return (
+    <svg
+      viewBox="0 0 640 108"
+      preserveAspectRatio="none"
+      role="img"
+      aria-label={'Voicings · ' + steps.map((s) => s.name).join(' · ')}
+    >
+      {steps.map(({ name, pitches }, i) => (
+        <g key={i}>
+          <rect x={i * dx} width={dx} height={108} fill={i === current ? '#f3d894' : i % 2 ? '#eeece8' : '#faf9f6'} />
+          {pitches.map((p) => (
+            <rect
+              key={p}
+              x={i * dx + 2}
+              y={108 - (p - lo + 0.75) * dy}
+              width={dx - 4}
+              height={clamp(dy * 0.82, 3, 9)}
+              rx={1.5}
+              fill={p === pitches[0] ? '#007467' : '#1341b4'}
+            >
+              <title>
+                {name} · {noteName(p)}
+              </title>
+            </rect>
+          ))}
+        </g>
+      ))}
     </svg>
   );
 }

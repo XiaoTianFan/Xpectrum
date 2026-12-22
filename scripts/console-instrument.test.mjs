@@ -542,3 +542,32 @@ test('step preset stays selected and New seed varies even an all-certain forward
   await action('Done');
   assert.equal((await save()).track.midiDevices.sequence.preset, 'bass');
 });
+
+test('clocked chords keep their locks across regeneration and print the heard sevenths', async (t) => {
+  const { page, action, save } = await instrument(t);
+  await action('Inserts');
+  await action('Add Chord generator');
+  await action('Open Chord generator');
+  await action('Progression');
+  const dialog = page.locator('.pattern-dialog');
+  const select = (name, value) => dialog.getByRole('combobox', { name, exact: true }).selectOption(value);
+  await select('Scale', 'minor');
+  await select('Voicing', 'seventh');
+  await select('Ending', 'home');
+  await dialog.getByRole('spinbutton', { name: 'Chords', exact: true }).fill('8');
+  await select('Degree of chord 1', '5');
+  await dialog.getByRole('button', { name: 'Generate progression', exact: true }).click();
+  assert.equal(await page.getByLabel('Degree of chord 1').inputValue(), '5');
+  await dialog.getByRole('button', { name: 'Play', exact: true }).click();
+  await page.locator('.chord-slots [data-current=true]').first().waitFor();
+  await page.waitForFunction(() => window.loudest > 0.001);
+  await dialog.getByRole('button', { name: 'Stop', exact: true }).click();
+  await action('Done');
+  const { track } = await save();
+  assert.equal(track.midiDevices.chords.progression.degrees[0], 5);
+  await action('Print MIDI to new track');
+  await page.locator('.midi-board').waitFor();
+  const { file } = await save();
+  const { project } = JSON.parse(file.subarray(12, 12 + file.readUInt32LE(8)));
+  assert.equal(project.tracks[1].instrument.notes.length, 64);
+});

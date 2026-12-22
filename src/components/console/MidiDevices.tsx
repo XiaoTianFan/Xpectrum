@@ -15,6 +15,8 @@ import { DeviceCard, DeviceControls, DeviceKnob } from './DeviceControls';
 import { automate } from './desk';
 import {
   chordTitles,
+  changeProgression,
+  newProgression,
   editDevice,
   insertDevice,
   newSeed,
@@ -24,7 +26,7 @@ import {
   updateDevices,
   type Unit,
 } from './midiDeviceEdit';
-import { StepDisplay, PhraseDisplay, CurrentChord } from './PatternDisplay';
+import { StepDisplay, PhraseDisplay, CurrentChord, ProgressionDisplay } from './PatternDisplay';
 import './midiDevices.css';
 
 const InstrumentEditor = lazy(() => import('./InstrumentEditor'));
@@ -270,7 +272,53 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
           </button>
         </>
       )}
-      {unit === 'chords' && (
+      {unit === 'chords' && ch.mode === 'progression' && (
+        <>
+          <button type="button" className="pattern-scope" onClick={open} aria-label="Edit chord progression">
+            <ProgressionDisplay c={ch} />
+          </button>
+          <DeviceControls>
+            <DeviceKnob
+              label="Leading"
+              name="Progression voice leading"
+              value={ch.progression.leading}
+              min={0}
+              max={100}
+              unit="%"
+              neutral={87}
+              update={(leading) => changeProgression(track, { leading }, 'leading')}
+            />
+            <DeviceKnob
+              label="Gate"
+              name="Progression gate"
+              value={ch.progression.gate}
+              min={5}
+              max={150}
+              unit="%"
+              neutral={94}
+              update={(gate) => changeProgression(track, { gate }, 'gate')}
+            />
+            <DeviceKnob
+              label="Velocity"
+              name="Progression velocity"
+              value={ch.progression.velocity}
+              min={1}
+              max={127}
+              neutral={88}
+              update={(velocity) => changeProgression(track, { velocity }, 'velocity')}
+            />
+          </DeviceControls>
+          <button
+            className="pattern-link"
+            disabled={ch.progression.locks.length === ch.progression.degrees.length}
+            onClick={() => newProgression(track)}
+          >
+            <Dices size={15} />
+            Generate progression
+          </button>
+        </>
+      )}
+      {unit === 'chords' && ch.mode !== 'progression' && (
         <>
           <button type="button" className="pattern-scope" onClick={open} aria-label="View chord voicing">
             <CurrentChord track={track} />

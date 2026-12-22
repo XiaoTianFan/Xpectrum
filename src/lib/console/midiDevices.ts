@@ -5,16 +5,9 @@ import { changedSpan, spliceItems } from './arrayEdit';
 import { type InstrumentState, type MidiNote, noteSummary } from './instrument';
 import { clamp, maxTime, type Project, type Track } from './model';
 
-export const scales = {
-  major: [0, 2, 4, 5, 7, 9, 11],
-  minor: [0, 2, 3, 5, 7, 8, 10],
-  harmonic: [0, 2, 3, 5, 7, 8, 11],
-  dorian: [0, 2, 3, 5, 7, 9, 10],
-  mixolydian: [0, 2, 4, 5, 7, 9, 10],
-  lydian: [0, 2, 4, 6, 7, 9, 11],
-  phrygian: [0, 1, 3, 5, 7, 8, 10],
-} as const;
-export type Scale = keyof typeof scales;
+import { randomSequence, scalePitch, nearestDegree, type Scale } from './tonality';
+export { scales, randomSequence, scalePitch, nearestDegree, type Scale } from './tonality';
+import { progressionEnd, progressionNotes, type Progression } from './progression';
 export const chordIntervals = {
   diatonic: [0, 2, 4],
   diatonic7: [0, 2, 4, 6],
@@ -32,6 +25,8 @@ export const chordIntervals = {
   octaves: [0, 12],
 } as const;
 export type Chords = {
+  mode?: 'manual' | 'progression';
+  progression?: Progression;
   enabled: boolean;
   shape: keyof typeof chordIntervals;
   key: number;
@@ -161,35 +156,6 @@ export function starterSequence(kind: keyof typeof starterNames): Sequencer {
   return { ...sequenceDefault, steps, preset: kind };
 }
 
-export function randomSequence(seed: number) {
-  // Mulberry32. The seed, not the number of times the user opens the
-  // session, determines probabilistic hits and shuffled step order.
-  return () => {
-    let x = (seed = (seed + 0x6d2b79f5) | 0);
-    x = Math.imul(x ^ (x >>> 15), x | 1);
-    x ^= x + Math.imul(x ^ (x >>> 7), x | 61);
-    return ((x ^ (x >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-export function scalePitch(root: number, scale: Scale, degree: number) {
-  return root + Math.floor(degree / 7) * 12 + scales[scale][((degree % 7) + 7) % 7];
-}
-export function nearestDegree(pitch: number, root: number, scale: Scale) {
-  const octave = Math.floor((pitch - root) / 12);
-  let best = 0,
-    error = Infinity;
-  for (let i = 0; i <= 7; i++) {
-    const degree = octave * 7 + i;
-    const e = Math.abs(scalePitch(root, scale, degree) - pitch);
-    if (e < error) {
-      best = degree;
-      error = e;
-    }
-  }
-  return best;
-}
-
 // Diatonic chords use the nearest scale degree and preserve accidentals
 // on the incoming voice. Fixed shapes transpose every interval chromatically.
 function chordShape(pitch: number, c: Chords) {
@@ -245,7 +211,7 @@ function accent(velocity: number, c: Chords) {
 }
 
 export function chordVoices(pitch: number, velocity: number, c: Chords) {
-  if (!c?.enabled) return [{ pitch, velocity }];
+  if (!c?.enabled || c.mode === 'progression') return [{ pitch, velocity }];
   const extra = accent(velocity, c);
   return chordShape(pitch, c).map((n) => ({ pitch: n.pitch, velocity: n.root ? velocity : extra }));
 }
@@ -342,6 +308,7 @@ export function patternEnd(devices: MidiDevices, bpm: number) {
     maxTime,
     Math.max(
       sequence?.enabled ? stepTime(sequence, sequence.count * sequence.repeats, bpm) : 0,
+      progressionEnd(devices.chords, bpm),
       melody?.enabled ? stepTime(melody, melody.tokens.length * melody.repeats, bpm) : 0,
     ),
   );
@@ -358,7 +325,7 @@ const harmonies = new WeakMap<Chords, WeakRef<MidiNote[]>>();
 const sources = new WeakMap<MidiNote[], MidiNote[]>();
 
 function harmony(notes: MidiNote[], chords: Chords) {
-  if (!chords?.enabled || !notes.length) return notes;
+  if (!chords?.enabled || chords.mode === 'progression' || !notes.length) return notes;
   const prev = harmonies.get(chords)?.deref();
   const source = prev && sources.get(prev);
   if (source === notes) return prev;
@@ -409,7 +376,11 @@ export function performedNotes(track: Track, tempo: Tempo) {
   }
   const step = d.sequence?.enabled ? sequenceNotes(d.sequence, tempo.bpm) : empty;
   const melody = d.melody?.enabled ? melodyNotes(d.melody, tempo) : empty;
-  const notes = step.length || melody.length ? inputs.concat(step, melody).sort((a, b) => a.start - b.start) : inputs;
+  const chords = d.chords?.enabled && d.chords.mode === 'progression' ? progressionNotes(d.chords, tempo.bpm) : empty;
+  const notes =
+    step.length || melody.length || chords.length
+      ? inputs.concat(step, melody, chords).sort((a, b) => a.start - b.start)
+      : inputs;
   const output = harmony(notes, d.chords);
   rendered.set(d, { inputs, output: new WeakRef(output), bpm: tempo.bpm, beats: tempo.beats });
   return output;
@@ -457,7 +428,7 @@ export function shiftPerformance(track: Track, offset: number, tempo: Tempo): Pa
   const d = track.midiDevices;
   const notes = track.instrument.notes;
   const start = Math.min(
-    ...[d?.sequence?.start, d?.melody?.start].filter((n) => n != null),
+    ...[d?.sequence?.start, d?.melody?.start, d?.chords?.progression?.start].filter((n) => n != null),
     notes.reduce((a, n) => Math.min(a, n.start), Infinity),
   );
   const end = Math.max(
@@ -466,11 +437,19 @@ export function shiftPerformance(track: Track, offset: number, tempo: Tempo): Pa
     patternEnd(d, tempo.bpm),
     d?.sequence?.start ?? 0,
     d?.melody?.start ?? 0,
+    d?.chords?.progression?.start ?? 0,
   );
   const delta = clamp(offset, -start, maxTime - end);
-  const shift = <T extends Clock>(item: T) => (item ? { ...item, start: item.start + delta } : undefined);
+  const shift = <T extends { start: number }>(item: T) => (item ? { ...item, start: item.start + delta } : undefined);
   return {
     instrument: { ...track.instrument, notes: notes.map((n) => ({ ...n, start: n.start + delta })) },
-    ...(d && { midiDevices: { ...d, sequence: shift(d.sequence), melody: shift(d.melody) } }),
+    ...(d && {
+      midiDevices: {
+        ...d,
+        sequence: shift(d.sequence),
+        melody: shift(d.melody),
+        ...(d.chords?.progression && { chords: { ...d.chords, progression: shift(d.chords.progression) } }),
+      },
+    }),
   };
 }

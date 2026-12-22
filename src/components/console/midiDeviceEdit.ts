@@ -12,6 +12,8 @@ import {
   type Melody,
   type MidiDevices,
 } from '../../lib/console/midiDevices';
+import { composeDegrees, type Progression } from '../../lib/console/progression';
+import type { Scale } from '../../lib/console/tonality';
 import { varySequence } from '../../lib/console/variation';
 import { showPiano, adjust } from './desk';
 
@@ -165,4 +167,33 @@ export function printPerformance(track: Track) {
   setSession({ track: destination.id, selected: [], region: undefined });
   showPiano(destination.id);
   adjust({ reveal: destination.id });
+}
+
+export function changeProgression(
+  track: Track,
+  patch: Partial<Progression>,
+  key?: string,
+  count?: number,
+  scale?: Scale,
+) {
+  const c = session().project.tracks.find((t) => t.id === track.id)?.midiDevices?.chords;
+  if (!c?.progression) return;
+  const p = { ...c.progression, ...patch };
+  if (count != null) p.locks = p.locks.filter((i) => i < count);
+  if (count != null || scale || ['seed', 'ending', 'style', 'tension'].some((field) => field in patch))
+    p.degrees = composeDegrees(p, scale ?? c.scale, count);
+  editDevice(track, 'chords', { progression: p, ...(scale && { scale }) }, key);
+}
+export function newProgression(track: Track) {
+  const c = track.midiDevices.chords;
+  const p = { ...c.progression };
+  const old = p.degrees.join();
+  // Some cadences or locks fully constrain the phrase. For short unlocked
+  // progressions, avoid immediately offering the same chord sequence.
+  for (let i = 0; i < 24; i++) {
+    p.seed = newSeed();
+    p.degrees = composeDegrees(p, c.scale);
+    if (p.degrees.join() !== old) break;
+  }
+  editDevice(track, 'chords', { progression: p });
 }

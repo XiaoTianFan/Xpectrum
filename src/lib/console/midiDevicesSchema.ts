@@ -1,3 +1,4 @@
+import { traditions, endings, colours, patterns } from './progression';
 import { z } from 'zod';
 import { chordIntervals, scales, starterNames } from './midiDevices';
 import { maxTime } from './model';
@@ -63,6 +64,29 @@ export const midiDevicesSchema = z.object({
   chords: z
     .object({
       enabled,
+      mode: z.enum(['manual', 'progression']).optional(),
+      progression: z
+        .object({
+          style: z.enum(Object.keys(traditions) as (keyof typeof traditions)[]),
+          ending: z.enum(Object.keys(endings) as (keyof typeof endings)[]),
+          colour: z.enum(Object.keys(colours) as (keyof typeof colours)[]),
+          rhythm: z.enum(Object.keys(patterns) as (keyof typeof patterns)[]),
+          degrees: z.array(integer(0, 6)).min(2).max(16),
+          locks: z.array(integer(0, 15)).max(16),
+          start: clock.start,
+          seed: clock.seed,
+          gate: clock.gate,
+          repeats: clock.repeats,
+          beats: z.number().refine((n) => [0.5, 1, 2, 3, 4, 5, 6, 7, 8].includes(n)),
+          tension: integer(0, 100),
+          centre: integer(43, 81),
+          leading: integer(0, 100),
+          spread: integer(0, 2),
+          strum: integer(-100, 100),
+          velocity: integer(1, 127),
+        })
+        .refine((p) => p.locks.every((i) => i < p.degrees.length) && new Set(p.locks).size === p.locks.length)
+        .optional(),
       shape: z.enum(Object.keys(chordIntervals) as (keyof typeof chordIntervals)[]),
       key: integer(0, 11),
       scale,
@@ -70,5 +94,6 @@ export const midiDevicesSchema = z.object({
       spread: integer(0, 2),
       level: integer(1, 125),
     })
+    .refine((c) => c.mode !== 'progression' || !!c.progression)
     .optional(),
 });

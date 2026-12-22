@@ -2,7 +2,7 @@ import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Dices, Music2, Play, Power, Square, Trash2 } from 'lucide-react';
 import { blackKey, noteName, percussionName } from '../../lib/console/instrument';
 import { clamp, maxTime, type Track } from '../../lib/console/model';
-import { finishChange, useConsole } from '../../lib/console/session';
+import { useConsole } from '../../lib/console/session';
 import { seek, stopConsole, toggleConsole, transport, useTransport } from '../../lib/console/transport';
 import {
   replyStart,
@@ -15,6 +15,9 @@ import {
   type Sequencer,
   type Step,
 } from '../../lib/console/midiDevices';
+import { Numeric, Choice, names } from './PatternFields';
+import { ProgressionEditor } from './ProgressionEditor';
+import { progressionDefault, composeDegrees } from '../../lib/console/progression';
 import { Dialog } from './Controls';
 import { DeviceControls, DeviceKnob } from './DeviceControls';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
@@ -23,73 +26,6 @@ import { presetOf } from '../../lib/console/variation';
 import { ChordDisplay, PhraseDisplay, useStep, useVoicing } from './PatternDisplay';
 
 type Props = { unit: Unit; track: Track; close: () => void };
-const names = Array.from({ length: 12 }, (_, i) => noteName(i + 60).slice(0, -1));
-function Choice<T extends string>({
-  label,
-  options,
-  value,
-  update,
-}: {
-  label: string;
-  value: T;
-  options: Record<T, string>;
-  update: (value: T) => void;
-}) {
-  return (
-    <label>
-      {label}
-      <select value={value} onChange={(e) => update(e.target.value as T)}>
-        {Object.entries(options).map(([k, v]) => (
-          <option key={k} value={k}>
-            {String(v)}
-          </option>
-        ))}
-      </select>
-    </label>
-  );
-}
-function Numeric({
-  label,
-  value,
-  min,
-  max,
-  step = 1,
-  update,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  step?: number;
-  update: (value: number) => void;
-}) {
-  const [edit, set] = useState<string>();
-  return (
-    <label>
-      {label}
-      <input
-        type="number"
-        min={min}
-        max={max}
-        step={step}
-        value={edit ?? Number(value.toFixed(5))}
-        onFocus={(e) => e.target.select()}
-        onChange={(e) => {
-          const n = e.target.valueAsNumber;
-          set(e.target.value);
-          if (n >= min && n <= max && (step !== 1 || Number.isInteger(n))) update(n);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') e.currentTarget.blur();
-        }}
-        onBlur={() => {
-          set(undefined);
-          finishChange();
-        }}
-      />
-    </label>
-  );
-}
 function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' | 'melody'; children: ReactNode }) {
   const device = track.midiDevices[unit];
   const bpm = useConsole((s) => s.project.bpm);
@@ -512,6 +448,33 @@ function Neural({ track }: { track: Track }) {
 }
 function ChordPanel({ track }: { track: Track }) {
   const c = track.midiDevices.chords;
+  const mode = c.mode ?? 'manual';
+  const bpmBeats = useConsole((s) => s.project.beats);
+  return (
+    <>
+      <div className="pattern-tabs" role="group" aria-label="Chord mode">
+        <button aria-pressed={mode === 'manual'} onClick={() => editDevice(track, 'chords', { mode: 'manual' })}>
+          Manual
+        </button>
+        <button
+          aria-pressed={mode === 'progression'}
+          onClick={() => {
+            const p = { ...progressionDefault, beats: clamp(bpmBeats, 1, 8), seed: newSeed() };
+            editDevice(track, 'chords', {
+              mode: 'progression',
+              progression: c.progression ?? { ...p, degrees: composeDegrees(p, c.scale) },
+            });
+          }}
+        >
+          Progression
+        </button>
+      </div>
+      {mode === 'progression' ? <ProgressionEditor track={track} /> : <ManualChord track={track} />}
+    </>
+  );
+}
+function ManualChord({ track }: { track: Track }) {
+  const c = track.midiDevices.chords;
   const [root, set] = useState(60 + c.key);
   const voicing = useVoicing(track, root);
   const change = (patch: Partial<Chords>, key?: string) => editDevice(track, 'chords', patch, key);
@@ -605,6 +568,7 @@ function Listen({ track, unit }: { track: Track; unit: Unit }) {
         if (playing) stopConsole();
         else {
           if (unit !== 'chords') seek(track.midiDevices[unit].start);
+          else if (track.midiDevices.chords.mode === 'progression') seek(track.midiDevices.chords.progression.start);
           else if (transport().seconds >= length) seek(0);
           toggleConsole();
         }

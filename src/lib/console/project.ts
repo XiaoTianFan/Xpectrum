@@ -248,7 +248,12 @@ export function mixerTemplate(project: Project): Project {
       ...(t.midiDevices && {
         midiDevices: {
           recorded: true,
-          chords: t.midiDevices.chords,
+          chords: t.midiDevices.chords && {
+            ...t.midiDevices.chords,
+            ...(t.midiDevices.chords.mode === 'progression' && { enabled: false }),
+            progression: undefined,
+            mode: 'manual',
+          },
           sequence: t.midiDevices.sequence && {
             ...t.midiDevices.sequence,
             start: 0,
