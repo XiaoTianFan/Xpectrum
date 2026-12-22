@@ -1429,6 +1429,9 @@ test('touch rail resizing keeps all track views aligned, bounded and independent
           .map((el) => el.className),
       );
     assert.deepEqual(clipped, [], width + ' px: ' + clipped);
+    const edge = await handle.boundingBox();
+    const zero = await page.locator('.time-ruler > span').first().boundingBox();
+    assert.ok(zero.x > edge.x + edge.width, 'The track divider covers the first timestamp at ' + width + ' px');
   }
 });
 

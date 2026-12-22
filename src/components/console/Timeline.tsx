@@ -117,7 +117,7 @@ function TimeRuler({ view, step, p }: { view: Viewport; step: number; p: Project
           : timecode(time);
     const right = (view.extent - time) * view.scale;
     const transform =
-      j === 0 ? 'translateX(-2px)' : right < label.length * 3.7 ? 'translateX(calc(-100% + 5px))' : undefined;
+      j === 0 ? 'translateX(3px)' : right < label.length * 3.7 ? 'translateX(calc(-100% + 5px))' : undefined;
     ticks.push(
       <span key={j} style={{ left: time * view.scale, transform }}>
         {label}
