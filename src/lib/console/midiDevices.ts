@@ -295,6 +295,9 @@ export function sequenceNotes(s: Sequencer, bpm: number) {
   return notes;
 }
 export function melodyNotes(m: Melody, { bpm, beats }: Tempo, pads?: SamplerPatch) {
+  // Preserve the pitched transpose setting across role changes without
+  // rerouting fixed kit notes or playing past the last available slice.
+  if (m.part === 'percussion' && m.transpose) m = { ...m, transpose: 0 };
   const notes: MidiNote[] = [];
   for (let i = 0; i < m.tokens.length * m.repeats; i++) {
     const idx = i % m.tokens.length;

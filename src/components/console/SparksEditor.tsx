@@ -9,7 +9,7 @@ import { parts, bassStyles, drumStyles, contours, type SparksOptions } from '../
 import { asPart } from '../../lib/console/sparks';
 import { scalePitch } from '../../lib/console/tonality';
 import { editDevice, scaleTitles } from './midiDeviceEdit';
-import { Choice } from './PatternFields';
+import { Choice, PitchedRoute } from './PatternFields';
 import { PhraseDisplay } from './PatternDisplay';
 import { DeviceKnob } from './DeviceControls';
 import { X } from 'lucide-react';
@@ -95,12 +95,14 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
           </button>
         </div>
       )}
-      {track.instrument.sampler?.mode === 'slices' && (
-        <div className="sparks-route">
-          {drums
-            ? 'Mapped to the first ' + Math.min(track.instrument.sampler.slices.length, 8) + ' sampler pads.'
-            : 'Switch to Percussion to drive the slice pads, or choose Chromatic in Sampler to play pitched notes.'}
-        </div>
+      {!drums ? (
+        <PitchedRoute track={track} />
+      ) : (
+        track.instrument.sampler?.mode === 'slices' && (
+          <div className="sparks-route">
+            Mapped to the first {Math.min(track.instrument.sampler.slices.length, 8)} sampler pads.
+          </div>
+        )
       )}
       <div className="pattern-fields sparks-fields">
         <label>

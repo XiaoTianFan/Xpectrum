@@ -15,7 +15,7 @@ import {
   type Sequencer,
   type Step,
 } from '../../lib/console/midiDevices';
-import { Numeric, Choice, names } from './PatternFields';
+import { Numeric, Choice, names, PitchedRoute } from './PatternFields';
 import { SparksEditor } from './SparksEditor';
 import { ProgressionEditor } from './ProgressionEditor';
 import { progressionDefault, composeDegrees } from '../../lib/console/progression';
@@ -29,6 +29,7 @@ import { ChordDisplay, useStepMarker, useVoicing } from './PatternDisplay';
 type Props = { unit: Unit; track: Track; close: () => void };
 function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' | 'melody'; children: ReactNode }) {
   const device = track.midiDevices[unit];
+  const fixedKit = unit === 'melody' && track.midiDevices.melody.part === 'percussion';
   const bpm = useConsole((s) => s.project.bpm);
   const beats = useConsole((s) => s.project.beats);
   const after = useMemo(
@@ -109,7 +110,8 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             max={36}
             unit="st"
             neutral={0}
-            value={device.transpose}
+            value={fixedKit ? 0 : device.transpose}
+            disabled={fixedKit}
             update={(v) => change({ transpose: v }, 'transpose')}
           />
           <DeviceKnob
@@ -432,6 +434,7 @@ function ChordPanel({ track }: { track: Track }) {
   const bpmBeats = useConsole((s) => s.project.beats);
   return (
     <>
+      <PitchedRoute track={track} />
       <div className="pattern-tabs" role="group" aria-label="Chord mode">
         <button aria-pressed={mode === 'manual'} onClick={() => editDevice(track, 'chords', { mode: 'manual' })}>
           Manual

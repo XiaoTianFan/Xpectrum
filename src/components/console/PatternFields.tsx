@@ -1,3 +1,6 @@
+import type { Track } from '../../lib/console/model';
+import { editSample } from './samplerEdit';
+import { tapAfterDrag } from './Controls';
 import { useState } from 'react';
 import { noteName } from '../../lib/console/instrument';
 import { finishChange } from '../../lib/console/session';
@@ -66,5 +69,21 @@ export function Numeric({
         }}
       />
     </label>
+  );
+}
+
+export function PitchedRoute({ track }: { track: Track }) {
+  if (track.instrument.sampler?.mode !== 'slices') return null;
+  return (
+    <div className="sparks-route">
+      <span>Only mapped slice pads will sound. Use Chromatic to pitch the sample across the keyboard.</span>
+      <button
+        className="utility-button"
+        onTouchStart={tapAfterDrag}
+        onClick={() => editSample(track, { mode: 'keys', trigger: 'gate' }, undefined, 'Play chromatically')}
+      >
+        Use Chromatic
+      </button>
+    </div>
   );
 }

@@ -72,6 +72,7 @@ test('Groove conditions, kit limits, velocity, feel, swing and clock scheduling 
       ),
     );
     assert.notDeepEqual(rendered, play({ ...m, feel: 0 }));
+    assert.deepEqual(rendered, play({ ...m, transpose: -24 }));
     for (const step of m.groove) {
       assert.ok(step.length <= 3);
       assert.ok(step.filter((h) => h.voice === 2 || h.voice === 3).length <= 1);

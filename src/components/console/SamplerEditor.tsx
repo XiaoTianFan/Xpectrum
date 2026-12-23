@@ -139,7 +139,9 @@ function SampleEdit({ track, close }: EditorProps) {
         p.mode === 'zones' ? keyGroups(p).find((g) => g.low <= hit.pitch && hit.pitch <= g.high) : undefined;
       const pad = group
         ? p.layers === 'cycle'
-          ? group.cuts[0]
+          ? group.cuts.length === 1
+            ? group.cuts[0]
+            : -1
           : keyLayer(group, hit.velocity)
         : padIndex(p, hit.pitch);
       if (p.slices[pad]) choose(pad);
