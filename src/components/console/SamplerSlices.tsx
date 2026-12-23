@@ -7,6 +7,7 @@ import { noteName } from '../../lib/console/instrument';
 import type { Track } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
 import { Numeric, Choice } from './PatternFields';
+import { SamplerZones } from './SamplerZones';
 import { SamplerPhrases } from './SamplerPhrases';
 import { editSample } from './samplerEdit';
 import { DeviceKnob } from './DeviceControls';
@@ -14,12 +15,14 @@ import { DeviceKnob } from './DeviceControls';
 export function useSliceTools(track: Track, info: SampleAnalysis, snap: boolean) {
   const { sample: s, sampler: p } = track.instrument;
   const [o, change] = useState(cutDefaults);
-  const [tab, show] = useState('Slice');
+  const [shown, set] = useState<{ mode: string; tab: string }>();
+  const tab = shown?.mode === p.mode ? shown.tab : p.mode === 'zones' ? 'Key map' : 'Slice';
+  const show = (tab: string) => set({ mode: p.mode, tab });
   const [pending, propose] = useState<Slice[]>();
   const bpm = useConsole((s) => s.project.bpm);
   const data = o.method === 'transients' || o.method === 'silence';
   const cuts = useMemo(
-    () => (p.mode === 'slices' ? sampleCuts(s, p, { ...o, snap }, bpm, info) : []),
+    () => (p.mode !== 'keys' ? sampleCuts(s, p, { ...o, snap }, bpm, info) : []),
     [info, o, s, snap, bpm, p.start, p.end, p.mode],
   );
   const preview =
@@ -90,7 +93,10 @@ export function SamplerSlices({
     <section className="sample-pads">
       <div className="sample-pad-title">
         <div className="sample-switch" role="group" aria-label="Slice tools">
-          {['Slice', 'Pad settings', 'Make pattern'].map((name) => (
+          {(p.mode === 'zones'
+            ? ['Slice', 'Key map', 'Sound', 'Make pattern']
+            : ['Slice', 'Pad settings', 'Make pattern']
+          ).map((name) => (
             <button onTouchStart={tapAfterDrag} key={name} aria-pressed={name === tab} onClick={() => show(name)}>
               {name}
             </button>
@@ -162,6 +168,7 @@ export function SamplerSlices({
             disabled={(data && !info) || cuts.length < 2}
             onClick={() => {
               editSample(track, { slices: cuts }, undefined, 'Slice sample');
+              if (p.mode === 'zones') show('Key map');
               select(0);
             }}
           >
@@ -178,13 +185,15 @@ export function SamplerSlices({
           >
             Clear slices
           </button>
-          <Choice
-            label="Pad layout"
-            options={mappings}
-            value={p.mapping}
-            update={(mapping) => editSample(track, { mapping })}
-          />
-          {p.mapping === 'keys' && (
+          {p.mode === 'slices' && (
+            <Choice
+              label="Pad layout"
+              options={mappings}
+              value={p.mapping}
+              update={(mapping) => editSample(track, { mapping })}
+            />
+          )}
+          {p.mode === 'slices' && p.mapping === 'keys' && (
             <label>
               First key
               <select value={p.base} onChange={(e) => editSample(track, { base: +e.target.value })}>
@@ -197,7 +206,9 @@ export function SamplerSlices({
             </label>
           )}
         </div>
-      ) : tab === 'Pad settings' ? (
+      ) : tab === 'Key map' ? (
+        <SamplerZones track={track} index={index} pick={go} change={change} />
+      ) : tab === 'Pad settings' || tab === 'Sound' ? (
         <div className="sample-pad-settings">
           {knob('gain', 'Gain', -60, 18, 'dB')}
           {knob('tune', 'Tune', -24, 24, 'st')}

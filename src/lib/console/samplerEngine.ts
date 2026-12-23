@@ -1,9 +1,21 @@
 import type { InstrumentCurves, InstrumentState, MidiGesture, MidiNote } from './instrument';
+import { changedSpan } from './arrayEdit';
 import { valueAt, type Point } from './model';
-import { noteRange, samplerParameters, type SampleSource, type SamplerPatch, type SamplerKey } from './sampler';
+import {
+  keyLayer,
+  keyTable,
+  rootKey,
+  type KeyGroup,
+  noteRange,
+  playbackStep,
+  samplerParameters,
+  type SampleSource,
+  type SamplerPatch,
+  type SamplerKey,
+} from './sampler';
 import { SamplerVoice, type Zone } from './samplerVoice';
 
-type Scheduled = { at: number; hold: number; note: MidiNote };
+type Scheduled = { at: number; hold: number; note: MidiNote; latestEnd: number; layer?: number };
 type Lane = { key: SamplerKey; points: Point[] };
 const frames = (t: number, rate: number) => Math.round(t * rate + 1e-5);
 const ramp = 64;
@@ -14,8 +26,11 @@ export class Sampler {
   private patch: SamplerPatch;
   private source: SampleSource;
   private maps: Zone[] = [];
+  private keys?: KeyGroup[];
+  private liveTurns?: Uint32Array;
   private notes: MidiNote[];
   private events: Scheduled[] = [];
+  private ordered = false;
   private next = 0;
   private until = NaN;
   hasLiveNotes() {
@@ -46,38 +61,110 @@ export class Sampler {
       this.patch.end !== sampler.end ||
       this.patch.reverse !== sampler.reverse ||
       this.patch.trigger !== sampler.trigger;
+    const remap =
+      sampler.mode === 'zones' &&
+      (changed ||
+        !this.keys ||
+        sampler.layers !== this.patch.layers ||
+        sampler.slices.length !== this.patch.slices.length ||
+        sampler.slices.some((_, i) => rootKey(sampler, i) !== rootKey(this.patch, i)));
+    if (remap) {
+      this.keys = keyTable(sampler);
+      this.liveTurns = sampler.layers === 'cycle' ? new Uint32Array(128) : undefined;
+    } else if (sampler.mode !== 'zones') {
+      this.keys = this.liveTurns = undefined;
+    }
     this.patch = { ...sampler };
     this.source = sample;
     this.lanes.length = 0;
     for (const { id, key } of samplerParameters) if (curves[id]?.length) this.lanes.push({ key, points: curves[id] });
-    if (positions) this.maps = Array.from({ length: 128 }, (_, pitch) => noteRange(sampler, pitch));
+    if (positions || remap)
+      this.maps = this.keys
+        ? sampler.slices.map((_, i) => noteRange(sampler, 0, i))
+        : Array.from({ length: 128 }, (_, pitch) => noteRange(sampler, pitch));
     if (changed) this.seek();
     else
       for (let i = 0; i < this.voices.length; i++) {
         const v = this.voices[i];
         if (!v.active) continue;
-        if (i >= sampler.voices || !this.maps[v.pitch]) this.steal(v);
-        else v.map(sampler, this.maps[v.pitch]);
+        const map = this.maps[this.keys ? v.cut : v.pitch];
+        if (i >= sampler.voices || !map) this.steal(v);
+        else v.map(sampler, map);
       }
-    if (this.notes !== notes) {
-      this.notes = notes;
-      const prior = this.events;
-      this.events = notes
-        .map((note) => ({
-          note,
-          at: frames(note.start, this.rate),
-          hold: Math.max(1, frames(note.duration, this.rate)),
-        }))
-        .sort((a, b) => a.at - b.at);
-      // Future insertions do not cut off a ringing tail or retrigger
-      // notes already sounding when the playhead reaches an edit.
-      for (let i = 0; i < this.next; i++)
-        if (this.events[i]?.note !== prior[i].note) {
-          this.until = NaN;
+    const reschedule = this.notes !== notes && this.schedule(notes);
+    // Recompute the take sequence only if the layout or root order
+    // changed. Live keys have an independent counter.
+    if (this.keys && (remap || reschedule)) {
+      const turns = this.liveTurns ? new Uint32Array(128) : undefined;
+      for (const e of this.events) e.layer = keyLayer(this.keys[e.note.pitch], e.note.velocity, turns);
+    }
+  }
+  private schedule(notes: MidiNote[]) {
+    const events = this.events,
+      previous = this.notes;
+    this.notes = notes;
+    const rate = this.rate;
+    // Velocity, pitch and duration drags normally touch just one onset.
+    // Preserve the worklet's private schedule and the immutable notes
+    // on both sides of the patch, including events tied at one frame.
+    if (previous && this.ordered && previous.length === notes.length) {
+      const { start, tail } = changedSpan(previous, notes);
+      const end = notes.length - tail;
+      let last = start ? events[start - 1].at : -1;
+      let ordered = true;
+      for (let i = start; i < end; i++) {
+        const at = frames(notes[i].start, rate);
+        if (at < last) {
+          ordered = false;
           break;
         }
-      if (this.events[this.next]?.at < this.until) this.until = NaN;
+        last = at;
+      }
+      if (ordered && (end === events.length || events[end].at >= last)) {
+        let remap = false;
+        let latest = start ? events[start - 1].latestEnd : 0;
+        for (let i = start; i < end; i++) {
+          const e = events[i],
+            note = notes[i];
+          if (this.keys) {
+            const group = this.keys[note.pitch];
+            if (this.liveTurns) remap ||= this.keys[e.note.pitch] !== group;
+            else e.layer = keyLayer(group, note.velocity);
+          }
+          e.at = frames(note.start, rate);
+          e.hold = Math.max(1, frames(note.start + note.duration, rate) - e.at);
+          e.latestEnd = latest = Math.max(latest, e.at + e.hold);
+          e.note = note;
+        }
+        for (let i = end; i < events.length; i++) {
+          const e = events[i];
+          latest = Math.max(latest, e.at + e.hold);
+          if (e.latestEnd === latest) break;
+          e.latestEnd = latest;
+        }
+        if (start < this.next || events[this.next]?.at < this.until) this.until = NaN;
+        return remap;
+      }
     }
+    let last = -1;
+    this.ordered = true;
+    this.events = notes.map((note) => {
+      const at = frames(note.start, rate);
+      if (at < last) this.ordered = false;
+      last = at;
+      return { note, at, hold: Math.max(1, frames(note.start + note.duration, rate) - at), latestEnd: 0 };
+    });
+    if (!this.ordered) this.events.sort((a, b) => a.at - b.at);
+    let latest = 0;
+    for (const e of this.events) e.latestEnd = latest = Math.max(latest, e.at + e.hold);
+    // Inserting a future note must not cut off the current release.
+    for (let i = 0; i < this.next; i++)
+      if (this.events[i]?.note !== events[i]?.note) {
+        this.until = NaN;
+        break;
+      }
+    if (this.events[this.next]?.at < this.until) this.until = NaN;
+    return true;
   }
   seek() {
     this.until = NaN;
@@ -123,8 +210,12 @@ export class Sampler {
     start: number,
     note?: MidiNote,
     live?: MidiGesture,
+    layer?: number,
   ) {
-    const zone = this.maps[pitch];
+    const index = this.keys
+      ? (layer ?? live?.auditionCut ?? keyLayer(this.keys[pitch], velocity, this.liveTurns))
+      : pitch;
+    const zone = this.maps[index];
     if (!zone) return;
     const group = zone.region?.group;
     let slot = this.voices[0];
@@ -169,8 +260,8 @@ export class Sampler {
     for (let i = low - 1; i >= 0 && n < p.voices; i--) {
       const e = this.events[i],
         age = time - e.at;
-      if (p.trigger !== 'gate' && age > maxTail) break;
-      const pad = this.maps[e.note.pitch];
+      if (p.trigger === 'gate' ? e.latestEnd + p.release * 0.001 * this.rate <= time : age > maxTail) break;
+      const pad = this.maps[this.keys ? e.layer : e.note.pitch];
       if (!pad) continue;
       const group = pad.region?.group ?? 0;
       if (group) {
@@ -181,7 +272,9 @@ export class Sampler {
         if (age >= e.hold + p.release * 0.001 * this.rate) continue;
       } else {
         const length = ((pad.end - pad.start) * this.rate) / this.source.rate;
-        const speed = Math.min(16, Math.max(0.0625, 2 ** ((pad.semitones + p.tune + p.fine * 0.01) / 12)));
+        const root = this.keys ? pad.root : p.root;
+        const shift = p.mode === 'slices' ? 0 : (e.note.pitch - root) * p.tracking * 0.01;
+        const speed = playbackStep(pad.adjustment + shift + p.tune + p.fine * 0.01);
         if (age >= length / speed) continue;
       }
       this.pending[n++] = i;
@@ -189,7 +282,7 @@ export class Sampler {
     while (n) {
       const e = this.events[this.pending[--n]],
         note = e.note;
-      this.trigger(note.id, note.pitch, note.velocity, e.hold, time - e.at, note.start, note);
+      this.trigger(note.id, note.pitch, note.velocity, e.hold, time - e.at, note.start, note, undefined, e.layer);
     }
   }
   render(left: Float64Array, right: Float64Array, time: number, n: number) {
@@ -202,7 +295,7 @@ export class Sampler {
       while (this.next < this.events.length && this.events[this.next].at <= now) {
         const e = this.events[this.next++],
           note = e.note;
-        this.trigger(note.id, note.pitch, note.velocity, e.hold, now - e.at, note.start, note);
+        this.trigger(note.id, note.pitch, note.velocity, e.hold, now - e.at, note.start, note, undefined, e.layer);
       }
       let stop = Math.min(this.until, this.events[this.next]?.at ?? Infinity);
       if (this.lanes.length) stop = Math.min(stop, now + 32 - (now % 32));

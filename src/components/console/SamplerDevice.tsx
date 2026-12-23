@@ -85,7 +85,7 @@ export function SamplerDevice({ track, open }: { track: Track; open: () => void 
               fill="#e6ecfb"
             />
             <path d={overview(s)} stroke="#1744af" fill="none" strokeWidth="1.2" />
-            {p.mode === 'slices' &&
+            {p.mode !== 'keys' &&
               p.slices.map((pad) => (
                 <path key={pad.frame} stroke="#ba4a22" d={'M' + (pad.frame * 240) / s.frames + ' 0v100'} />
               ))}

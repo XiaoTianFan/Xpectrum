@@ -1,12 +1,21 @@
+import { factorySample, hasFactorySample, type FactorySample } from './sampleBank';
 import type { SampleSource } from './sampler';
 import { prepareLevels } from './sampleData';
-import type { SampleAnalysis } from './sampleAnalysis';
+import type { SampleAnalysis, inspectTuning } from './sampleAnalysis';
 import type { SampleTask } from './sampler.worker';
 
 export function sampleJob<T extends SampleTask>(
   task: T,
   signal: AbortSignal,
-): Promise<T extends { kind: 'levels' } ? Float32Array[][] : SampleAnalysis> {
+): Promise<
+  T extends { kind: 'levels' }
+    ? Float32Array[][]
+    : T extends { kind: 'roots' }
+      ? ReturnType<typeof inspectTuning>
+      : T extends { kind: 'sound' }
+        ? SampleSource
+        : SampleAnalysis
+> {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
     const w = new Worker(new URL('./sampler.worker.ts', import.meta.url), { type: 'module' });
@@ -36,6 +45,22 @@ export function sampleJob<T extends SampleTask>(
       reject(e);
     }
   });
+}
+// Oscillators and anti-alias filter banks are built once per sound in
+// the same cancellable worker as the sample analysis. On a restricted
+// host the small original instruments can still be prepared locally.
+export async function loadSound(which: FactorySample, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (!hasFactorySample(which) && globalThis.Worker) {
+    try {
+      const sample = await sampleJob({ kind: 'sound', which }, signal);
+      signal.throwIfAborted();
+      return factorySample(which, sample);
+    } catch {
+      signal.throwIfAborted();
+    }
+  }
+  return factorySample(which);
 }
 export async function finishSample(
   info: SampleSource,

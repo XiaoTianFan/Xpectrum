@@ -3,6 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Play, Square } from 'lucide-react';
 import {
   modes,
+  keyGroups,
+  keyLayer,
   triggers,
   loops,
   padIndex,
@@ -114,10 +116,12 @@ function SampleEdit({ track, close }: EditorProps) {
   const tools = useSliceTools(track, info, snap);
   const [selected, choose] = useState(0);
   const preview = useRef<ReturnType<typeof setTimeout>>(undefined);
-  const sliced = p.mode === 'slices',
+  const sliced = p.mode !== 'keys',
     loop = p.loop !== 'off' && p.trigger === 'gate';
   const index = Math.min(selected, p.slices.length - 1);
-  const hit = usePerformance((v) => v.held.find((h) => h.track === track.id)?.event);
+  const hit = usePerformance(
+    (v) => v.held.find((h) => h.track === track.id && !h.key.startsWith('sampler:audition:'))?.event,
+  );
   const id = 'sampler:audition:' + track.id;
   useEffect(
     () => () => {
@@ -131,10 +135,16 @@ function SampleEdit({ track, close }: EditorProps) {
   }, [s]);
   useEffect(() => {
     if (hit && sliced) {
-      const pad = padIndex(p, hit.pitch);
+      const group =
+        p.mode === 'zones' ? keyGroups(p).find((g) => g.low <= hit.pitch && hit.pitch <= g.high) : undefined;
+      const pad = group
+        ? p.layers === 'cycle'
+          ? group.cuts[0]
+          : keyLayer(group, hit.velocity)
+        : padIndex(p, hit.pitch);
       if (p.slices[pad]) choose(pad);
     }
-  }, [hit, sliced, p.mapping, p.base]);
+  }, [hit, p.mode, p.mapping, p.base]);
   function select(i: number) {
     choose(i);
     performanceUpdate({ padPage: Math.floor(i / 16) });
@@ -142,7 +152,15 @@ function SampleEdit({ track, close }: EditorProps) {
   function audition(i: number) {
     clearTimeout(preview.current);
     noteOff(id);
-    noteOn(id, sliced ? padPitch(p, i) : p.root, performanceState().velocity, track.id);
+    noteOn(
+      id,
+      sliced ? padPitch(p, i) : p.root,
+      performanceState().velocity,
+      track.id,
+      'local',
+      undefined,
+      p.mode === 'zones' ? i : undefined,
+    );
     preview.current = setTimeout(() => noteOff(id), 550);
   }
   const tuning = info?.hz ? 69 + 12 * Math.log2(info.hz / 440) : undefined;
@@ -194,7 +212,7 @@ function SampleEdit({ track, close }: EditorProps) {
             onChange={(e) => editSample(track, { trigger: e.target.value as SamplerPatch['trigger'] })}
           >
             {Object.entries(triggers)
-              .filter(([k]) => sliced || k !== 'through')
+              .filter(([k]) => p.mode === 'slices' || k !== 'through')
               .map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}

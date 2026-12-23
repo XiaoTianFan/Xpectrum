@@ -43,7 +43,7 @@ export function SampleMap({
 }) {
   const { sampler: p, sample: s } = track.instrument;
   const pcm = useMemo(() => PcmAudio.fromChannels(s.planes, s.rate), [s]);
-  const sliced = p.mode === 'slices',
+  const sliced = p.mode !== 'keys',
     looping = p.loop !== 'off' && p.trigger === 'gate' && !sliced;
   const [tool, pick] = useState<'edit' | 'pan' | 'cut'>('edit');
   const [view, setView] = useState<View>({ left: 0, length: s.frames });

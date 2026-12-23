@@ -7,7 +7,8 @@ import { maxSampleSeconds } from '../../lib/console/sampler';
 import { history, useConsole, session } from '../../lib/console/session';
 import { decodeMediaFile } from '../../lib/importAudio';
 import { captureSample, type SampleInput } from '../../lib/console/sampleImport';
-import { factorySample, sampleNames, type FactorySample } from '../../lib/console/sampleBank';
+import { loadSound } from '../../lib/console/sampleJobs';
+import { sampleNames, type FactorySample } from '../../lib/console/sampleBank';
 import { replaceSample } from './samplerEdit';
 import { NumericEntry } from './Controls';
 import { SamplePreset } from './SamplerDevice';
@@ -172,7 +173,9 @@ export function SamplerSource({ track }: { track: Track }) {
         if (!which) return;
         const [kind, id] = which.split(':');
         if (kind === 'factory') {
-          const { sample, sampler } = factorySample(id as FactorySample);
+          setMessage('Preparing instrument…');
+          const { sample, sampler } = await loadSound(id as FactorySample, signal);
+          signal.throwIfAborted();
           replaceSample(track, sample, sampler);
           return;
         }

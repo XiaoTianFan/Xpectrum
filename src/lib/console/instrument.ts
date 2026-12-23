@@ -20,6 +20,7 @@ export type MidiGesture = {
   pitch: number;
   velocity: number;
   channel?: number;
+  auditionCut?: number;
   bend?: number;
   modulation?: number;
 };

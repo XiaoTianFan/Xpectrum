@@ -8,6 +8,7 @@ export const sampleNames = {
   glass: 'Glass mallet',
   string: 'Nylon pluck',
   reed: 'Reed organ',
+  tines: 'Layered tines',
   kit: 'Pocket drums',
   break: 'Pocket break',
 };
@@ -15,7 +16,30 @@ export type FactorySample = keyof typeof sampleNames;
 const cache = new Map<FactorySample, SampleSource>();
 const rate = 32000;
 const c4 = 261.6255653;
+// A factory multisample made from five pitched strikes, each recorded
+// twice with a different hammer and pickup response.
+const pitches = [40, 47, 54, 61, 68].flatMap((root) => [root, root]);
+function tines() {
+  const length = Math.floor(rate * 1.45);
+  const x = new Float32Array(pitches.length * length);
+  for (let i = 0; i < pitches.length; i++) {
+    const hz = 440 * 2 ** ((pitches[i] - 69) / 12);
+    const hard = !!(i % 2);
+    for (let j = 0; j < length; j++) {
+      const t = j / rate,
+        a = 2 * Math.PI * hz * t;
+      const env = Math.min(1, j / (hard ? 22 : 64)) * Math.min(1, (length - j) / (rate * 0.115));
+      const bend = (hard ? 0.21 : 0.065) * Math.exp(-6 * t) * Math.sin(2 * a);
+      const body = 0.53 * Math.exp(-(1.65 + hz * 0.001) * t) * Math.sin(a + bend);
+      const bell = (hard ? 0.2 : 0.052) * Math.exp(-6 * t) * Math.sin(a * 4.004);
+      const hammer = (hard ? 0.12 : 0.032) * Math.exp(-17 * t) * Math.sin(a * (hard ? 7.23 : 6.64));
+      x[i * length + j] = env * (body + bell + hammer);
+    }
+  }
+  return makeSample(sampleNames.tines, rate, [x]);
+}
 function instrument(which: FactorySample) {
+  if (which === 'tines') return tines();
   const rng = randomSequence(4271);
   const notes = which === 'kit' || which === 'break';
   const frames = notes ? rate * 2 : rate * 1.6;
@@ -88,14 +112,23 @@ function instrument(which: FactorySample) {
     }
   return makeSample(sampleNames[which], rate, [x]);
 }
-export function factorySample(which: FactorySample): { sample: SampleSource; sampler: SamplerPatch } {
+export const hasFactorySample = (which: FactorySample) => cache.has(which);
+export function factorySample(
+  which: FactorySample,
+  prepared?: SampleSource,
+): { sample: SampleSource; sampler: SamplerPatch } {
   let sample = cache.get(which);
   if (!sample) {
-    sample = instrument(which);
+    sample = prepared ?? instrument(which);
     cache.set(which, sample);
   }
   const sampler = samplerPreset(which === 'kit' ? 'kit' : which === 'break' ? 'chops' : 'clean', sample);
-  if (which === 'kit' || which === 'break') {
+  if (which === 'tines') {
+    sampler.mode = 'zones';
+    sampler.preset = 'mapped';
+    sampler.release = 285;
+    sampler.slices = pitches.map((root, i) => ({ ...sliceAt((i * sample.frames) / pitches.length), root }));
+  } else if (which === 'kit' || which === 'break') {
     const count = which === 'kit' ? 8 : 16;
     sampler.slices = Array.from({ length: count }, (_, i) => ({
       ...sliceAt(Math.floor((i * sample.frames) / count)),

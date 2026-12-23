@@ -5,10 +5,23 @@ import { archive, readArchive, mixerTemplate, validateSessionHeader } from './pr
 import { PcmAudio } from '../dsp/pcm';
 import { captureSample } from './sampleImport';
 import { newProject, newTrack, changeTrack, newClip } from './model';
-import { samplerPreset, sliceAt, sampleRange, padIndex, padPitch, type SamplerPatch } from './sampler';
+import {
+  keyTable,
+  keyLayer,
+  keyGroups,
+  samplerPreset,
+  sliceAt,
+  sampleRange,
+  padIndex,
+  padPitch,
+  type SamplerPatch,
+} from './sampler';
 import { Sampler } from './samplerEngine';
 import { makeSample } from './sampleData';
-import { inspectSample, sampleCuts, cutDefaults } from './sampleAnalysis';
+import { spliceItems } from './arrayEdit';
+import { factorySample } from './sampleBank';
+import { slicePattern, phraseDefault, originalPhrase } from './slicePhrase';
+import { inspectTuning, inspectSample, sampleCuts, cutDefaults } from './sampleAnalysis';
 import { buildPlan, mergeChanges, planChanges, revisionOf } from './graph';
 import { Mixer } from './render';
 import { automationParameters } from './automation';
@@ -275,4 +288,125 @@ test('sampler imports a copy of the trimmed session clip before inserts with cor
   }
   assert.deepEqual(mono, sine(311));
   await assert.rejects(() => captureSample({ name: 'test', pcm }, 0.3, 0.01, signal, () => {}), /inside the audio/);
+});
+
+test('zones assign the nearest root, detect detuned strikes and ignore unpitched cuts', () => {
+  const { sample: s, sampler: p } = factorySample('tines');
+  const roots = inspectTuning(s.planes, s.rate, [...p.slices.map((v) => v.frame), p.end]);
+  assert.deepEqual(
+    roots.map((v) => v.root),
+    p.slices.map((v) => v.root),
+  );
+  for (const v of roots) assert.ok(Math.abs(v.correction) <= 0.5);
+  const groups = keyGroups(p);
+  assert.deepEqual(
+    groups.map((g) => [g.low, g.high]),
+    [
+      [0, 43],
+      [44, 50],
+      [51, 57],
+      [58, 64],
+      [65, 127],
+    ],
+  );
+  const notes = originalPhrase(p, s);
+  const seq = slicePattern(p, { ...phraseDefault, count: notes.length });
+  const table = keyTable(p);
+  notes.forEach((n, i) => {
+    assert.equal(keyLayer(table[n.pitch], n.velocity), i);
+    assert.equal(keyLayer(table[n.pitch], seq.steps[i][0].velocity), i);
+  });
+  for (const sr of [8000, 44100, 48000, 96000]) {
+    const f = 440 * 2 ** (0.176 / 12);
+    const x = sine(f, 0.2, sr);
+    const mono = new Float32Array(x.length * 2);
+    mono.set(x, x.length);
+    const [silence, voice] = inspectTuning([new Float32Array(mono.length), mono], sr, [0, x.length, 2 * x.length]);
+    assert.equal(silence, null);
+    assert.equal(voice.root, 69);
+    assert.ok(Math.abs(voice.correction + 17.6) < 0.2);
+  }
+});
+test('sampler velocity layers, repeated takes and live audition agree across seek and project round trip', async () => {
+  const source = makeSample('Two strikes', rate, [
+    Float32Array.from({ length: 2 * n }, (_, i) => (i < n ? 0.25 : -0.35)),
+  ]);
+  const first = { ...note(60, 0.05), start: 0 },
+    second = { ...note(60, 0.05), start: 0.1 };
+  const setup: Partial<SamplerPatch> = {
+    end: source.frames,
+    mode: 'zones',
+    slices: [0, n].map((frame) => ({ ...sliceAt(frame), root: 60 })),
+    layers: 'cycle',
+  };
+  const i = instrument(setup, [second, first], source);
+  const [full] = render(i, 2 * n);
+  assert.ok(full[45] > 0 && full[45 + n] < 0);
+  assert.deepEqual(render(i, 100, n + 140)[0], full.slice(n + 140, n + 240));
+  const sampler = new Sampler(rate);
+  sampler.configure(i);
+  const hit = (auditionCut?: number) => {
+    const l = new Float64Array(128),
+      r = new Float64Array(128);
+    sampler.play({ type: 'panic', pitch: 0, velocity: 0, id: 'p' });
+    sampler.play({ type: 'on', pitch: 60, velocity: 60, id: 'hit', auditionCut });
+    sampler.render(l, r, 3 * n, 128);
+    return l[127];
+  };
+  assert.ok(hit() > 0);
+  assert.ok(hit(0) > 0);
+  assert.ok(hit() < 0);
+  assert.ok(hit() > 0);
+  const soft = instrument(
+    { ...setup, layers: 'velocity' },
+    [
+      { ...first, velocity: 64 },
+      { ...second, velocity: 65 },
+    ],
+    source,
+  );
+  assert.deepEqual(render(soft, n * 2, 0, 93)[0], full);
+  const p = newProject(),
+    t = newTrack('instrument', 1);
+  t.instrument = i;
+  p.tracks.unshift(t);
+  const file = await archive(p, new Map(), 'Layered', signal, () => {});
+  const { project } = await readArchive(file, signal, () => {});
+  assert.deepEqual(render(project.tracks[0].instrument, n * 2)[0], full);
+});
+
+test('incremental sampler edits are sample-identical to sorting and scheduling from scratch', () => {
+  for (const layers of ['velocity', 'cycle'] as const) {
+    const { sample, sampler } = factorySample('tines');
+    const patch: Partial<SamplerPatch> = { ...sampler, layers, attack: 0, voices: 8, release: 30 };
+    let notes = Array.from({ length: 256 }, (_, i) => ({
+      ...note(38 + (i % 36), 0.1),
+      start: 0.4 * i,
+      velocity: 32 + (i % 80),
+    }));
+    const fast = new Sampler(rate);
+    fast.configure(instrument(patch, notes, sample));
+    const mid = 124;
+    for (const edit of [
+      { velocity: 127 },
+      { pitch: 65 },
+      { duration: 3.55 },
+      { start: notes[mid - 1].start },
+      { start: notes[mid - 2].start - 0.005 },
+      { start: notes[mid].start },
+      { duration: 0.1 },
+    ]) {
+      notes = spliceItems(notes, mid, mid + 1, [{ ...notes[mid], ...edit }]);
+      const state = instrument(patch, notes, sample);
+      fast.configure(state);
+      for (const base of [notes[mid].start + 0.04, notes[mid + 2].start + 0.13, notes[mid + 12].start + 0.012]) {
+        fast.seek();
+        const at = Math.round(base * rate);
+        const l = new Float64Array(128),
+          r = new Float64Array(128);
+        fast.render(l, r, at, 128);
+        assert.deepEqual([l, r], render(state, 128, at));
+      }
+    }
+  }
 });

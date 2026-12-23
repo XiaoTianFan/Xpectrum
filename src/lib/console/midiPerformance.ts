@@ -155,6 +155,7 @@ export function noteOn(
   selected: string,
   pedal = 'local',
   channel = localChannel,
+  auditionCut?: number,
 ) {
   if (!Number.isFinite(pitch) || !Number.isFinite(velocity) || velocity < 1 || pitch < 0 || pitch > 127) return;
   if (!onConsole(useStudio.getState()) || document.hidden) return;
@@ -194,10 +195,17 @@ export function noteOn(
     warning('MIDI expression storage is full. Continue on another instrument track.');
     return;
   }
-  const voices = chordVoices(event.pitch, event.velocity, t.midiDevices?.chords);
+  // Preview a specific layer without spreading it into a chord. A
+  // recorded performance always follows the actual MIDI routing.
+  if (draft) auditionCut = undefined;
+  const voices = chordVoices(
+    event.pitch,
+    event.velocity,
+    auditionCut === undefined ? t.midiDevices?.chords : undefined,
+  );
   const play = sound(
     track,
-    { ...event, ...voices[0], ...controls, channel, type: 'on' },
+    { ...event, ...voices[0], ...controls, channel, auditionCut, type: 'on' },
     draft
       ? (time) => {
           if (take !== draft) return;

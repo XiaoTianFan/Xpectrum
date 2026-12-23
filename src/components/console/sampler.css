@@ -94,6 +94,19 @@
 .sampler .sample-fields .utility-button {font-size:12px;line-height:1.1;height:auto}
 .sample-pads {padding:8px;display:grid;gap:6px}
 .sample-pad-title {justify-content:space-between}
+.zone-table {display:flex;align-items:end;gap:3px;overflow:auto;min-width:0;padding:2px 0;overscroll-behavior-x:contain}
+.zone-root {flex:1;min-width:max-content;text-align:center}
+.zone-root>span {font:11px/18px var(--font-mono,monospace);color:#575757;padding:0 5px}
+.zone-root>div {display:flex;align-items:center;gap:1px}
+.zone-root button {flex:1;min-width:45px;height:32px;background:#e5ebfc;color:var(--ink);border-radius:3px;font-weight:700;font-size:12px;touch-action:manipulation}
+.zone-root button[aria-pressed=true] {color:white;background:var(--ink)}
+.zone-root button small {opacity:.9;margin-left:6px}
+.sampler .sample-fields.zones {grid-template-columns:repeat(4,minmax(0,1fr))}
+@media(max-width:590px) {
+  .sampler .sample-fields.zones {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sampler .sample-pad-title .sample-switch {max-width:100%;flex-wrap:wrap}
+  .sampler .sample-pad-title .sample-switch button {padding-inline:6px}
+}
 .sample-pad-settings {display:grid;grid-template-columns:repeat(4, minmax(66px,1fr)) minmax(0,6fr);gap:6px;align-items:center}
 .slice-compose {display:grid;gap:6px;min-width:0}
 .pad-sequence {display:flex;gap:3px;flex-wrap:wrap}

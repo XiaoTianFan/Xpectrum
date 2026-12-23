@@ -1,7 +1,8 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { AudioLines, Cable, FilePlus, FolderOpen, GitMerge, Mic, Piano, Plus, Save } from 'lucide-react';
 import { insertTracks, useConsole } from '../../lib/console/session';
-import { factorySample, sampleNames, type FactorySample } from '../../lib/console/sampleBank';
+import { loadSound } from '../../lib/console/sampleJobs';
+import { sampleNames, type FactorySample } from '../../lib/console/sampleBank';
 import { instrumentPresets } from '../../lib/console/instrument';
 import { popup } from '../../lib/console/actions';
 import { adjust, desk, insertSource } from './desk';
@@ -49,17 +50,33 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
   const id = useId();
   const items = Array.from(library.values()).filter((t) => !t.print);
   const count = Number(amount);
-  const valid = Number.isInteger(count) && count >= 1 && count <= available;
+  const using = kind === 'instrument' && useSampler;
+  const [prepared, ready] = useState<{ which: FactorySample; sound: Awaited<ReturnType<typeof loadSound>> }>();
+  const [failed, error] = useState('');
+  useEffect(() => {
+    error('');
+    if (!using || prepared?.which === sample) return;
+    const job = new AbortController();
+    loadSound(sample, job.signal)
+      .then((sound) => {
+        if (!job.signal.aborted) ready({ which: sample, sound });
+      })
+      .catch((e) => {
+        if (!job.signal.aborted) error(e instanceof Error ? e.message : 'Unable to prepare sample.');
+      });
+    return () => job.abort();
+  }, [using, sample, prepared]);
+  const preparing = using && prepared?.which !== sample;
+  const valid = !preparing && Number.isInteger(count) && count >= 1 && count <= available;
   const make = () => {
     if (!valid) return;
-    const using = kind === 'instrument' && useSampler;
     const tracks = insertTracks(
       kind,
       count,
       channels,
       name,
       using ? undefined : preset,
-      using ? factorySample(sample) : undefined,
+      using ? prepared.sound : undefined,
     );
     if (!tracks.length) return;
     const piano = kind === 'instrument';
@@ -148,7 +165,12 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
                 </option>
               ))}
             </select>
-            <span className="studio-note">Open Sampler to replace this sound with a session clip or a local file.</span>
+            <span className="studio-note" role="status">
+              {failed ||
+                (preparing
+                  ? 'Preparing instrument…'
+                  : 'Open Sampler to replace this sound with a session clip or a local file.')}
+            </span>
           </label>
         )}
         {kind === 'instrument' && !useSampler && (

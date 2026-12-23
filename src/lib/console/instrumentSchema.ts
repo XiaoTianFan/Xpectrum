@@ -6,6 +6,7 @@ import {
   triggers,
   loops,
   mappings,
+  layering,
   filters,
   maxSampleSeconds,
   sliceLimit,
@@ -69,6 +70,7 @@ const sampler = z
     trigger: keys(triggers),
     loop: keys(loops),
     mapping: keys(mappings),
+    layers: keys(layering).optional(),
     filter: keys(filters),
     reverse: z.boolean(),
     voices: z.int().min(1).max(32),
@@ -85,6 +87,8 @@ const sampler = z
       .array(
         z.object({
           frame,
+          root: z.int().min(0).max(127).optional(),
+          correction: z.number().min(-100).max(100).optional(),
           tune: z.number().min(-24).max(24),
           gain: z.number().min(-60).max(18),
           pan: z.number().min(-100).max(100),

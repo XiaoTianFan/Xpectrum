@@ -20,6 +20,9 @@ export class SamplerVoice {
   tailL = 0;
   tailR = 0;
   private zone: Zone;
+  get cut() {
+    return this.zone.index;
+  }
   private reader = new SampleReader();
   private velocity = 0;
   private pos = 0;
@@ -105,7 +108,7 @@ export class SamplerVoice {
     this.expr = expr;
     this.nextExpr = 0;
     this.glide =
-      p.mode === 'keys' && p.glide && p.voices === 1 && previous >= 0 ? (previous - pitch) * p.tracking * 0.01 : 0;
+      p.mode !== 'slices' && p.glide && p.voices === 1 && previous >= 0 ? (previous - pitch) * p.tracking * 0.01 : 0;
     this.phase = ((age * p.rate) / this.rate) % 1;
     this.dir = 1;
     this.tailL = this.tailR = this.s1 = this.s2 = this.t1 = this.t2 = 0;
@@ -198,7 +201,8 @@ export class SamplerVoice {
     const osc = p.vibrato || p.tremolo || p.sweep || this.modulation ? Math.sin(tau * this.phase) : 0;
     const offset = this.glide && p.glide ? this.glide * Math.max(0, 1 - this.age / (p.glide * 0.001 * this.rate)) : 0;
     const pitch =
-      (r ? r.tune : (this.pitch - p.root) * p.tracking * 0.01) +
+      z.adjustment +
+      (p.mode === 'slices' ? 0 : (this.pitch - (r ? z.root : p.root)) * p.tracking * 0.01) +
       p.tune +
       p.fine * 0.01 +
       this.bend +

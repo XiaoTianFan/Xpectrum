@@ -11,6 +11,54 @@ export type SampleAnalysis = {
   onsets: { frame: number; score: number }[];
   hz?: number;
 };
+// A short hammer or a detuned partial can bias the period estimate.
+// Refine it using the phase advance of the fundamental in two shifted
+// Hann windows. A weak fundamental or inconsistent phase falls back to
+// the time-domain estimate rather than inferring a missing component.
+function refinePitch(input: Float32Array, first: number, end: number, rate: number, strong: number, hz: number) {
+  const period = rate / hz;
+  const stride = Math.min(Math.floor(0.03 * rate), Math.ceil(4 * period));
+  const length = Math.min(Math.ceil(0.1 * rate), Math.ceil(Math.max(8 * period, 0.048 * rate)), end - first - stride);
+  if (length < 5 * period) return hz;
+  const start = Math.min(end - length - stride, strong + Math.round(0.036 * rate));
+  const phase = (2 * Math.PI * hz) / rate;
+  const cos = Math.cos(phase),
+    sin = Math.sin(phase);
+  const hann = (2 * Math.PI) / (length - 1),
+    wc = Math.cos(hann),
+    ws = Math.sin(hann);
+  let c = 1,
+    s = 0,
+    u = 1,
+    v = 0;
+  let ax = 0,
+    ay = 0,
+    bx = 0,
+    by = 0,
+    total = 0;
+  for (let i = 0; i < length; i++) {
+    const w = 1 - u;
+    const a = input[start + i] * w,
+      b = input[start + i + stride] * w;
+    ax += a * c;
+    ay -= a * s;
+    bx += b * c;
+    by -= b * s;
+    total += a * a + b * b;
+    const x = c * cos - s * sin,
+      y = u * wc - v * ws;
+    s = s * cos + c * sin;
+    c = x;
+    v = v * wc + u * ws;
+    u = y;
+  }
+  if (total < 1e-10 || Math.min(ax * ax + ay * ay, bx * bx + by * by) < length * total * 0.004) return hz;
+  const angle = Math.atan2(ax * by - ay * bx, ax * bx + ay * by);
+  const offset = (angle - phase * stride) / (2 * Math.PI);
+  const refined = hz + ((offset - Math.round(offset)) * rate) / stride;
+  return Math.abs(refined - hz) < 0.018 * hz ? refined : hz;
+}
+
 // Cumulative mean normalized difference with parabolic refinement. Require
 // agreement across multiple high-energy windows to avoid naming noise.
 function pitch(input: Float32Array, start: number, end: number, rate: number, strong: number) {
@@ -72,7 +120,39 @@ function pitch(input: Float32Array, start: number, end: number, rate: number, st
   if (candidates.length < 3) return;
   candidates.sort((a, b) => a - b);
   const median = candidates[Math.floor(candidates.length / 2)];
-  if (candidates.filter((c) => Math.abs(Math.log2(c / median)) < 0.035).length >= 3) return median;
+  if (candidates.filter((c) => Math.abs(Math.log2(c / median)) < 0.035).length >= 3)
+    return refinePitch(input, start, end, rate, strong, median);
+}
+
+// Search each cut independently. Strongest short-time energy locates
+// the pitched attack even if a cut begins with silence or only one
+// channel carries the note. Skip noise and leave manual roots intact.
+export function inspectTuning(planes: Float32Array[], rate: number, edges: number[]) {
+  const window = Math.round(rate * 0.012);
+  return edges.slice(0, -1).map((first, i) => {
+    const end = edges[i + 1];
+    let energy = 1e-9,
+      strong = first,
+      signal: Float32Array;
+    for (const plane of planes) {
+      for (let j = first; j < end; j += window) {
+        const stop = Math.min(j + window, end);
+        let sum = 0;
+        for (let k = j; k < stop; k++) sum += plane[k] * plane[k];
+        if (sum > energy) {
+          strong = j;
+          signal = plane;
+          energy = sum;
+        }
+      }
+    }
+    const hz = signal && pitch(signal, first, end, rate, strong);
+    if (!hz) return null;
+    const key = 69 + 12 * Math.log2(hz / 440);
+    if (key < 0 || key > 127) return null;
+    const root = Math.round(key);
+    return { root, correction: Math.round((root - key) * 1000) / 10 || 0 };
+  });
 }
 
 export function inspectSample(planes: Float32Array[], rate: number, start: number, end: number): SampleAnalysis {

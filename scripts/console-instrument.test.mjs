@@ -680,3 +680,41 @@ test('Sampler pads play live, keep a local WAV on reload and render the identica
   assert.deepEqual((await save()).track.instrument, track.instrument);
   assert.ok(before.equals(await render()));
 });
+
+test('Sampler zones learn five pitched roots with two layers each, audition and print the map', async (t) => {
+  const { page, action, save } = await instrument(t, false, 'sampler');
+  await action('Inserts');
+  await action('Open Sampler');
+  const panel = page.locator('dialog.sampler');
+  const choose = (name, value) => panel.getByRole('combobox', { name, exact: true }).selectOption(value);
+  const hit = (name) => panel.getByRole('button', { name, exact: true }).click();
+  await choose('Sample source', 'factory:tines');
+  const zones = panel.locator('.zone-root');
+  await zones.first().waitFor();
+  assert.equal(await zones.count(), 5);
+  await hit('Next slice');
+  await choose('Slice root', '51');
+  assert.equal(await zones.count(), 6);
+  await choose('Same key', 'cycle');
+  await hit('Learn roots');
+  await panel.getByText('Tuned 10 of 10').waitFor();
+  assert.equal(await zones.count(), 5);
+  await zones.locator('button').nth(5).click();
+  await panel.locator('.sample-heads path[d^=M]').waitFor({ state: 'attached' });
+  await page.waitForFunction(() => window.loudest > 0.001);
+  assert.equal(await panel.getByLabel('Slice root').inputValue(), '54');
+  await hit('Make pattern');
+  await hit('Place original timing in piano roll');
+  await hit('Close');
+  const { track, file } = await save();
+  assert.equal(track.instrument.sampler.layers, 'cycle');
+  assert.equal(track.instrument.sample.name, 'Layered tines');
+  assert.equal(track.instrument.notes.length, 10);
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await action('Console');
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({ name: 'Layers.xpectrum', mimeType: 'application/octet-stream', buffer: file });
+  await page.locator('.midi-clip').waitFor();
+  assert.deepEqual((await save()).track.instrument, track.instrument);
+});

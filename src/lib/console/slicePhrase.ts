@@ -1,5 +1,5 @@
 import { sequenceDefault, type Sequencer, type Step } from './midiDevices';
-import { padPitch, sliceEnd, type SamplerPatch, type SampleSource } from './sampler';
+import { keyGroups, padPitch, sliceEnd, type SamplerPatch, type SampleSource } from './sampler';
 import { clamp } from './model';
 import { randomSequence } from './tonality';
 import type { MidiNote } from './instrument';
@@ -32,12 +32,28 @@ export const phraseDefault: SlicePhrase = {
   swing: 0,
   seed: 2759,
 };
+// A velocity-split map must place each cut inside its own velocity
+// bracket. Use the pattern's accent within the bracket.
+function velocityFor(p: SamplerPatch) {
+  const scale = new Float64Array(p.slices.length);
+  const floor = new Float64Array(p.slices.length);
+  if (p.mode === 'zones' && p.layers !== 'cycle')
+    for (const group of keyGroups(p)) {
+      group.cuts.forEach((cut, i) => {
+        const n = group.cuts.length;
+        floor[cut] = Math.ceil((i * 127) / n);
+        scale[cut] = (Math.ceil(((i + 1) * 127) / n) - floor[cut]) / 127;
+      });
+    }
+  return (n: number, v: number) => (scale[n] ? floor[n] + Math.ceil(v * scale[n]) : v);
+}
 export function slicePattern(p: SamplerPatch, settings: SlicePhrase): Sequencer {
   const { count, division, repeats, order, fill, seed, start, swing } = settings;
   const slots = p.slices.length,
     rng = randomSequence(seed);
   const ids = p.slices.map((_, i) => i);
   const steps: Step[][] = [];
+  const chooseVelocity = velocityFor(p);
   let last = -1;
   for (let i = 0; i < count; i++) {
     const index = i % slots;
@@ -61,17 +77,18 @@ export function slicePattern(p: SamplerPatch, settings: SlicePhrase): Sequencer 
     }
     const velocity =
       order === 'pulse' || order === 'scatter' ? clamp(Math.round((i % 4 ? 81 : 100) + rng() * 18), 1, 127) : 108;
-    steps.push([{ pitch: padPitch(p, n), velocity, chance: 100, length: 1 }]);
+    steps.push([{ pitch: padPitch(p, n), velocity: chooseVelocity(n, velocity), chance: 100, length: 1 }]);
   }
   return { ...sequenceDefault, count, division, repeats, steps, gate: 100, seed, start, swing };
 }
 // Preserve a performance's own uneven timing and the silence between
 // attacks without imposing the step editor's quantization.
 export function originalPhrase(p: SamplerPatch, s: SampleSource, at = 0): MidiNote[] {
+  const chooseVelocity = velocityFor(p);
   return p.slices.map((zone, i) => ({
     id: crypto.randomUUID(),
     pitch: padPitch(p, i),
-    velocity: 127,
+    velocity: chooseVelocity(i, 127),
     start: at + (zone.frame - p.start) / s.rate,
     duration: (sliceEnd(p, i) - zone.frame) / s.rate,
   }));
