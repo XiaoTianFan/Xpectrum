@@ -1,4 +1,5 @@
 import type { InstrumentCurves, InstrumentState, MidiGesture, MidiNote } from './instrument';
+import { SampleMotion } from './samplerTravel';
 import { changedSpan } from './arrayEdit';
 import { valueAt, type Point } from './model';
 import {
@@ -39,6 +40,7 @@ export class Sampler {
   }
   private voices: SamplerVoice[];
   private lanes: Lane[] = [];
+  private motion = new SampleMotion();
   private prior = -1;
   private tailL = 0;
   private tailR = 0;
@@ -78,6 +80,7 @@ export class Sampler {
     this.source = sample;
     this.lanes.length = 0;
     for (const { id, key } of samplerParameters) if (curves[id]?.length) this.lanes.push({ key, points: curves[id] });
+    this.motion.configure(this.patch, this.lanes);
     if (positions || remap)
       this.maps = this.keys
         ? sampler.slices.map((_, i) => noteRange(sampler, 0, i))
@@ -211,6 +214,7 @@ export class Sampler {
     note?: MidiNote,
     live?: MidiGesture,
     layer?: number,
+    glideFrom = -1,
   ) {
     const index = this.keys
       ? (layer ?? live?.auditionCut ?? keyLayer(this.keys[pitch], velocity, this.liveTurns))
@@ -227,9 +231,23 @@ export class Sampler {
         if (!group) break;
       } else if (slot.active && v.priority() > slot.priority()) slot = v;
     }
-    const previous = slot.active ? this.prior : -1;
+    const previous = slot.active ? this.prior : glideFrom;
     if (slot.active) this.steal(slot);
-    slot.begin(this.source, this.patch, zone, id, pitch, velocity, hold, age, previous, start, note?.expression, live);
+    slot.begin(
+      this.source,
+      this.patch,
+      zone,
+      id,
+      pitch,
+      velocity,
+      hold,
+      age,
+      previous,
+      start,
+      note?.expression,
+      live,
+      this.motion,
+    );
     this.prior = pitch;
   }
   private automate(time: number) {
@@ -243,7 +261,10 @@ export class Sampler {
   }
   private position(time: number) {
     for (const v of this.voices) if (v.active && !v.live) v.stop();
-    if (this.lanes.length) this.automate(time);
+    if (this.lanes.length) {
+      this.automate(time);
+      this.motion.anchor(this.patch);
+    }
     let low = 0,
       high = this.events.length;
     while (low < high) {
@@ -275,14 +296,38 @@ export class Sampler {
         const root = this.keys ? pad.root : p.root;
         const shift = p.mode === 'slices' ? 0 : (e.note.pitch - root) * p.tracking * 0.01;
         const speed = playbackStep(pad.adjustment + shift + p.tune + p.fine * 0.01);
-        if (age >= length / speed) continue;
+        // A slower bend, glide or an earlier negative LFO excursion
+        // may keep a one-shot alive past its nominal duration.
+        if (
+          age >= length * 16 ||
+          (age >= length / speed && !e.note.expression?.length && !p.vibrato && !p.glide && !this.motion.active)
+        )
+          continue;
       }
       this.pending[n++] = i;
     }
     while (n) {
-      const e = this.events[this.pending[--n]],
+      const i = this.pending[--n],
+        e = this.events[i],
         note = e.note;
-      this.trigger(note.id, note.pitch, note.velocity, e.hold, time - e.at, note.start, note, undefined, e.layer);
+      let previous = -1;
+      if (p.voices === 1 && i && (p.glide || this.motion.active)) {
+        const prev = this.events[i - 1];
+        if (p.trigger !== 'gate' || prev.at + prev.hold + p.release * 0.001 * this.rate > e.at)
+          previous = prev.note.pitch;
+      }
+      this.trigger(
+        note.id,
+        note.pitch,
+        note.velocity,
+        e.hold,
+        time - e.at,
+        note.start,
+        note,
+        undefined,
+        e.layer,
+        previous,
+      );
     }
   }
   render(left: Float64Array, right: Float64Array, time: number, n: number) {

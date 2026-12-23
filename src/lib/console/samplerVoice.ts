@@ -2,9 +2,10 @@ import type { Expression, MidiGesture } from './instrument';
 import { clamp } from './model';
 import { noteRange, playbackStep, type SampleSource, type SamplerPatch } from './sampler';
 import { SampleReader } from './sampleReader';
+import { tick, travel, type SampleMotion } from './samplerTravel';
 
 export type Zone = ReturnType<typeof noteRange>;
-const tick = 32;
+
 const tau = 2 * Math.PI;
 // A sampler voice traverses its own half-open region. In reverse it
 // traverses the same logical coordinates with a mirrored read pointer.
@@ -93,6 +94,7 @@ export class SamplerVoice {
     start: number,
     expr?: Expression[],
     live?: MidiGesture,
+    motion?: SampleMotion,
   ) {
     this.active = true;
     this.live = !!live;
@@ -107,27 +109,54 @@ export class SamplerVoice {
     this.modulation = (live?.modulation ?? 0) / 127;
     this.expr = expr;
     this.nextExpr = 0;
+    const frame = age > 0 ? Math.round(start * this.rate + 1e-5) : 0;
+    const initial = age > 0 && motion?.active ? motion.at(frame, this.rate) : p;
     this.glide =
-      p.mode !== 'slices' && p.glide && p.voices === 1 && previous >= 0 ? (previous - pitch) * p.tracking * 0.01 : 0;
+      p.mode !== 'slices' && initial.glide && p.voices === 1 && previous >= 0
+        ? (previous - pitch) * initial.tracking * 0.01
+        : 0;
     this.phase = ((age * p.rate) / this.rate) % 1;
     this.dir = 1;
     this.tailL = this.tailR = this.s1 = this.s2 = this.t1 = this.t2 = 0;
     this.pos = 0;
     this.map(p, zone);
     const length = zone.end - zone.start;
-    let fraction = p.startMod * 0.01;
-    if (p.scatter) {
+    let fraction = initial.startMod * 0.01;
+    if (initial.scatter) {
       // Stable across an offline render, reload and printing to MIDI.
       let seed = (Math.round(start * 1000) ^ Math.imul(velocity * 131 + pitch, 0x21f0aaad)) >>> 0;
       seed = Math.imul(seed ^ (seed >>> 16), 0x735a2d97);
-      fraction += ((seed >>> 0) / 4294967296) * p.scatter * 0.01;
+      fraction += ((seed >>> 0) / 4294967296) * initial.scatter * 0.01;
     }
     this.pos = Math.min(fraction, 0.99) * Math.max(0, (this.loop ? this.hi : length) - 1);
     this.gain = 0;
     this.speed = 0;
-    this.prepare(s, p, true);
+    if (age > 0 && (expr?.length || p.vibrato || this.glide || motion?.active)) {
+      const { frames, since } = travel(
+        p,
+        zone,
+        pitch,
+        this.rate,
+        age,
+        this.hold,
+        hold,
+        this.glide,
+        expr,
+        motion,
+        frame,
+      );
+      this.age = age - since;
+      const atTick = motion?.active ? motion.at(frame + this.age, this.rate) : p;
+      this.prepare(s, atTick, true);
+      this.age = age;
+      this.countdown = Math.max(0, this.countdown - since);
+      this.gain += since * this.slope;
+      this.pos += (frames * s.rate) / this.rate;
+    } else {
+      this.prepare(s, p, true);
+      if (age > 0) this.pos += age * this.speed;
+    }
     if (age > 0) {
-      this.pos += age * this.speed;
       if (this.loop) this.wrap();
       if (this.pos >= length || age >= this.hold + p.release * 0.001 * this.rate) this.stop();
     }

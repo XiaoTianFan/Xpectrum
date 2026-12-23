@@ -64,3 +64,56 @@ for (const [sound, layers] of [
   });
 }
 console.table(results);
+
+// Navigate around 92 seconds into an already configured set of voices.
+// Measure reconstruction and reading one frame. The first 50 seeks
+// warm the runtime and the lane integral, then collect 120 results.
+const seeks = [];
+const r = 48000;
+
+const source = factorySample('tines');
+for (const k of ['none', 'expression', 'vibrato', 'tune', 'both', 'dense']) {
+  const notes = Array.from({ length: 24 }, (_, i) => ({
+    id: '' + i,
+    pitch: 40 + i,
+    velocity: 91,
+    start: i * 0.125,
+    duration: 160,
+    expression:
+      k === 'expression'
+        ? Array.from({ length: 16 }, (_, j) => ({ at: j / 16, bend: (j % 5) - 2, modulation: j * 6 }))
+        : undefined,
+  }));
+  const state = {
+    ...source,
+    sampler: { ...source.sampler, loop: 'forward', voices: 24, vibrato: ['vibrato', 'both'].includes(k) ? 110 : 0 },
+    notes,
+  };
+  const eng = new Sampler(r);
+  const curves = ['tune', 'both', 'dense'].includes(k)
+    ? {
+        'sampler.tune': Array.from({ length: k === 'dense' ? 4096 : 5 }, (_, i) => ({
+          time: (i * 160) / (k === 'dense' ? 4096 : 5),
+          value: 12 * Math.sin(i),
+        })),
+      }
+    : {};
+  eng.configure(state, curves);
+  const l = new Float64Array(128),
+    rr = new Float64Array(128);
+  const ms = [];
+  for (let i = 0; i < 170; i++) {
+    const at = Math.round(92 * r + i * 2013);
+    l.fill(0);
+    rr.fill(0);
+    const t = performance.now();
+    eng.seek();
+    eng.render(l, rr, at, 1);
+    if (i >= 50) ms.push(performance.now() - t);
+    assert.ok(Number.isFinite(l[0]) && Number.isFinite(rr[0]));
+  }
+  ms.sort((a, b) => a - b);
+  const quantile = (q) => +ms[Math.floor(ms.length * q)].toFixed(4);
+  seeks.push({ motion: k, voices: 24, medianMs: quantile(0.5), p95Ms: quantile(0.95), p99Ms: quantile(0.99) });
+}
+console.table(seeks);

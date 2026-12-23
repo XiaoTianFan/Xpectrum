@@ -410,3 +410,109 @@ test('incremental sampler edits are sample-identical to sorting and scheduling f
     }
   }
 });
+
+test('seeking a sampled one-shot follows its earlier bend and does not discard a slow attack', () => {
+  const state = instrument({ trigger: 'once' }, [
+    {
+      ...note(),
+      expression: [
+        { at: 0, bend: -12, modulation: 0 },
+        { at: 0.8, bend: 0, modulation: 0 },
+      ],
+    },
+  ]);
+  const expected = render(state, 6700)[0].slice(5301);
+  assert.ok(rms(expected) > 0.6);
+  assert.deepEqual(render(state, 1399, 5301)[0], expected);
+});
+
+test('seeking a loop follows its recorded bend, wheel and vibrato at the original control clock', () => {
+  for (const loop of ['forward', 'bounce'] as const) {
+    const state = instrument(
+      {
+        loop,
+        loopIn: 470,
+        loopOut: 2480,
+        crossfade: 4.2,
+        reverse: loop === 'forward',
+        vibrato: 96,
+        wheel: 199,
+        rate: 3.7,
+      },
+      [
+        {
+          ...note(64, 2),
+          expression: [
+            { at: 0.25512, bend: 2, modulation: 75 },
+            { at: 0.613, bend: -1.35, modulation: 127 },
+          ],
+        },
+      ],
+    );
+    const expected = render(state, 89000)[0];
+    for (const start of [301, 36000, 88501]) {
+      const other = render(state, 480, start, 57)[0];
+      const diff = rms(other.map((v, i) => v - expected[start + i]));
+      assert.ok(diff < 0.00001, loop + ' RMS error ' + diff);
+    }
+  }
+});
+
+test('seeking a sustained sampled note integrates monophonic glide and pitch automation', () => {
+  for (const vibrato of [0, 121]) {
+    const state = instrument({ loop: 'bounce', vibrato, glide: 330, voices: 1, loopIn: 100, loopOut: 4070 }, [
+      note(57, 1.5),
+      { ...note(60, 3.1), start: 0.056 },
+    ]);
+    for (const tune of [false, true]) {
+      const engine = new Sampler(rate);
+      engine.configure(
+        state,
+        tune
+          ? {
+              'sampler.tune': [
+                { time: 0, value: -7 },
+                { time: 0.67246, value: 14 },
+                { time: 1.0031, value: -3 },
+                { time: 2.57, value: 1 },
+              ],
+            }
+          : {},
+      );
+      const full = new Float64Array(143000);
+      engine.render(full, new Float64Array(full.length), 0, full.length);
+      for (const start of [8333, 72149, 130000]) {
+        const other = new Float64Array(1000);
+        engine.seek();
+        engine.render(other, new Float64Array(other.length), start, other.length);
+        const diff = rms(other.map((v, i) => v - full[start + i]));
+        assert.ok(diff < 0.00001, 'seek ' + start + ' automation ' + tune + ' RMS error ' + diff);
+      }
+    }
+  }
+});
+
+test('dense transpose automation can seek in the middle of ticks and updates after a ramp edit', () => {
+  const state = instrument({ loop: 'forward', crossfade: 2, loopIn: 112, loopOut: 4700 }, [
+    { ...note(63, 4), start: 0.0321 },
+    { ...note(58, 4), start: 0.1758 },
+  ]);
+  const engine = new Sampler(rate);
+  for (const size of [900, 322]) {
+    const points = Array.from({ length: size }, (_, i) => ({
+      time: (i * 3.91) / size,
+      value: 10 * Math.sin(i * 0.294),
+    }));
+    engine.configure(state, { 'sampler.tune': points });
+    engine.seek();
+    const full = new Float64Array(191000);
+    engine.render(full, new Float64Array(full.length), 0, full.length);
+    for (const start of [5123, 28135, 141133, 185981]) {
+      const other = new Float64Array(1900);
+      engine.seek();
+      engine.render(other, new Float64Array(other.length), start, other.length);
+      const diff = rms(other.map((v, i) => v - full[start + i]));
+      assert.ok(diff < 0.00001, 'seek ' + start + ' RMS error ' + diff);
+    }
+  }
+});
