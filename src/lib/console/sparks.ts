@@ -16,7 +16,7 @@ export function asPart(m: Melody, part: SparksOptions['part']): Melody {
 export function generateSparks(m: Melody, bpm: number, beats: number, prompt: readonly MidiNote[] = []): Melody {
   const { groove, accents, ...settings } = m;
   if (m.part === 'percussion')
-    return { ...settings, tokens: m.tokens.map(() => 0), groove: generateGroove(m, bpm, prompt) };
+    return { ...settings, tokens: m.tokens.map(() => 0), groove: generateGroove(m, bpm, prompt, beats) };
   if (m.part === 'bass') return { ...settings, ...generateBass(m, bpm, beats, prompt) };
   return { ...settings, tokens: generateMelody(m, bpm, beats, prompt) };
 }

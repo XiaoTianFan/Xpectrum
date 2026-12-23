@@ -95,6 +95,50 @@ test('Groove conditions, kit limits, velocity, feel, swing and clock scheduling 
     assert.equal(midiDevicesSchema.safeParse({ recorded: true, melody: { ...m, ...invalid } }).success, false);
   }
 });
+test('percussion keeps beat anchors, playable strokes and a valid session on every grid', () => {
+  const kit = { ...asPart(melodyDefault, 'percussion'), tokens: Array(64).fill(0), fill: 66, density: 4, anchor: 100 };
+  for (const beats of [3, 4, 5, 7]) {
+    for (const division of [1, 2, 3, 4, 6, 8]) {
+      const m = generateSparks({ ...kit, division }, tempo.bpm, beats);
+      assert.ok(midiDevicesSchema.safeParse({ recorded: true, melody: m }).success);
+      if (division > 4)
+        assert.equal(midiDevicesSchema.safeParse({ recorded: true, melody: { ...m, part: 'melody' } }).success, false);
+      for (let i = 0; i < m.groove.length; i++) {
+        const group = m.groove[i];
+        if (!(i % division)) {
+          const expected = ((i / division) % beats) % 2;
+          assert.ok(
+            group.some((h) => h.voice === expected),
+            [beats, division, i].join(' '),
+          );
+        }
+        assert.ok(group.filter((h) => h.voice !== 0).length <= 2);
+        assert.ok(group.filter((h) => h.voice >= 2 && h.voice <= 4).length <= 1);
+      }
+    }
+  }
+});
+test('percussion can isolate its timekeeper and soften or suppress ghost notes independently', () => {
+  const kit = { ...asPart(melodyDefault, 'percussion'), tokens: Array(64).fill(0), fill: 0, density: 4, anchor: 100 };
+  for (const cymbal of ['hats', 'ride', 'none'] as const) {
+    const m = create({ ...kit, cymbal, ghosts: 'off' });
+    const voices = new Set(m.groove.flat().map((h) => h.voice));
+    assert.equal(voices.has(4), cymbal === 'ride');
+    assert.equal(voices.has(2) || voices.has(3), cymbal === 'hats');
+    for (let i = 0; i < m.groove.length; i++)
+      assert.equal(
+        m.groove[i].some((h) => h.voice === 1),
+        i % 8 === 4,
+      );
+  }
+  const ghostEnergy = (ghosts: Melody['ghosts']) =>
+    create({ ...kit, ghosts })
+      .groove.flatMap((group, i) => (i % 8 === 4 ? [] : group))
+      .reduce((sum, h) => sum + (h.voice === 1 ? h.velocity : 0), 0);
+  assert.ok(ghostEnergy('light') > 0);
+  assert.ok(ghostEnergy('light') < ghostEnergy('natural'));
+  assert.ok(ghostEnergy('natural') < ghostEnergy('bold'));
+});
 test('Sparks stores all three parts including polyphonic velocity and timing in an offline project', async () => {
   const p = newProject();
   for (const part of Object.keys(parts) as (keyof typeof parts)[]) {

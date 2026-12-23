@@ -601,11 +601,18 @@ test('Sparks borrows chords, writes a bass part and prints the full drum perform
   await action('Percussion');
   await action('Use Studio kit');
   await dialog.getByLabel('Groove').selectOption('funk');
+  await dialog.getByLabel('Timekeeper').selectOption('ride');
+  await dialog.getByLabel('Ghost notes').selectOption('light');
+  await dialog.getByRole('combobox', { name: 'Rate', exact: true }).selectOption('6');
   await action('Done');
   const { track: drum } = await save();
   const m = drum.midiDevices.melody;
   assert.equal(drum.instrument.patch.preset, 'studio');
   assert.equal(m.part, 'percussion');
+  assert.equal(m.division, 6);
+  assert.equal(m.ghosts, 'light');
+  assert.equal(m.cymbal, 'ride');
+  assert.ok(m.groove.flat().every((h) => h.voice !== 2 && h.voice !== 3));
   assert.ok(m.groove.some((hits) => hits.length > 1));
   await action('Print MIDI to new track');
   await page.locator('.midi-board').waitFor();

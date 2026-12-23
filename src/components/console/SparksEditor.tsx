@@ -5,7 +5,15 @@ import { newInstrument, noteName, presetName } from '../../lib/console/instrumen
 import { clamp, type Track } from '../../lib/console/model';
 import { change, useConsole } from '../../lib/console/session';
 import type { Melody } from '../../lib/console/midiDevices';
-import { parts, bassStyles, drumStyles, contours, type SparksOptions } from '../../lib/console/sparksTypes';
+import {
+  parts,
+  bassStyles,
+  drumStyles,
+  cymbalChoices,
+  ghostLevels,
+  contours,
+  type SparksOptions,
+} from '../../lib/console/sparksTypes';
 import { asPart } from '../../lib/console/sparks';
 import { scalePitch } from '../../lib/console/tonality';
 import { editDevice, scaleTitles } from './midiDeviceEdit';
@@ -118,12 +126,26 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
           </select>
         </label>
         {drums ? (
-          <Choice
-            label="Groove"
-            options={drumStyles}
-            value={m.drumStyle ?? 'rock'}
-            update={(drumStyle) => generate({ drumStyle })}
-          />
+          <>
+            <Choice
+              label="Groove"
+              options={drumStyles}
+              value={m.drumStyle ?? 'rock'}
+              update={(drumStyle) => generate({ drumStyle })}
+            />
+            <Choice
+              label="Timekeeper"
+              options={cymbalChoices}
+              value={m.cymbal ?? 'auto'}
+              update={(cymbal) => generate({ cymbal })}
+            />
+            <Choice
+              label="Ghost notes"
+              options={ghostLevels}
+              value={m.ghosts ?? 'natural'}
+              update={(ghosts) => generate({ ghosts })}
+            />
+          </>
         ) : (
           <>
             <label>

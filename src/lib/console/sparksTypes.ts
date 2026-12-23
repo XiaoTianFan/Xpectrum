@@ -8,6 +8,8 @@ export const drumStyles = {
   jazz: 'Jazz',
   latin: 'Latin & Afro',
 };
+export const cymbalChoices = { auto: 'Auto', hats: 'Hi-hats', ride: 'Ride', none: 'None' };
+export const ghostLevels = { off: 'Off', light: 'Light', natural: 'Natural', bold: 'Accented' };
 export const bassStyles = { anchor: 'Foundation', walk: 'Walking', octave: 'Octaves', funk: 'Syncopated' };
 export const contours = { free: 'Natural', rise: 'Rising', fall: 'Falling', arch: 'Arch', wave: 'Waves' };
 export const drumNames = ['Kick', 'Snare', 'Closed hat', 'Open hat', 'Ride', 'Crash', 'Low tom', 'High tom'];
@@ -25,6 +27,8 @@ export type SparksOptions = {
   passing?: number;
   leaps?: number;
   syncopation?: number;
+  cymbal?: keyof typeof cymbalChoices;
+  ghosts?: keyof typeof ghostLevels;
   drumStyle?: keyof typeof drumStyles;
   anchor?: number;
   fill?: number;

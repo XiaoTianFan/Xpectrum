@@ -49,7 +49,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             onChange={(e) => change({ division: +e.target.value }, undefined, unit === 'melody')}
           >
             {Object.entries(grids)
-              .filter(([k]) => unit === 'sequence' || +k <= 4)
+              .filter(([k]) => unit === 'sequence' || fixedKit || +k <= 4)
               .map(([k, v]) => (
                 <option key={k} value={k}>
                   {v}
