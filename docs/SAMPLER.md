@@ -41,6 +41,8 @@ The four sound sections control pitch and level, amplitude envelope, resonant fi
 
 ## Implementation and references
 
+[Root detection](../src/lib/console/samplePitch.ts) uses a normalized period estimate and checks whether the frequency peaks support the same harmonic series. It can recover high notes and a weak fundamental. A second window and a periodicity check guard against assigning noise to a key. Use one note per zone for best results. Chords, heavy vibrato and instruments with strong octave stops can still give ambiguous roots. Check the assignments by ear or load note names from filenames.
+
 The [audio reader](../src/lib/console/sampleReader.ts) uses shared windowed-sinc tables and prefiltered source levels. It switches to full-rate filtering near a trim boundary to avoid leaking the next slice into a hit. [Sample analysis](../src/lib/console/sampleAnalysis.ts) and bank preparation run outside the audio callback. The same voices handle stopped keyboard monitoring, playback and mixdown.
 
 Design references include [Ableton Live’s instrument reference](https://www.ableton.com/en/live-manual/12/live-instrument-reference/), [Serato Sample](https://serato.com/sample), [Renoise waveform editing](https://tutorials.renoise.com/wiki/Sampler_Waveform), [SFZ mapping and performance controls](https://sfzformat.com/opcodes/) and [Essentia onset measures](https://essentia.upf.edu/reference/std_OnsetDetection.html).

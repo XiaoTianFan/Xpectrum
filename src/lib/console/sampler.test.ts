@@ -291,6 +291,46 @@ test('sampler imports a copy of the trimmed session clip before inserts with cor
   await assert.rejects(() => captureSample({ name: 'test', pcm }, 0.3, 0.01, signal, () => {}), /inside the audio/);
 });
 
+test('root learning covers the piano range and rejects colored noise and pitch sweeps', () => {
+  for (const sr of [8000, 22050, 44100, 48000, 96000]) {
+    for (const root of [21, 22, 23, 57, 74, 93, 96, 101, 105, 108]) {
+      const hz = 440 * 2 ** ((root - 69 + 0.119) / 12);
+      if (hz >= sr * 0.45) continue;
+      const x = sine(hz, 0.38, sr);
+      const hit = inspectTuning([x], sr, [0, x.length])[0];
+      assert.equal(hit?.root, root, sr + ' Hz, key ' + root);
+      assert.ok(Math.abs(hit.correction + 11.9) < 2);
+    }
+    const noise = new Float32Array(Math.ceil(sr * 0.3));
+    let seed = 505737;
+    for (let i = 1; i < noise.length; i++) {
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      noise[i] = 0.95 * noise[i - 1] + 0.05 * (seed / 2 ** 31 - 1);
+    }
+    const sweep = Float32Array.from(noise, (_, i) => Math.sin(2 * Math.PI * (i / sr) * (184 + (3500 * i) / sr)));
+    for (const x of [noise, sweep]) assert.equal(inspectTuning([x], sr, [0, x.length])[0], null);
+  }
+});
+test('root learning checks the harmonic series, including a missing first partial and a noisy attack', () => {
+  const sr = 44100;
+  const make = (root: number, overtones: number[], noisy = false) => {
+    const f = 440 * 2 ** ((root - 69) / 12);
+    let seed = 721865;
+    const input = Float32Array.from({ length: sr * 0.5 }, (_, i) => {
+      const phase = (2 * Math.PI * i * f) / sr;
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+      const attack = noisy && i < 0.135 * sr ? (seed / 2 ** 31 - 1) * 1.7 : 0;
+      return attack + overtones.reduce((v, a, j) => v + a * Math.sin(phase * (j + 1)), 0);
+    });
+    const hit = inspectTuning([input], sr, [0, input.length])[0];
+    assert.equal(hit?.root, root);
+    assert.ok(Math.abs(hit.correction) < 4);
+  };
+  make(38, [0, 0, 0.98, 0.26, 0, 0.18, 0, 0, 0.13, 0, 0.14]);
+  make(48, [0.24, 0.09, 1, 0, 0.11]);
+  make(43, [0.8, 0.24, 0.26, 0.1], true);
+  make(93, [0.65, 0.94, 0, 0.15]);
+});
 test('zones assign the nearest root, detect detuned strikes and ignore unpitched cuts', () => {
   const { sample: s, sampler: p } = factorySample('tines');
   const roots = inspectTuning(s.planes, s.rate, [...p.slices.map((v) => v.frame), p.end]);
