@@ -107,6 +107,35 @@ The timeline keeps track headers and mixer titles available as drop targets whil
 - The block budget at 48 kHz is 2.67 ms. In one full 32-track stress run with seven EQ bands, compression, swept delays, rooms, five automation curves per track and a reverb send, the mean was 1.10 ms and the 99th percentile was 3.47 ms. 106 of 6,750 blocks exceeded the budget on this shared host. Results depend on the processor and scheduling. These figures cannot guarantee uninterrupted playback on a particular device.
 - Rendering the same eight-channel example to 48 kHz float WAV after reordering strips and undoing a group change produced a byte-identical file to the earlier build. The example uses integer delay taps. Projects with fractional delays can sound different by design.
 
+## Sampler, MIDI devices and dense synth parts
+
+These measurements cover a separate set of sessions and machine loads. Compare within each row. An edit time, a render block and a browser paint measure different work.
+
+| Probe | Baseline | With optimization |
+| --- | ---: | ---: |
+| Edit one note with recorded input, sequence, generated melody and chords, Node 24 median | 11.63 ms | 0.40 ms |
+| Notes in that revision | 6,128 | 4 |
+| Same payload, UTF-8 JSON equivalent | 468,243 bytes | 519 bytes |
+| Edit one velocity in a 50,000-note sampler schedule, four banks or layer modes, Node median | 2.58–4.04 ms | 0.024–0.036 ms |
+| Seek into 24 sustained sample voices with automated pitch and vibrato, Node median | 2.88 ms | 0.11 ms |
+| Switch sampler pages above 4,096 timeline clips, Chromium median | 543 ms | 51 ms |
+
+The first three rows use the same pattern benchmark against [34d478a](https://github.com/XiaoTianFan/Xpectrum/commit/34d478a08d74536d02462662d1b061a353402b53) and this revision, with 12,000 input notes. Unchanged generated notes retain their identity, so an edit can send just the changed voicing. The sampler schedule compares a full rebuild with an incremental change inside the renderer. It excludes UI editing and transport. Seeking compares the original and revised sampler during development, with 92 seconds of pitch history. The UI test measured the delay from changing tabs until the second animation frame before and after paging source lists and batching dense waveform drawing.
+
+### Cost of playing dense instrument tracks
+
+After 540 ms of inactivity, a worker can render complete dry synth parts if the estimated load is at least 20 voices and they fit in memory. Playback uses ready parts at the correct sample rate. It starts immediately with the live engine for unfinished parts. Repeating short loops can also reuse exact instrument audio after the first pass. The renderer budgets up to 32 MiB for the stereo samples. Faders, inserts, routing, sends and meters continue to run. Playing live notes or changing a sound interrupts reuse.
+
+A browser worker ran the same mixer as the synth benchmark with 32 instruments, four notes per chord, overlapping releases, filter automation, EQ and compression. Each row covers 3,000 blocks of 128 frames at 48 kHz after warm-up. The reference generates every note live. The prepared column starts after the eligible parts have rendered. Both paths returned the same output checksum.
+
+| Browser engine | Live median | Prepared median | Blocks above 2.67 ms, live → prepared |
+| --- | ---: | ---: | ---: |
+| Chromium | 2.41 ms | 0.97 ms | 1,093 → 43 |
+| WebKit | 2.64 ms | 1.26 ms | 1,456 → 151 |
+| Firefox | 4.02 ms | 1.60 ms | 2,571 → 214 |
+
+These are renderer timings. The offline worker test excludes hardware latency, speaker buffering and initial preparation. Even the faster path can exceed a real-time deadline under this load. The Node benchmark prints the one-time preparation cost separately.
+
 ## Reproduce
 
 Use the same machine, browser and power settings for both builds. Install dependencies with `npm ci` and run `npm run build` in each checkout. Set `XPECTRUM_CHROMIUM` if the local Chromium executable is outside the standard locations. From the revised checkout run the following commands with `BASE` pointing to the built previous checkout.
@@ -122,6 +151,10 @@ npm run bench:console
 (cd "$BASE" && npm run bench:console)
 npm run bench:console -- --studio
 npm run bench:console -- --synth
+npm run bench:console -- --synth --prepared
+npm run bench:console -- --loops
+npm run bench:console:patterns
+npm run bench:console:sampler
 npm run bench:console:browser -- --stretch
 SETTLE_MS=0 npm run bench:console:browser -- --stretch
 npm run bench:console:automation

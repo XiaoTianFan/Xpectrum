@@ -6,7 +6,7 @@ Each channel has a single ordered chain with an equalizer, compressor, delay and
 
 Choose **Inserts** beside **Mixer** and **Piano roll**. Select an audio track, instrument, bus, aux or Master on the timeline or in the channel menu. The cards show the path from left to right. The mixer and the horizontal panel edit the same effects.
 
-- On an instrument, enable **Recorded notes** to hear the piano roll. Add a step sequencer or a generated melody from **MIDI input**. The optional chord generator acts on the resulting notes before they reach the synthesizer. Click the synth title to edit its sound.
+- On an instrument, enable **Recorded notes** to hear the piano roll. Add a step sequence, a [Sparks part or a chord progression](CONSOLE-MIDI.md) from **MIDI input**. Click the synthesizer or [sampler](SAMPLER.md) title to edit its sound. Keep **Keys** open to play while changing effects.
 - Drag a knob up or down. Hold Shift for finer changes, double-click or double-tap for its default, or select the value below it to enter a number. From the keyboard, arrows adjust one step, Page Up and Page Down adjust ten steps, and Enter edits the number. Home and End reach the limits.
 - Click the small curve beside a knob to automate it. A blue curve button identifies an active lane. Gain and pan remain adjustable as trims, with a green tick showing the effective value. Other automated knobs follow the timeline.
 - Choose an EQ band or an effect preset from the card header. The EQ graph shows the configured response, the compressor graph shows steady output, and the delay and reverb graphs estimate repeats and decay. Click the title or graph for all controls and the live scope. Enlarge the panel vertically to expose another row of controls.
