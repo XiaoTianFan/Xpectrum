@@ -116,7 +116,8 @@ export function editDevice<K extends Unit>(
       s,
       'seed' in patch ? Number(patch.seed) : s.seed,
       'variation' in patch ? Number(patch.variation) : s.variation,
-      isKit(live.instrument) || live.instrument.sampler?.mode === 'slices',
+      isKit(live.instrument),
+      live.instrument.sampler?.mode === 'slices' ? live.instrument.sampler : undefined,
     );
     updateDevices(live, { sequence: updated }, 'Vary step sequence', gesture ? unit + ':' + gesture : undefined);
     return;

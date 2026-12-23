@@ -299,7 +299,20 @@ export function melodyNotes(m: Melody, { bpm, beats }: Tempo, pads?: SamplerPatc
   for (let i = 0; i < m.tokens.length * m.repeats; i++) {
     const idx = i % m.tokens.length;
     if (m.part === 'percussion') {
-      for (const h of m.groove?.[idx] ?? []) {
+      const hits = m.groove?.[idx] ?? [];
+      for (const h of hits) {
+        // If several kit parts share a pad, don't double-trigger or
+        // unexpectedly choke the same sample on the same step.
+        if (
+          pads &&
+          pads.slices.length < drumPitches.length &&
+          hits.some(
+            (other) =>
+              (other.velocity > h.velocity || (other.velocity === h.velocity && other.voice < h.voice)) &&
+              (other.voice - h.voice) % pads.slices.length === 0,
+          )
+        )
+          continue;
         hit(
           notes,
           'drum-' + i + '-' + h.voice,

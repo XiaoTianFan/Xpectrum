@@ -1,4 +1,4 @@
-import { padIndex } from '../../lib/console/sampler';
+import { padIndex, padPitch } from '../../lib/console/sampler';
 import { isKit } from '../../lib/console/instrument';
 import { useMemo, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Dices, Music2, Play, Power, Square, Trash2 } from 'lucide-react';
@@ -10,7 +10,6 @@ import {
   replyStart,
   grids,
   starterNames,
-  starterSequence,
   type Chords,
   type Clock,
   type Sequencer,
@@ -24,7 +23,7 @@ import { Dialog } from './Controls';
 import { DeviceControls, DeviceKnob } from './DeviceControls';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
 import { chordTitles, editDevice, newSeed, scaleTitles, titles, updateDevices, type Unit } from './midiDeviceEdit';
-import { presetOf } from '../../lib/console/variation';
+import { presetOf, patternFor, fitSteps } from '../../lib/console/variation';
 import { ChordDisplay, useStepMarker, useVoicing } from './PatternDisplay';
 
 type Props = { unit: Unit; track: Track; close: () => void };
@@ -161,13 +160,17 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
 
 function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
   const kit = isKit(track.instrument);
-  const [base, setBase] = useState(() =>
-    kit ? 35 : clamp(Math.floor((s.steps.flat()[0]?.pitch ?? 60) / 12) * 12, 0, 115),
+  const pads = track.instrument.sampler?.mode === 'slices' ? track.instrument.sampler : undefined;
+  const [octave, setBase] = useState(() =>
+    pads ? 0 : kit ? 35 : clamp(Math.floor((s.steps.flat()[0]?.pitch ?? 60) / 12) * 12, 0, 115),
   );
+  const base = pads ? Math.min(octave, Math.floor((pads.slices.length - 1) / 12) * 12) : octave;
+  const inMap = (pitch: number) => !pads || !!pads.slices[padIndex(pads, pitch)];
+  const stray = pads && s.steps.some((group) => group.some((n) => !inMap(n.pitch)));
   const [first, page] = useState(0);
   const lo = Math.min(first, Math.floor((s.count - 1) / 16) * 16),
     cols = Math.min(s.count - lo, 16);
-  const [current, focus] = useState({ step: lo, pitch: base });
+  const [current, focus] = useState({ step: lo, pitch: pads ? padPitch(pads, 0) : base });
   const marker = useStepMarker<HTMLDivElement>(s, s.count, lo * 128 + base);
   const preset = useMemo(() => presetOf(s), [s.preset, s.origin, s.steps]);
   const change = (patch: Partial<Sequencer>, gesture?: string) => editDevice(track, 'sequence', patch, gesture);
@@ -176,9 +179,13 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
   const visibleSteps = s.steps.slice(lo, lo + cols);
   // Keep outlying hits visible when the input octave changes. Folding
   // avoids dozens of empty rows between a kick and a pitched accent.
-  const rows = [
-    ...new Set([...Array.from({ length: 13 }, (_, n) => base + n), ...visibleSteps.flat().map((n) => n.pitch)]),
-  ].sort((a, b) => b - a);
+  const bank = pads
+    ? pads.slices.slice(base, base + 12).map((_, i) => padPitch(pads, base + i))
+    : Array.from({ length: 13 }, (_, n) => base + n);
+  const rows = [...new Set([...bank, ...visibleSteps.flat().map((n) => n.pitch)])].sort((a, b) =>
+    pads ? padIndex(pads, b) - padIndex(pads, a) : b - a,
+  );
+
   const selection = s.steps[step]?.find((n) => n.pitch === pitch);
   const patchNote = (i: number, n: number, values?: Partial<Step>, gesture?: string) => {
     const steps = Array.from({ length: Math.max(s.count, s.steps.length) }, (_, index) => s.steps[index] ?? []);
@@ -210,7 +217,7 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
             aria-label="Load sequence"
             value={preset ?? ''}
             onChange={(e) => {
-              const next = starterSequence(e.currentTarget.value as keyof typeof starterNames);
+              const next = patternFor(e.currentTarget.value as keyof typeof starterNames, pads);
               const p = next.steps.flat()[0]?.pitch;
               change({
                 preset: next.preset,
@@ -220,9 +227,9 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
                 count: next.count,
                 muted: undefined,
               });
-              setBase(kit ? 35 : clamp(Math.floor((p ?? 60) / 12) * 12, 0, 115));
+              setBase(pads ? 0 : kit ? 35 : clamp(Math.floor((p ?? 60) / 12) * 12, 0, 115));
               page(0);
-              focus({ step: 0, pitch: p ?? 60 });
+              focus({ step: 0, pitch: p ?? (pads ? padPitch(pads, 0) : 60) });
             }}
           >
             <option value="" disabled>
@@ -235,15 +242,35 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
             ))}
           </select>
         </label>
-        <div className="pattern-pages">
-          <button aria-label="Lower octave" disabled={!base} onClick={() => setBase(Math.max(0, base - 12))}>
-            <ChevronLeft size={16} />
-          </button>
-          {noteName(base)} – {noteName(base + 12)}
-          <button aria-label="Higher octave" disabled={base >= 115} onClick={() => setBase(Math.min(115, base + 12))}>
-            <ChevronRight size={16} />
-          </button>
-        </div>
+        {pads ? (
+          <div className="pattern-pages">
+            {pads.slices.length > 12 && (
+              <button aria-label="Earlier slices" disabled={!base} onClick={() => setBase(base - 12)}>
+                <ChevronLeft size={16} />
+              </button>
+            )}
+            {pads.slices.length === 1 ? 'Slice 1' : 'Slices ' + (base + 1) + ' – ' + (base + bank.length)}
+            {pads.slices.length > 12 && (
+              <button
+                aria-label="Later slices"
+                disabled={base + 12 >= pads.slices.length}
+                onClick={() => setBase(base + 12)}
+              >
+                <ChevronRight size={16} />
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="pattern-pages">
+            <button aria-label="Lower octave" disabled={!base} onClick={() => setBase(Math.max(0, base - 12))}>
+              <ChevronLeft size={16} />
+            </button>
+            {noteName(base)} – {noteName(base + 12)}
+            <button aria-label="Higher octave" disabled={base >= 115} onClick={() => setBase(Math.min(115, base + 12))}>
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        )}
         <div className="pattern-pages">
           <button aria-label="Earlier steps" disabled={!lo} onClick={() => page(lo - 16)}>
             <ChevronLeft size={16} />
@@ -254,8 +281,26 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
           </button>
         </div>
       </div>
+      {stray && (
+        <p className="studio-note">
+          Some steps fall outside this slice map.{' '}
+          <button
+            className="utility-button"
+            onClick={() => {
+              const steps = fitSteps(s.steps, pads, preset === 'kit');
+              change({ steps, origin: undefined });
+              setBase(0);
+              focus({ step: lo, pitch: steps[lo]?.[0]?.pitch ?? padPitch(pads, 0) });
+            }}
+          >
+            Fit to slices
+          </button>
+        </p>
+      )}
       <div className="draw-sequence" ref={marker}>
-        <div style={{ gridTemplateColumns: (kit ? '98px' : '46px') + ' repeat(' + cols + ', minmax(29px,1fr))' }}>
+        <div
+          style={{ gridTemplateColumns: (kit || pads ? '98px' : '46px') + ' repeat(' + cols + ', minmax(29px,1fr))' }}
+        >
           <span />
           {Array.from({ length: cols }, (_, i) => (
             <button
@@ -296,7 +341,7 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
                       title={title + (note ? ' · ' + note.velocity + ' · ' + note.chance + '%' : '')}
                       aria-label={title}
                       aria-pressed={!!note}
-                      disabled={!note && group.length >= 8}
+                      disabled={!note && (!inMap(n) || group.length >= 8)}
                       onClick={(e) => {
                         focus({ step: i, pitch: n });
                         if (!note || (selected && !e.shiftKey)) patchNote(i, n);

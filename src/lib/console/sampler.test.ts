@@ -132,7 +132,9 @@ test('pitch conversion keeps the passband and rejects folded tones across octave
     note(48, 0.001),
     { ...note(60, 0.002), start: 0.15 },
   ]);
-  const tail = render(legato, 15000)[0].findLastIndex((x) => x !== 0);
+  const signal = render(legato, 15000)[0];
+  let tail = signal.length - 1;
+  while (tail >= 0 && !signal[tail]) tail--;
   assert.ok(tail > 0.25 * rate && instrumentEnd(legato) * rate >= tail);
   const [a] = render(state, n * 2 + 64);
   assert.ok(rms(a.slice(n, n * 2)) > 0.65);
