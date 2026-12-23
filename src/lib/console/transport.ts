@@ -30,6 +30,7 @@ import type { Event, Command } from './processor';
 import { LivePeaks } from './peaks';
 import { probe, roundTrip } from './latency';
 import { shouldReturn } from '../pauseMode';
+import { displaySample, subscribeSample } from './sampleScope';
 import { displayRack, subscribeRack } from './rackMeter';
 import type { MidiGesture } from './instrument';
 import { maxTime } from './model';
@@ -172,6 +173,7 @@ function backingProject(project: Project, library: Library, options?: RecordOpti
 }
 
 class Driver {
+  private detachSample?: () => void;
   private detachRack?: () => void;
   private midiSerial = 0;
   private queued: Extract<Command, { type: 'midi' }>[] = [];
@@ -311,6 +313,7 @@ class Driver {
     this.stopAhead?.();
     this.detachMeter?.();
     this.detachRack?.();
+    this.detachSample?.();
     this.landed.clear();
     this.queued.length = 0;
     window.clearTimeout(this.timer);
@@ -463,6 +466,7 @@ class Driver {
       }
       this.volume(transport().volume);
       connectHardware(node, ctx);
+      this.detachSample = subscribeSample((track) => this.post({ type: 'sampleView', track }));
       this.detachRack = subscribeRack((target) => this.post({ type: 'inspect', target }));
       this.setTap();
       if (prime && ctx.state === 'suspended') {
@@ -778,6 +782,7 @@ class Driver {
         break;
       case 'clock': {
         if (this.parked || data.serial !== this.serial) break;
+        if (data.sample) displaySample(data.sample);
         if (data.scope) displayRack(data.scope);
         const rate = this.ctx.sampleRate;
         if (this.capture && data.channels && data.channels !== this.capturedInput) {

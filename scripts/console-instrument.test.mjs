@@ -624,7 +624,20 @@ test('Sampler pads play live, keep a local WAV on reload and render the identica
   await dialog.getByText('Found.wav', { exact: true }).waitFor({ state: 'attached' });
   await inside('Slices');
   await dialog.getByLabel('Slice by').selectOption('equal');
+  assert.equal(await dialog.locator('.sample-suggestion').count(), 15);
+  // Preview the entire one-shot. Key-up alone must not cancel it.
+  await inside('Audition');
+  const playing = '.sample-heads path[d^=M]';
+  await dialog.locator(playing).waitFor({ state: 'attached' });
+  const initial = await dialog.locator(playing).getAttribute('d');
+  await page.waitForFunction((value) => {
+    const d = document.querySelector('.sample-heads path')?.getAttribute('d');
+    return d && d !== value;
+  }, initial);
+  await inside('Silence keys');
+  await dialog.locator(playing).waitFor({ state: 'detached' });
   await inside('Create 16 slices');
+  assert.equal(await dialog.locator('.sample-suggestion').count(), 0);
   await inside('Next slice');
   await inside('Pad settings');
   await inside('Reverse pad');

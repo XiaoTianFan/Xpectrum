@@ -486,6 +486,7 @@ class Voice {
       const treble = tone.kit?.[this.pitch]?.treble ?? 0;
       const layers = this.layerActive ? this.layers : undefined;
       this.remaining -= stop - offset;
+      if (layers) layers.beginBlock(stop - offset, this.frequency, this.increment);
       // Keep the two filter integrators and envelope ramps in registers
       // for a control interval. No per-sample writes to shared voice state.
       let mod = this.mod,

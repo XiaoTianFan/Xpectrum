@@ -325,3 +325,43 @@ test('neural replies start after the whole prompt and chord readout preserves th
   assert.equal(replyStart(seq, project), 10.5);
   assert.equal(replyStart(seq, { ...project, bpm: 60 }), 18.5);
 });
+
+test('edits amid a running sequencer and Sparks preserve every unedited voice and its timing', () => {
+  const track = newTrack('instrument', 1);
+  const tempo = { bpm: 120, beats: 4 };
+  const raw: MidiNote[] = Array.from({ length: 180 }, (_, i) => ({
+    id: 'n' + i,
+    start: i / 8,
+    duration: 0.2,
+    pitch: 60,
+    velocity: 90,
+  }));
+  track.instrument = { ...track.instrument, notes: raw };
+  track.midiDevices = {
+    recorded: true,
+    sequence: { ...starterSequence('kit'), repeats: 8 },
+    melody: { ...melodyDefault, tokens: [2, 1, 3, 4, 1, 0, 3, 5], repeats: 8 },
+    chords: { ...chordDefault, shape: 'major7' },
+  };
+  const initial = performedInstrument(track, tempo);
+  const pivot = 16;
+  const next = spliceItems(raw, pivot, pivot + 1, [
+    { ...raw[pivot], pitch: 67, expression: [{ at: 0.2, modulation: 25, bend: 0.4 }] },
+  ]);
+  const revised = { ...track, instrument: { ...track.instrument, notes: next } };
+  const on = performedInstrument(revised, tempo);
+  assert.equal(performedInstrument({ ...revised, name: 'changed' }, tempo), on);
+  const { start, tail } = changedSpan(initial.notes, on.notes);
+  assert.equal(on.notes.length - start - tail, 4);
+  assert.equal(on.notes[start].id, raw[pivot].id);
+  assert.equal(noteSummary(on.notes).expressions, 4);
+  assert.deepEqual(on.notes, performedNotes(structuredClone(revised), tempo));
+  assert.deepEqual(initial.notes, performedNotes(track, tempo));
+  const shifted = spliceItems(next, pivot, pivot + 1, [{ ...next[pivot], start: 1.86 }]);
+  const moved = { ...revised, instrument: { ...track.instrument, notes: shifted } };
+  assert.deepEqual(performedNotes(moved, tempo), performedNotes(structuredClone(moved), tempo));
+  assert.deepEqual(
+    performedNotes(track, { ...tempo, bpm: 133 }),
+    performedNotes(structuredClone(track), { ...tempo, bpm: 133 }),
+  );
+});

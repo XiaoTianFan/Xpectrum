@@ -4,7 +4,7 @@
 import { padPitch, type SamplerPatch } from './sampler';
 import { drumPitches, type SparksOptions } from './sparksTypes';
 import { changedSpan, spliceItems } from './arrayEdit';
-import { type InstrumentState, type MidiNote, noteSummary } from './instrument';
+import { type InstrumentState, type MidiNote, noteSummary, rememberReplacement, rememberVoicing } from './instrument';
 import { clamp, maxTime, type Project, type Track } from './model';
 
 import { randomSequence, scalePitch, nearestDegree, type Scale } from './tonality';
@@ -382,8 +382,67 @@ function harmony(notes: MidiNote[], chords: Chords) {
   }
   const output = start || tail ? spliceItems(prev, start * width, prev.length - tail * width, patch) : patch;
   harmonies.set(chords, new WeakRef(output));
+  rememberVoicing(output, notes, width);
   sources.set(output, notes);
   return output;
+}
+
+// Device edits and live recording can invalidate different parts of the
+// same performance. Keep the three generated parts independent, and give
+// them the lifetime of the audible notes, never the undo history.
+type Generator = Sequencer | Melody | Chords;
+type Phrase = { bpm: number; beats: number; mapping: number; output: WeakRef<MidiNote[]> };
+const phrases = new WeakMap<Generator, Phrase>();
+const layersOf = new WeakMap<MidiNote[], MidiNote[][]>();
+function phrase(device: Generator, bpm: number, beats: number, mapping: number, make: () => MidiNote[]) {
+  if (!device?.enabled) return empty;
+  const saved = phrases.get(device);
+  if (saved && saved.bpm === bpm && saved.beats === beats && saved.mapping === mapping) {
+    const notes = saved.output.deref();
+    if (notes) return notes;
+  }
+  const notes = make();
+  phrases.set(device, { bpm, beats, mapping, output: new WeakRef(notes) });
+  return notes;
+}
+function firstAt(notes: MidiNote[], time: number) {
+  let lo = 0,
+    hi = notes.length;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (notes[mid].start < time) lo = mid + 1;
+    else hi = mid;
+  }
+  return lo;
+}
+// Raw notes precede generated events at a tie. Preserve their original
+// order, even for imports with simultaneous onsets or reversed strums.
+function combine(inputs: MidiNote[], parts: MidiNote[][], previous?: Collection) {
+  const voices = parts.filter((a) => a.length);
+  if (!voices.length) return inputs;
+  if (!inputs.length && voices.length === 1) return voices[0];
+  const raw = previous?.inputs;
+  if (raw && raw !== inputs && raw.length === inputs.length) {
+    const sounding = previous.output.deref();
+    const prior = sounding && (sources.get(sounding) ?? sounding);
+    const layers = prior && layersOf.get(prior);
+    if (layers?.length === voices.length && voices.every((a, i) => layers[i] === a)) {
+      const { start, tail } = changedSpan(raw, inputs);
+      const old = raw[start],
+        note = inputs[start];
+      if (start + tail + 1 === raw.length && old.start === note.start && noteSummary(raw).ordered) {
+        let at = start;
+        for (const notes of voices) at += firstAt(notes, note.start);
+        const merged = spliceItems(prior, at, at + 1, [note]);
+        rememberReplacement(merged, prior, old, note);
+        layersOf.set(merged, voices);
+        return merged;
+      }
+    }
+  }
+  const merged = inputs.concat(...voices).sort((a, b) => a.start - b.start);
+  layersOf.set(merged, voices);
+  return merged;
 }
 
 export function performedNotes(track: Track, tempo: Tempo) {
@@ -407,13 +466,16 @@ export function performedNotes(track: Track, tempo: Tempo) {
     const output = known.output.deref();
     if (output) return output;
   }
-  const step = d.sequence?.enabled ? sequenceNotes(d.sequence, tempo.bpm) : empty;
-  const melody = d.melody?.enabled ? melodyNotes(d.melody, tempo, pads) : empty;
-  const chords = d.chords?.enabled && d.chords.mode === 'progression' ? progressionNotes(d.chords, tempo.bpm) : empty;
-  const notes =
-    step.length || melody.length || chords.length
-      ? inputs.concat(step, melody, chords).sort((a, b) => a.start - b.start)
-      : inputs;
+  const { bpm, beats } = tempo;
+  const notes = combine(
+    inputs,
+    [
+      phrase(d.sequence, bpm, 0, 0, () => sequenceNotes(d.sequence, bpm)),
+      phrase(d.melody, bpm, beats, mapping, () => melodyNotes(d.melody, tempo, pads)),
+      phrase(d.chords?.mode === 'progression' ? d.chords : undefined, bpm, 0, 0, () => progressionNotes(d.chords, bpm)),
+    ],
+    known,
+  );
   const output = harmony(notes, d.chords);
   rendered.set(d, { mapping, inputs, output: new WeakRef(output), bpm: tempo.bpm, beats: tempo.beats });
   return output;
@@ -452,10 +514,17 @@ export function replyStart(track: Track, { bpm, beats }: Tempo) {
   return Math.ceil(end / bar - 1e-7) * bar;
 }
 
+const instruments = new WeakMap<InstrumentState, WeakRef<InstrumentState>>();
 export function performedInstrument(track: Track, tempo: Tempo): InstrumentState | undefined {
   if (!track.instrument) return;
   const notes = performedNotes(track, tempo);
-  return notes === track.instrument.notes ? track.instrument : { ...track.instrument, notes };
+  const base = track.instrument;
+  if (notes === base.notes) return base;
+  const previous = instruments.get(base)?.deref();
+  if (previous?.notes === notes) return previous;
+  const state = { ...base, notes };
+  instruments.set(base, new WeakRef(state));
+  return state;
 }
 export function shiftPerformance(track: Track, offset: number, tempo: Tempo): Partial<Track> {
   const d = track.midiDevices;

@@ -6,6 +6,8 @@ import { clamp, type Track } from '../../lib/console/model';
 import { sampleRange, sliceEnd, sliceLimit, type SamplerPatch } from '../../lib/console/sampler';
 import { nearZero } from '../../lib/console/sampleAnalysis';
 import { finishChange } from '../../lib/console/session';
+import { observeSample } from '../../lib/console/sampleScope';
+import { useTransport } from '../../lib/console/transport';
 import { Waveform } from './Waveform';
 import { editSample } from './samplerEdit';
 
@@ -49,6 +51,32 @@ export function SampleMap({
     end = left + length,
     right = s.frames - length;
   const el = useRef<HTMLDivElement>(null);
+  const markers = useRef<SVGPathElement>(null);
+  const bounds = useRef(view);
+  useEffect(() => {
+    bounds.current = view;
+  }, [view]);
+  useEffect(() => {
+    function draw(frames?: Int32Array) {
+      const { left, length } = bounds.current;
+      let path = '';
+      if (frames)
+        for (let i = 0; i < frames.length && frames[i] >= 0; i++) {
+          const delta = frames[i] - left;
+          if (delta >= 0 && delta < length) path += 'M' + ((delta * 4096) / length).toFixed(2) + ' 0v100';
+        }
+      const node = markers.current;
+      if (node && node.getAttribute('d') !== path) node.setAttribute('d', path);
+    }
+    const stop = observeSample(track.id, draw);
+    const off = useTransport.subscribe((s, old) => {
+      if (s.phase !== old.phase) draw();
+    });
+    return () => {
+      stop();
+      off();
+    };
+  }, [track.id]);
   const fingers = useRef(new Map<number, number>()).current;
   const motion = useRef<Drag>(null);
   const chosen = p.slices[index]?.frame ?? p.start;
@@ -308,6 +336,9 @@ export function SampleMap({
           ))}
         </div>
         <div className="sample-waves">
+          <svg className="sample-heads" viewBox="0 0 4096 100" aria-hidden preserveAspectRatio="none">
+            <path ref={markers} vectorEffect="non-scaling-stroke" />
+          </svg>
           <div className="sample-span" style={{ left: 0, right: 100 - 100 * pos(p.start) + '%' }} />
           <div className="sample-span" style={{ left: x(Math.min(end, Math.max(left, p.end))), right: 0 }} />
           {(sliced || looping) && (

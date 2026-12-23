@@ -114,7 +114,9 @@ export class Oscillator {
     this.frequency = f;
     this.band = waves;
     const available = 0.47 / Math.max(f, 1e-12);
-    const level = Math.max(0, Math.min(maxBand, Math.floor(Math.log2(available))));
+    // The table boundaries are exact powers of two. Bound both ends
+    // before converting to uint32 to cover subsonic and muted partials.
+    const level = available >= 1 << maxBand ? maxBand : Math.max(0, 31 - Math.clz32(available));
     this.hi = waves[level];
     this.lo = waves[Math.max(0, level - 1)];
     this.fraction = this.lo === this.hi ? 0 : Math.min(1, available / (1 << level) - 1);

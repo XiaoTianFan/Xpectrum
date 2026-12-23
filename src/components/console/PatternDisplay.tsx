@@ -1,6 +1,6 @@
 import { padPitch } from '../../lib/console/sampler';
 import { parts, drumNames } from '../../lib/console/sparksTypes';
-import { useEffect, useMemo, useState } from 'react';
+import { useLayoutEffect, useRef, useMemo, useState } from 'react';
 import { usePerformance } from '../../lib/console/midiPerformance';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { blackKey, noteName } from '../../lib/console/instrument';
@@ -17,33 +17,71 @@ import {
 } from '../../lib/console/midiDevices';
 import { clamp, type Track } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
-import { useTransport } from '../../lib/console/transport';
+import { useTransport, transport } from '../../lib/console/transport';
 import { voiceProgression } from '../../lib/console/progression';
 import { editDevice } from './midiDeviceEdit';
 
-export function useStep(clock: Clock, count: number) {
+// Clock changes should repaint two columns, never reconcile every
+// pad, note control and SVG element on each step. Only paging needs a
+// React state update. Clear the old marker when changing tabs or grids.
+export function useStepMarker<T extends Element>(
+  clock: Clock,
+  count: number,
+  layout = 0,
+  follow?: (n: number) => void,
+) {
+  const ref = useRef<T>(null);
+  const previousPage = useRef(-1);
   const bpm = useConsole((s) => s.project.bpm);
-  return useTransport((s) =>
-    clock.enabled && (s.phase === 'playing' || s.phase === 'recording')
-      ? currentStep(clock, s.seconds, bpm, count)
-      : -1,
-  );
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const groups: Element[][] = [];
+    el.querySelectorAll('[data-slot]').forEach((node) => {
+      const i = Number(node.getAttribute('data-slot'));
+      (groups[i] ??= []).push(node);
+    });
+    let at = -2;
+    const clear = () => {
+      for (const node of groups[at] ?? []) node.removeAttribute('data-play');
+    };
+    const update = (s: ReturnType<typeof transport>) => {
+      const next =
+        clock.enabled && (s.phase === 'playing' || s.phase === 'recording')
+          ? currentStep(clock, s.seconds, bpm, count)
+          : -1;
+      if (at === next) return;
+      const page = Math.floor(next / 16);
+      if (follow && page >= 0 && previousPage.current !== page) follow(page * 16);
+      previousPage.current = page;
+      clear();
+      at = next;
+      for (const node of groups[at] ?? []) node.setAttribute('data-play', 'true');
+    };
+    update(transport());
+    const stop = useTransport.subscribe(update);
+    return () => {
+      stop();
+      clear();
+    };
+  }, [clock, count, layout, bpm, follow]);
+  return ref;
 }
-
 export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
   const [start, set] = useState(0);
   const offset = Math.min(start, Math.floor((s.count - 1) / 16) * 16);
-  const current = useStep(s, s.count);
-  // Follow playback a page at a time, leaving manual paging available.
-  // A shuffled order would keep flipping the panel between distant pages.
-  const page = s.mode === 'shuffle' || current < 0 ? -1 : Math.floor(current / 16);
-  useEffect(() => {
-    if (page >= 0) set(page * 16);
-  }, [page]);
+  // For shuffle, stay on the user's page rather than jumping between
+  // distant steps. The page changes only when playback crosses a page.
+  const marker = useStepMarker<HTMLDivElement>(
+    s,
+    s.count,
+    offset,
+    s.mode !== 'shuffle' && s.count > 16 ? set : undefined,
+  );
   const pad = track.instrument.sampler;
   const pitch = pad?.mode === 'slices' ? padPitch(pad, 0) : track.instrument.patch.kit === 'off' ? 60 : 36;
   return (
-    <div className="mini-steps">
+    <div className="mini-steps" ref={marker}>
       {s.count > 16 && (
         <button aria-label="Previous 16 steps" onClick={() => set(offset - 16)} disabled={!offset}>
           <ChevronLeft size={14} />
@@ -59,7 +97,7 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
               aria-label={'Step ' + (i + 1)}
               title={'Step ' + (i + 1) + (notes.length ? ' · ' + notes.map((n) => noteName(n.pitch)).join(' ') : '')}
               aria-pressed={!!notes.length && !s.muted?.includes(i)}
-              data-current={i === current}
+              data-slot={i}
               onClick={() => {
                 const steps = Array.from(
                   { length: Math.max(s.count, s.steps.length) },
@@ -91,19 +129,14 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
 
 export function PhraseDisplay({ m }: { m: Melody }) {
   const n = m.tokens.length,
-    current = useStep(m, n);
+    marker = useStepMarker<SVGSVGElement>(m, n);
   if (m.part === 'percussion') {
     const slot = 640 / n;
     return (
-      <svg viewBox="0 0 640 108" preserveAspectRatio="none" role="img" aria-label="Sparks · Percussion">
+      <svg ref={marker} viewBox="0 0 640 108" preserveAspectRatio="none" role="img" aria-label="Sparks · Percussion">
         {m.tokens.map((_, i) => (
-          <g key={i}>
-            <rect
-              x={slot * i}
-              width={slot}
-              height={108}
-              fill={i === current ? '#f2cd7a' : i % m.division === 0 ? '#edece7' : 'transparent'}
-            />
+          <g key={i} data-slot={i}>
+            <rect x={slot * i} width={slot} height={108} fill={i % m.division === 0 ? '#edece7' : 'transparent'} />
             {m.groove?.[i]?.map((h) => (
               <rect
                 key={h.voice}
@@ -135,6 +168,7 @@ export function PhraseDisplay({ m }: { m: Melody }) {
     dy = 108 / (max - min + 1);
   return (
     <svg
+      ref={marker}
       viewBox="0 0 640 108"
       preserveAspectRatio="none"
       role="img"
@@ -144,13 +178,8 @@ export function PhraseDisplay({ m }: { m: Melody }) {
         let length = 1;
         while (m.tokens[i + length] === 1) length++;
         return (
-          <g key={i}>
-            <rect
-              x={slot * i}
-              width={slot}
-              height={108}
-              fill={current === i ? '#f2cd7a' : i % m.division === 0 ? '#edece7' : 'transparent'}
-            />
+          <g key={i} data-slot={i}>
+            <rect x={slot * i} width={slot} height={108} fill={i % m.division === 0 ? '#edece7' : 'transparent'} />
             {t > 1 && (
               <rect
                 x={slot * i + 1}

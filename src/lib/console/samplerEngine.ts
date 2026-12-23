@@ -86,6 +86,14 @@ export class Sampler {
     this.fade = this.tailL = this.tailR = 0;
     for (const v of this.voices) v.stop();
   }
+  positions(out: Int32Array, start = 0) {
+    let at = start;
+    for (let i = 0; i < this.patch.voices; i++) {
+      const v = this.voices[i];
+      if (v.active) out[at++] = v.position();
+    }
+    if (at < start + 32) out[at] = -1;
+  }
   play(event: MidiGesture) {
     if (!this.source?.planes) return;
     if (event.type === 'on' && event.velocity > 0) {
@@ -134,6 +142,9 @@ export class Sampler {
     this.prior = pitch;
   }
   private automate(time: number) {
+    // Align modulation with the project clock. Neither a loop split nor
+    // an extra callback between two ticks can advance the control curve.
+    time = Math.floor(time / 32) * 32;
     for (let i = 0; i < this.lanes.length; i++) {
       const { key, points } = this.lanes[i];
       this.patch[key] = valueAt(points, time / this.rate, this.patch[key]);

@@ -21,6 +21,7 @@ import {
   noteOn,
   noteOff,
   releaseKeys,
+  silenceKeys,
 } from '../../lib/console/midiPerformance';
 import { transport, useTransport, stopConsole, toggleConsole, seek } from '../../lib/console/transport';
 import { type SampleAnalysis } from '../../lib/console/sampleAnalysis';
@@ -215,6 +216,20 @@ function SampleEdit({ track, close }: EditorProps) {
         <button onTouchStart={tapAfterDrag} className="utility-button" onClick={() => audition(index)}>
           <Play size={13} />
           Audition
+        </button>
+        <button
+          className="utility-button"
+          type="button"
+          title="Silence live keys and auditions. Keep playing the arrangement."
+          aria-label="Silence keys"
+          onTouchStart={tapAfterDrag}
+          onClick={() => {
+            clearTimeout(preview.current);
+            silenceKeys(track.id);
+          }}
+        >
+          <Square size={12} fill="currentColor" />
+          Silence keys
         </button>
         <SessionPlay track={track} />
       </div>

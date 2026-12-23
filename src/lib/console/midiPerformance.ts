@@ -288,6 +288,12 @@ export function releaseKeys(prefix: string) {
   announce();
 }
 
+// One-shot pads outlive key-up, so their track may have no held keys.
+export function silenceKeys(track: string) {
+  for (const h of held.values()) if (h.track === track) release(h);
+  sound(track, { type: 'panic', id: '', pitch: 0, velocity: 0 });
+  announce();
+}
 export function panic() {
   const tracks = new Set<string>();
   const end = position();

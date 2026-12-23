@@ -2,8 +2,11 @@
 import assert from 'node:assert/strict';
 import { setImmediate } from 'node:timers/promises';
 import { newTrack } from '../src/lib/console/model.ts';
-import { chordDefault, melodyDefault, performedNotes } from '../src/lib/console/midiDevices.ts';
+import { chordDefault, melodyDefault, performedNotes,starterSequence } from '../src/lib/console/midiDevices.ts';
 import { changedSpan, spliceItems } from '../src/lib/console/arrayEdit.ts';
+import {editedNotes} from '../src/lib/console/midiNotes.ts';
+import {buildPlan,planChanges} from '../src/lib/console/graph.ts';
+import {newProject} from '../src/lib/console/model.ts';
 import { generateMelody } from '../src/lib/console/melody.ts';
 
 const tempo = { bpm: 124, beats: 4 };
@@ -80,6 +83,28 @@ measure(
   },
   100,
 );
+// Edit a piano roll note while the other MIDI devices are running.
+// Include structured cloning, since it is paid on every worklet update.
+let mix={...track,midiDevices:{...track.midiDevices,sequence:{...starterSequence('arp'),repeats:16},
+  melody:{...melodyDefault,tokens:Array.from({length:64},(_,i)=>i%2?1:9+i%12),repeats:8}}};
+const p=newProject(), lib=new Map();
+const plan=()=>buildPlan({...p,tracks:[mix,...p.tracks]},lib,48000);
+let previous=plan();
+let bytes=0,affected=0;
+measure('Mixed sources to worklet',(i)=>{
+  const notes=mix.instrument.notes, k=Math.min(notes.length-1,128);
+  const next=editedNotes(notes,new Set([notes[k].id]),[{...notes[k],velocity:55+i%40}]);
+  mix={...mix,instrument:{...mix.instrument,notes:next}};
+  const after=plan(), delta=planChanges(after,previous);
+  const cloned=structuredClone(delta);
+  const change=cloned.channels[0];
+  if(i===0){
+    bytes=JSON.stringify(delta).length;
+    affected=(change.notesPatch?.notes??change.instrument.notes).length;
+  }
+  previous=after;
+},40,4);
+console.log('Mixed source revision',affected,'notes,',bytes,'JSON bytes');
 console.log(n, 'input notes,', out.length, 'output notes');
 console.table(timings);
 if (global.gc) {

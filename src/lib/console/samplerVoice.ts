@@ -51,6 +51,11 @@ export class SamplerVoice {
   private t2 = 0;
   private countdown = 0;
   constructor(private rate: number) {}
+  position() {
+    const z = this.zone;
+    const frame = Math.floor(this.pos);
+    return z.reverse ? z.end - 1 - frame : z.start + frame;
+  }
   stop() {
     this.active = false;
     this.expr = undefined;

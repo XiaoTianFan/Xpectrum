@@ -10,6 +10,7 @@ import { PcmAudio } from '../src/lib/dsp/pcm.ts';
 const rate = 48000,
   quantum = 128;
 const studio = process.argv.includes('--studio');
+const loops = process.argv.includes('--loops');
 function measure(count, fx, edits) {
   const project = newProject(),
     bank = new Map(),
@@ -119,7 +120,15 @@ function instruments(count) {
 }
 
 function run(project, lib, bank, label, passes) {
+  if (loops) {
+    project.loop = true;
+    project.range = { start: 0, end: 2 };
+  }
   const mixer = new Mixer(buildPlan(project, lib, rate), bank, quantum);
+  if (loops) {
+    mixer.loops(true);
+    label += ' · two-second loop after first pass';
+  }
   const times = [];
   const blockTime = (quantum * 1000) / rate;
   let sum = 0;
@@ -153,7 +162,7 @@ function run(project, lib, bank, label, passes) {
       ' over budget',
   );
 }
-if (process.argv.includes('--synth')) {
+if (loops || process.argv.includes('--synth')) {
   for (const count of [4, 8, 16, 32]) instruments(count);
 } else if (studio) {
   for (const count of [8, 16, 32]) measure(count, true, 1);

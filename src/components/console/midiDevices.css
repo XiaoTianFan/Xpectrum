@@ -97,7 +97,10 @@
   color: #fff;
   background: var(--blue);
 }
-.mini-steps button[data-current='true'] {
+svg g[data-slot][data-play='true'] > rect:first-child {
+  fill: #f2cd7a;
+}
+.mini-steps button[data-play='true'] {
   outline: 2px solid #f19318;
   outline-offset: -2px;
 }

@@ -4,6 +4,7 @@
 // start. The regular transport handles note events during playback.
 import workletUrl from './audio.worklet.ts?worker&url';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from '../audioSession';
+import { subscribeSample, displaySample } from './sampleScope';
 import { createOutput, currentDevice, devices, resumeOutput, connectHardware } from './devices';
 import { buildPlan, planChanges, transferChanges, samples, type Plan } from './graph';
 import { session, useConsole } from './session';
@@ -56,6 +57,7 @@ function open(track: string, fail: (text: string) => void): Preview {
   let node: AudioWorkletNode;
   let plan: Plan;
   let order: string[] = [];
+  let detachSample: (() => void) | undefined;
   let timer = 0;
   let lastVoice = 0;
   // One-shots can outlive key-up by minutes. Allow the last voice to
@@ -88,6 +90,8 @@ function open(track: string, fail: (text: string) => void): Preview {
     closed = true;
     unsubscribe();
     playback();
+    detachSample?.();
+    displaySample();
     clearTimeout(timer);
     window.removeEventListener('pagehide', close);
     node?.port.close();
@@ -135,6 +139,7 @@ function open(track: string, fail: (text: string) => void): Preview {
         if (data.type === 'error') error(data.message);
         if (data.type === 'loaded') order = data.order;
         if (data.type === 'clock') {
+          if (data.sample) displaySample(data.sample);
           if (data.liveNotes) lastVoice = performance.now();
           for (let i = 0; i < order.length; i++) {
             const id = order[i],
@@ -147,6 +152,7 @@ function open(track: string, fail: (text: string) => void): Preview {
         }
       };
       connectHardware(node, ctx);
+      detachSample = subscribeSample((id) => post({ type: 'sampleView', track: id }));
       plan = keyboardPlan(track, ctx.sampleRate);
       volume();
       post({ type: 'load', bank: new Map(), plan });

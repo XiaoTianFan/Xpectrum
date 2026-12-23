@@ -31,6 +31,8 @@ class MorphVoice {
 // All optional sources share one gain/crossfade stage. Each voice owns
 // its accumulators. There are no buffers to allocate in the render loop.
 export class Layers {
+  private partials?: Float64Array;
+  private index = 0;
   private frame = new Oscillator();
   private low = new MorphVoice();
   private high = new MorphVoice();
@@ -56,12 +58,16 @@ export class Layers {
   private startPhase = 0;
   private cold = true;
   private ringing = false;
+  private bodyOnly = false;
   mid = 0;
   side = 0;
   dry = 1;
 
   prepareBody() {
-    if (!this.body) this.body = new ModalBody();
+    if (!this.body) {
+      this.body = new ModalBody();
+      this.partials = new Float64Array(32);
+    }
   }
 
   reset(phase = 0) {
@@ -133,11 +139,41 @@ export class Layers {
     this.ringing = !!body || Math.abs(this.bodyLevel) > 1e-8;
     if (this.ringing) this.body.tune(p, pitch, velocity, edge, t0, t1, n);
     else this.bodyLevel = this.dBody = 0;
+    this.bodyOnly =
+      this.ringing &&
+      !(
+        this.morph ||
+        this.dMorph ||
+        this.ring ||
+        this.dRing ||
+        this.unison ||
+        this.dUnison ||
+        this.sub ||
+        this.dSub ||
+        this.dBody
+      );
+    if (this.bodyOnly) {
+      this.dry = 1 - this.bodyLevel;
+      this.side = 0;
+    }
   }
 
   private ringGain = 0;
 
+  beginBlock(n: number, step: number, increment: number) {
+    this.index = 0;
+    if (this.ringing) this.body.fill(this.partials, n, step, increment);
+  }
   sample(a: number, f: number, pm: number) {
+    // The acoustic instruments usually combine two oscillators with
+    // the resonator alone. Keep the sub oscillator clock advancing so
+    // that an automation change can enable it at any time.
+    if (this.bodyOnly) {
+      this.mid = this.bodyLevel * this.partials[this.index++];
+      const phase = this.subPhase + f * 0.5;
+      this.subPhase = phase < 1 ? phase : phase - Math.floor(phase);
+      return a;
+    }
     if (this.morph || this.dMorph) a += (this.frame.sample(f, pm) - a) * this.morph;
     if (this.ring || this.dRing) {
       a += (this.carrier.sample(f, pm, this.morph) * this.ringGain * sinUnit(this.phaseB) * Math.SQRT2 - a) * this.ring;
@@ -157,7 +193,8 @@ export class Layers {
     this.side = side;
     this.dry = 1 - this.bodyLevel;
     this.mid =
-      (this.ringing ? this.bodyLevel * this.body.sample(f) : 0) + (this.sub ? this.sub * sinUnit(this.subPhase) : 0);
+      (this.ringing ? this.bodyLevel * this.partials[this.index++] : 0) +
+      (this.sub ? this.sub * sinUnit(this.subPhase) : 0);
     const next = this.subPhase + f * 0.5;
     this.subPhase = next < 1 ? next : next - Math.floor(next);
     this.morph += this.dMorph;

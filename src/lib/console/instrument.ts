@@ -341,6 +341,13 @@ export function noteSummary(notes: readonly MidiNote[]) {
   summaries.set(notes, summary);
   return summary;
 }
+// A manual chord adds parallel voices with the same start, duration
+// and expression as the input. Carry a known summary across the fanout.
+export function rememberVoicing(notes: MidiNote[], input: MidiNote[], width: number) {
+  const known = summaries.get(input);
+  if (known?.length === input.length)
+    summaries.set(notes, { ...known, expressions: known.expressions * width, length: notes.length });
+}
 export function rememberReplacement(notes: MidiNote[], prev: readonly MidiNote[], old: MidiNote, note: MidiNote) {
   const { end, expressions, ordered } = noteSummary(prev);
   const nextEnd = note.start + note.duration;

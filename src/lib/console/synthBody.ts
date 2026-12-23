@@ -132,19 +132,35 @@ export class ModalBody {
     this.cold = false;
   }
 
-  sample(step: number) {
-    let sum = 0;
-    const phase = this.phase,
-      gain = this.gain,
-      delta = this.delta,
-      ratio = this.ratio;
+  // Render each partial across this control interval. Its phase,
+  // harmonic ratio and envelope stay in registers throughout, and we
+  // accumulate in the original partial order for identical rounding.
+  fill(out: Float64Array, n: number, step: number, increment: number) {
+    out.fill(0, 0, n);
     for (let i = 0; i < this.active; i++) {
-      const at = phase[i];
-      sum += sinUnit(at) * gain[i];
-      const next = at + step * ratio[i];
-      phase[i] = next < 1 ? next : next - Math.floor(next);
-      gain[i] += delta[i];
+      let phase = this.phase[i],
+        gain = this.gain[i],
+        speed = step;
+      const ratio = this.ratio[i],
+        delta = this.delta[i];
+      if (increment === 0) {
+        const increment = step * ratio;
+        for (let k = 0; k < n; k++) {
+          out[k] += sinUnit(phase) * gain;
+          const next = phase + increment;
+          phase = next < 1 ? next : next - Math.floor(next);
+          gain += delta;
+        }
+      } else
+        for (let k = 0; k < n; k++) {
+          out[k] += sinUnit(phase) * gain;
+          const next = phase + speed * ratio;
+          phase = next < 1 ? next : next - Math.floor(next);
+          gain += delta;
+          speed += increment;
+        }
+      this.phase[i] = phase;
+      this.gain[i] = gain;
     }
-    return sum;
   }
 }

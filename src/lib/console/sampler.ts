@@ -287,9 +287,12 @@ export function samplerEnd(state: InstrumentState, curves: InstrumentCurves | un
       value = maximum ? Math.max(value, v.value) : Math.min(value, v.value);
     return value;
   }
-  const offset = bound('tune') + bound('fine') * 0.01 - bound('vibrato') * 0.01;
+  const offset = bound('tune') + bound('fine') * 0.01 - bound('vibrato', true) * 0.01;
   const slow = bound('tracking', true),
     fast = bound('tracking');
+  const wheel = bound('wheel', true) * 0.01;
+  const glide = p.mode === 'keys' && p.voices === 1 ? bound('glide', true) / 1000 : 0;
+  let prior = 128;
   const lengths = new Float64Array(128);
   for (const n of notes) {
     let length = lengths[n.pitch];
@@ -301,10 +304,13 @@ export function samplerEnd(state: InstrumentState, curves: InstrumentCurves | un
     }
     if (n.expression?.length) {
       let extra = 0;
-      for (const v of n.expression)
-        extra = Math.max(extra, -v.bend + (v.modulation / 127) * bound('wheel', true) * 0.01);
+      for (const v of n.expression) extra = Math.max(extra, -v.bend + (v.modulation / 127) * wheel);
       length *= 2 ** (extra / 12);
     }
+    // Upward portamento can leave more of the sample at note-off.
+    // Bound the delay by the slowest ratio during the transition.
+    if (glide && n.pitch > prior && n.start < end) length += glide * (1 - 2 ** (((prior - n.pitch) * slow) / 1200));
+    prior = n.pitch;
     end = Math.max(end, n.start + length);
   }
   memo.set(notes, { source: s, curves, end });

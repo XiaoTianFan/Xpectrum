@@ -164,10 +164,12 @@ test('damped modes above the sample-rate limit are muted before summing', () => 
   const p = { ...patch, stiffness: 0, bodyModel: 'hammer' as const };
   const step = 0.31;
   bank.tune(p, 120, 122, step, 0, 1, 48);
+  const samples = new Float64Array(48);
+  bank.fill(samples, 48, step, 0);
   for (let i = 0; i < 48; i++) {
     const gain = bank.level[0] * (1 + (i / 48) * (bank.decay(p, 0, 1) - 1));
     const expected = gain * Math.sin(2 * Math.PI * i * step);
-    assert.ok(Math.abs(bank.sample(step) - expected) < 2e-6);
+    assert.ok(Math.abs(samples[i] - expected) < 2e-6);
   }
 });
 

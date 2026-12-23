@@ -4,6 +4,7 @@ import { Readers, type Media, type Reader } from './source';
 import { Rack, hasInsert } from './inserts';
 import { Sampler } from './samplerEngine';
 import { Synth } from './synth';
+import { cycleSize, InstrumentLoop, maxCycleFrames } from './instrumentLoop';
 import { SoloGates, SwitchLane } from './switches';
 import type { Strip } from './model';
 import type { InstrumentState } from './instrument';
@@ -134,6 +135,7 @@ export class ChannelBuffer {
   private curves?: Strip['curves'];
   private instrument?: InstrumentState;
   synth?: Synth | Sampler;
+  cycle?: InstrumentLoop;
   private mono = false;
   private muteLane?: SwitchLane;
   private polarity?: SwitchLane;
@@ -208,13 +210,18 @@ export class ChannelBuffer {
       reset ||
       (c.instrument && changedFamily(before, m.curves, c.instrument.sampler ? 'sampler.' : 'synth.'))
     ) {
+      if (this.synth) this.cycle?.interrupt(this.synth);
       if (c.instrument) {
+        if (!!c.instrument.sampler !== !!this.instrument?.sampler) this.cycle = undefined;
         if (c.instrument.sampler) {
           if (!(this.synth instanceof Sampler)) this.synth = new Sampler(this.rate);
         } else if (!(this.synth instanceof Synth)) this.synth = new Synth(this.rate);
         this.synth.configure(c.instrument, m.curves);
         if (reset) this.synth.seek();
-      } else this.synth = undefined;
+      } else {
+        this.synth = undefined;
+        this.cycle = undefined;
+      }
       this.instrument = c.instrument;
     }
     if (reset || m.curves.mute !== before?.mute || m.curves.invert !== before?.invert) {
@@ -360,6 +367,7 @@ export class ChannelBuffer {
   seek() {
     this.resetStrip();
     this.synth?.seek();
+    this.cycle?.seek();
     for (const f of this.feeds) {
       f.current = f.level;
       f.tapBridge = f.gainBridge = 0;
@@ -456,7 +464,12 @@ export class ChannelBuffer {
         pos += frames;
       }
     }
-    if (this.synth?.render(l, r, time, n)) this.dirty = n;
+    if (this.synth) {
+      const changed = this.cycle
+        ? this.cycle.render(this.synth, l, r, time, n, !this.dirty)
+        : this.synth.render(l, r, time, n);
+      if (changed) this.dirty = n;
+    }
     const ramp = this.ramp;
     if (!this.dirty && !this.tail && !ramp) {
       this.lastFrame = -1;
@@ -676,6 +689,22 @@ export class Mixer {
     );
     this.nodes = map;
     this.master = map.get(MASTER);
+  }
+  // Called only on control messages in a realtime processor. Offline
+  // export and key monitoring do not have to reserve loop memory.
+  loops(enable: boolean) {
+    const { start, end, rate, channels } = this.plan;
+    const span = end - start,
+      capacity = cycleSize(span);
+    let left = enable && span > 0 && span <= rate * 8 ? maxCycleFrames : 0;
+    for (let i = 0; i < this.channels.length; i++) {
+      const node = this.channels[i];
+      if (!node.synth) continue;
+      if (left && capacity <= left && channels[i].instrument?.notes.length) {
+        (node.cycle ??= new InstrumentLoop()).reserve(node.synth, start, end);
+        left -= capacity;
+      } else node.cycle?.reserve(node.synth, 0, 0);
+    }
   }
   process(time: number, n: number, live?: LiveInput) {
     if (n > this.capacity) throw new RangeError('Invalid render block size.');

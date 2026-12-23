@@ -2,6 +2,7 @@ import { type Plan, type Revision, mergeChanges, AudioEditBuffers } from './grap
 import { Mixer, type Planes, type Bank, type MonitorRoute, type LiveInput } from './render';
 import type { MeterPacket } from '../metering/feed';
 import type { Probe } from './latency';
+import type { SamplePositions } from './sampleScope';
 import type { MidiGesture } from './instrument';
 import { RackScope, type RackReading, type RackTarget } from './rackMeter';
 
@@ -21,6 +22,7 @@ export type Command =
   | { type: 'load'; bank: Bank; plan: Plan; prime?: number }
   | { type: 'mix'; plan: Revision; additions?: Bank; drop?: number[] }
   | { type: 'midi'; track: string; event: MidiGesture; token?: number }
+  | { type: 'sampleView'; track?: string }
   | { type: 'inspect'; target?: RackTarget }
   | { type: 'play'; frame: number; serial?: number }
   | { type: 'resume'; serial?: number }
@@ -46,6 +48,7 @@ export type Clock = {
   channels: number;
   recordPeaks: Float32Array;
   liveNotes?: boolean;
+  sample?: SamplePositions;
   scope?: RackReading;
 };
 export type Event =
@@ -98,6 +101,7 @@ export class ConsoleProcessor {
   private missed = 0;
   private missingFrames = 0;
   private meterLength = 2048;
+  private sample?: SamplePositions;
   private readonly clockStep: number;
   private readonly smooth: number;
 
@@ -114,13 +118,18 @@ export class ConsoleProcessor {
     // timeline. A late end-of-stream reply must not cancel a newer seek.
     if ('serial' in cmd) this.serial = cmd.serial;
     switch (cmd.type) {
+      case 'sampleView':
+        this.sample = cmd.track ? { track: cmd.track, frames: new Int32Array(32) } : undefined;
+        break;
       case 'inspect':
         this.scope.watch(cmd.target);
         if (this.mixer) this.scope.attach(this.mixer.nodes);
         break;
       case 'midi': {
-        const synth = this.mixer?.nodes.get(cmd.track)?.synth;
+        const channel = this.mixer?.nodes.get(cmd.track);
+        const synth = channel?.synth;
         if (this.playing && synth) {
+          if (cmd.event.type === 'on') channel.cycle?.interrupt(synth);
           synth.play(cmd.event);
           if (cmd.token !== undefined) this.emit({ type: 'midi', token: cmd.token, frame: this.position });
         }
@@ -147,6 +156,7 @@ export class ConsoleProcessor {
           if (cmd.drop) for (const id of cmd.drop) this.mixer.bank.delete(id);
         }
         if (!this.mixer) return;
+        this.mixer.loops(this.mixer.plan.loop && !this.capture);
         this.scope.attach(this.mixer.nodes);
         const next = this.mixer.channels;
         if (!old || next.length !== old.length || next.some((c, i) => old[i] !== c)) {
@@ -160,6 +170,7 @@ export class ConsoleProcessor {
           // Replay starts at the latest requested settings, including
           // edits sent while the previous device clock was suspended.
           this.mixer.update(this.mixer.plan, true);
+          this.mixer.loops(this.mixer.plan.loop);
           this.position = cmd.frame;
           this.elapsed = 0;
           this.playing = true;
@@ -240,6 +251,7 @@ export class ConsoleProcessor {
         this.recycle(cmd.block);
         break;
       case 'take':
+        this.mixer?.loops(false);
         this.capture = cmd.take;
         this.live = cmd.take.through?.length
           ? { routes: cmd.take.through, input: [], offset: 0, gain: 0, change: 0 }
@@ -335,6 +347,14 @@ export class ConsoleProcessor {
   }
 
   private tick() {
+    const sample = this.sample;
+    if (sample) {
+      const node = this.mixer?.nodes.get(sample.track);
+      const voice = node?.synth;
+      if (!voice || !this.playing || !('positions' in voice)) sample.frames[0] = -1;
+      else if (node.cycle) node.cycle.positions(sample.frames, voice);
+      else voice.positions(sample.frames);
+    }
     let liveNotes = false;
     if (this.mixer) {
       const nodes = this.mixer.channels;
@@ -357,6 +377,7 @@ export class ConsoleProcessor {
       channels: this.channels,
       recordPeaks: this.recordPeaks,
       liveNotes,
+      sample,
       scope: this.scope.read(),
     });
     this.inputPeak.fill(0);

@@ -25,7 +25,7 @@ import { DeviceControls, DeviceKnob } from './DeviceControls';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
 import { chordTitles, editDevice, newSeed, scaleTitles, titles, updateDevices, type Unit } from './midiDeviceEdit';
 import { presetOf } from '../../lib/console/variation';
-import { ChordDisplay, useStep, useVoicing } from './PatternDisplay';
+import { ChordDisplay, useStepMarker, useVoicing } from './PatternDisplay';
 
 type Props = { unit: Unit; track: Track; close: () => void };
 function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' | 'melody'; children: ReactNode }) {
@@ -168,7 +168,7 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
   const lo = Math.min(first, Math.floor((s.count - 1) / 16) * 16),
     cols = Math.min(s.count - lo, 16);
   const [current, focus] = useState({ step: lo, pitch: base });
-  const play = useStep(s, s.count);
+  const marker = useStepMarker<HTMLDivElement>(s, s.count, lo * 128 + base);
   const preset = useMemo(() => presetOf(s), [s.preset, s.origin, s.steps]);
   const change = (patch: Partial<Sequencer>, gesture?: string) => editDevice(track, 'sequence', patch, gesture);
   const step = clamp(current.step, lo, lo + cols - 1),
@@ -254,14 +254,14 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
           </button>
         </div>
       </div>
-      <div className="draw-sequence">
+      <div className="draw-sequence" ref={marker}>
         <div style={{ gridTemplateColumns: (kit ? '98px' : '46px') + ' repeat(' + cols + ', minmax(29px,1fr))' }}>
           <span />
           {Array.from({ length: cols }, (_, i) => (
             <button
               className="step-index"
               key={i}
-              data-play={play === lo + i}
+              data-slot={lo + i}
               aria-label={'Mute step ' + (lo + i + 1)}
               aria-pressed={!!s.muted?.includes(lo + i)}
               title="Mute or restore this step"
@@ -290,7 +290,7 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
                     <button
                       key={i}
                       data-beat={i % s.division === 0}
-                      data-play={play === i}
+                      data-slot={i}
                       data-muted={s.muted?.includes(i)}
                       data-selected={selected}
                       title={title + (note ? ' · ' + note.velocity + ' · ' + note.chance + '%' : '')}
