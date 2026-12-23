@@ -35,6 +35,10 @@
 .sample-window>span {flex:1;min-width:145px}
 .sample-window[role=alert] {background:#fde8df;color:#913a16}
 .sampler .sample-window input {max-width:105px}
+.sampler .sample-search>label {flex:1 1 160px;min-width:0}
+.sampler .sample-search>label:nth-child(2) {flex-grow:2}
+.sampler .sample-search input[type=search] {min-width:0;max-width:100%;height:30px;background:white;border:1px solid var(--sample-border);padding:2px 6px;border-radius:4px}
+.sample-search output {min-width:92px;text-align:center;font-variant-numeric:tabular-nums}
 .sample-modes {gap:7px}
 .sample-switch {padding:2px;background:#e2dfd9;border-radius:5px;flex-wrap:nowrap;gap:3px}
 .sample-switch button {padding:2px 13px;white-space:nowrap}

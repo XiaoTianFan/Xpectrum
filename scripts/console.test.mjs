@@ -1863,3 +1863,56 @@ test('Editor falls back to editable I/O after a blocked quick take, then records
   await page.waitForFunction(() => window.inputs[1]?.readyState === 'ended');
   assert.deepEqual(await states(), ['ended', 'ended']);
 });
+
+test('dense takes keep individual clip targets, zoom into stereo detail and support paged sampler search', async (t) => {
+  const { page, load, button, save } = await workspace(t);
+  await page.setViewportSize({ width: 1360, height: 850 });
+  await load(file('Studio', 12));
+  const { data, offset } = await save();
+  const doc = JSON.parse(data.subarray(12, offset));
+  const source = doc.project.clips[0];
+  doc.project.clips = Array.from({ length: 128 }, (_, i) => ({
+    ...source,
+    id: crypto.randomUUID(),
+    start: i * 0.09,
+    offset: i * 0.09,
+    length: 0.09,
+  }));
+  const manifest = Buffer.from(JSON.stringify(doc));
+  data.writeUInt32LE(manifest.length, 8);
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({
+      name: 'Cuts.xpectrum',
+      mimeType: 'application/octet-stream',
+      buffer: Buffer.concat([data.subarray(0, 12), manifest, data.subarray(offset)]),
+    });
+  await page.waitForFunction(() => document.querySelector('.clip-overview')?.width > 10);
+  assert.equal(await page.locator('.audio-clip').count(), 128);
+  assert.ok((await page.locator('.audio-clip canvas').count()) <= 1);
+  const id = doc.project.clips[20].id;
+  const cut = page.locator('[data-clip-id="' + id + '"]');
+  await cut.click();
+  assert.equal(await cut.getAttribute('aria-pressed'), 'true');
+  await button('Zoom in').first().click();
+  await button('Zoom in').first().click();
+  await page.locator('.audio-clip:not(.selected) canvas[data-channels="2"]').first().waitFor();
+  await button('Add tracks').first().click();
+  await button('Instrument').click();
+  await button('Sampler').click();
+  await button('Add 1 track').click();
+  await button('Inserts').click();
+  await button('Open Sampler').click();
+  const dialog = page.locator('dialog.sampler');
+  await dialog.getByLabel('Sample source').selectOption('browse');
+  await dialog.getByLabel('Find a clip').fill('Studio');
+  await button('Next clips').click();
+  const rows = dialog.getByLabel('Timeline clips');
+  assert.equal(await rows.locator('option').count(), 33);
+  await rows.selectOption({ index: 2 });
+  await dialog
+    .getByLabel('Sample source')
+    .locator('option:checked', { hasText: '8.73 s' })
+    .waitFor({ state: 'attached' });
+  assert.equal(await dialog.locator('[role=alert]').count(), 0);
+});

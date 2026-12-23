@@ -40,7 +40,7 @@ import { editOutput, showChooser, showSource } from '../../lib/console/actions';
 import { openMedia, type Drop } from '../../lib/console/files';
 import { adjust, desk, focusClip, inspect, moveGroup, selectClip, selectedClips, useDesk } from './desk';
 import { drag, useSize } from './Controls';
-import { Waveform } from './Waveform';
+import { ClipOverview, Waveform, type OverviewCut } from './Waveform';
 import { Action } from './Toolbar';
 
 import { useTimelineGestures, timelineHeld, toTime, editBlocked, type Viewport } from './timelineGestures';
@@ -228,7 +228,8 @@ function clipRows(clips: Clip[], lib: Library) {
   return { tracks, endTime };
 }
 
-function ClipBlock({
+const ClipBlock = memo(function ClipBlock({
+  overview,
   clip,
   view,
   lib,
@@ -239,6 +240,7 @@ function ClipBlock({
   rows,
 }: {
   key?: string;
+  overview: boolean;
   clip: Clip;
   view: Viewport;
   lib: Library;
@@ -333,8 +335,10 @@ function ClipBlock({
   return (
     <div
       data-clip-id={clip.id}
-      className={'audio-clip' + (selected ? ' selected' : '') + (clip.muted ? ' muted' : '')}
-      style={{ left: x, width: Math.max(width, 4), '--clip-color': color, ...vertical } as CSSProperties}
+      className={
+        'audio-clip' + (overview ? ' compact-clip' : '') + (selected ? ' selected' : '') + (clip.muted ? ' muted' : '')
+      }
+      style={{ left: x, width: Math.max(width, overview ? 1 : 4), '--clip-color': color, ...vertical } as CSSProperties}
       role="button"
       tabIndex={0}
       aria-label={'Clip ' + source.name}
@@ -350,7 +354,7 @@ function ClipBlock({
         focusClip(clip, true);
       }}
     >
-      {to > from && (
+      {!overview && to > from && (
         <Waveform
           audio={source.buffer}
           warp={clip.warp}
@@ -367,8 +371,10 @@ function ClipBlock({
           fadeOut={Math.min(length, clip.fadeOut)}
         />
       )}
-      {!!clip.fadeIn && <i className="fade-in" style={{ width: Math.min(length, clip.fadeIn) * scale }} />}
-      {!!clip.fadeOut && <i className="fade-out" style={{ width: Math.min(length, clip.fadeOut) * scale }} />}
+      {!overview && !!clip.fadeIn && <i className="fade-in" style={{ width: Math.min(length, clip.fadeIn) * scale }} />}
+      {!overview && !!clip.fadeOut && (
+        <i className="fade-out" style={{ width: Math.min(length, clip.fadeOut) * scale }} />
+      )}
       {selected && width > 87 && (
         <button
           className="clip-options"
@@ -387,7 +393,7 @@ function ClipBlock({
       )}
     </div>
   );
-}
+});
 
 // Avoid mounting every hidden waveform while zoomed. Editing a mixer
 // parameter never needs to reconcile the clip tree under each lane.
@@ -409,6 +415,7 @@ const LaneClips = memo(function LaneClips({
   const start = (view.offset - 256) / view.scale;
   const stop = (view.offset + view.visible + 256) / view.scale;
   const visible = [];
+  const cuts: OverviewCut[] = [];
   // Prefix maxima keep long overlapping takes visible without linearly
   // walking every cut before the viewport at high horizontal zoom.
   let low = 0,
@@ -422,9 +429,13 @@ const LaneClips = memo(function LaneClips({
     const { clip, row, end } = layer.clips[i];
     if (clip.start > stop) break;
     if (end < start) continue;
+    const overview =
+      layer.clips.length > 48 && (active.size > 20 || !active.has(clip.id)) && (end - clip.start) * view.scale <= 16;
+    if (overview) cuts.push(layer.clips[i]);
     visible.push(
       <ClipBlock
-        key={clip.id}
+        key={'clip:' + clip.id}
+        overview={overview}
         clip={clip}
         row={row}
         rows={layer.ends.length}
@@ -436,6 +447,22 @@ const LaneClips = memo(function LaneClips({
       />,
     );
   }
+  if (cuts.length)
+    visible.unshift(
+      <ClipOverview
+        key="overview"
+        cuts={cuts}
+        lib={lib}
+        rows={layer.ends.length}
+        color={color}
+        scale={view.scale}
+        left={Math.max(0, view.offset - 256)}
+        width={Math.max(
+          0,
+          Math.min(view.extent * view.scale, view.offset + view.visible + 256) - Math.max(0, view.offset - 256),
+        )}
+      />,
+    );
   return visible;
 });
 
@@ -777,7 +804,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
   // visible canvases, plots and parameter lists plus a scroll margin.
   const [pageTop, setPageTop] = useState(0);
   const project = useConsole((s) => s.project);
-  const windowed = project.tracks.length > 16;
+  const windowed = project.tracks.length > 16 || project.clips.length > 512;
   const focus = useConsole((s) => (windowed ? s.track : ''));
   const updateTop = (el: HTMLElement) => {
     const top = Math.floor(el.scrollTop / 128) * 128;

@@ -398,6 +398,26 @@
   top: 0;
   pointer-events: none;
 }
+.clip-overview {
+  position: absolute;
+  top: 0;
+  height: 100%;
+  max-width:none;
+  pointer-events: none;
+}
+.audio-clip.compact-clip {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+.audio-clip.compact-clip.selected {
+  background: color-mix(in srgb, var(--clip-color) 17%, transparent);
+  box-shadow: inset 0 1px var(--clip-color), inset 0 -1px var(--clip-color);
+}
+.audio-clip.compact-clip:hover {
+  outline: 1px solid var(--clip-color);
+  outline-offset: 0;
+}
 .audio-clip:active {
   cursor: grabbing;
 }
@@ -409,7 +429,7 @@
     inset 0 0 0 1px white;
   background: color-mix(in srgb, var(--clip-color) 16%, #fff);
 }
-.audio-clip.muted {
+.audio-clip.muted:not(.compact-clip) {
   opacity: 0.47;
   background: #ddd;
 }
