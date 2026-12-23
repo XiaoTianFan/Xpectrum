@@ -2,6 +2,7 @@ import { type Plan, type Revision, mergeChanges, AudioEditBuffers } from './grap
 import { Mixer, type Planes, type Bank, type MonitorRoute, type LiveInput } from './render';
 import type { MeterPacket } from '../metering/feed';
 import type { Probe } from './latency';
+import type { PreparedParts } from './instrumentLoop';
 import type { SamplePositions } from './sampleScope';
 import type { MidiGesture } from './instrument';
 import { RackScope, type RackReading, type RackTarget } from './rackMeter';
@@ -24,7 +25,7 @@ export type Command =
   | { type: 'midi'; track: string; event: MidiGesture; token?: number }
   | { type: 'sampleView'; track?: string }
   | { type: 'inspect'; target?: RackTarget }
-  | { type: 'play'; frame: number; serial?: number }
+  | { type: 'play'; frame: number; serial?: number; prepared?: PreparedParts }
   | { type: 'resume'; serial?: number }
   | { type: 'seek'; frame: number; serial?: number; playing?: boolean }
   | { type: 'pause'; serial?: number }
@@ -170,7 +171,7 @@ export class ConsoleProcessor {
           // Replay starts at the latest requested settings, including
           // edits sent while the previous device clock was suspended.
           this.mixer.update(this.mixer.plan, true);
-          this.mixer.loops(this.mixer.plan.loop);
+          this.mixer.loops(this.mixer.plan.loop, cmd.prepared);
           this.position = cmd.frame;
           this.elapsed = 0;
           this.playing = true;

@@ -7,6 +7,8 @@ import { samplerPreset } from './sampler';
 import { makeSample } from './sampleData';
 import { Mixer } from './render';
 import { ConsoleProcessor } from './processor';
+import { planParts, InstrumentAhead } from './instrumentAhead';
+import { renderPart, type PartJob } from './synthPart';
 import { cycleSize, maxCycleFrames } from './instrumentLoop';
 
 const rate = 48000,
@@ -198,4 +200,103 @@ test('sampler reports playback cursors for the open sampler during repeat and st
   const count = coords.length;
   play(20);
   assert.equal(coords.length, count);
+});
+
+function dense() {
+  const p = newProject();
+  for (const [i, preset] of (
+    ['grand', 'tines', 'saw', 'finger', 'grand', 'tines', 'grand', 'studio'] as const
+  ).entries()) {
+    const track = newTrack('instrument', i + 1);
+    track.instrument = newInstrument(preset);
+    track.instrument.patch.release = 65;
+    track.instrument.notes = Array.from({ length: 6 }, (_, j) => ({
+      id: 'n' + i + '-' + j,
+      pitch: 45 + i + j * 2,
+      start: i * 0.001 + 0.00033 * j,
+      duration: 0.14 + j * 0.002,
+      velocity: 67 + j,
+      expression: [
+        { at: 0.17, bend: j * 0.27, modulation: 109 },
+        { at: 0.34, bend: 0, modulation: 0 },
+      ],
+    }));
+    track.mix.gain = -21;
+    Object.assign(track.mix.fx, { mid: 1.5, ratio: 3, threshold: -28, echo: 19, feedback: 12 });
+    track.mix.curves['synth.cutoff'] = [
+      { time: 0, value: 223 },
+      { time: 0.187, value: 6700 },
+    ];
+    p.tracks.unshift(track);
+  }
+  return p;
+}
+test('idle parts preserve first-pass PCM, expression, automation and effects, and stay within budget', () => {
+  const p = dense();
+  for (const sr of [44100, 48000]) {
+    const plan = buildPlan(p, new Map(), sr);
+    const items = planParts(plan);
+    assert.equal(items.length, 8);
+    const parts = new Map(items.map(({ id, job }) => [id, renderPart(job, false)]));
+    assert.ok(Array.from(parts.values()).reduce((n, q) => n + q.data.length / 2, 0) <= maxCycleFrames);
+    const cached = new Mixer(plan, new Map()),
+      plain = new Mixer(plan, new Map());
+    cached.loops(false, parts);
+    assert.ok(cached.channels[0].cycle?.prepared);
+    identical(through(cached, 0, 5001, 129), through(plain, 0, 5001, 129));
+    const q = changeTrack(p, p.tracks[3].id, { mix: { ...p.tracks[3].mix, gain: -11, pan: 35 } });
+    const update = buildPlan(q, new Map(), sr);
+    plain.update(update);
+    cached.update(update);
+    cached.loops(false);
+    assert.ok(cached.nodes.get(p.tracks[3].id).cycle.prepared);
+    identical(through(cached, 5001, 13911, 67), through(plain, 5001, 13911, 67));
+    cached.update(update, true);
+    plain.update(update, true);
+    assert.equal(cached.channels[0].cycle?.prepared, 0);
+    identical(through(cached, 3574, 3311), through(plain, 3574, 3311));
+  }
+});
+test('only matching patches, notes, sample rates and synth curves can use background audio', async () => {
+  const p = dense();
+  const plan = buildPlan(p, new Map(), rate);
+  const cache = new InstrumentAhead();
+  const current = globalThis.Worker;
+  const calls: PartJob[] = [];
+  const mock = class {
+    onmessage: (e: unknown) => void;
+    postMessage(job: PartJob) {
+      calls.push(job);
+      queueMicrotask(() =>
+        this.onmessage({ data: { at: job.at, data: new Float64Array(new SharedArrayBuffer(job.frames * 16)) } }),
+      );
+    }
+    terminate() {}
+  };
+  try {
+    globalThis.Worker = mock as unknown as typeof Worker;
+    cache.warm(plan);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(calls.length, 8);
+    assert.equal(cache.take(plan, 0, []).size, 8);
+    assert.equal(cache.take(plan, rate, []), undefined);
+    const [a, b, c] = plan.channels;
+    const change = {
+      ...plan,
+      channels: [
+        { ...a, instrument: { ...a.instrument, patch: { ...a.instrument.patch, gain: 8 } } },
+        { ...b, instrument: { ...b.instrument, notes: b.instrument.notes.slice(1) } },
+        { ...c, strip: { ...c.strip, curves: { ...c.strip.curves, 'synth.cutoff': [] } } },
+        ...plan.channels.slice(3),
+      ],
+    };
+    const available = cache.take(change, 0, []);
+    assert.equal(available.size, 5);
+    for (const v of [a, b, c]) assert.equal(available.has(v.id), false);
+    assert.equal(cache.take({ ...plan, rate: 44100 }, 0, []), undefined);
+    assert.equal(planParts(plan, 4096).length, 0);
+  } finally {
+    globalThis.Worker = current;
+    cache.cancel(true);
+  }
 });

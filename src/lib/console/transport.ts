@@ -11,6 +11,7 @@ import {
   awaitAudioDevice,
   createOutput,
   currentDevice,
+  consoleRate,
   describe,
   deviceError,
   devices,
@@ -30,6 +31,7 @@ import type { Event, Command } from './processor';
 import { LivePeaks } from './peaks';
 import { probe, roundTrip } from './latency';
 import { shouldReturn } from '../pauseMode';
+import { InstrumentAhead } from './instrumentAhead';
 import { displaySample, subscribeSample } from './sampleScope';
 import { displayRack, subscribeRack } from './rackMeter';
 import type { MidiGesture } from './instrument';
@@ -638,7 +640,9 @@ class Driver {
   private playPlan(plan: Plan) {
     const frame = this.firstFrame(plan);
     this.playOrigin = frame;
-    this.post({ type: 'play', frame });
+    const transfers: Transferable[] = [];
+    const prepared = this.midi || this.capture ? undefined : parts.take(plan, frame, transfers);
+    this.post({ type: 'play', frame, prepared }, transfers);
     for (const cmd of this.queued) this.post(cmd);
     this.queued.length = 0;
     set({ phase: 'playing', progress: 0, seconds: frame / plan.rate });
@@ -873,6 +877,50 @@ class Driver {
   }
 }
 
+const parts = new InstrumentAhead();
+export function stageInstruments() {
+  if (!globalThis.Worker) return;
+  let timer: number;
+  function schedule() {
+    window.clearTimeout(timer);
+    parts.cancel();
+    if (document.hidden || transport().phase !== 'idle') return;
+    timer = window.setTimeout(() => {
+      const { project, library } = session();
+      if (!project.tracks.some((t) => t.instrument && !t.instrument.sampler)) {
+        parts.cancel(true);
+        return;
+      }
+      const rate = consoleRate();
+      const compact = (navigator as Navigator & { deviceMemory?: number }).deviceMemory <= 4;
+      try {
+        parts.warm(
+          sessionPlan(project, library, rate || 48000),
+          compact ? 1024 * 1024 : undefined,
+          rate ? undefined : 44100,
+        );
+      } catch {
+        parts.cancel(true);
+      }
+    }, 540);
+  }
+  const stopProject = useConsole.subscribe((s, o) => {
+    if (s.project.tracks !== o.project.tracks || s.project.bpm !== o.project.bpm || s.project.beats !== o.project.beats)
+      schedule();
+  });
+  const stopTransport = useTransport.subscribe((s, o) => {
+    if (s.phase !== o.phase) schedule();
+  });
+  document.addEventListener('visibilitychange', schedule);
+  schedule();
+  return () => {
+    document.removeEventListener('visibilitychange', schedule);
+    window.clearTimeout(timer);
+    parts.cancel(true);
+    stopProject();
+    stopTransport();
+  };
+}
 export function stageConsole() {
   const { project, library } = session();
   if (!library.size || current) return;

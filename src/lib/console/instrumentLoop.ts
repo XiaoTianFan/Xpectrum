@@ -2,6 +2,8 @@ import type { Sampler } from './samplerEngine';
 import type { Synth } from './synth';
 
 type Voice = Sampler | Synth;
+export type PreparedPart = { at: number; data: Float64Array };
+export type PreparedParts = Map<string, PreparedPart>;
 
 // Worklet-only, before the strip. Cache complete dry cycles only. Faders,
 // sends, insert tails, metering and channel automation run on every pass.
@@ -15,6 +17,17 @@ const stride = 512;
 
 export class InstrumentLoop {
   private data?: Float64Array;
+  private part?: PreparedPart;
+  prepare(part: PreparedPart) {
+    this.seek();
+    this.valid = false;
+    this.data = this.cursor = undefined;
+    this.start = this.end = 0;
+    this.part = part;
+  }
+  get prepared() {
+    return this.part?.data.length / 2 || 0;
+  }
   private cursor?: Int32Array;
   positions(out: Int32Array, voice: Sampler) {
     if (this.playing && this.cursor) {
@@ -52,6 +65,7 @@ export class InstrumentLoop {
     }
   }
   seek() {
+    this.part = undefined;
     this.next = -1;
     this.playing = this.filling = false;
     this.join = 0;
@@ -59,6 +73,7 @@ export class InstrumentLoop {
   // If an edit or live gesture breaks a repeat, resume the engine at
   // the actual playhead. Declick the same bounded seek used by transport.
   interrupt(voice: Voice) {
+    this.part = undefined;
     if (this.playing) {
       voice.seek();
       if (this.next !== this.end) this.join = ramp;
@@ -66,6 +81,34 @@ export class InstrumentLoop {
     this.valid = this.filling = this.playing = false;
   }
   render(voice: Voice, l: Float64Array, r: Float64Array, t: number, n: number, clean: boolean) {
+    // Only complete parts with all release tails are admitted. A
+    // transport seek, note edit, live key or synth change invalidates
+    // this path. Buses, sends, automation and effects still run live.
+    const part = this.part;
+    if (part) {
+      if (!clean || (this.next !== t && t > part.at) || voice.hasLiveNotes()) this.interrupt(voice);
+      else {
+        this.next = t + n;
+        const j = t - part.at,
+          size = part.data.length / 2;
+        const lo = Math.max(0, -j),
+          hi = Math.min(n, size - j);
+        if (hi <= lo) {
+          this.playing = false;
+          return false;
+        }
+        this.playing = true;
+        let sounding = false;
+        for (let i = lo; i < hi; i++) {
+          l[i] = part.data[j + i];
+          r[i] = part.data[size + j + i];
+          sounding ||= l[i] !== 0 || r[i] !== 0;
+        }
+        this.lastL = l[n - 1];
+        this.lastR = r[n - 1];
+        return sounding;
+      }
+    }
     const data = this.data;
     const inRange = data && clean && t >= this.start && t + n <= this.end;
     if (

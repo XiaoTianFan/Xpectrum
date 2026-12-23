@@ -23,6 +23,7 @@ let config: DeviceConfig = {
 };
 export const devices = () => config;
 export function setDevices(next: DeviceConfig) {
+  if (next.output !== config.output || next.rate !== config.rate) knownRate = 0;
   config = { ...next };
 }
 export type RouteInfo = {
@@ -68,6 +69,8 @@ type Picker = MediaDevices & { selectAudioOutput?: () => Promise<MediaDeviceInfo
 export const canSelectOutput = () => typeof AudioContext !== 'undefined' && 'setSinkId' in AudioContext.prototype;
 export const outputPicker = () => (navigator.mediaDevices as Picker)?.selectAudioOutput?.bind(navigator.mediaDevices);
 const owner = new WeakMap<AudioContext, DeviceConfig>();
+let knownRate = 0;
+export const consoleRate = () => config.rate || knownRate;
 export const currentDevice = (ctx: AudioContext) => owner.get(ctx) === config;
 export function createOutput(rate?: number, prefs = config) {
   const options: AudioContextOptions & { sinkId?: string } = { latencyHint: prefs.latency };
@@ -78,6 +81,7 @@ export function createOutput(rate?: number, prefs = config) {
   }
   const ctx = new AudioContext(options);
   owner.set(ctx, prefs);
+  if (prefs === config) knownRate = ctx.sampleRate;
   return ctx;
 }
 

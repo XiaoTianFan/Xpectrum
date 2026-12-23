@@ -31,6 +31,7 @@ async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand')
     window.inputs = [];
     window.events = [];
     window.sentMidi = [];
+    window.parts = [];
     window.frame = 0;
     window.loudest = 0;
     const input = {
@@ -61,6 +62,7 @@ async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand')
         const send = this.port.postMessage.bind(this.port);
         this.port.postMessage = (msg, ...rest) => {
           if (msg.type === 'midi') window.sentMidi.push(msg.event);
+          if (msg.type === 'play') window.parts.push({ count: msg.prepared?.size ?? 0, rate: ctx.sampleRate });
           if (msg.type === 'load')
             window.scheduled = msg.plan.channels.flatMap((c) => c.instrument?.notes ?? []).length;
           return send(msg, ...rest);
@@ -760,4 +762,62 @@ test('combining several local samples keeps root names, layer order and undo acr
     sampler.slices.map((s) => s.label),
     ['C4 soft.wav', 'C4 hard.wav', 'D4.wav'],
   );
+});
+
+test('a dense synth project plays prepared parts on first play without opening a device early', async (t) => {
+  const { page, action, save } = await instrument(t);
+  const { file } = await save();
+  const header = JSON.parse(file.subarray(12, 12 + file.readUInt32LE(8)));
+  const project = header.project,
+    source = project.tracks.shift();
+  for (let i = 0; i < 9; i++) {
+    const track = structuredClone(source);
+    track.name = 'Piano ' + (i + 1);
+    track.id = crypto.randomUUID();
+    track.mix.gain = -22;
+    track.instrument.patch.release = 150;
+    track.instrument.notes = Array.from({ length: 4 }, (_, j) => ({
+      id: crypto.randomUUID(),
+      pitch: 40 + i + j * 4,
+      start: 0,
+      duration: 0.72,
+      velocity: 80,
+    }));
+    project.tracks.unshift(track);
+  }
+  delete project.trackOrder;
+  const metadata = Buffer.from(JSON.stringify(header));
+  const buffer = Buffer.concat([file.subarray(0, 12), metadata]);
+  buffer.writeUInt32LE(metadata.length, 8);
+  await page.addInitScript(() => {
+    window.built = 0;
+    window.routes = 0;
+    const W = Worker,
+      A = AudioContext;
+    window.Worker = class extends W {
+      constructor(url, ...args) {
+        super(url, ...args);
+        if (String(url).includes('synthPart.worker')) this.addEventListener('message', () => window.built++);
+      }
+    };
+    window.AudioContext = class extends A {
+      constructor(...args) {
+        super(...args);
+        window.routes++;
+      }
+    };
+  });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await action('Console');
+  await page
+    .getByLabel('Open Xpectrum session')
+    .setInputFiles({ name: 'Chords.xpectrum', mimeType: 'application/octet-stream', buffer });
+  await page.waitForFunction(() => window.built >= 6);
+  assert.equal(await page.evaluate(() => window.routes), 0);
+  await action('Play');
+  await page.waitForFunction(() => window.loudest > 0.002);
+  const first = await page.evaluate(() => window.parts[0]);
+  if ([44100, 48000].includes(first.rate)) assert.ok(first.count >= 3);
+  await action('Stop');
+  assert.deepEqual(await page.evaluate(() => window.inputs), []);
 });

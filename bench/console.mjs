@@ -1,6 +1,8 @@
 // Measure the shared render kernel in device-sized quanta. This does not
 // predict system I/O latency or scheduling jitter on a particular browser.
 import { performance } from 'node:perf_hooks';
+import { planParts } from '../src/lib/console/instrumentAhead.ts';
+import { renderPart } from '../src/lib/console/synthPart.ts';
 import { Mixer } from '../src/lib/console/render.ts';
 import { buildPlan } from '../src/lib/console/graph.ts';
 import { newProject, newTrack, newClip } from '../src/lib/console/model.ts';
@@ -10,6 +12,7 @@ import { PcmAudio } from '../src/lib/dsp/pcm.ts';
 const rate = 48000,
   quantum = 128;
 const studio = process.argv.includes('--studio');
+const prepared = process.argv.includes('--prepared');
 const loops = process.argv.includes('--loops');
 function measure(count, fx, edits) {
   const project = newProject(),
@@ -125,6 +128,12 @@ function run(project, lib, bank, label, passes) {
     project.range = { start: 0, end: 2 };
   }
   const mixer = new Mixer(buildPlan(project, lib, rate), bank, quantum);
+  if (prepared) {
+    const t = performance.now();
+    const ready = new Map(planParts(mixer.plan).map(({ id, job }) => [id, renderPart(job, false)]));
+    mixer.loops(loops, ready);
+    label += ' · ' + ready.size + ' prepared in ' + (performance.now() - t).toFixed(0) + ' ms';
+  }
   if (loops) {
     mixer.loops(true);
     label += ' · two-second loop after first pass';

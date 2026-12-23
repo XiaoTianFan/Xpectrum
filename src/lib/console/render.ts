@@ -4,7 +4,7 @@ import { Readers, type Media, type Reader } from './source';
 import { Rack, hasInsert } from './inserts';
 import { Sampler } from './samplerEngine';
 import { Synth } from './synth';
-import { cycleSize, InstrumentLoop, maxCycleFrames } from './instrumentLoop';
+import { cycleSize, InstrumentLoop, maxCycleFrames, type PreparedParts } from './instrumentLoop';
 import { SoloGates, SwitchLane } from './switches';
 import type { Strip } from './model';
 import type { InstrumentState } from './instrument';
@@ -692,14 +692,31 @@ export class Mixer {
   }
   // Called only on control messages in a realtime processor. Offline
   // export and key monitoring do not have to reserve loop memory.
-  loops(enable: boolean) {
+  loops(enable: boolean, prepared?: PreparedParts) {
     const { start, end, rate, channels } = this.plan;
     const span = end - start,
       capacity = cycleSize(span);
     let left = enable && span > 0 && span <= rate * 8 ? maxCycleFrames : 0;
+    // Background and first-pass caches share the same frame budget.
+    let capacityLeft = maxCycleFrames;
     for (let i = 0; i < this.channels.length; i++) {
       const node = this.channels[i];
       if (!node.synth) continue;
+      const ready = prepared?.get(node.id);
+      if (
+        ready &&
+        !(node.synth instanceof Sampler) &&
+        ready.data.length <= capacityLeft * 2 &&
+        (!enable || start <= ready.at)
+      ) {
+        (node.cycle ??= new InstrumentLoop()).prepare(ready);
+      }
+      capacityLeft -= node.cycle?.prepared ?? 0;
+    }
+    left = Math.min(left, capacityLeft);
+    for (let i = 0; i < this.channels.length; i++) {
+      const node = this.channels[i];
+      if (!node.synth || node.cycle?.prepared) continue;
       if (left && capacity <= left && channels[i].instrument?.notes.length) {
         (node.cycle ??= new InstrumentLoop()).reserve(node.synth, start, end);
         left -= capacity;
