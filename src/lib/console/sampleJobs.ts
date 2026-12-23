@@ -1,3 +1,4 @@
+import type { assemble, BuildRequest } from './sampleAssembly';
 import { factorySample, hasFactorySample, type FactorySample } from './sampleBank';
 import type { SampleSource } from './sampler';
 import { prepareLevels } from './sampleData';
@@ -8,13 +9,15 @@ export function sampleJob<T extends SampleTask>(
   task: T,
   signal: AbortSignal,
 ): Promise<
-  T extends { kind: 'levels' }
-    ? Float32Array[][]
-    : T extends { kind: 'roots' }
-      ? ReturnType<typeof inspectTuning>
-      : T extends { kind: 'sound' }
-        ? SampleSource
-        : SampleAnalysis
+  T extends BuildRequest
+    ? ReturnType<typeof assemble>
+    : T extends { kind: 'levels' }
+      ? Float32Array[][]
+      : T extends { kind: 'roots' }
+        ? ReturnType<typeof inspectTuning>
+        : T extends { kind: 'sound' }
+          ? SampleSource
+          : SampleAnalysis
 > {
   signal.throwIfAborted();
   return new Promise((resolve, reject) => {
@@ -39,7 +42,14 @@ export function sampleJob<T extends SampleTask>(
       else resolve(e.data.value);
     };
     try {
-      w.postMessage(task);
+      if (task.kind === 'assemble') {
+        // Only assembly pieces are private, disposable buffers. Analysis,
+        // undo and other instruments can still own every other input.
+        const transfer = task.pieces
+          .flatMap((p) => p.planes.map((c) => c.buffer))
+          .filter((b) => b instanceof ArrayBuffer);
+        w.postMessage(task, Array.from(new Set(transfer)));
+      } else w.postMessage(task);
     } catch (e) {
       close();
       reject(e);

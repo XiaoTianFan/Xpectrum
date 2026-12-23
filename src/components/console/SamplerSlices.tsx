@@ -118,6 +118,11 @@ export function SamplerSlices({
           </button>
         </div>
       </div>
+      {p.slices[index]?.label && (
+        <div className="sample-cut-label" title={p.slices[index].label}>
+          {p.slices[index].label}
+        </div>
+      )}
       {tab === 'Slice' ? (
         <div className="sample-fields">
           <Choice label="Slice by" options={cutMethods} value={o.method} update={(method) => setup({ ...o, method })} />

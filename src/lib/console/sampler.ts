@@ -63,6 +63,7 @@ export const samplerParameters = (Object.keys(samplerSpecs) as SamplerKey[]).map
 });
 export type Slice = {
   frame: number;
+  label?: string;
   root?: number;
   correction?: number; // cents relative to a detected or assigned root key
   tune: number; // semitones

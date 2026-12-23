@@ -169,3 +169,34 @@
  .sampler .midi-keys.drum-pads {height:67px}
  .sampler .sample-map {height:103px}
 }
+
+.sample-files,.builder-head,.builder-row,.builder-settings,.sample-builder li {display:flex;gap:6px;align-items:center;min-width:0}
+.sampler .sample-files .utility-button {padding:0 8px;white-space:nowrap}
+.sample-builder {display:grid;gap:8px;background:#fbfaf7;border:1px solid var(--sample-border);padding:9px;border-radius:7px;min-width:0;overflow-wrap:anywhere}
+.sample-builder fieldset {display:grid;gap:8px;min-width:0;border:0;margin:0;padding:0}
+.builder-head {color:var(--ink)}
+.builder-head span {font-size:11px;color:#5e5a54;font-variant-numeric:tabular-nums}
+.builder-head button {margin-left:auto}
+.builder-row,.builder-settings {align-items:flex-end}
+.sample-builder .builder-row label,.sample-builder .builder-settings label {flex:1;min-width:0}
+.sample-builder input[hidden] {display:none}
+.sampler.studio-dialog .sample-builder input:not([type]) {background:white;border:1px solid var(--sample-border);border-radius:4px;height:30px;min-height:30px;font-size:12px;min-width:0;width:100%;padding-inline:6px}
+.sample-builder ol {border-block:1px solid var(--sample-border);overflow:auto;overscroll-behavior:contain;max-height:clamp(90px,23dvh,180px);padding:0;margin:0}
+.sample-builder li {padding:1px 3px;font-variant-numeric:tabular-nums}
+.sample-builder li:nth-child(odd) {background:#eeece8}
+.sample-builder li span,.sample-cut-label {flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.sample-cut-label {color:#554e49;max-width:100%;font-size:11px}
+.sample-builder li button {width:32px;height:32px;border-radius:4px;display:grid;place-items:center}
+.sample-builder li button:enabled:hover {background:#dfe9fe}
+.sample-builder [role=alert] {color:var(--ember)}
+@media(max-width:840px) {
+  .sample-files button:nth-child(2) span {display:none}
+  .builder-settings {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  .builder-settings button:last-child:nth-child(3) {grid-column:span 2}
+}
+@media(max-width:460px) {
+  .builder-head {flex-wrap:wrap}
+  .builder-head span {font-size:10px}
+  .sampler .sample-files .utility-button {padding-inline:5px}
+  .sample-builder li button {width:30px;height:33px}
+}

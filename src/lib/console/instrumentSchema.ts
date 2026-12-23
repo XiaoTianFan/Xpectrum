@@ -87,6 +87,7 @@ const sampler = z
       .array(
         z.object({
           frame,
+          label: z.string().max(120).optional(),
           root: z.int().min(0).max(127).optional(),
           correction: z.number().min(-100).max(100).optional(),
           tune: z.number().min(-24).max(24),

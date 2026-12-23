@@ -718,3 +718,46 @@ test('Sampler zones learn five pitched roots with two layers each, audition and 
   await page.locator('.midi-clip').waitFor();
   assert.deepEqual((await save()).track.instrument, track.instrument);
 });
+
+test('combining several local samples keeps root names, layer order and undo across rates', async (t) => {
+  const { page, action, save } = await instrument(t, true, 'sampler');
+  await action('Inserts');
+  await action('Open Sampler');
+  const panel = page.locator('dialog.sampler');
+  const hit = (name) => panel.getByRole('button', { name, exact: true }).tap();
+  const choose = (name, value) => panel.getByRole('combobox', { name, exact: true }).selectOption(value);
+  const local = (name, rate) => ({ name, mimeType: 'audio/wav', buffer: wav(0.25, 0.8, rate) });
+  await panel
+    .getByLabel('Choose local sample')
+    .setInputFiles([local('C4 soft.wav', 22050), local('D4.wav', 48000), local('C4 hard.wav', 44100)]);
+  await choose('Map to', 'zones');
+  await choose('Root assignment', 'label');
+  await hit('Move sound 3 up');
+  await panel.getByLabel('Bank name').fill('Mini keys');
+  await hit('Build instrument');
+  await panel.locator('.zone-root').first().waitFor();
+  assert.equal(await panel.locator('.zone-root').count(), 2);
+  await hit('Next slice');
+  await panel.getByText('C4 hard.wav', { exact: true }).waitFor();
+  await hit('Combine sounds');
+  await choose('Add from session', 'here');
+  await panel.getByLabel('Add sample files').setInputFiles(local('A3.wav', 48000));
+  await choose('Map to', 'slices');
+  await hit('Build instrument');
+  await panel.locator('.sample-cut-label').first().waitFor();
+  await hit('Undo');
+  await panel.locator('.zone-root').first().waitFor();
+  await hit('Close');
+  const { track } = await save();
+  const { sample, sampler } = track.instrument;
+  assert.equal(sample.name, 'Mini keys');
+  assert.equal(sample.rate, 48000);
+  assert.deepEqual(
+    sampler.slices.map((s) => s.root),
+    [60, 60, 62],
+  );
+  assert.deepEqual(
+    sampler.slices.map((s) => s.label),
+    ['C4 soft.wav', 'C4 hard.wav', 'D4.wav'],
+  );
+});

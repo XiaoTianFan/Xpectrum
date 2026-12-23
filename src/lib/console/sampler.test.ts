@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { instrumentEnd, newInstrument, type InstrumentState, type MidiNote } from './instrument';
 import { archive, readArchive, mixerTemplate, validateSessionHeader } from './project';
 import { PcmAudio } from '../dsp/pcm';
+import { assemble, namedKey } from './sampleAssembly';
 import { captureSample } from './sampleImport';
 import { newProject, newTrack, changeTrack, newClip } from './model';
 import {
@@ -515,4 +516,52 @@ test('dense transpose automation can seek in the middle of ticks and updates aft
       assert.ok(diff < 0.00001, 'seek ' + start + ' RMS error ' + diff);
     }
   }
+});
+
+test('building a multi-source instrument keeps adjacent cuts isolated, upgrades mono and maps layers', async () => {
+  assert.equal(namedKey('DX_C#3_C3.wav'), 49);
+  assert.equal(namedKey('Db3 pp.wav'), 49);
+  assert.equal(namedKey('Samples/B♭1_take3.flac'), 34);
+  assert.equal(namedKey('C-1 soft.aif'), 0);
+  assert.equal(namedKey('A room 14.wav'), undefined);
+  const first = sine(440, 0.18, 44100),
+    second = sine(330, 0.235),
+    third = sine(660, 0.235);
+  const pieces = [
+    { name: 'A4_soft.wav', rate: 44100, planes: [first] },
+    { name: 'A4 loud.wav', rate, planes: [second, third] },
+    { name: 'quiet.wav', rate: 22050, planes: [new Float32Array(5954)] },
+  ];
+  const { sample, slices } = assemble({ kind: 'assemble', name: 'Piano', pieces, mode: 'zones', roots: 'label' });
+  assert.equal(sample.rate, 48000);
+  assert.equal(sample.channels, 2);
+  assert.deepEqual(
+    slices.map((s) => s.root),
+    [69, 69, 62],
+  );
+  assert.deepEqual(
+    slices.map((s) => s.frame),
+    [0, 8640, 19920],
+  );
+  assert.deepEqual(sample.planes[0].slice(0, 8640), sample.planes[1].slice(0, 8640));
+  assert.deepEqual(sample.planes[0].slice(8640, 19920), second);
+  assert.deepEqual(sample.planes[1].slice(8640, 19920), third);
+  assert.equal(
+    sample.planes[0].slice(19920).some((x) => x !== 0),
+    false,
+  );
+  const delta = sample.planes[0].slice(0, 8640).map((v, i) => v - Math.sin((2 * Math.PI * 440 * i) / rate));
+  assert.ok(rms(Float64Array.from(delta.slice(48, -48))) < 0.00003);
+  const { slices: learned } = assemble({ kind: 'assemble', name: 'Learned', pieces, mode: 'zones', roots: 'listen' });
+  assert.equal(learned[0].root, 69);
+  const t = newTrack('instrument', 1);
+  t.instrument = instrument({ ...samplerPreset('mapped', sample), slices }, [], sample);
+  const project = newProject();
+  project.tracks.unshift(t);
+  const file = await archive(project, new Map(), 'Test', signal, () => {});
+  const data = await readArchive(file, signal, () => {});
+  assert.equal(data.project.tracks[0].instrument.sampler.slices[1].label, 'A4 loud.wav');
+  assert.throws(() =>
+    assemble({ kind: 'assemble', name: 'Invalid', pieces: Array(65).fill(pieces[1]), mode: 'slices', roots: 'step' }),
+  );
 });

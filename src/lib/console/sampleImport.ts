@@ -13,7 +13,7 @@ type Progress = (fraction: number) => void;
 // Snapshot the clip as heard before its channel inserts. Use exactly
 // the arrangement's rounding origin, warp, fades and trim. This also
 // works with a clip split in the middle of an equal-power fade.
-export async function captureSample(
+export async function capturePlanes(
   input: SampleInput,
   startSeconds: number,
   lengthSeconds: number,
@@ -70,9 +70,13 @@ export async function captureSample(
     planes.push(plane);
   }
   step(0.8);
+  return { rate, planes, name: (input.name || 'Sample').slice(0, 512) };
+}
+export async function captureSample(...args: Parameters<typeof capturePlanes>) {
+  const { rate, planes, name } = await capturePlanes(...args);
   return finishSample(
-    { id: crypto.randomUUID(), name: (input.name || 'Sample').slice(0, 512), rate, frames, channels },
+    { id: crypto.randomUUID(), name, rate, channels: planes.length, frames: planes[0].length },
     planes,
-    signal,
+    args[3],
   );
 }
