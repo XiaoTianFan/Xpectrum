@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { patternFor, presetOf, varySequence } from './variation';
+import { patternFor, presetOf, varySequence, nextSequenceSeed } from './variation';
 import { padIndex, samplerPreset, sliceAt, type SampleSource } from './sampler';
 import { starterSequence, starterNames, sequenceNotes, melodyNotes, melodyDefault } from './midiDevices';
 import { midiDevicesSchema } from './midiDevicesSchema';
@@ -59,4 +59,41 @@ test('sequencer presets, empty-grid variations and Sparks percussion fit the cur
       for (const n of notes) assert.ok(pads.slices[padIndex(pads, n.pitch)]);
     }
   }
+});
+
+test('New seed gives the grid a new rhythm, including a full run of hats or just a backbeat', () => {
+  const hit = (pitch: number) => ({ pitch, length: 1, chance: 100, velocity: 90 });
+  const kit = starterSequence('kit');
+  const hats = { ...kit, steps: Array.from({ length: 16 }, () => [hit(42)]) };
+  const anchors = { ...kit, steps: Array.from({ length: 16 }, (_, i) => (i % 4 ? [] : [hit(i % 8 ? 38 : 36)])) };
+  const grid = (s: typeof kit) => s.steps.map((g) => g.map((h) => h.pitch).sort());
+  for (const preset of [
+    ...Object.keys(starterNames).map((k) => starterSequence(k as keyof typeof starterNames)),
+    hats,
+    anchors,
+  ]) {
+    let last = preset;
+    for (let i = 0; i < 80; i++) {
+      const seed = nextSequenceSeed(last, i);
+      const next = varySequence(last, seed);
+      assert.notDeepEqual(grid(next), grid(last));
+      assert.deepEqual(next.steps, varySequence(preset, seed).steps);
+      assert.equal(next.steps.length, preset.steps.length);
+      if (preset === kit || preset === anchors || preset.preset === 'kit') {
+        for (let j = 0; j < 16; j += 4) {
+          for (const hit of preset.steps[j].filter((n) => n.pitch === 36 || n.pitch === 38))
+            assert.ok(next.steps[j].some((n) => n.pitch === hit.pitch));
+        }
+      }
+      last = next;
+    }
+  }
+});
+test('a step muted after a variation retains the actual hit when reseeded', () => {
+  const first = varySequence(starterSequence('arp'), 19);
+  const muted = first.steps.findIndex((g, i) => g[0]?.pitch !== first.origin.steps[i][0]?.pitch);
+  assert.ok(muted >= 0);
+  const second = varySequence({ ...first, muted: [muted] }, 29);
+  assert.deepEqual(second.steps[muted], first.steps[muted]);
+  assert.equal(varySequence(second, second.origin.seed).steps, first.origin.steps);
 });

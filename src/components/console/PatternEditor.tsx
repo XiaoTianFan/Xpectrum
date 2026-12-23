@@ -23,7 +23,7 @@ import { Dialog } from './Controls';
 import { DeviceControls, DeviceKnob } from './DeviceControls';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
 import { chordTitles, editDevice, newSeed, scaleTitles, titles, updateDevices, type Unit } from './midiDeviceEdit';
-import { presetOf, patternFor, fitSteps } from '../../lib/console/variation';
+import { nextSequenceSeed, presetOf, patternFor, fitSteps } from '../../lib/console/variation';
 import { ChordDisplay, useStepMarker, useVoicing } from './PatternDisplay';
 
 type Props = { unit: Unit; track: Track; close: () => void };
@@ -151,11 +151,29 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             </button>
           </div>
         )}
-        <button className="utility-button" onClick={() => change({ seed: newSeed() }, undefined, unit === 'melody')}>
+        <button
+          className="utility-button"
+          onClick={() => {
+            const p = track.instrument.sampler;
+            const seed =
+              unit === 'melody'
+                ? newSeed()
+                : nextSequenceSeed(
+                    track.midiDevices.sequence,
+                    newSeed(),
+                    isKit(track.instrument),
+                    p?.mode === 'slices' ? p : undefined,
+                  );
+            change({ seed }, undefined, unit === 'melody');
+          }}
+        >
           <Dices size={15} />
           {unit === 'melody' ? 'Generate variation' : 'New seed'}
         </button>
       </div>
+      {unit === 'sequence' && track.midiDevices.sequence.variation === 0 && (
+        <p role="status">Raise Variation above 0% to change the grid with a seed.</p>
+      )}
     </>
   );
 }

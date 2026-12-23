@@ -25,7 +25,7 @@ The [progression engine](../src/lib/console/progression.ts) weights scale-degree
 
 Choose **Pattern** to load a grid. The selected preset stays visible. Hand edits give you a custom pattern. Tap a cell to add a pitch. Select a hit to change velocity, length and chance. Tap a step number to mute the column without losing notes. Page arrows move through time. Octave arrows move the pitch window. A sliced sampler shows the mapped pads.
 
-Enter **Seed** or press **New seed** to rearrange active hits and vary accents and lengths. **Variation** controls the amount. At zero the grid stays unchanged. At the original seed or with **Original**, the starting notes return. Muted columns stay protected. A blank grid can supply a new idea. If every step is muted, unmute some first.
+Enter **Seed** or press **New seed** to rearrange active hits and vary accents and lengths. **Variation** controls the amount. At zero the grid stays unchanged. At the original seed or with **Original**, the starting notes return. Muted columns keep their current notes while you try variations. New seed looks for a visible change. A kit can move a hat independently of the snare, add a softer pickup or leave space in a continuous run. If the active grid is too short or constrained, only accents may change. A blank grid can supply a new idea. If every step is muted, unmute some first.
 
 Choose forward, reverse, alternating or shuffled playback, subdivision and repeats. Gate scales lengths. Swing delays alternate steps on even subdivisions. Chance and shuffle use the saved seed, so playback and mixdown agree.
 

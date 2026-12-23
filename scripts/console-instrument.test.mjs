@@ -540,6 +540,15 @@ test('step preset stays selected and New seed varies even an all-certain forward
   assert.equal(await selector.inputValue(), 'pulse');
   await action('Original');
   assert.deepEqual(await cells(), base);
+  await selector.selectOption('kit');
+  let grid = await cells();
+  for (let i = 0; i < 3; i++) {
+    await action('New seed');
+    assert.equal(await selector.inputValue(), 'kit');
+    const next = await cells();
+    assert.notDeepEqual(next, grid);
+    grid = next;
+  }
   await selector.selectOption('bass');
   assert.equal(await selector.inputValue(), 'bass');
   await action('Done');
