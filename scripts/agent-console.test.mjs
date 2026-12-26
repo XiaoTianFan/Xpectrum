@@ -550,3 +550,53 @@ test('review shows the actual automation edits and cues each part without changi
   assert.equal(current.review, undefined);
   ok();
 });
+
+test('compact instruments, detail dialogs and the agent agree at sub-frame seek positions', async (t) => {
+  const { call, page, file, ok } = await workspace(t);
+  await file();
+  const changes = await call(
+    'console_edit',
+    apply(
+      { ...add('lead'), name: 'Synth test' },
+      { ...add('keys', 'sampler'), name: 'Sampler test', sample: 'glass' },
+      lane('@lead', 'synth.volume', [0, -16], [1, 4]),
+      lane('@keys', 'sampler.gain', [0, -16], [1, 4]),
+      lane('@keys', 'sampler.start', [0, 0], [1, 0.1]),
+    ),
+  );
+  for (const [alias, key, name] of [
+    ['lead', 'synth.volume', 'Synth test'],
+    ['keys', 'sampler.gain', 'Sampler test'],
+  ]) {
+    const track = changes.aliases[alias];
+    await call('console_view', { track, pane: 'inserts', layout: 'both', keys: false });
+    const verify = async (panel, at) => {
+      await call('console_transport', { action: 'seek', at });
+      const result = await call('console_parameters', { track, key });
+      const value = result.controls[0].current;
+      assert.ok(Math.abs(value - (at * 20 - 16)) < 1e-6);
+      const selector = panel + ' [data-lane-key="' + key + '"] .device-dial';
+      await page.waitForFunction(
+        ({ selector, value }) =>
+          Math.abs(Number(document.querySelector(selector)?.getAttribute('aria-valuenow')) - value) < 1e-6,
+        { selector, value },
+        { timeout: 5000 },
+      );
+    };
+    await verify('.device-lane', 0.137);
+    await verify('.device-lane', 0.141);
+    if (alias === 'keys') {
+      const start = (await call('console_parameters', { track, key: 'sampler.start' })).controls[0].current;
+      const source = (await call('console_state', { track })).tracks.find((t) => t.id === track).settings.sample;
+      const x = Number(
+        await page.locator('.device-lane [aria-label="Open Sampler"] svg rect').first().getAttribute('x'),
+      );
+      assert.ok(Math.abs((x * source.duration) / 240 - start) < 1e-6);
+    }
+    await page.getByRole('button', { name: 'Edit instrument · ' + name, exact: true }).click();
+    await verify('dialog[open]', 0.563);
+    await page.keyboard.press('Escape');
+    await page.locator('dialog[open]').waitFor({ state: 'hidden' });
+  }
+  ok();
+});

@@ -135,7 +135,7 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
   const tracks = useConsole((s) => s.project.tracks);
   const ref = useRef<HTMLDivElement>(null);
   const { gain, pan, curves } = strip;
-  const time = useMixerTime(!!(curves.gain.length || curves.pan.length), ref);
+  const time = useMixerTime(curves.gain.length > 1 || curves.pan.length > 1, ref);
   const trim = valueAt(curves.gain, time, 0);
   const level = gain <= mutedDb || trim <= mutedDb ? mutedDb : gain + trim;
   const position = clamp(pan + valueAt(curves.pan, time, 0), -100, 100);

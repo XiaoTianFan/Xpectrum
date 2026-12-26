@@ -20,6 +20,7 @@ import { clamp, type Track } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
 import { useTransport, transport } from '../../lib/console/transport';
 import type { ProgressionStep } from '../../lib/console/progression';
+import { useReadout } from './laneReadout';
 import { editDevice } from './midiDeviceEdit';
 
 // Clock changes should repaint two columns, never reconcile every
@@ -210,8 +211,13 @@ export function PhraseDisplay({ track }: { track: Track }) {
 
 export function useVoicing(track: Track, example: number) {
   const motion = midiMotion(track.mix.curves).chords;
-  const clock = useTransport((s) => (motion ? Math.floor(s.seconds * 24) / 24 : 0));
-  const c = activeChords(track, clock);
+  const c = useReadout<Chords>(
+    useMemo(
+      () => (motion ? (time: number) => activeChords(track, time) : () => track.midiDevices?.chords),
+      [motion, track],
+    ),
+    24,
+  );
   const performance = useConsole((s) => performedNotes(track, s.project));
   const read = useMemo(() => chordReadout(performance), [performance]);
   const held = usePerformance((s) => s.held.find((h) => h.track === track.id));

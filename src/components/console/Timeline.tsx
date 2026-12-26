@@ -470,7 +470,7 @@ export function MuteSolo({ track }: { track: Track }) {
   const library = useConsole((s) => s.library);
   const curves = stripFor(track, library).curves;
   const ref = useRef<HTMLDivElement>(null);
-  const time = useMixerTime(!!(curves.mute?.length || curves.solo?.length), ref);
+  const time = useMixerTime(curves.mute?.length > 1 || curves.solo?.length > 1, ref);
   const active = (key: 'mute' | 'solo') => (curves[key]?.length ? toggleAt(curves[key], time, 0) === 1 : track[key]);
   return (
     <div ref={ref} className="mute-solo" data-lane-track={track.id}>

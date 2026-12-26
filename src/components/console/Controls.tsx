@@ -94,8 +94,13 @@ export function Popover({
       d.style.top = clamp(top, 8, innerHeight - height - 8) + 'px';
     };
     position();
+    // A multi-axis automation menu changes height when a different lane
+    // is chosen. Keep the new actions in view, including in landscape.
+    const observer = new ResizeObserver(position);
+    observer.observe(d);
     window.addEventListener('resize', position);
     return () => {
+      observer.disconnect();
       d.close();
       window.removeEventListener('resize', position);
     };

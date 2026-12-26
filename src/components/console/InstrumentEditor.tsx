@@ -1,11 +1,11 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Piano, RotateCcw, Spline } from 'lucide-react';
 import { touchRange } from './Controls';
 import { Dialog, NumericEntry, tapAfterDrag } from './Controls';
 import { DeviceKnob, DeviceControls } from './DeviceControls';
 import { change, finishChange, session } from '../../lib/console/session';
-import { valueAt, type Track } from '../../lib/console/model';
-import { useTransport } from '../../lib/console/transport';
+import type { Track } from '../../lib/console/model';
+import { useSynthReadout } from './laneReadout';
 import {
   instrumentPresets as presets,
   instrumentAutomation,
@@ -80,37 +80,6 @@ function Section({ title, aside, children }: { title: SectionName; aside?: React
       {children}
     </section>
   );
-}
-
-// Locked controls show the effective value of the lane. Updating a
-// running transport is throttled independently of worklet automation.
-function usePatch(track: Track) {
-  const { patch } = track.instrument,
-    curves = track.mix.curves;
-  const active = useMemo(() => Object.keys(curves).some((k) => k.startsWith('synth.') && curves[k]?.length), [curves]);
-  const t = useTransport((s) => (active ? (s.phase === 'playing' ? Math.floor(s.seconds * 12) / 12 : s.seconds) : 0));
-  return useMemo(() => {
-    if (!active) return patch;
-    const out = { ...patch };
-    for (const item of instrumentAutomation) {
-      const points = curves[item.id];
-      if (points?.length) out[item.key] = valueAt(points, t, patch[item.key]);
-    }
-    for (const item of instrumentDiscreteAutomation) {
-      const points = curves[item.id];
-      if (!points?.length) continue;
-      let start = 0,
-        end = points.length;
-      while (end - start > 1) {
-        const mid = (end + start) >>> 1;
-        if (points[mid].time <= t) start = mid;
-        else end = mid;
-      }
-      const index = Math.round(points[start].value);
-      Object.assign(out, { [item.key]: item.choices ? item.choices[index] : index });
-    }
-    return out;
-  }, [patch, curves, active, t]);
 }
 
 function RouteButton({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
@@ -214,7 +183,7 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
   useComputerKeys(track, true);
   const grid = useRef<HTMLDivElement>(null);
   const [shortcuts, showShortcuts] = useState(true);
-  const p = usePatch(track);
+  const p = useSynthReadout(track);
   const hold = usePerformance((s) => s.held.find((h) => h.track === track.id));
   const key = hold?.voices?.[0] ?? hold?.event;
   const velocity = usePerformance((s) => key?.velocity ?? s.velocity);

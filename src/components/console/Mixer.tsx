@@ -139,7 +139,7 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
   const [active, set] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const moving = !!strip.curves.pan.length;
-  const time = useMixerTime(moving, ref);
+  const time = useMixerTime(strip.curves.pan.length > 1, ref);
   const effective = clamp(strip.pan + valueAt(strip.curves.pan, time, 0), -100, 100);
   const update = (pan: number) => mix(t.id, { pan: clamp(Math.round(pan), -100, 100) }, 'pan' + t.id);
   return (
@@ -203,7 +203,7 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
   const label = faderLabel(strip.gain) + ' dB';
   const ref = useRef<HTMLDivElement>(null);
   const moving = !!strip.curves.gain.length;
-  const time = useMixerTime(moving, ref);
+  const time = useMixerTime(strip.curves.gain.length > 1, ref);
   const trim = valueAt(strip.curves.gain, time, 0);
   const effective = strip.gain <= mutedDb || trim <= mutedDb ? mutedDb : strip.gain + trim;
   function change(db: number) {

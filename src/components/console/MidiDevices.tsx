@@ -1,6 +1,7 @@
+import { useSynthReadout } from './laneReadout';
 import { useMidiReadout } from './midiReadout';
 import { parts } from '../../lib/console/sparksTypes';
-import { lazy, Suspense, useState } from 'react';
+import { lazy, Suspense, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioLines, Cable, ChevronRight, Dices, ListMusic, Network, Piano, Plus, Power, Rows3 } from 'lucide-react';
 import {
@@ -40,8 +41,8 @@ const presetGroups = [...new Set(instrumentPresets.map((p) => p.group))];
 const icons = { sequence: Rows3, melody: Network, chords: ListMusic };
 
 function SynthDevice({ track, open }: { key?: string; track: Track; open: () => void }) {
-  const { patch } = track.instrument;
-  const neutral = newInstrument(patch.preset).patch;
+  const patch = useSynthReadout(track, true);
+  const neutral = useMemo(() => newInstrument(patch.preset).patch, [patch.preset]);
   function knob(key: SynthParameter) {
     const { id, label, min, max, step, unit, log } = instrumentAutomation.find((p) => p.key === key);
     const curve = track.mix.curves[id];

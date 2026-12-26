@@ -1,7 +1,6 @@
 import { useMemo } from 'react';
 import { ChevronRight, AudioLines } from 'lucide-react';
-import { useTransport } from '../../lib/console/transport';
-import { valueAt } from '../../lib/console/model';
+import { useSampleValues, useSampleWindow } from './laneReadout';
 import type { Track } from '../../lib/console/model';
 import { samplerPresets, samplerPreset, type SamplerPatch, type SampleSource } from '../../lib/console/sampler';
 import { DeviceCard, DeviceControls, DeviceKnob } from './DeviceControls';
@@ -42,12 +41,13 @@ function overview(s: SampleSource) {
   previews.set(s, d);
   return d;
 }
+const compactKeys = ['tune', 'gain', 'release'] as const;
 export function SamplerDevice({ track, open }: { track: Track; open: () => void }) {
   const { sampler: p, sample: s } = track.instrument;
   const neutral = useMemo(() => samplerPreset(p.preset), [p.preset]);
   const c = track.mix.curves;
-  const moving = c['sampler.tune']?.length || c['sampler.gain']?.length || c['sampler.release']?.length;
-  const time = useTransport((s) => (moving ? Math.floor(s.seconds * 20) / 20 : 0));
+  const shown = useSampleValues(c, p, compactKeys);
+  const span = useSampleWindow(track);
   const knob = (key: 'tune' | 'gain' | 'release', label: string, min: number, max: number, unit: string) => {
     const lane = 'sampler.' + key,
       automated = !!track.mix.curves[lane]?.length;
@@ -57,7 +57,7 @@ export function SamplerDevice({ track, open }: { track: Track; open: () => void 
         name={'Sampler ' + label}
         min={min}
         max={max}
-        value={automated ? valueAt(c[lane], time, p[key]) : p[key]}
+        value={shown[key]}
         neutral={neutral[key]}
         unit={unit}
         step={key === 'gain' ? 0.1 : 1}
@@ -85,8 +85,8 @@ export function SamplerDevice({ track, open }: { track: Track; open: () => void 
         {s?.planes ? (
           <svg viewBox="0 0 240 100" preserveAspectRatio="none">
             <rect
-              x={(p.start * 240) / s.frames}
-              width={((p.end - p.start) * 240) / s.frames}
+              x={(span.start * 240) / s.frames}
+              width={((span.end - span.start) * 240) / s.frames}
               height="100"
               fill="#e6ecfb"
             />

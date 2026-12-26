@@ -1,7 +1,5 @@
-import { useTransport } from '../../lib/console/transport';
-import { valueAt } from '../../lib/console/model';
 import { padControl } from '../../lib/console/samplerLanes';
-import { useLaneReading } from './laneReadout';
+import { useLaneReading, useSampleValues } from './laneReadout';
 import { tapAfterDrag } from './Controls';
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
@@ -51,6 +49,7 @@ export function useSliceTools(track: Track, info: SampleAnalysis, snap: boolean)
   };
 }
 
+const padKeys = ['gain', 'pan', 'tune', 'length'] as const;
 export function SamplerSlices({
   track,
   info,
@@ -72,8 +71,7 @@ export function SamplerSlices({
   const lane = (k: string) => padControl(index, k);
   const group = useLaneReading(curves[lane('group')], zone.group);
   const reversed = !!useLaneReading(curves[lane('reverse')], +zone.reverse);
-  const moving = ['gain', 'pan', 'tune', 'length'].some((k) => curves[lane(k)]?.length);
-  const time = useTransport((s) => (moving ? Math.floor(s.seconds * 20) / 20 : 0));
+  const shown = useSampleValues(curves, zone, padKeys, lane(''));
   const { o, setup, tab, show, bpm, data, cuts } = tools;
   function change(patch: Partial<Slice>, key?: string) {
     const slices = p.slices.slice();
@@ -91,7 +89,7 @@ export function SamplerSlices({
         name={'Slice ' + label}
         lane={lane(key)}
         automated={!!curves[lane(key)]?.length}
-        value={curves[lane(key)]?.length ? valueAt(curves[lane(key)], time, zone[key]) : zone[key]}
+        value={shown[key]}
         min={min}
         max={max}
         step={key === 'tune' || key === 'gain' ? 0.1 : 1}

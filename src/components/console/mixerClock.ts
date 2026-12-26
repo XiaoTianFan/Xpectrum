@@ -74,7 +74,7 @@ export function useMixerTime(active: boolean, owner?: RefObject<HTMLElement>) {
 }
 export function useSendTime(strip: Strip, owner?: RefObject<HTMLElement>) {
   const active = useMemo(
-    () => Object.keys(strip.curves).some((k) => k.startsWith('send.') && strip.curves[k]?.length),
+    () => Object.keys(strip.curves).some((k) => k.startsWith('send.') && strip.curves[k]?.length > 1),
     [strip.curves],
   );
   return useMixerTime(active, owner);
@@ -82,7 +82,11 @@ export function useSendTime(strip: Strip, owner?: RefObject<HTMLElement>) {
 export function useInsertValues(strip: Strip, owner?: RefObject<HTMLElement>) {
   const rate = useTransport((s) => s.rate) || mixRate();
   const motion = useMemo(() => new InsertAutomation(strip.curves, rate), [strip.curves, rate]);
-  const time = useMixerTime(motion.active, owner);
+  const changing = useMemo(
+    () => motion.active && Object.keys(strip.curves).some((k) => k.startsWith('fx.') && strip.curves[k]?.length > 1),
+    [strip.curves, motion],
+  );
+  const time = useMixerTime(changing, owner);
   return useMemo(() => {
     const fx = resolveInsert(strip.fx);
     if (motion.active) motion.segment(Math.round(time * rate), fx, { ...fx }, false);

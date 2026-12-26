@@ -8,10 +8,9 @@ import {
   type SamplerKey,
   type SamplerPatch,
 } from '../../lib/console/sampler';
-import { type Track, clamp, valueAt } from '../../lib/console/model';
+import { type Track, clamp } from '../../lib/console/model';
 import { filterKeys, triggerKeys, loopKeys } from '../../lib/console/samplerLanes';
-import { useLaneReading } from './laneReadout';
-import { useTransport } from '../../lib/console/transport';
+import { useLaneReading, useSampleValues } from './laneReadout';
 import { DeviceKnob } from './DeviceControls';
 import { touchRange } from './Controls';
 import { automate } from './desk';
@@ -79,15 +78,9 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
   const trigger = triggerKeys[useLaneReading(curves['sampler.trigger'], triggerKeys.indexOf(p.trigger))];
   const [group, list] = groups[index];
   const pan = index === 0 ? curves['sampler.pan'] : undefined;
-  const active = !!pan?.length || list.some((key) => curves['sampler.' + key]?.length);
-  const time = useTransport((s) => (active ? Math.floor(s.seconds * 20) / 20 : 0));
-  const shown = active || filter !== p.filter ? { ...p, filter } : p;
-  if (active)
-    for (const k of list) {
-      const points = curves['sampler.' + k];
-      if (points?.length) shown[k] = valueAt(points, time, p[k]);
-    }
-  if (pan?.length) shown.pan = valueAt(pan, time, p.pan);
+  const values = useSampleValues(curves, p, list);
+  const balance = useLaneReading(pan, p.pan, false);
+  const shown = { ...p, ...values, filter, pan: balance };
   function control(k: SamplerKey) {
     const { key, ...item } = samplerParameters.find((a) => a.key === k);
     const automated = !!curves[item.id]?.length;
