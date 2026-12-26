@@ -7,11 +7,17 @@ import { guideDegree } from './sparksTypes';
 import { randomSequence } from './tonality';
 import { promptTokens } from './melody';
 
-export function generateBass(m: Melody, bpm: number, beats: number, prompt: readonly MidiNote[] = []) {
+export function generateBass(
+  m: Melody,
+  bpm: number,
+  beats: number,
+  prompt: readonly MidiNote[] = [],
+  prepared?: number[],
+) {
   const rng = randomSequence(m.seed),
     d = m.division,
     bar = beats * d;
-  const cue = promptTokens(prompt, m, bpm, beats).slice(-bar);
+  const cue = (prepared ?? promptTokens(prompt, m, bpm, beats)).slice(-bar);
   const n = m.tokens.length,
     tokens = new Array<number>(n).fill(0),
     accents = new Array<number>(n).fill(90);

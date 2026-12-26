@@ -43,16 +43,36 @@ const sigmoid = (x: number) => 1 / (1 + Math.exp(-x));
 
 // One recurrent state per generation. Only eight active one-hot features
 // are looked up at each step. Reuse all gate buffers across the phrase.
-export function melodyNetwork() {
+export function melodyNetwork(state = new Float32Array(width)) {
   const { input, hidden, inputBias, recurrentBias, head, bias } = (cached ??= unpack());
-  const state = new Float32Array(width),
-    x = new Float32Array(rows),
+  const x = new Float32Array(rows),
     h = new Float32Array(rows);
   const logits = new Float32Array(vocabulary);
   function linear(weights: Float32Array, b: Float32Array, out: Float32Array) {
-    for (let i = 0, k = 0; i < out.length; i++) {
+    // Four independent rows share the same input load. Keep each row's
+    // summation order and its single float32 store identical to scalar
+    // inference so threshold decisions and seeded notes stay reproducible.
+    let i = 0;
+    for (; i + 3 < out.length; i += 4) {
+      let a = b[i],
+        c = b[i + 1],
+        d = b[i + 2],
+        e = b[i + 3];
+      for (let j = 0, k = i * width; j < width; j++, k++) {
+        const v = state[j];
+        a += weights[k] * v;
+        c += weights[k + width] * v;
+        d += weights[k + 2 * width] * v;
+        e += weights[k + 3 * width] * v;
+      }
+      out[i] = a;
+      out[i + 1] = c;
+      out[i + 2] = d;
+      out[i + 3] = e;
+    }
+    for (; i < out.length; i++) {
       let sum = b[i];
-      for (let j = 0; j < width; j++) sum += weights[k++] * state[j];
+      for (let j = 0; j < width; j++) sum += weights[i * width + j] * state[j];
       out[i] = sum;
     }
   }
@@ -105,17 +125,27 @@ export function promptTokens(notes: readonly MidiNote[], m: Melody, bpm: number,
   return tokens;
 }
 
-export function generateMelody(m: Melody, bpm: number, beats: number, prompt: readonly MidiNote[] = []) {
-  const net = melodyNetwork(),
+export type Primer = {
+  tokens: number[];
+  warm: { state: Float32Array; last: number }[];
+};
+export function generateMelody(m: Melody, bpm: number, beats: number, prompt: readonly MidiNote[] = [], cue?: Primer) {
+  // Only density can alter the recurrent inputs during an automated
+  // repeat. Store the state *before* its first generated token. Clone it
+  // so two repeats, seeks or previews can never advance one another.
+  const initial = cue?.warm[m.density];
+  const state = initial?.state.slice() ?? new Float32Array(width);
+  const net = melodyNetwork(state),
     rng = randomSequence(m.seed);
-  const history = promptTokens(prompt, m, bpm, beats);
+  const history = cue ? cue.tokens.slice() : promptTokens(prompt, m, bpm, beats);
   const primer = history.length;
   const bar = beats * m.division,
     count = m.tokens.length;
   const minor = Number(scales[m.scale][2] === 3);
   const weights = new Float64Array(vocabulary);
-  let last = 0;
-  for (let i = 0; i < primer + count; i++) {
+  let last = initial?.last ?? 0;
+  for (let i = initial ? primer : 0; i < primer + count; i++) {
+    if (i === primer && primer && cue && !initial) cue.warm[m.density] = { state: state.slice(), last };
     const prev = history[i - 1] ?? 0;
     if (prev > 1) last = prev - 1;
     const y = net([

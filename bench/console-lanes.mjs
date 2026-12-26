@@ -13,7 +13,7 @@ async function fixtures(root) {
   const { sliceAt, samplerPreset } = await load('sampler');
   const { makeSample } = await load('sampleData');
   const { automationParameters } = await load('automation');
-  const { performedNotes, chordDefault } = await load('midiDevices');
+  const { performedNotes, chordDefault, melodyDefault } = await load('midiDevices');
   const { progressionDefault } = await load('progression');
   const track = newTrack('instrument', 1);
   const count = 64;
@@ -84,7 +84,39 @@ async function fixtures(root) {
     for (const n of v) signature = (signature * 31 + n.pitch) | 0;
     return signature;
   };
-  return { kit, controls, chords, left, right };
+  const roles = {};
+  for (const part of ['melody', 'bass', 'percussion']) {
+    const t = newTrack('instrument', 1);
+    t.instrument.notes = Array.from({ length: 30_000 }, (_, i) => ({
+      start: i * 0.1,
+      duration: 0.1,
+      pitch: 50 + (i % 14),
+      velocity: 88,
+      id: 'n' + i,
+    }));
+    t.midiDevices = {
+      recorded: false,
+      melody: {
+        ...melodyDefault,
+        enabled: true,
+        part,
+        tokens: Array(64).fill(0),
+        repeats: 32,
+        prompt: 'recorded',
+      },
+    };
+    roles[part] = (i) => {
+      const curves = {
+        ...t.mix.curves,
+        'midi.melody.temperature': [
+          { time: 0, value: 30 },
+          { time: 511, value: 130 + i },
+        ],
+      };
+      return performedNotes({ ...t, mix: { ...t.mix, curves } }, { bpm: 120, beats: 4 });
+    };
+  }
+  return { kit, controls, chords, left, right, roles };
 }
 const a = await fixtures('.');
 const b = process.env.XPECTRUM_BASE && (await fixtures(process.env.XPECTRUM_BASE));
@@ -132,6 +164,41 @@ for (const [name, count] of [
   console.log(
     JSON.stringify({
       operation: name,
+      ms: stats(times),
+      oldMs: b ? stats(old) : undefined,
+      pairedSpeedup: b ? stats(factors).median : undefined,
+    }),
+  );
+}
+
+// Thirty-two consecutive 64-step phrases. Move one end of a sloping
+// temperature curve in 1% increments. Compare MIDI data outside timing.
+for (const part of Object.keys(a.roles)) {
+  const times = [],
+    old = [],
+    factors = [];
+  const run = (source, i) => {
+    const t = performance.now(),
+      notes = source.roles[part](i);
+    return { time: performance.now() - t, notes };
+  };
+  for (let i = 0; i < 32; i++) {
+    let prev;
+    if (b && i & 1) prev = run(b, i);
+    const sample = run(a, i);
+    if (b && !(i & 1)) prev = run(b, i);
+    assert.ok(sample.notes.length);
+    if (prev) assert.deepEqual(sample.notes, prev.notes);
+    if (i < 6) continue;
+    times.push(sample.time);
+    if (prev) {
+      old.push(prev.time);
+      factors.push(prev.time / sample.time);
+    }
+  }
+  console.log(
+    JSON.stringify({
+      operation: part,
       ms: stats(times),
       oldMs: b ? stats(old) : undefined,
       pairedSpeedup: b ? stats(factors).median : undefined,

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { asPart, generateSparks } from './sparks';
+import { asPart, generateSparks, repeatGenerator } from './sparks';
 import { melodyDefault, melodyNotes, performedNotes, type Melody } from './midiDevices';
 import { drumStyles, drumPitches, parts, bassStyles } from './sparksTypes';
 import { midiDevicesSchema } from './midiDevicesSchema';
@@ -159,4 +159,34 @@ test('Sparks stores all three parts including polyphonic velocity and timing in 
     for (const s of mix.master.left) peak = Math.max(peak, Math.abs(s));
   }
   assert.ok(Number.isFinite(peak) && peak > 0.01);
+});
+
+test('cached Sparks repeats use the same notes, expression and drums as fresh generation, including changing prompts', () => {
+  const notes = Array.from({ length: 160 }, (_, i) => ({
+    id: 'n' + i,
+    pitch: i % 4 ? 42 + ((i * 13) % 47) : 36,
+    start: i * 0.09,
+    duration: i === 159 ? 0.7 : 0.21,
+    velocity: 90,
+  }));
+  for (const part of Object.keys(parts) as (keyof typeof parts)[]) {
+    for (const beats of [3, 5]) {
+      const m: Melody = { ...asPart(melodyDefault, part), prompt: 'recorded', tokens: Array(32).fill(0), guide };
+      const cue = repeatGenerator(m, 113, beats, notes);
+      for (let i = 0; i < 15; i++) {
+        const settings: Melody = {
+          ...m,
+          seed: i * 273 + 1,
+          density: i % 5,
+          temperature: 27 + i * 9,
+          fill: i * 7,
+          drumStyle: i % 3 ? 'funk' : 'jazz',
+        };
+        assert.deepEqual(cue(settings), generateSparks(settings, 113, beats, notes));
+      }
+      const other = notes.slice(0, 12);
+      assert.deepEqual(repeatGenerator(m, 113, beats, other)(m), generateSparks(m, 113, beats, other));
+      assert.deepEqual(cue(m), generateSparks(m, 113, beats, notes));
+    }
+  }
 });

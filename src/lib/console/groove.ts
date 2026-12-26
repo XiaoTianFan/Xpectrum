@@ -31,12 +31,40 @@ function unpack() {
       }
     };
   }
-  const net = [layer(67, 48), layer(48, 32), layer(32, 24)];
+  const one = layer(67, 48),
+    two = layer(48, 32),
+    out = layer(32, 24);
+  // A groove step depends only on style, density, position in the
+  // sixteenth grid, five 8-voice hit masks, and the closing fill. Store
+  // a bounded set of exact network outputs, never any random decisions.
+  // Packing the discrete inputs takes 50 bits, exact in a JS number.
+  const slots = 4096;
+  const keys = new Float64Array(slots).fill(-1);
+  const fills = new Float32Array(slots);
+  const outputs = new Float32Array(slots * 24);
+  function net(code: number, x: Float32Array, a: Float32Array, b: Float32Array, y: Float32Array) {
+    // Direct mapped. Verify the entire key on lookup. Collisions only
+    // evict old rows and never change which settings reach the model.
+    const slot = (Math.imul(code, 0x9e3779b1) ^ Math.imul(code / 4294967296, 0x85ebca6b)) >>> 20;
+    const at = slot * 24;
+    if (code === keys[slot] && x[26] === fills[slot]) {
+      for (let i = 0; i < 24; i++) y[i] = outputs[at + i];
+      return;
+    }
+    one(x, a);
+    two(a, b);
+    out(b, y, true);
+    keys[slot] = code;
+    fills[slot] = x[26];
+    outputs.set(y, at);
+  }
   if (pos !== data.length) throw new Error('Invalid percussion model.');
   return net;
 }
 let model: ReturnType<typeof unpack>;
-function primer(m: Melody, notes: readonly MidiNote[], bpm: number, bar: number, lookback: number) {
+export function groovePrimer(m: Melody, notes: readonly MidiNote[], bpm: number, beats: number) {
+  const bar = beats * 4,
+    lookback = Math.max(16, bar);
   const lead = new Uint8Array(lookback * 8);
   if (!notes.length || m.prompt === 'fresh') return lead;
   let end = 0;
@@ -52,8 +80,14 @@ function primer(m: Melody, notes: readonly MidiNote[], bpm: number, bar: number,
   }
   return lead;
 }
-export function generateGroove(m: Melody, bpm: number, prompt: readonly MidiNote[] = [], beats = 4) {
-  const [one, two, out] = (model ??= unpack());
+export function generateGroove(
+  m: Melody,
+  bpm: number,
+  prompt: readonly MidiNote[] = [],
+  beats = 4,
+  prepared?: Uint8Array,
+) {
+  const network = (model ??= unpack());
   const rng = randomSequence(m.seed),
     count = Math.ceil((m.tokens.length * 4) / m.division);
   // The training grid is always sixteenths. Hold the beat phase steady
@@ -62,12 +96,14 @@ export function generateGroove(m: Melody, bpm: number, prompt: readonly MidiNote
     lookback = Math.max(16, bar);
   const groove: DrumHit[][] = [];
   const history = new Uint8Array((lookback + count) * 8);
-  history.set(primer(m, prompt, bpm, bar, lookback));
+  history.set(prepared ?? groovePrimer(m, prompt, bpm, beats));
   const x = new Float32Array(67),
     a = new Float32Array(48),
     b = new Float32Array(32),
     y = new Float32Array(24);
-  x[Object.keys(drumStyles).indexOf(m.drumStyle ?? 'rock')] = 1;
+  const style = Object.keys(drumStyles).indexOf(m.drumStyle ?? 'rock');
+  const group = (style * 5 + m.density) * 16;
+  x[style] = 1;
   x[21 + m.density] = 1;
   const fill = (m.fill ?? 30) * 0.01,
     anchor = (m.anchor ?? 65) * 0.01;
@@ -88,13 +124,18 @@ export function generateGroove(m: Melody, bpm: number, prompt: readonly MidiNote
     x[5 + (beat % 16)] = 1;
     const close = i >= count - Math.round(8 * fill);
     x[26] = close ? Math.min(1, fill * 1.4) : 0;
+    let code = group + (beat % 16);
     for (let j = 0; j < lags.length; j++) {
       let prev = (lookback + i - (j === lags.length - 1 ? bar : lags[j])) * 8;
-      for (let k = 0; k < 8; k++) x[27 + j * 8 + k] = history[prev++];
+      let mask = 0;
+      for (let k = 0; k < 8; k++) {
+        const hit = history[prev++];
+        mask |= hit << k;
+        x[27 + j * 8 + k] = hit;
+      }
+      code = code * 256 + mask;
     }
-    one(x, a);
-    two(a, b);
-    out(b, y, true);
+    network(code, x, a, b, y);
     const hits: DrumHit[] = [];
     // A learned joint context drives this step. Pick a physically playable
     // subset of its candidate hits, with one hat articulation per foot.

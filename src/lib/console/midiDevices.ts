@@ -1,7 +1,7 @@
 // The project owns the inputs, including a snapshot of a neural phrase.
 // Render plans only see ordinary notes. No random draws, model evaluation
 // or chord expansion on the audio thread or in an offline render block.
-import { generateSparks } from './sparks';
+import { repeatGenerator } from './sparks';
 import { varySequence } from './variation';
 import { isKit } from './instrument';
 import {
@@ -352,7 +352,16 @@ export function sequenceNotes(s: Sequencer, bpm: number, lanes?: Lanes, drums = 
 }
 // Reuse generated phrases when the same settings recur. The model is
 // evaluated once per distinct repeat, never per note or render quantum.
-const variants = new WeakMap<Melody, { source: unknown; bpm: number; beats: number; results: Map<string, Melody> }>();
+const variants = new WeakMap<
+  Melody,
+  {
+    source: unknown;
+    bpm: number;
+    beats: number;
+    make: ReturnType<typeof repeatGenerator>;
+    results: Map<string, Melody>;
+  }
+>();
 function phraseAt(base: Melody, bpm: number, beats: number, time: number, lanes: Lanes, track?: Track) {
   // A first point at the existing setting must preserve the actual
   // stored phrase, including legacy tokens and a subsequently edited
@@ -374,7 +383,8 @@ function phraseAt(base: Melody, bpm: number, beats: number, time: number, lanes:
         : undefined;
   let cache = variants.get(base);
   if (!cache || cache.source !== source || cache.bpm !== bpm || cache.beats !== beats) {
-    cache = { source, bpm, beats, results: new Map() };
+    const prompt = !source ? [] : Array.isArray(source) ? source : sequenceNotes({ ...source, repeats: 1 }, bpm);
+    cache = { source, bpm, beats, make: repeatGenerator(base, bpm, beats, prompt), results: new Map() };
     variants.set(base, cache);
   }
   const updates = sampleMidi({} as Partial<Melody>, lanes, time, true, base.part);
@@ -382,9 +392,12 @@ function phraseAt(base: Melody, bpm: number, beats: number, time: number, lanes:
   const key = JSON.stringify(updates);
   let result = cache.results.get(key);
   if (!result) {
-    const prompt = !source ? [] : Array.isArray(source) ? source : sequenceNotes({ ...source, repeats: 1 }, bpm);
-    result = generateSparks(settings, bpm, beats, prompt);
-    if (cache.results.size >= 48) cache.results.delete(cache.results.keys().next().value);
+    result = cache.make(settings);
+    // A temperature sweep can visit 146 distinct settings. Retain
+    // those small token sequences across adjacent passes. Groove entries
+    // contain many more events and have a separate inference cache.
+    if (cache.results.size >= (base.part === 'percussion' ? 48 : 160))
+      cache.results.delete(cache.results.keys().next().value);
     cache.results.set(key, result);
   }
   return result;
