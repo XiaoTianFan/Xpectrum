@@ -1,3 +1,4 @@
+import { useRide } from './liveControls';
 import { finishChange } from '../../lib/console/session';
 import { parameterReset } from '../parameterReset';
 import { useMemo } from 'react';
@@ -72,6 +73,7 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
   const p = track.instrument.sampler;
   const neutral = useMemo(() => samplerPreset(p.preset), [p.preset]);
   const curves = track.mix.curves;
+  const writing = useRide(track.id);
   const voices = useLaneReading(curves['sampler.voices'], p.voices);
   const filter = filterKeys[useLaneReading(curves['sampler.filter'], filterKeys.indexOf(p.filter))];
   const loop = loopKeys[useLaneReading(curves['sampler.loop'], loopKeys.indexOf(p.loop))];
@@ -83,7 +85,7 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
   const shown = { ...p, ...values, filter, pan: balance };
   function control(k: SamplerKey) {
     const { key, ...item } = samplerParameters.find((a) => a.key === k);
-    const automated = !!curves[item.id]?.length;
+    const automated = !writing && !!curves[item.id]?.length;
     const disabled =
       automated ||
       (['cutoff', 'resonance', 'envelope', 'sweep'].includes(k) && filter === 'off') ||
@@ -119,7 +121,7 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
         {index === 2 && (
           <select
             aria-label="Sampler filter"
-            disabled={!!curves['sampler.filter']?.length}
+            disabled={!writing && !!curves['sampler.filter']?.length}
             value={filter}
             onChange={(e) => editSample(track, { filter: e.target.value as SamplerPatch['filter'] })}
           >
@@ -133,7 +135,7 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
         {index === 0 && (
           <select
             aria-label="Sampler voices"
-            disabled={!!curves['sampler.voices']?.length}
+            disabled={!writing && !!curves['sampler.voices']?.length}
             value={voices}
             onChange={(e) => editSample(track, { voices: +e.target.value })}
           >
@@ -156,10 +158,10 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
               min={-100}
               max={100}
               value={shown.pan}
-              disabled={!!pan?.length}
+              disabled={!writing && !!pan?.length}
               onPointerUp={finishChange}
               onKeyUp={finishChange}
-              {...parameterReset(() => editSample(track, { pan: 0 }), !!pan?.length)}
+              {...parameterReset(() => editSample(track, { pan: 0 }), !writing && !!pan?.length)}
               onChange={(e) => editSample(track, { pan: +e.target.value }, 'pan')}
             />
             <span>{shown.pan === 0 ? 'C' : (shown.pan < 0 ? 'L' : 'R') + Math.abs(Math.round(shown.pan))}</span>

@@ -1,3 +1,4 @@
+import { useRide } from './liveControls';
 import type { Track } from '../../lib/console/model';
 import { midiClock, midiMotion, midiSetting, type MidiMotion } from '../../lib/console/midiLanes';
 import { useMemo } from 'react';
@@ -35,8 +36,16 @@ export function useMidiReadout(t: Track, unit: keyof MidiMotion) {
     Infinity,
   );
   const key = (k: string) => (unit === 'input' ? 'midi.recorded' : 'midi.' + unit + '.' + k);
-  const automated = (k: string) => !!t.mix.curves[key(k)]?.length;
+  const writing = useRide(t.id);
+  const active = useConsole((s) => s.writing[t.id]);
+  const automated = (k: string) => !writing && !!t.mix.curves[key(k)]?.length;
   function value<T>(k: string, base: T): T {
+    const id = key(k);
+    if (active?.includes(id)) {
+      const point = t.mix.curves[id]?.at(-1);
+      const spec = motion?.find((item) => item.key === id)?.spec;
+      if (point && spec) return (spec.offset ? point.value : midiSetting(id, point.value)) as T;
+    }
     return (values?.[k] ?? base) as T;
   }
   function field<T>(k: string, base: T) {

@@ -647,7 +647,7 @@ export default function PatternEditor({ unit, track, close }: Props) {
             data-lane-key={read.key('enabled')}
             disabled={read.automated('enabled')}
             aria-pressed={read.value('enabled', device.enabled)}
-            onClick={() => editDevice(track, unit, { enabled: !device.enabled })}
+            onClick={() => editDevice(track, unit, { enabled: !read.value('enabled', device.enabled) })}
           >
             <Power size={15} />
             {read.value('enabled', device.enabled) ? 'On' : 'Off'}

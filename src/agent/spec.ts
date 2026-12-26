@@ -90,7 +90,14 @@ const attachment = { ...reading, ...period, resource, base64: string, channel: s
 const level = { samplePeakDbfs: nullable, truePeakDbtp: nullable };
 const project = { revision: uuid, previewId: uuid };
 const mix = { ...project, track: string, rate: number, channels: number, frames: number, duration: number, ...period };
-const timeline = { phase: string, seconds: number, volumeDb: number, rate: number, midiRecording: boolean };
+const timeline = {
+  phase: string,
+  seconds: number,
+  volumeDb: number,
+  rate: number,
+  midiRecording: boolean,
+  automationPending: boolean,
+};
 const outputs: Record<Name, object> = {
   console_state: {
     ...project,
@@ -104,6 +111,8 @@ const outputs: Record<Name, object> = {
         kind: string,
         output: nullableString,
         sends: list(),
+        automationMode: string,
+        writing: list(string),
         activeLanes: list(string),
         disabledLanes: list(string),
         settings: object,
@@ -150,6 +159,8 @@ const outputs: Record<Name, object> = {
         timing: string,
         sampledAt: number,
         interpolation: string,
+        liveValue: number,
+        writing: boolean,
         mode: string,
         current: number,
         display: string,

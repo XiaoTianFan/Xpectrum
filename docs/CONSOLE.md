@@ -92,6 +92,8 @@ Use **Playhead on pause** in the footer to choose **Stay at paused position** (d
 
 ## Mix and automate
 
+To [record automation](CONSOLE-MIXER.md#record-automation-during-playback), choose **Touch**, **Latch** or **Write** on a track, start **Play** and adjust its controls. Pause to finish. Start with **Touch** for a momentary change. **Write** replaces all enabled lanes on the track as playback advances.
+
 Open the [mixer guide](CONSOLE-MIXER.md) for the channel strip, insert windows, meters and sends. Scroll across channels or down to the faders. A gesture locks to one axis. Tap the miniature EQ or an insert name for that processor's controls and live display. Drag a handle to rearrange the processing order. The number over each meter holds its sample peak. The Master fader changes the mix. Footer volume changes the listening level only.
 
 Right-click a control, hold it still on touch, or press Shift+F10 on a focused control. Choose **Automate parameter** to open its curve, or **Point at playhead** to keep working in the device. Use **Disable automation** to hear the manual setting and **Resume automation** to bring the points back. You can also choose **Automation** on the track header. The active parameter has a solid line and editable points. Other automated parameters appear as dashed lines in different colors. Tap a colored label or use the parameter selector to switch the active curve. A dot in the list marks each parameter with data. An empty output lane shows the neutral gain line until you draw a curve.

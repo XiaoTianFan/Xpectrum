@@ -1,3 +1,5 @@
+import { AutomationQueue } from './automationQueue';
+import { publishCursor } from './automationClock';
 import { type Plan, type Revision, mergeChanges, AudioEditBuffers } from './graph';
 import { Mixer, type Planes, type Bank, type MonitorRoute, type LiveInput } from './render';
 import type { MeterPacket } from '../metering/feed';
@@ -20,12 +22,12 @@ export type Take = {
   through?: MonitorRoute[];
 };
 export type Command =
-  | { type: 'load'; bank: Bank; plan: Plan; prime?: number }
+  | { type: 'load'; bank: Bank; plan: Plan; prime?: number; controls?: SharedArrayBuffer }
   | { type: 'mix'; plan: Revision; additions?: Bank; drop?: number[] }
   | { type: 'midi'; track: string; event: MidiGesture; token?: number }
   | { type: 'sampleView'; track?: string }
   | { type: 'inspect'; target?: RackTarget }
-  | { type: 'play'; frame: number; serial?: number; prepared?: PreparedParts }
+  | { type: 'play'; frame: number; cursor?: Int32Array; serial?: number; prepared?: PreparedParts }
   | { type: 'resume'; serial?: number }
   | { type: 'seek'; frame: number; serial?: number; playing?: boolean }
   | { type: 'pause'; serial?: number }
@@ -41,6 +43,8 @@ export type Clock = {
   type: 'clock';
   serial: number;
   position: number;
+  lap: number;
+  contextFrame?: number;
   playing: boolean;
   elapsed: number;
   captured: number;
@@ -72,6 +76,9 @@ export class ConsoleProcessor {
   private playing = false;
   private serial = 0;
   private position = 0;
+  private cursor?: Int32Array;
+  private controls?: AutomationQueue;
+  private lap = 0;
   private elapsed = 0;
   private monitor = 0;
   private monitorGain = 0;
@@ -115,6 +122,11 @@ export class ConsoleProcessor {
   }
 
   command(cmd: Command) {
+    if (cmd.type === 'load') this.controls = cmd.controls ? new AutomationQueue(cmd.controls) : undefined;
+    else if (this.controls) {
+      this.controls.drain(this.mixer, this.editBuffers);
+      this.controls.barrier();
+    }
     // Only the newest transport command can advance or finish the UI
     // timeline. A late end-of-stream reply must not cancel a newer seek.
     if ('serial' in cmd) this.serial = cmd.serial;
@@ -172,6 +184,8 @@ export class ConsoleProcessor {
           // edits sent while the previous device clock was suspended.
           this.mixer.update(this.mixer.plan, true);
           this.mixer.loops(this.mixer.plan.loop, cmd.prepared);
+          this.cursor = cmd.cursor;
+          this.lap = 0;
           this.position = cmd.frame;
           this.elapsed = 0;
           this.playing = true;
@@ -179,6 +193,7 @@ export class ConsoleProcessor {
         break;
       case 'resume':
         if (this.mixer && !this.capture) {
+          this.lap = 0;
           // A regular pause retains the exact frame and every effects
           // buffer, even between two UI clock reports.
           const plan = this.mixer.plan;
@@ -195,6 +210,7 @@ export class ConsoleProcessor {
       case 'seek':
         if (!this.capture) {
           if (cmd.playing !== undefined) this.playing = cmd.playing;
+          this.lap = 0;
           this.position = cmd.frame;
           this.flushTap();
           if (this.mixer) this.mixer.update(this.mixer.plan, true);
@@ -371,6 +387,7 @@ export class ConsoleProcessor {
       serial: this.serial,
       playing: this.playing,
       position: this.position,
+      lap: this.lap,
       elapsed: this.elapsed,
       captured: this.captured,
       peaks: this.peaks,
@@ -446,6 +463,7 @@ export class ConsoleProcessor {
   }
 
   process(input: Planes, out: Planes) {
+    this.controls?.drain(this.mixer, this.editBuffers);
     const n = out[0].length;
     const test = this.calibration;
     if (test) {
@@ -483,6 +501,7 @@ export class ConsoleProcessor {
           }
         }
     }
+    const transportRunning = this.playing;
     const take = this.capture;
     if (take && this.tapInput) {
       const left = input[this.tapInput[0]],
@@ -495,7 +514,10 @@ export class ConsoleProcessor {
         plan = engine.plan;
       let index = 0;
       while (index < n) {
-        if (!take && plan.loop && this.position >= plan.end) this.position = plan.start;
+        if (!take && plan.loop && this.position >= plan.end) {
+          this.position = plan.start;
+          this.lap++;
+        }
         if (!take && this.position >= plan.frames) {
           // A live trim or disabling the last picture can shorten the
           // arrangement under the playhead. Park both clocks at the new end.
@@ -550,6 +572,7 @@ export class ConsoleProcessor {
       out[0][i] *= this.volume;
       out[1][i] *= this.volume;
     }
+    if (this.cursor && transportRunning) publishCursor(this.cursor, this.serial, this.position, this.lap);
     this.meterClock += n;
     if (layoutChanged || this.meterClock >= this.clockStep) this.tick();
   }

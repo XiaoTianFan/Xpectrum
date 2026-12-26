@@ -1,3 +1,5 @@
+import { ride, useRide } from './liveControls';
+import { updateInsert } from './insertControls';
 import { memo, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { AudioLines, GripVertical, Power } from 'lucide-react';
 import { coefficients, eqMaxHz, magnitude } from '../../lib/processors/eq';
@@ -65,6 +67,7 @@ function sameLanes(a: Strip, b: Strip, prefix: string) {
 function InsertSlotsContent({ t, strip }: { t: Pick<Track, 'id' | 'name'>; strip: Strip }) {
   const ref = useRef<HTMLDivElement>(null);
   const fx = useInsertValues(strip, ref);
+  const writing = useRide(t.id);
   const [arrange, setArrange] = useState<{ from: InsertId; to: number }>();
   const order = fx.order;
   const commit = (id: InsertId, to: number) => {
@@ -93,10 +96,10 @@ function InsertSlotsContent({ t, strip }: { t: Pick<Track, 'id' | 'name'>; strip
                 className="slot-switch"
                 data-lane-key={'fx.' + id + 'On'}
                 aria-pressed={on}
-                disabled={!!strip.curves['fx.' + id + 'On']?.length}
+                disabled={!writing && !!strip.curves['fx.' + id + 'On']?.length}
                 title={(on ? 'Bypass ' : 'Enable ') + name}
                 aria-label={'Enable ' + name + ' · ' + t.name}
-                onClick={() => mix(t.id, { fx: { ...strip.fx, [id + 'On']: !on } })}
+                onClick={() => updateInsert(t.id, { [id + 'On']: !on })}
               >
                 <Power size={13} />
               </button>
@@ -199,6 +202,7 @@ function SendStackContent({
     previous.current = t.sends.length;
   }, [rowsOnly, t.sends.length]);
   const time = useSendTime(strip, ref);
+  const writing = useRide(t.id);
   const show = () => inspect(t.id, 'Sends');
   return (
     <div className="strip-sends" ref={ref}>
@@ -220,6 +224,7 @@ function SendStackContent({
         if (!target) return null;
         const { gain, pre, levelLane, stageLane } = sendAt(s, strip, time);
         const set = (gain: number) =>
+          ride(t.id, { ['send.' + s.to + '.gain']: gain }) ||
           change(
             t.id,
             { sends: t.sends.map((send) => (send === s ? { ...s, gain } : send)) },
@@ -239,16 +244,17 @@ function SendStackContent({
                 aria-pressed={pre}
                 data-lane={!!stageLane}
                 title={
-                  stageLane
+                  !writing && stageLane
                     ? 'Edit send position automation'
                     : pre
                       ? 'Pre-fader · Switch to post-fader'
                       : 'Post-fader · Switch to pre-fader'
                 }
                 onClick={() =>
-                  stageLane
+                  !writing && stageLane
                     ? automate(t.id, stageLane)
-                    : change(
+                    : ride(t.id, { ['send.' + s.to + '.pre']: +!pre }) ||
+                      change(
                         t.id,
                         { sends: t.sends.map((send) => (send === s ? { ...s, pre: !s.pre } : send)) },
                         'Send position',
@@ -266,13 +272,13 @@ function SendStackContent({
                 max={12}
                 step={0.1}
                 value={gain}
-                disabled={!!levelLane}
+                disabled={!writing && !!levelLane}
                 aria-label={'Send to ' + target.name + ' · ' + t.name}
                 aria-valuetext={faderLabel(gain) + ' dB'}
                 {...parameterReset(() => {
                   set(-12);
                   finishChange();
-                }, !!levelLane)}
+                }, !writing && !!levelLane)}
                 onChange={(e) => set(e.target.valueAsNumber)}
                 onPointerUp={finishChange}
                 onPointerCancel={finishChange}

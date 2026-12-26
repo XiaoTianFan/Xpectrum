@@ -15,6 +15,8 @@ import { toneShapes } from '../../lib/console/rack';
 import { sampleRange } from '../../lib/console/sampler';
 import { windowNames, type Boundary, type SampleWindow } from '../../lib/console/samplerWindow';
 import { filterKeys, loopKeys, triggerKeys } from '../../lib/console/samplerLanes';
+import { session } from '../../lib/console/session';
+import { monitorTrack, pendingLane } from '../../lib/console/automationRecorder';
 import { transport } from '../../lib/console/transport';
 import { deviceValues } from './devices';
 import type { Op } from './schema';
@@ -52,6 +54,9 @@ export function parameters(a: Args<'console_parameters'>) {
   const t = findTrack(c, a.track),
     s = stripFor(t, c.library);
   const at = a.at ?? transport().seconds;
+  const state = session();
+  const monitor = !c.previewId && monitorTrack(state, t.id);
+  const live = monitor && stripFor(monitor, c.library);
   const list = automationParameters(t, s, c.project.tracks).filter(
     (p) =>
       (!a.group || a.group === p.group) && (!a.automatedOnly || s.curves[p.key]?.length || s.bypassed?.[p.key]?.length),
@@ -75,6 +80,11 @@ export function parameters(a: Args<'console_parameters'>) {
       base,
       current,
       display: parameterLabel(p, current),
+      ...(live &&
+        pendingLane(state, t.id, key) && {
+          liveValue: readingAt(monitor, live, p, c.project.bpm, transport().seconds).current,
+          writing: !!state.writing[t.id]?.includes(key),
+        }),
       type: toggle ? 'boolean' : choices ? 'choice' : p.discrete || key.startsWith('midi.') ? 'integer' : 'number',
       interpolation: toggle || p.discrete || choices ? 'step' : 'linear',
       timing: timing ?? 'continuous',
@@ -95,6 +105,22 @@ export function parameters(a: Args<'console_parameters'>) {
     total: points?.length ?? list.length,
     offset: a.offset,
   };
+}
+
+// Validate the whole simultaneous gesture before any lane can punch in.
+export function liveValues(c: Context, track: Track, values: Args<'console_transport'>['values']) {
+  check(values?.length, 'Supply one or more controls to adjust.');
+  const strip = stripFor(track, c.library);
+  const list = new Map(automationParameters(track, strip).map((p) => [p.key, p]));
+  const move: Record<string, number> = {};
+  for (const item of values) {
+    const key = resolveKey(c, item.key);
+    const p = list.get(key);
+    check(p && !Object.hasOwn(move, key), 'Unknown or duplicate control ' + key + '. Use console_parameters.');
+    check(!strip.bypassed?.[key], 'Enable automation on ' + key + ' first.');
+    move[key] = matches(p, item.value);
+  }
+  return move;
 }
 
 // The same catalog drives manual writes, readouts and lane edits. Resolve

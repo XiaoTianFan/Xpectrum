@@ -1,3 +1,4 @@
+import { pendingLane } from '../../lib/console/automationRecorder';
 import { activeParameter, automationParameters, withLane } from '../../lib/console/automation';
 import { nudgePoints, removeSelection, selectedSpan, type CurveSelection } from '../../lib/console/curveSelection';
 import { editedSource, stripFor, type Point } from '../../lib/console/model';
@@ -33,7 +34,7 @@ export function regionToPoints() {
 export function writePoints(id: string, key: string, points: Point[], gesture?: string, bypass = false) {
   const s = session(),
     t = s.project.tracks.find((t) => t.id === id);
-  if (!t || points.length > 50000) return;
+  if (!t || pendingLane(s, id, key) || points.length > 50000) return;
   const current = stripFor(t, s.library);
   const strip = withLane(current, key, points, bypass);
   if (current === strip) return;

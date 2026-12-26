@@ -52,15 +52,15 @@ export function watchMeter(el: Element, paint: Paint) {
 
 // Keep automated controls and the strip EQ at the playhead, even when
 // paused or scrubbing in silence. Only visible racks with active lanes
-// need React updates, capped at 12 Hz. The plugin scope runs separately.
-export function useMixerTime(active: boolean, owner?: RefObject<HTMLElement>) {
+// need React updates, capped at 12 Hz by default. The plugin scope runs separately.
+export function useMixerTime(active: boolean, owner?: RefObject<HTMLElement>, hz = 12) {
   const [time, setTime] = useState(() => transport().seconds);
   useEffect(() => {
     if (!active) return;
     let last = -Infinity;
     const tick = () => {
       const { seconds, phase } = transport();
-      if (phase !== 'playing' || Math.abs(seconds - last) >= 1 / 12) {
+      if (phase !== 'playing' || Math.abs(seconds - last) >= 1 / hz) {
         last = seconds;
         setTime(seconds);
       }
@@ -68,7 +68,7 @@ export function useMixerTime(active: boolean, owner?: RefObject<HTMLElement>) {
     };
     tick();
     return owner?.current ? watchMeter(owner.current, tick) : useTransport.subscribe(tick);
-  }, [active, owner]);
+  }, [active, owner, hz]);
 
   return time;
 }

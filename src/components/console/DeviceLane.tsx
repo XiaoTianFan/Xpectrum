@@ -1,3 +1,4 @@
+import { useRide } from './liveControls';
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { ArrowLeft, ArrowRight, GripVertical, Power, RotateCcw, Spline } from 'lucide-react';
 import { eqMaxHz, hasGain, shapes, type Shape } from '../../lib/processors/eq';
@@ -42,6 +43,7 @@ type InsertProps = {
 function Handle({ track, strip, fx, id, index }: InsertProps) {
   const [anchor, menu] = useState<DOMRect>();
   const grip = useRef<HTMLButtonElement>(null);
+  const writing = useRide(track);
   const name = insertNames[id];
   const count = fx.order.length;
   const move = (to: number) => {
@@ -92,7 +94,7 @@ function Handle({ track, strip, fx, id, index }: InsertProps) {
           </button>
           <button
             type="button"
-            disabled={!!strip.curves['fx.enabled']?.length}
+            disabled={!writing && !!strip.curves['fx.enabled']?.length}
             onClick={() => {
               menu(undefined);
               updateInsert(track, { enabled: !fx.enabled });
@@ -145,7 +147,8 @@ function AudioDevice(props: InsertProps) {
   const name = insertNames[id];
   const power = `${id}On` as const;
   const enabled = insertOn(fx, id);
-  const automated = (key: string) => !!strip.curves['fx.' + key]?.length;
+  const writing = useRide(track);
+  const automated = (key: string) => !writing && !!strip.curves['fx.' + key]?.length;
   const [band, select] = useEQBand(id === 'eq' ? track : '', 'mid');
   const selected = bandFor(fx, band);
   const cut = band === 'highpass' || band === 'lowpass';

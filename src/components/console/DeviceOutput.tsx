@@ -1,10 +1,11 @@
+import { useRide, useTrim } from './liveControls';
 import { useEffect, useMemo, useRef } from 'react';
 import { AudioLines, Waypoints } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { popup } from '../../lib/console/actions';
 import { canRoute } from '../../lib/console/graph';
-import { clamp, dB, faderLabel, mutedDb, valueAt, type Strip, type Track } from '../../lib/console/model';
-import { change, mix, useConsole } from '../../lib/console/session';
+import { clamp, dB, faderLabel, mutedDb, type Strip, type Track } from '../../lib/console/model';
+import { change, useConsole } from '../../lib/console/session';
 import { clearClips, levels } from '../../lib/console/transport';
 import { automate, inspect } from './desk';
 import { DeviceCard, DeviceControls, DeviceKnob } from './DeviceControls';
@@ -135,10 +136,11 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
   const tracks = useConsole((s) => s.project.tracks);
   const ref = useRef<HTMLDivElement>(null);
   const { gain, pan, curves } = strip;
+  const writing = useRide(track.id);
   const time = useMixerTime(curves.gain.length > 1 || curves.pan.length > 1, ref);
-  const trim = valueAt(curves.gain, time, 0);
-  const level = gain <= mutedDb || trim <= mutedDb ? mutedDb : gain + trim;
-  const position = clamp(pan + valueAt(curves.pan, time, 0), -100, 100);
+  const level = useTrim(track.id, 'gain', gain, curves.gain, time);
+  const balance = useTrim(track.id, 'pan', pan, curves.pan, time);
+  const knobPan = balance.value;
   return (
     <>
       {!!track.sends.length && (
@@ -168,7 +170,7 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
               data-lane-key="fx.enabled"
               aria-label="Enable all inserts"
               aria-pressed={enabled}
-              disabled={!!curves['fx.enabled']?.length}
+              disabled={!writing && !!curves['fx.enabled']?.length}
               title={enabled ? 'Bypass all inserts' : 'Restore insert chain'}
               onClick={() => updateInsert(track.id, { enabled: !enabled })}
             >
@@ -188,11 +190,11 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
               min={mutedDb}
               max={12}
               step={0.1}
-              value={gain}
+              value={level.value}
               neutral={0}
               unit="dB"
-              effective={curves.gain.length ? level : undefined}
-              update={(v) => mix(track.id, { gain: v }, 'gain' + track.id)}
+              effective={curves.gain.length ? level.effective : undefined}
+              update={level.update}
               automate={() => automate(track.id, 'gain')}
             />
             <DeviceKnob
@@ -201,11 +203,11 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
               lane="pan"
               min={-100}
               max={100}
-              value={pan}
+              value={knobPan}
               neutral={0}
-              display={pan ? (pan < 0 ? 'L ' : 'R ') + Math.abs(pan) : 'Center'}
-              effective={curves.pan.length ? position : undefined}
-              update={(v) => mix(track.id, { pan: v }, 'pan' + track.id)}
+              display={knobPan ? (knobPan < 0 ? 'L ' : 'R ') + Math.abs(knobPan) : 'Center'}
+              effective={curves.pan.length ? balance.effective : undefined}
+              update={balance.update}
               automate={() => automate(track.id, 'pan')}
             />
           </DeviceControls>

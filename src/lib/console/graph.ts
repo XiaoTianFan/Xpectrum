@@ -12,7 +12,7 @@ import {
   type Strip,
   type Track,
 } from './model';
-import { applyCurvePatch, curvePatch, type CurvePatch } from './pointOps';
+import { applyCurvePatch, curvePatch, holdsCurve, type CurvePatch } from './pointOps';
 import { insertTail } from './rack';
 import { AudioEditBuffers, changedSpan, spliceItems } from './arrayEdit';
 export { AudioEditBuffers };
@@ -384,8 +384,11 @@ export function planChanges(next: Plan, previous: Plan): Revision {
           const prev = a.curves[k],
             next = b.curves[k];
           if (prev === next) continue;
-          if (prev && next.length && Math.max(prev.length, next.length) >= 64)
-            (delta.patches ??= {})[k] = curvePatch(prev, next);
+          if (
+            next.length &&
+            (holdsCurve(next) || (prev && (holdsCurve(prev) || Math.max(prev.length, next.length) >= 64)))
+          )
+            (delta.patches ??= {})[k] = curvePatch(prev ?? [], next);
           else strip.curves[k] = next;
         }
         for (const k in a.curves) if (!(k in b.curves)) strip.curves[k] = undefined;
@@ -445,7 +448,8 @@ export function mergeChanges(
           : spliceItems(src, start, src.length - tail, notes);
       }
       if (patches)
-        for (const key in patches) strip.curves[key] = applyCurvePatch(old.strip.curves[key], patches[key], buffers);
+        for (const key in patches)
+          strip.curves[key] = applyCurvePatch(old.strip.curves[key] ?? [], patches[key], buffers);
       channels[index] = { ...old, ...fields, strip, instrument };
     }
     index++;

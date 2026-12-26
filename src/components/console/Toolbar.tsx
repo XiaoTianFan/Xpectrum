@@ -251,6 +251,7 @@ export function Toolbar({ size }: { size?: LaneSize }) {
   const multiple = useDesk((s) => s.multiple);
   const count = useConsole((s) => s.selected.length);
   const compact = useSyncExternalStore(onNarrow, () => narrow.matches);
+  const pending = useConsole((s) => !!s.monitor);
   const before = useConsole((s) => s.before.at(-1));
   const after = useConsole((s) => s.after.at(-1));
   const region = useConsole((s) => s.region);
@@ -291,15 +292,15 @@ export function Toolbar({ size }: { size?: LaneSize }) {
       )}
       <b />
       <Action
-        label={'Undo' + (before ? ' · ' + before.label : '')}
+        label={pending ? 'Undo · Record automation' : 'Undo' + (before ? ' · ' + before.label : '')}
         icon={Undo2}
-        disabled={!before}
+        disabled={!pending && !before}
         run={() => history(-1)}
       />
       <Action
         label={'Redo' + (after ? ' · ' + after.label : '')}
         icon={Redo2}
-        disabled={!after}
+        disabled={pending || !after}
         run={() => history(1)}
       />
       <button

@@ -1,3 +1,4 @@
+import { ride, useRide } from './liveControls';
 import { useSynthReadout } from './laneReadout';
 import { useMidiReadout } from './midiReadout';
 import { parts } from '../../lib/console/sparksTypes';
@@ -38,6 +39,7 @@ const icons = { sequence: Rows3, melody: Network, chords: ListMusic };
 
 function SynthDevice({ track, open }: { key?: string; track: Track; open: () => void }) {
   const patch = useSynthReadout(track, true);
+  const writing = useRide(track.id);
   const neutral = useMemo(() => newInstrument(patch.preset).patch, [patch.preset]);
   function knob(key: SynthParameter) {
     const { id, label, min, max, step, unit, log } = instrumentAutomation.find((p) => p.key === key);
@@ -54,9 +56,10 @@ function SynthDevice({ track, open }: { key?: string; track: Track; open: () => 
         neutral={neutral[key]}
         log={log}
         lane={id}
-        automated={!!curve?.length}
+        automated={!writing && !!curve?.length}
         automate={() => automate(track.id, id)}
         update={(v) => {
+          if (ride(track.id, { [id]: v })) return;
           const current = session().project.tracks.find((t) => t.id === track.id)?.instrument;
           if (current)
             change(
@@ -146,7 +149,7 @@ function SourceDevice({ track, open }: { key?: string; track: Track; open: (unit
         aria-pressed={read.value('recorded', d.recorded)}
         disabled={read.automated('recorded')}
         title="Play the piano roll alongside any enabled generators. Live keys remain available."
-        onClick={() => updateDevices(track, { recorded: !d.recorded }, 'Toggle recorded MIDI')}
+        onClick={() => updateDevices(track, { recorded: !read.value('recorded', d.recorded) }, 'Toggle recorded MIDI')}
       >
         <Power size={13} />
         <span>Recorded notes</span>
@@ -224,7 +227,11 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
       deviceId={unit}
       powerLane={read.key('enabled')}
       enabled={read.value('enabled', value.enabled)}
-      toggle={read.automated('enabled') ? undefined : () => editDevice(track, unit, { enabled: !value.enabled })}
+      toggle={
+        read.automated('enabled')
+          ? undefined
+          : () => editDevice(track, unit, { enabled: !read.value('enabled', value.enabled) })
+      }
       open={open}
       width={unit === 'sequence' ? 288 : 246}
       className="midi-device"

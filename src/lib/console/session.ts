@@ -1,3 +1,4 @@
+import { AutomationRecorder, type AutomationSession } from './automationRecorder';
 import { displayedTracks } from './trackLayout';
 import type { CurveSelection } from './curveSelection';
 import type { DrawTool } from './curveEdit';
@@ -31,21 +32,22 @@ type Focus = { track: string; selected: string[]; region?: TrackRegion; pointSel
 type Entry = Focus & { project: Project; label: string };
 export type TrackView = 'arrange' | 'automation' | 'stretch';
 type LaneTools = { mode?: TrackView; drawing?: DrawTool; automationTool?: DrawTool | 'select'; stretchClip?: string };
-type ConsoleState = Focus & {
-  // Editing tools belong to the open session, outside audio history and project exports.
-  laneTools: Record<string, LaneTools>;
-  project: Project;
-  library: Library;
-  duration: number;
-  before: Entry[];
-  after: Entry[];
-  gesture?: string;
-  clipboard: Clip[] | RegionCopy | null;
-  automation: Record<string, Automation>;
-  listen: string;
-  title: string;
-  dirty: boolean;
-};
+type ConsoleState = Focus &
+  AutomationSession & {
+    // Editing tools belong to the open session, outside audio history and project exports.
+    laneTools: Record<string, LaneTools>;
+    project: Project;
+    library: Library;
+    duration: number;
+    before: Entry[];
+    after: Entry[];
+    gesture?: string;
+    clipboard: Clip[] | RegionCopy | null;
+    automation: Record<string, Automation>;
+    listen: string;
+    title: string;
+    dirty: boolean;
+  };
 function initial(): ConsoleState {
   return {
     project: newProject(),
@@ -60,6 +62,9 @@ function initial(): ConsoleState {
     clipboard: null,
     automation: {},
     laneTools: {},
+    modes: {},
+    writing: {},
+    rolling: false,
     listen: MASTER,
     title: 'Session',
     dirty: false,
@@ -73,9 +78,13 @@ type Update = Partial<ConsoleState> | ((s: ConsoleState) => Partial<ConsoleState
 export function setSession(next: ConsoleState, replace: true): void;
 export function setSession(next: Update): void;
 export function setSession(next: Update, replace?: true) {
-  if (replace) return useConsole.setState(next as ConsoleState, true);
+  if (replace) {
+    recorder.reset();
+    return useConsole.setState(next as ConsoleState, true);
+  }
   const s = session();
   const patch = typeof next === 'function' ? next(s) : next;
+  if (patch.project && patch.project !== s.project) Object.assign(patch, recorder.rebase(patch.project));
   const range = 'pointSelection' in patch ? patch.pointSelection : s.pointSelection;
   if (range) {
     const id = range.track;
@@ -119,9 +128,12 @@ function reconcile(project: Project, library: Library, s: ConsoleState, focus: F
 // One undo entry per gesture. Session history contains only immutable
 // arrangements. Closing a source always releases its audio and its history.
 export function commit(label: string, update: (p: Project) => Project, gesture?: string) {
+  const current = session().project;
+  const project = update(current);
+  if (current !== project) storeEdit(project, label, gesture);
+}
+function storeEdit(project: Project, label: string, gesture?: string, extra?: Partial<AutomationSession>) {
   const s = session();
-  const project = update(s.project);
-  if (s.project === project) return;
   const before =
     gesture && gesture === s.gesture
       ? s.before
@@ -136,12 +148,30 @@ export function commit(label: string, update: (p: Project) => Project, gesture?:
             label,
           },
         ];
-  setSession({ ...reconcile(project, s.library, s), gesture, before, after: [], dirty: true });
+  setSession({ ...reconcile(project, s.library, s), gesture, before, after: [], dirty: true, ...extra });
 }
+
+export const recorder = new AutomationRecorder(session, setSession, (next, project, limited) => {
+  if (project === session().project) setSession(next);
+  else storeEdit(project, 'Record automation', undefined, next);
+  if (limited)
+    useAppStore
+      .getState()
+      .setProcessingWarning(
+        'A lane reached 50,000 points. Some automation could not be retained. Existing points outside the pass were protected.',
+      );
+});
 export function finishChange() {
   if (session().gesture) setSession({ gesture: undefined });
 }
 export function history(step: -1 | 1) {
+  const current = session();
+  if (current.rolling) {
+    recorder.finish(true);
+    // An untouched, constant Write pass can reduce to the original
+    // project. Its Undo button must not undo the previous unrelated edit.
+    if (current.monitor && (step > 0 || session().project === current.project)) return;
+  }
   const s = session(),
     undo = step < 0;
   const queue = undo ? s.before : s.after;

@@ -1065,3 +1065,60 @@ test('the agent catalog and context menus cover each other across instruments, s
   );
   ok();
 });
+
+test('local Console tools · mode selection, live adjustment, protection of an unfinished pass and one undo', async (t) => {
+  const { page, call, fail, ok } = await workspace(t);
+  const later = (seconds) =>
+    page.waitForFunction((time) => +document.querySelector('[aria-label="Console position"]')?.value > time, seconds);
+  await call('open', { files: [{ name: 'probe.wav', base64: wav(26, 0.1, 16000).toString('base64') }] });
+  const mode = (track, automationMode) => call('console_transport', { action: 'mode', track, automationMode });
+  await call('console_edit', apply(lane('#1', 'pan', [0, 0], [5, 90])));
+  await mode('master', 'latch');
+  await mode('#1', 'write');
+  const armed = await call('console_state');
+  assert.deepEqual(
+    armed.tracks.map((t) => t.automationMode),
+    ['write', 'latch'],
+  );
+  await fail('console_transport', { action: 'play' });
+  const adjust = { action: 'adjust', track: 'master', values: [{ key: 'gain', value: -9 }] };
+  await fail('console_transport', adjust);
+  await call('console_transport', { action: 'play', allowWrite: true });
+  await later(0.16);
+  await fail('console_transport', { ...adjust, values: [...adjust.values, { key: 'pan', value: 140 }] });
+  assert.deepEqual((await call('console_state')).tracks.at(-1).writing, []);
+  const current = await call('console_transport', adjust);
+  assert.equal(current.revision, armed.revision);
+  assert.equal(current.transport.automationPending, true);
+  const live = await call('console_state');
+  assert.deepEqual(
+    live.tracks.map((t) => t.writing),
+    [['pan'], ['gain']],
+  );
+  const level = await call('console_parameters', { track: 'master', key: 'gain' });
+  assert.equal(level.controls[0].writing, true);
+  assert.equal(level.controls[0].liveValue, -9);
+  assert.equal(level.total, 0);
+  await fail('console_edit', apply(stage), 'BUSY');
+  await call('console_view', { pane: 'inserts', track: 'master', lane: 'gain' });
+  await later(current.transport.seconds + 0.14);
+  const result = await call('console_transport', { action: 'pause' });
+  assert.notEqual(result.revision, armed.revision);
+  assert.equal(result.transport.automationPending, false);
+  const readback = await call('console_state');
+  assert.equal(readback.history.undo, 'Record automation');
+  assert.deepEqual(
+    readback.tracks.map((t) => t.automationMode),
+    ['read', 'latch'],
+  );
+  assert.deepEqual(
+    readback.tracks.map((t) => t.writing),
+    [[], []],
+  );
+  const points = await call('console_parameters', { track: 'master', key: 'gain' });
+  assert.ok(points.points.some((p) => p.value === -9));
+  await call('console_history', { action: 'undo' });
+  assert.equal((await call('console_parameters', { track: 'master', key: 'gain' })).total, 0);
+  assert.equal((await call('console_parameters', { track: '#1', key: 'pan' })).total, 2);
+  ok();
+});

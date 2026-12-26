@@ -273,3 +273,60 @@ test('the shared file settings keep Editor export usable after Mixdown', async (
   assert.equal(bytes.readUInt16LE(34), 16);
   assert.equal(bytes.length, 44 + 1.75 * 48000 * 2);
 });
+
+test('Mixdown and Edit Master both close an active automation pass before taking the render snapshot', async (t) => {
+  const { page, button, select, load, download } = await workspace(t);
+  const media = file('Reference', 16, 0);
+  // A fixed input makes stale gain or pan instantly apparent in the PCM.
+  for (let i = 44; i < media.buffer.length; i += 2) media.buffer.writeInt16LE(4096, i);
+  await load(media);
+  await page.evaluate(() => xpectrum.ready);
+  const call = (name, args = {}) => page.evaluate(([n, a]) => xpectrum.call(n, a), [name, args]);
+  const control = (action, args) => call('console_transport', { action, ...args });
+  const later = (at) =>
+    page.waitForFunction((t) => +document.querySelector('[aria-label="Console position"]')?.value >= t, at);
+  const latch = async (track, at, key, value) => {
+    await control('mode', { track, automationMode: 'latch' });
+    await control('play', { at });
+    await later(at + 0.22);
+    const moving = await control('adjust', { track, values: [{ key, value }] });
+    assert.equal(moving.transport.automationPending, true);
+    await later(moving.transport.seconds + 0.45);
+  };
+  const middle = async (track, key) => {
+    const state = await call('console_state');
+    assert.equal(state.transport.automationPending, false);
+    assert.equal(state.history.undo, 'Record automation');
+    const { points } = await call('console_parameters', { track, key });
+    return (points[1].time + points.at(-2).time) * 0.5;
+  };
+  await latch('#1', 5, 'gain', -6.020599913);
+  await button('Mixdown').click();
+  const half = await middle('#1', 'gain');
+  await select('Render rate').selectOption('48000');
+  await select('Sample rate').selectOption('48000');
+  await select('Bit depth').selectOption('16');
+  await select('Dither').selectOption('off');
+  const { bytes } = await download();
+  const pcm = bytes.indexOf('data') + 8;
+  assert.equal(bytes.readUInt16LE(22), 2);
+  const at = (t) => bytes.readInt16LE(pcm + 4 * Math.round(t * 48000));
+  assert.ok(Math.abs(at(1) - 4096) <= 1);
+  assert.ok(Math.abs(at(half) - 2048) <= 1);
+  assert.ok(Math.abs(at(14) - 4096) <= 1);
+  await button('Done').click();
+
+  await latch('master', 0.1, 'pan', 100);
+  const print = button('Edit Master in Editor');
+  await print.click();
+  await print.waitFor({ state: 'hidden' });
+  const pan = await middle('master', 'pan');
+  const state = await call('console_state');
+  assert.equal(state.focus.view, 'editor');
+  assert.equal(state.media.at(-1).printOf, 'master');
+  const { base64 } = await call('audio', { start: pan, end: pan + 0.05 });
+  const excerpt = Buffer.from(base64, 'base64');
+  const frame100 = excerpt.indexOf('data') + 8 + 100 * 4;
+  assert.ok(Math.abs(excerpt.readInt16LE(frame100)) <= 1);
+  assert.ok(Math.abs(excerpt.readInt16LE(frame100 + 2) - 4096) <= 1);
+});

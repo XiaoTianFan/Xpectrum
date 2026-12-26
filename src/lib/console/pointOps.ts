@@ -66,8 +66,29 @@ export function setPoint(points: Point[], point: Point, replace = -1) {
 // Only the worker protocol uses a patch. Saved sessions remain plain points.
 // A broad selection is packed into pairs of doubles to avoid serializing
 // thousands of objects. Small edits need just one slice and no conversion.
-export type CurvePatch = { start: number; tail: number; values: Point[] | Float64Array };
+// Keep a dense curve in place on both sides of the port while a fader
+// is held. Its live replacement is just one scalar. On release, send
+// only the punched section against the retained original. Weak keys keep
+// these references out of the session, history and subsequent passes.
+const retained = new WeakMap<Point[], Point[]>();
+export const holdsCurve = (points: Point[]) => retained.has(points);
+export function heldCurve(base: Point[], value: number) {
+  const curve = [{ time: 0, value }];
+  if (base.length >= 64) retained.set(curve, base);
+  return curve;
+}
+
+export type CurvePatch = { start: number; tail: number; values: Point[] | Float64Array; held?: number };
 export function curvePatch(prev: Point[], next: Point[]): CurvePatch {
+  const base = retained.get(prev) ?? prev;
+  const held = retained.get(next);
+  const edit = replacement(base, held ?? next);
+  if (held) edit.held = next[0].value;
+  return edit;
+}
+
+function replacement(prev: Point[], next: Point[]): CurvePatch {
+  if (prev === next) return { start: prev.length, tail: 0, values: [] };
   const { start, tail } = changedSpan(prev, next);
   const count = next.length - start - tail;
   if (count < 64) return { start, tail, values: next.slice(start, next.length - tail) };
@@ -79,7 +100,13 @@ export function curvePatch(prev: Point[], next: Point[]): CurvePatch {
   }
   return { start, tail, values };
 }
-export function applyCurvePatch(prev: Point[], { start, tail, values }: CurvePatch, buffers?: AudioEditBuffers) {
+export function applyCurvePatch(prev: Point[], patch: CurvePatch, buffers?: AudioEditBuffers) {
+  const base = retained.get(prev) ?? prev;
+  const updated = applyReplacement(base, patch, buffers);
+  return patch.held === undefined ? updated : heldCurve(updated, patch.held);
+}
+function applyReplacement(prev: Point[], { start, tail, values }: CurvePatch, buffers?: AudioEditBuffers) {
+  if (!values.length && start + tail === prev.length) return prev;
   let data: Point[];
   if (Array.isArray(values)) data = values;
   else {

@@ -1,3 +1,4 @@
+import { useRide } from './liveControls';
 import { useMemo } from 'react';
 import { ChevronRight, AudioLines } from 'lucide-react';
 import { useSampleValues, useSampleWindow } from './laneReadout';
@@ -46,11 +47,12 @@ export function SamplerDevice({ track, open }: { track: Track; open: () => void 
   const { sampler: p, sample: s } = track.instrument;
   const neutral = useMemo(() => samplerPreset(p.preset), [p.preset]);
   const c = track.mix.curves;
+  const writing = useRide(track.id);
   const shown = useSampleValues(c, p, compactKeys);
   const span = useSampleWindow(track);
   const knob = (key: 'tune' | 'gain' | 'release', label: string, min: number, max: number, unit: string) => {
     const lane = 'sampler.' + key,
-      automated = !!track.mix.curves[lane]?.length;
+      automated = !writing && !!track.mix.curves[lane]?.length;
     return (
       <DeviceKnob
         label={label}

@@ -2,6 +2,7 @@ import type { Args } from '../catalog';
 import { read, instrument, findTrack, reviewInfo, validRange } from './context';
 import { session, trackView } from '../../lib/console/session';
 import { useStudio } from '../../lib/console/actions';
+import { modeFor } from '../../lib/console/automationRecorder';
 import { transport } from '../../lib/console/transport';
 import { desk } from '../../components/console/desk';
 import { displayedTracks } from '../../lib/console/trackLayout';
@@ -29,7 +30,14 @@ export function presets() {
 }
 export function playback() {
   const t = transport();
-  return { phase: t.phase, seconds: t.seconds, volumeDb: t.volume, rate: t.rate, midiRecording: t.midi };
+  return {
+    phase: t.phase,
+    seconds: t.seconds,
+    volumeDb: t.volume,
+    rate: t.rate,
+    midiRecording: t.midi,
+    automationPending: !!session().monitor,
+  };
 }
 export function focus() {
   const s = session();
@@ -55,6 +63,7 @@ export function focus() {
     ...(view === 'console' && panel && s.project.tracks.some((t) => t.id === panelTrack) && { panel, panelTrack }),
     clipIds: s.selected,
     region: s.region,
+    automationMode: modeFor(s, s.track),
     trackMode: track && trackView(track, s.laneTools),
     lane: s.automation[s.track],
     laneTool: s.laneTools[s.track]?.automationTool ?? 'point',
@@ -108,6 +117,8 @@ export function state(a: Args<'console_state'>) {
       insertOrder: strip.fx.order ?? insertIds,
       print: printFor(t, library)?.id,
       usingPrint: !!editedSource(t, library),
+      automationMode: modeFor(s, t.id),
+      writing: s.writing[t.id] ?? [],
       activeLanes: Object.keys(strip.curves).filter((k) => strip.curves[k]?.length),
       disabledLanes: Object.keys(strip.bypassed ?? {}),
       instrument: instr && (instr.sampler ? 'sampler' : 'synth'),

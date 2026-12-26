@@ -1,3 +1,5 @@
+import { AutomationModeControl } from './AutomationModeControl';
+import { useTrim, useMonitor } from './liveControls';
 import { orderKey, orderPointer } from './TrackLayout';
 import { displayedTracks } from '../../lib/console/trackLayout';
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
@@ -20,13 +22,12 @@ import { useAppStore } from '../../store';
 import { touchRange } from './Controls';
 import { parameterReset } from '../parameterReset';
 import { canRoute } from '../../lib/console/graph';
-import { change, finishChange, mix, setSession, useConsole } from '../../lib/console/session';
+import { change, finishChange, setSession, useConsole } from '../../lib/console/session';
 import {
   clamp,
   dB,
   editedSource,
   faderLabel,
-  valueAt,
   mutedDb,
   stripFor,
   type Strip,
@@ -140,9 +141,8 @@ const Pan = memo(function Pan({ id, name, base, points }: StripControl) {
   const [active, set] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
   const moving = !!points.length;
-  const time = useMixerTime(points.length > 1, ref);
-  const effective = clamp(base + valueAt(points, time, 0), -100, 100);
-  const update = (pan: number) => mix(id, { pan: clamp(Math.round(pan), -100, 100) }, 'pan' + id);
+  const time = useMixerTime(points.length > 1, ref, 30);
+  const { effective, value, update, rolling } = useTrim(id, 'pan', base, points, time);
   return (
     <div className="pan-control" data-lane-key="pan">
       <span>L</span>
@@ -153,9 +153,16 @@ const Pan = memo(function Pan({ id, name, base, points }: StripControl) {
         aria-label={'Pan ' + name}
         aria-valuemin={-100}
         aria-valuemax={100}
-        aria-valuenow={base}
-        aria-valuetext={position(base)}
-        title={position(base) + (moving ? ' · Automated ' + position(Math.round(effective)) : ' · Drag to pan')}
+        aria-valuenow={value}
+        aria-valuetext={position(value)}
+        title={
+          position(value) +
+          (rolling
+            ? ' · Base ' + position(base)
+            : moving
+              ? ' · Automated ' + position(Math.round(effective))
+              : ' · Drag to pan')
+        }
         {...parameterReset(() => {
           update(0);
           finishChange();
@@ -168,7 +175,7 @@ const Pan = memo(function Pan({ id, name, base, points }: StripControl) {
               ? -100
               : e.key === 'End'
                 ? 100
-                : base + (e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1),
+                : value + (e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1),
           );
         }}
         onKeyUp={finishChange}
@@ -179,12 +186,12 @@ const Pan = memo(function Pan({ id, name, base, points }: StripControl) {
           set(true);
           drag(
             e,
-            (event) => update(base + (event.clientX - x + y - event.clientY) * (event.shiftKey ? 0.2 : 1.4)),
+            (event) => update(value + (event.clientX - x + y - event.clientY) * (event.shiftKey ? 0.2 : 1.4)),
             () => set(false),
           );
         }}
       >
-        <i style={{ transform: 'rotate(' + base * 1.38 + 'deg)' }} />
+        <i style={{ transform: 'rotate(' + value * 1.38 + 'deg)' }} />
         {moving && (
           <span
             className="moving-pan"
@@ -194,22 +201,18 @@ const Pan = memo(function Pan({ id, name, base, points }: StripControl) {
         )}
       </button>
       <span>R</span>
-      {(active || base !== 0) && <output>{position(base)}</output>}
+      {(active || value !== 0) && <output>{position(value)}</output>}
     </div>
   );
 });
 
 const Fader = memo(function Fader({ id, name, base, points }: StripControl) {
   const [edit, setEdit] = useState(false);
-  const label = faderLabel(base) + ' dB';
   const ref = useRef<HTMLDivElement>(null);
   const moving = !!points.length;
-  const time = useMixerTime(points.length > 1, ref);
-  const trim = valueAt(points, time, 0);
-  const effective = base <= mutedDb || trim <= mutedDb ? mutedDb : base + trim;
-  function change(db: number) {
-    mix(id, { gain: db }, 'gain' + id);
-  }
+  const time = useMixerTime(points.length > 1, ref, 30);
+  const { effective, value, update: change, rolling } = useTrim(id, 'gain', base, points, time);
+  const label = faderLabel(value) + ' dB';
   return (
     <>
       <div className="fader-area">
@@ -230,8 +233,14 @@ const Fader = memo(function Fader({ id, name, base, points }: StripControl) {
             min={0}
             max={100}
             step={0.1}
-            value={height(base)}
-            title={moving ? label + ' · Automated ' + faderLabel(effective) + ' dB' : label}
+            value={height(value)}
+            title={
+              rolling
+                ? label + ' · Base ' + faderLabel(base) + ' dB'
+                : moving
+                  ? label + ' · Automated ' + faderLabel(effective) + ' dB'
+                  : label
+            }
             aria-valuetext={label}
             {...parameterReset(() => {
               change(0);
@@ -255,7 +264,7 @@ const Fader = memo(function Fader({ id, name, base, points }: StripControl) {
             max={12}
             aria-label={'Set fader dB · ' + name}
             autoFocus
-            defaultValue={base}
+            defaultValue={value}
             onFocus={(e) => e.target.select()}
             onBlur={(e) => {
               if (e.target.value) {
@@ -324,7 +333,7 @@ function EditButton({ t, source, print, empty }: { t: Track; source?: number; pr
 }
 
 const ChannelStrip = memo(function ChannelStrip({
-  t,
+  t: sourceTrack,
   tracks,
   source,
   visible,
@@ -334,6 +343,7 @@ const ChannelStrip = memo(function ChannelStrip({
   source?: number;
   visible: boolean;
 }) {
+  const t = useMonitor(sourceTrack.id) ?? sourceTrack;
   const focused = useConsole((s) => s.track === t.id);
   const [inside, setInside] = useState(false);
   const lib = useConsole((s) => s.library);
@@ -430,6 +440,7 @@ const ChannelStrip = memo(function ChannelStrip({
               </select>
             )}
           </div>
+          <AutomationModeControl id={t.id} name={t.name} />
           <div className="strip-actions">
             <MuteSolo track={t} />
             <button
@@ -556,6 +567,7 @@ export function MixerHeader({
           )}
         </select>
       )}
+      {bottom !== 'mixer' && track && <AutomationModeControl id={track.id} name={track.name} />}
       <div />
       {show && bottom === 'mixer' && (
         <button

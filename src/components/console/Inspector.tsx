@@ -1,3 +1,5 @@
+import { ride, useRide, useTrim, usePendingLane } from './liveControls';
+import { monitorProject } from '../../lib/console/automationRecorder';
 import {
   ArrowDown,
   ArrowUp,
@@ -44,7 +46,7 @@ import { seek, transport, useTransport } from '../../lib/console/transport';
 import { automate, adjust, clipAction, focusClip, inspect, useDesk, type InspectorSection } from './desk';
 import { Dialog, NumberField, NumericEntry, Slider } from './Controls';
 import { appendSend, canAddSend, canAddAux, sendTargets, sendAt } from '../../lib/console/rackSends';
-import { useSendTime } from './mixerClock';
+import { useMixerTime, useSendTime } from './mixerClock';
 import { InsertDialog } from './InsertDialog';
 import { Action } from './Toolbar';
 
@@ -54,7 +56,11 @@ const close = () => {
 };
 
 function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
-  const invert = strip.curves.invert;
+  const writing = useRide(t.id);
+  const { gain, pan, invert } = strip.curves;
+  const time = useMixerTime(gain.length > 1 || pan.length > 1);
+  const fader = useTrim(t.id, 'gain', strip.gain, gain, time);
+  const balance = useTrim(t.id, 'pan', strip.pan, pan, time);
   const polarity = useTransport((s) => (invert?.length ? !!toggleAt(invert, s.seconds, +strip.invert) : strip.invert));
   const busy = useAppStore((s) => s.isProcessing);
   const tracks = useConsole((s) => s.project.tracks);
@@ -66,12 +72,12 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
   const hasEdit = media && (media.print.edited || media.print.base !== media.version || stretched);
   const lane = clips.filter((c) => c.track === t.id).sort((a, b) => a.start - b.start);
   const sources = [...new Set([t.source, ...lane.map((c) => c.source)].filter((n) => n !== undefined))];
-  const index = tracks.indexOf(t);
+  const index = tracks.findIndex((item) => item.id === t.id);
   function shift(amount: number) {
     commit('Reorder channels', (p) => {
       const tracks = p.tracks.slice();
       tracks.splice(index, 1);
-      tracks.splice(index + amount, 0, t);
+      tracks.splice(index + amount, 0, p.tracks[index]);
       return { ...p, tracks };
     });
   }
@@ -161,28 +167,23 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
       <Slider
         label="Fader"
         lane="gain"
-        value={strip.gain}
+        value={fader.value}
         min={mutedDb}
         max={12}
         step={0.1}
         unit=" dB"
-        update={(gain) => mix(t.id, { gain }, 'fader')}
+        update={fader.update}
       />
-      <Slider
-        label="Pan"
-        lane="pan"
-        value={strip.pan}
-        min={-100}
-        max={100}
-        update={(pan) => mix(t.id, { pan }, 'pan')}
-      />
+      <Slider label="Pan" lane="pan" value={balance.value} min={-100} max={100} update={balance.update} />
       <div className="studio-checks">
         <label data-lane-key="invert">
           <input
             type="checkbox"
             checked={polarity}
-            disabled={!!invert?.length}
-            onChange={() => mix(t.id, { invert: !strip.invert })}
+            disabled={!writing && !!invert?.length}
+            onChange={() => {
+              if (!ride(t.id, { invert: +!polarity })) mix(t.id, { invert: !strip.invert });
+            }}
           />
           Invert polarity
         </label>
@@ -314,7 +315,11 @@ function Sends({ track: t, strip }: { track: Track; strip: Strip }) {
   const tracks = useConsole((s) => s.project.tracks);
   const options = sendTargets(tracks, t.id);
   const time = useSendTime(strip);
+  const writing = useRide(t.id);
   function edit(index: number, data: Partial<Send>, tag?: string) {
+    const prefix = 'send.' + t.sends[index].to;
+    if (data.pre != null && ride(t.id, { [prefix + '.pre']: +data.pre })) return;
+    if (data.gain != null && ride(t.id, { [prefix + '.gain']: data.gain })) return;
     change(t.id, { sends: t.sends.map((s, i) => (i === index ? { ...s, ...data } : s)) }, 'Adjust send', tag);
   }
   function add(to?: string) {
@@ -341,7 +346,7 @@ function Sends({ track: t, strip }: { track: Track; strip: Strip }) {
               <select
                 aria-label={'Send position ' + (i + 1)}
                 data-lane-key={'send.' + s.to + '.pre'}
-                disabled={!!stageLane}
+                disabled={!writing && !!stageLane}
                 value={pre ? 'pre' : 'post'}
                 onChange={(e) => edit(i, { pre: e.target.value === 'pre' })}
               >
@@ -358,7 +363,7 @@ function Sends({ track: t, strip }: { track: Track; strip: Strip }) {
               label="Send level"
               lane={'send.' + s.to + '.gain'}
               value={gain}
-              disabled={!!levelLane}
+              disabled={!writing && !!levelLane}
               min={mutedDb}
               max={12}
               step={0.1}
@@ -415,6 +420,7 @@ function Automation({ t, strip }: { t: Track; strip: Strip }) {
   const param = parameters.find((p) => p.key === chosen) ?? parameters[0];
   const { key, min, max, step, unit, toggle, choices } = param;
   const name = key === 'gain' || key === 'pan' ? key : param.label;
+  const pending = usePendingLane(t.id, key);
   const points = strip.curves[key] ?? [];
   const update = (list: Point[]) => writePoints(t.id, key, list);
   // Only mount one page of inputs for freehand curves with many points.
@@ -455,7 +461,9 @@ function Automation({ t, strip }: { t: Track; strip: Strip }) {
           ))}
         </select>
       </label>
-      {strip.bypassed?.[key] ? (
+      {pending ? (
+        <p>Pause playback to edit the recorded points.</p>
+      ) : strip.bypassed?.[key] ? (
         <div className="device-actions">
           <button className="utility-button primary" onClick={() => update(strip.bypassed[key])}>
             Resume automation · {strip.bypassed[key].length} points
@@ -686,7 +694,7 @@ function ClipSettings({ clip: c }: { clip: Clip }) {
 
 export function Inspector() {
   const { inspector, detail, selectedMarker, loopDialog } = useDesk();
-  const project = useConsole((s) => s.project);
+  const project = useConsole((s) => (inspector ? monitorProject(s) : s.project));
   const lib = useConsole((s) => s.library);
   const clip = project.clips.find((c) => c.id === detail);
   const t = project.tracks.find((t) => t.id === inspector?.id);

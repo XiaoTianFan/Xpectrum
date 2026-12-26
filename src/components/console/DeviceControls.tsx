@@ -1,3 +1,4 @@
+import { canDrag } from './liveControls';
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import { ArrowUpRight, Power, Spline } from 'lucide-react';
 import { clamp } from '../../lib/console/model';
@@ -248,7 +249,7 @@ export function DeviceKnob({
           title={name + ' · ' + readout + ' · Drag up or down. Shift for fine changes.'}
           {...parameterReset(reset, locked)}
           onPointerDown={(e) => {
-            if (locked || !e.isPrimary || e.button !== 0) return;
+            if (locked || !canDrag(e) || e.button !== 0) return;
             e.currentTarget.focus({ preventScroll: true });
             const dial = e.currentTarget;
             let start = e.clientX - e.clientY;

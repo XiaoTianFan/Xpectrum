@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { AutomationClock } from './automationClock';
 import { type Plan } from './graph';
 import { MASTER, newStrip } from './model';
 import { ConsoleProcessor, type Event, type Take } from './processor';
@@ -348,4 +349,34 @@ test('dry and post-insert input monitoring add no sample delay to an impulse and
     assert.equal(heard.length, 416);
     assert.ok(events.some((e) => e.type === 'finished' && !e.warning));
   }
+});
+
+test('the live automation cursor includes a partial final quantum and counts every short loop', () => {
+  const { processor, plan, run, load } = fixture();
+  const clock = new AutomationClock(true);
+  const play = (serial: number, frame: number) => {
+    clock.reset(serial, frame, 0, plan.rate);
+    processor.command({ type: 'play', serial, frame, cursor: clock.cursor });
+  };
+  const cursor = () => {
+    const { time, lap } = clock.read(plan, 0);
+    return [Math.round(time * plan.rate), lap];
+  };
+  play(3, 576);
+  run(255);
+  assert.deepEqual(cursor(), [831, 0]);
+  run(256);
+  assert.deepEqual(cursor(), [1024, 0]);
+  Object.assign(plan, { loop: true, start: 160, end: 400 });
+  load();
+  play(4, 222);
+  run(989);
+  assert.deepEqual(cursor(), [251, 4]);
+  clock.reset(5, 300, 1, plan.rate);
+  processor.command({ type: 'seek', frame: 300, serial: 5, playing: true });
+  run(109);
+  assert.deepEqual(cursor(), [169, 1]);
+  processor.command({ type: 'pause', serial: 6 });
+  run(224);
+  assert.deepEqual(cursor(), [169, 1]);
 });

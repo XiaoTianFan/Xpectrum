@@ -1,3 +1,4 @@
+import { ride, useRide } from './liveControls';
 import { useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Piano, RotateCcw, Spline } from 'lucide-react';
 import { touchRange } from './Controls';
@@ -192,13 +193,24 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
   const index = presets.findIndex((preset) => preset.id === p.preset);
   const factory = (presets[index] ?? presets[0]).patch;
   const modified = Object.keys(factory).some((k) => factory[k] !== track.instrument.patch[k]);
-  const locked = (k: SynthParameter | SynthSwitch) => !!track.mix.curves['synth.' + k]?.length;
+  const writing = useRide(track.id);
+  const locked = (k: SynthParameter | SynthSwitch) => !writing && !!track.mix.curves['synth.' + k]?.length;
   const automated = Object.keys(track.mix.curves).filter(
     (k) => k.startsWith('synth.') && track.mix.curves[k]?.length,
   ).length;
   function update(edit: Partial<SynthPatch>, gesture?: string) {
     // A captured pointer can outlive a rerender or a MIDI note edit.
     const instrument = session().project.tracks.find((t) => t.id === track.id)?.instrument;
+    if (instrument && !edit.preset && writing) {
+      const values: Record<string, number> = {};
+      for (const [key, v] of Object.entries(edit)) {
+        values['synth.' + key] =
+          typeof v === 'string'
+            ? instrumentDiscreteAutomation.find((p) => p.key === key)?.choices?.indexOf(v)
+            : Number(v);
+      }
+      if (ride(track.id, values)) return;
+    }
     if (!instrument || Object.keys(edit).every((k) => instrument.patch[k] === edit[k])) return;
     change(
       track.id,
@@ -327,7 +339,7 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
           <MidiKeyboard
             track={track}
             modal
-            wheels={<SynthWheels key={track.id} bend={p.bendOffset} mod={p.modOffset} />}
+            wheels={<SynthWheels key={track.id} track={track.id} bend={p.bendOffset} mod={p.modOffset} />}
           />
         </div>
       }

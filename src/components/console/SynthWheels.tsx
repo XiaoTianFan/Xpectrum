@@ -1,3 +1,4 @@
+import { ride, useRide } from './liveControls';
 import { useEffect, useRef, type PointerEvent } from 'react';
 import { performanceState, playWheel, resetWheels, usePerformance } from '../../lib/console/midiPerformance';
 import { wasHeld } from './laneGesture';
@@ -6,13 +7,15 @@ import { parameterReset } from '../parameterReset';
 type Axis = 'bend' | 'modulation';
 type Contact = { id: number; y: number; start: number; scale: number; pending?: Event };
 
-function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
-  const value = usePerformance((s) => s.wheels[kind]);
+function Wheel({ track, kind, offset }: { track: string; kind: Axis; offset: number }) {
+  const raw = usePerformance((s) => s.wheels[kind]);
+  const writing = useRide(track);
   const pitch = kind === 'bend';
   const label = pitch ? 'Pitch wheel' : 'Modulation wheel';
   const min = pitch ? -2 : 0;
   const max = pitch ? 2 : 127;
-  const result = Math.max(min, Math.min(max, value + offset));
+  const result = Math.max(min, Math.min(max, raw + offset));
+  const value = writing ? result : raw;
   const amount = pitch ? (value > 0 ? '+' : '') + value.toFixed(2) : String(value);
   const held = useRef<Contact>();
   const keyboard = useRef('');
@@ -31,8 +34,14 @@ function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
     };
   }, []);
 
+  function input(v: number) {
+    const key = pitch ? 'synth.bendOffset' : 'synth.modOffset';
+    const target = Math.max(min, Math.min(max, v));
+    const mapped = pitch ? Math.round(target * 100) / 100 : Math.round(target);
+    if (!ride(track, { [key]: mapped - raw })) playWheel(kind, v);
+  }
   function releaseKey() {
-    if (pitch && keyboard.current) playWheel(kind, 0);
+    if (pitch && keyboard.current) input(0);
     keyboard.current = '';
   }
   function down(e: PointerEvent<HTMLSpanElement>) {
@@ -56,8 +65,8 @@ function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
       const fraction = (rail.bottom - e.clientY) / travel;
       start = Math.min(max, Math.max(min, min + fraction * range));
       if (!pending) {
-        playWheel(kind, start);
-        start = performanceState().wheels[kind];
+        input(start);
+        if (!writing) start = performanceState().wheels[kind];
       }
     }
     held.current = { id: e.pointerId, y: e.clientY, start, scale: range / (e.shiftKey ? 4 * travel : travel), pending };
@@ -68,10 +77,10 @@ function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
     const { pending, start } = held.current;
     held.current = undefined;
     if (pending) {
-      if (e.type === 'pointerup' && !wasHeld(pending) && !pitch) playWheel(kind, start);
+      if (e.type === 'pointerup' && !wasHeld(pending) && !pitch) input(start);
       return;
     }
-    if (pitch || e.type !== 'pointerup') playWheel(kind, 0);
+    if (pitch || e.type !== 'pointerup') input(0);
   }
   return (
     <span
@@ -90,13 +99,13 @@ function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
         (pitch ? 'Pitch bend · ±2 semitones · release to center' : 'Modulation · CC1 · double-tap to clear') +
         ' · Drag vertically or use arrow keys'
       }
-      {...parameterReset(() => playWheel(kind, 0))}
+      {...parameterReset(() => input(0))}
       onPointerDown={down}
       onPointerMove={(e) => {
         const contact = held.current;
         if (contact?.id !== e.pointerId || (contact.pending && wasHeld(contact.pending))) return;
         contact.pending = undefined;
-        playWheel(kind, contact.start + (contact.y - e.clientY) * contact.scale);
+        input(contact.start + (contact.y - e.clientY) * contact.scale);
       }}
       onPointerUp={up}
       onPointerCancel={up}
@@ -118,7 +127,7 @@ function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
         if (delta === undefined && !['Home', 'End', 'Enter', ' '].includes(e.key)) return;
         e.preventDefault();
         keyboard.current = e.key;
-        playWheel(kind, delta !== undefined ? value + delta : e.key === 'End' ? max : e.key === 'Home' ? min : 0);
+        input(delta !== undefined ? value + delta : e.key === 'End' ? max : e.key === 'Home' ? min : 0);
       }}
       onKeyUp={(e) => {
         if (e.key === keyboard.current) releaseKey();
@@ -134,12 +143,12 @@ function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
   );
 }
 
-export function SynthWheels({ bend, mod }: { key?: string; bend: number; mod: number }) {
+export function SynthWheels({ track, bend, mod }: { track: string; key?: string; bend: number; mod: number }) {
   useEffect(() => resetWheels, []);
   return (
     <span className="synth-wheels">
-      <Wheel kind="bend" offset={bend} />
-      <Wheel kind="modulation" offset={mod} />
+      <Wheel track={track} kind="bend" offset={bend} />
+      <Wheel track={track} kind="modulation" offset={mod} />
     </span>
   );
 }

@@ -194,6 +194,16 @@ When arming or clearing a lane, the EQ maps each matching section's two zero-inp
 
 Run both browser probes with `node --test --test-name-pattern='running stereo worklet|held synth voice' scripts/agent-console.test.mjs` after building. The [insert tests](../src/lib/console/rack.test.ts) also exercise interrupted ramps, future edits during a nonlinear sweep, removal of the last lane, stereo width and delay tap transitions.
 
+## Real-time recording of automation
+
+A gesture is timed against the Console audio processor. With shared memory, each audio block publishes its frame, loop count and transport revision. A seek invalidates old reports. Other browsers interpolate worklet reports against the audio context clock. Either path stays independent of redraws and follows transport jumps.
+
+While a control is held, the two audio plans keep the underlying curve. A fader change sends a single held value. A short shared queue carries individual controls to the next render block. Larger edits and overflow use the message port, with ordering preserved across seeks, track reordering and device edits. The worklet never waits for a producer. A stationary value creates no additional points. On release, the recorder merges just the played section with the saved envelope. The finished multitrack pass makes one history entry.
+
+Run `npm run bench:console:rides` with Node 24. The test makes 960 fader changes over 24 stereo channels at 48 kHz, including four lanes with 50,000 points each. It checks the resulting mix plan against the saved curves. In a Linux run, updating and mixing 128 frames with these dense lanes took a median of 0.035 ms on the shared path and 0.040 ms using a structured clone. The first 80 changes are warmup. These figures measure CPU time inside the test. They exclude input dispatch, thread scheduling, painting and the output device.
+
+`scripts/console-rides.test.mjs` exercises mouse and simultaneous touch gestures, channel modes, shared undo, device windows and the live lane. `scripts/console-mixdown.test.mjs` checks samples in an exported WAV and a printed master when rendering directly from a pass. Clock, ring overflow, thinning error, loop, seek and archive tests are in the Console unit suite.
+
 ## Reproduce
 
 Use the same machine, browser and power settings for both builds. Install dependencies with `npm ci` and run `npm run build` in each checkout. Set `XPECTRUM_CHROMIUM` if the local Chromium executable is outside the standard locations. From the revised checkout run the following commands with `BASE` pointing to the built previous checkout.

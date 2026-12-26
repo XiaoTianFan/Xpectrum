@@ -1,16 +1,17 @@
 import type { Args } from '../catalog';
 import { check, type Job } from '../jobs';
-import { session, setSession, setLaneTools } from '../../lib/console/session';
+import { recorder, session, setSession, setLaneTools } from '../../lib/console/session';
 import { navigate, onConsole, useStudio } from '../../lib/console/actions';
 import { transport, seek, setVolume, stopConsole, toggleConsole, useTransport } from '../../lib/console/transport';
 import { focusPoints } from '../../components/console/automationEdit';
 import { adjust, automate, chooseTrackView, zoom, inspect, editDevicePanel } from '../../components/console/desk';
 import { editable, read, findClip, findTrack, validRange, guard, liveRevision, only } from './context';
 import { focus, playback } from './inspect';
-import { findParameter } from './parameters';
+import { modeFor } from '../../lib/console/automationRecorder';
+import { findParameter, liveValues } from './parameters';
 
 export function view(a: Args<'console_view'>) {
-  editable();
+  editable(false, a.view !== 'editor');
   const c = read(a);
   if (a.view !== 'console') {
     only(a, 'view', 'ifConsoleRevision');
@@ -105,6 +106,25 @@ function waitForPlayback(signal: AbortSignal) {
 export async function control(a: Args<'console_transport'>, job: Job) {
   editable(true);
   guard(a.ifConsoleRevision);
+  if (a.action === 'mode' || a.action === 'adjust') {
+    only(a, 'action', 'ifConsoleRevision', 'track', a.action === 'mode' ? 'automationMode' : 'values');
+    check(a.track, 'Specify a track.');
+    const c = read(a);
+    const t = findTrack(c, a.track);
+    if (a.action === 'mode') {
+      check(a.automationMode, 'Specify automationMode.');
+      recorder.mode(t.id, a.automationMode);
+    } else {
+      const values = liveValues(c, t, a.values);
+      check(
+        recorder.input(t.id, values),
+        'Start Console playback in Touch, Latch or Write before adjusting a control.',
+      );
+    }
+    return { revision: liveRevision(), transport: playback() };
+  }
+  only(a, 'action', 'ifConsoleRevision', 'volumeDb', 'at', 'allowWrite');
+  check(a.allowWrite === undefined || a.action === 'play', 'Specify allowWrite only with play.');
   check((a.action === 'volume') === (a.volumeDb !== undefined), 'Specify volumeDb only with volume.');
   check(a.at === undefined || a.action === 'play' || a.action === 'seek', 'Specify at only with play or seek.');
   if (a.action === 'volume') setVolume(a.volumeDb);
@@ -115,6 +135,13 @@ export async function control(a: Args<'console_transport'>, job: Job) {
     check(a.action === 'play' || a.at !== undefined, 'Specify seek time.');
     check(a.at === undefined || a.at <= session().duration, 'Choose a time inside the Console duration.');
     if (a.action === 'play') {
+      const state = session();
+      check(
+        transport().phase === 'playing' ||
+          a.allowWrite ||
+          !state.project.tracks.some((t) => modeFor(state, t.id) === 'write'),
+        'A track is in Write. Set allowWrite to authorize overwriting active automation or change its mode.',
+      );
       check(session().duration > 0, 'Place audio or MIDI on the timeline first.');
       if (!onConsole(useStudio.getState())) navigate('console');
     }

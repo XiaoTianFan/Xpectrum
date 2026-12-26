@@ -21,7 +21,7 @@
   --strip-line: #d2cec8;
   --strip-control: #fffefa;
   height: auto;
-  min-height: calc(536px + var(--patch) + var(--rows));
+  min-height: calc(567px + var(--patch) + var(--rows));
   gap: 5px;
   padding: 0 var(--inset) 7px;
   align-self: stretch;
@@ -336,7 +336,7 @@
     height: 31px;
   }
   .studio-rack .channel-strip {
-    min-height: calc(560px + var(--patch) + var(--rows));
+    min-height: calc(591px + var(--patch) + var(--rows));
   }
   .studio-rack .slot-switch,
   .studio-rack .slot-grip {

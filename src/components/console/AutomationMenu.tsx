@@ -1,3 +1,5 @@
+import { AutomationModeControl } from './AutomationModeControl';
+import { bindControlGestures, usePendingLane } from './liveControls';
 import { useLayoutEffect, useState } from 'react';
 import { Check, CirclePlus, Eye, Pause, Pencil, Play, Spline, Trash2, X } from 'lucide-react';
 import {
@@ -21,6 +23,7 @@ import './automationMenu.css';
 type Request = Target & { at: number };
 
 export function AutomationMenu() {
+  useLayoutEffect(bindControlGestures, []);
   const [target, open] = useState<Request>();
   const switchTo = useDesk((s) => s.sourceLane);
   useLayoutEffect(() => {
@@ -52,6 +55,7 @@ function Choices({ target, close }: { target: Request; close(): void }) {
   const [editing, edit] = useState(false);
   const t = useConsole((s) => s.project.tracks.find((track) => track.id === id));
   const lib = useConsole((s) => s.library);
+  const pending = usePendingLane(id, key);
   const printed = needsLive(id, key);
   const strip = t && (printed ? t.mix : stripFor(t, lib));
   const params = strip ? automationParameters(t, strip, session().project.tracks) : [];
@@ -76,7 +80,7 @@ function Choices({ target, close }: { target: Request; close(): void }) {
   };
   const index = firstPoint(data, at - 1e-6);
   const existing = data[index]?.time <= at + 1e-6;
-  const canWrite = !disabled && !printed && (existing || count < 50000);
+  const canWrite = !pending && !disabled && !printed && (existing || count < 50000);
   const put = (v: number) => {
     if (!canWrite) return;
     const time = existing ? data[index].time : at;
@@ -115,6 +119,10 @@ function Choices({ target, close }: { target: Request; close(): void }) {
         <button onClick={close} aria-label="Dismiss automation menu">
           <X />
         </button>
+      </div>
+      <div className="lane-mode">
+        <span>Track automation</span>
+        <AutomationModeControl id={id} name={t.name} onChoose={close} />
       </div>
       <div className="lane-status" data-on={on}>
         {canWrite && !clearing && !editing ? (
@@ -155,7 +163,12 @@ function Choices({ target, close }: { target: Request; close(): void }) {
         </small>
       )}
       <hr />
-      {editing && canWrite ? (
+      {pending ? (
+        <>
+          <small className="lane-timing">Pause playback to edit the recorded points.</small>
+          <button onClick={reveal}>Show curve</button>
+        </>
+      ) : editing && canWrite ? (
         <PointEntry
           parameter={p}
           at={at}

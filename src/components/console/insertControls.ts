@@ -1,7 +1,9 @@
+import { ride } from './liveControls';
+import { canRecord } from '../../lib/console/automationRecorder';
 import { create } from 'zustand';
 import { newStrip, stripFor, type Insert } from '../../lib/console/model';
 import { mix, session } from '../../lib/console/session';
-import { insertGroups, resolveInsert, toneKeys, type BandKey, type InsertId } from '../../lib/console/rack';
+import { insertGroups, resolveInsert, toneKeys, toneShapes, type BandKey, type InsertId } from '../../lib/console/rack';
 
 // Keep the active band when opening the editor from the compact device.
 // Only the latest selection is needed, never a registry of closed tracks.
@@ -18,6 +20,12 @@ export function updateInsert(track: string, delta: Partial<Insert>, gesture?: st
   const current = project.tracks.find((t) => t.id === track);
   if (!current) return;
   const { fx, curves } = stripFor(current, library);
+  if (canRecord(session(), track) && !delta.order) {
+    const values: Record<string, number> = {};
+    for (const [key, v] of Object.entries(delta))
+      values['fx.' + key] = typeof v === 'string' ? toneShapes.indexOf(v as (typeof toneShapes)[number]) : Number(v);
+    if (ride(track, values)) return;
+  }
   const changes = Object.entries(delta).filter(([key, v]) => !curves['fx.' + key]?.length && v !== fx[key]);
   if (!changes.length) return;
   mix(track, { fx: { ...fx, ...Object.fromEntries(changes) } }, gesture && 'insert-' + track + '-' + gesture);

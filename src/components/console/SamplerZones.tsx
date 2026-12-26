@@ -1,3 +1,4 @@
+import { useRide } from './liveControls';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ScanLine } from 'lucide-react';
 import type { Track } from '../../lib/console/model';
@@ -23,6 +24,7 @@ export function SamplerZones({
 }) {
   const { sampler: p, sample: s } = track.instrument;
   const { slices, end } = p;
+  const writing = useRide(track.id);
   const current = slices[index];
   const lane = padControl(index, 'correction');
   const correction = useLaneReading(track.mix.curves[lane], current.correction ?? 0, false);
@@ -131,7 +133,7 @@ export function SamplerZones({
           step={0.1}
           value={correction}
           lane={lane}
-          automated={!!track.mix.curves[lane]?.length}
+          automated={!writing && !!track.mix.curves[lane]?.length}
           update={(correction) => {
             change({ correction }, 'correction');
             report('');

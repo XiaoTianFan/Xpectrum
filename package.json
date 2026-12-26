@@ -21,6 +21,7 @@
     "bench:console:response": "node --import tsx bench/console-response.mjs",
     "bench:console:lanes": "node --import tsx bench/console-lanes.mjs",
     "bench:console:agent": "node bench/console-agent.mjs",
+    "bench:console:rides": "node --import tsx bench/console-rides.mjs",
     "bench:console:automation": "node --import tsx bench/console-automation.mjs",
     "bench:console:delay": "node --import tsx bench/console-delay.mjs",
     "bench:console:controls": "node --import tsx bench/console-controls.mjs",

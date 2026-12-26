@@ -1,3 +1,4 @@
+import { ride, useRide } from './liveControls';
 import { tapAfterDrag } from './Controls';
 import { useEffect, useRef, useState } from 'react';
 import { AudioLines, Play, Square } from 'lucide-react';
@@ -119,6 +120,7 @@ function SampleEdit({ track, close }: EditorProps) {
   const [selected, choose] = useState(0);
   const preview = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { curves } = track.mix;
+  const writing = useRide(track.id);
   const span = useSampleWindow(track);
   const trigger = triggerKeys[useLaneReading(curves['sampler.trigger'], triggerKeys.indexOf(p.trigger))];
   const looping = loopKeys[useLaneReading(curves['sampler.loop'], loopKeys.indexOf(p.loop))];
@@ -180,13 +182,14 @@ function SampleEdit({ track, close }: EditorProps) {
       <Numeric
         label={label + ' (s)'}
         lane={sliced ? undefined : 'sampler.' + k}
-        automated={!sliced && !!curves['sampler.' + k]?.length}
+        automated={!writing && !sliced && !!curves['sampler.' + k]?.length}
         value={span[k] / s.rate}
         step={1 / s.rate}
         min={lower / s.rate}
         max={upper / s.rate}
         update={(v) => {
           const frame = clamp(Math.round(s.rate * v), lower, upper);
+          if (!sliced && ride(track.id, { ['sampler.' + k]: frame / s.rate })) return;
           const patch =
             k === 'start'
               ? sampleRange(p, frame, p.end)
@@ -221,7 +224,7 @@ function SampleEdit({ track, close }: EditorProps) {
           Trigger
           <select
             value={trigger}
-            disabled={!!curves['sampler.trigger']?.length}
+            disabled={!writing && !!curves['sampler.trigger']?.length}
             onChange={(e) => editSample(track, { trigger: e.target.value as SamplerPatch['trigger'] })}
           >
             {Object.entries(triggers)
@@ -236,7 +239,7 @@ function SampleEdit({ track, close }: EditorProps) {
         {(trigger === 'gate' || !!curves['sampler.trigger']?.length) && (
           <Choice
             lane="sampler.loop"
-            automated={!!curves['sampler.loop']?.length}
+            automated={!writing && !!curves['sampler.loop']?.length}
             label="Loop"
             value={looping}
             options={loops}
@@ -247,9 +250,9 @@ function SampleEdit({ track, close }: EditorProps) {
           onTouchStart={tapAfterDrag}
           className="utility-button"
           data-lane-key="sampler.reverse"
-          disabled={!!curves['sampler.reverse']?.length}
+          disabled={!writing && !!curves['sampler.reverse']?.length}
           aria-pressed={reverse}
-          onClick={() => editSample(track, { reverse: !p.reverse })}
+          onClick={() => editSample(track, { reverse: !reverse })}
         >
           Reverse
         </button>
@@ -302,7 +305,7 @@ function SampleEdit({ track, close }: EditorProps) {
               <label data-lane-key="sampler.root">
                 Root key
                 <select
-                  disabled={!!curves['sampler.root']?.length}
+                  disabled={!writing && !!curves['sampler.root']?.length}
                   value={root}
                   onChange={(e) => editSample(track, { root: +e.target.value })}
                 >

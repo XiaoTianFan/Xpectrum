@@ -1,3 +1,4 @@
+import { useRide } from './liveControls';
 import { bands, resetInsert, settings, updateInsert, useEQBand } from './insertControls';
 import {
   ArrowLeft,
@@ -76,7 +77,8 @@ export function InsertDialog({ track, strip, id, close }: Props) {
   const Icon = icons[id];
   const enabled = insertOn(fx, id);
   const position = fx.order.indexOf(id);
-  const automated = (key: FxKey) => !!strip.curves['fx.' + key]?.length;
+  const writing = useRide(track.id);
+  const automated = (key: FxKey) => !writing && !!strip.curves['fx.' + key]?.length;
   function update(delta: Partial<Insert>, gesture?: string) {
     updateInsert(track.id, delta, gesture);
   }
@@ -116,7 +118,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
     const b = bandFor(fx, selected);
     const cut = selected === 'highpass' || selected === 'lowpass';
     const shapeLane = 'fx.' + selected + 'Shape';
-    const autoShape = !!strip.curves[shapeLane]?.length;
+    const autoShape = !writing && !!strip.curves[shapeLane]?.length;
     return (
       <>
         <div className="eq-bands" aria-label="EQ bands">
@@ -300,7 +302,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
       )}
       {(automated('enabled') ||
         (Object.keys(insertGroups[id]) as FxKey[]).some(automated) ||
-        (id === 'eq' && toneKeys.some((k) => strip.curves['fx.' + k + 'Shape']?.length))) && (
+        (!writing && id === 'eq' && toneKeys.some((k) => strip.curves['fx.' + k + 'Shape']?.length))) && (
         <p className="studio-note">Automation overrides the highlighted controls. Edit the curve on the timeline.</p>
       )}
     </Dialog>

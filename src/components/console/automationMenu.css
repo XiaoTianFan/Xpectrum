@@ -12,7 +12,8 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
-.lane-heading, .lane-status {
+.lane-mode { font-size: 12px; color: #615c59; }
+.lane-heading, .lane-status, .lane-mode {
   display: flex;
   align-items: center;
   justify-content: space-between;

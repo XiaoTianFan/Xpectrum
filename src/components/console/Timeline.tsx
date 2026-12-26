@@ -1,3 +1,6 @@
+import { ride, useRide, useMonitor } from './liveControls';
+import { AutomationModeControl } from './AutomationModeControl';
+import { monitorTrack } from '../../lib/console/automationRecorder';
 import { RowEdge, orderKey, orderPointer } from './TrackLayout';
 import { displayedLanes, rowPixels } from '../../lib/console/trackLayout';
 import { StretchLane, StretchToolbar } from './StretchLane';
@@ -471,32 +474,38 @@ const LaneClips = memo(function LaneClips({
 
 export function MuteSolo({ track }: { track: Track }) {
   const library = useConsole((s) => s.library);
-  const curves = stripFor(track, library).curves;
+  const mute = useConsole((s) => stripFor(monitorTrack(s, track.id) ?? track, library).curves.mute);
+  const solo = useConsole((s) => stripFor(monitorTrack(s, track.id) ?? track, library).curves.solo);
+  const curves = { mute, solo };
   const ref = useRef<HTMLDivElement>(null);
+  const writing = useRide(track.id);
   const time = useMixerTime(curves.mute?.length > 1 || curves.solo?.length > 1, ref);
   const active = (key: 'mute' | 'solo') => (curves[key]?.length ? toggleAt(curves[key], time, 0) === 1 : track[key]);
   return (
     <div ref={ref} className="mute-solo" data-lane-track={track.id}>
       <button
         aria-label={'Mute ' + track.name}
-        title={curves.mute?.length ? 'Edit mute automation' : 'Mute'}
+        title={!writing && curves.mute?.length ? 'Edit mute automation' : 'Mute'}
         data-lane-key="mute"
         data-automated={!!curves.mute?.length}
         aria-pressed={active('mute')}
-        onClick={() =>
-          curves.mute?.length ? automate(track.id, 'mute') : change(track.id, { mute: !track.mute }, 'Mute')
-        }
+        onClick={() => {
+          if (ride(track.id, { mute: +!active('mute') })) return;
+          if (curves.mute?.length) automate(track.id, 'mute');
+          else change(track.id, { mute: !track.mute }, 'Mute');
+        }}
       >
         M
       </button>
       {track.kind !== 'master' && (
         <button
           aria-label={'Solo ' + track.name}
-          title={curves.solo?.length ? 'Edit solo automation' : 'Solo · Shift for exclusive solo'}
+          title={!writing && curves.solo?.length ? 'Edit solo automation' : 'Solo · Shift for exclusive solo'}
           data-lane-key="solo"
           data-automated={!!curves.solo?.length}
           aria-pressed={active('solo')}
           onClick={(e) => {
+            if (ride(track.id, { solo: +!active('solo') })) return;
             if (curves.solo?.length) return automate(track.id, 'solo');
             if (e.shiftKey)
               commit('Exclusive solo', (p) => ({
@@ -587,6 +596,7 @@ const TrackHeader = memo(function TrackHeader({
       </button>
       {visible && (
         <>
+          <AutomationModeControl id={t.id} name={t.name} />
           <Action small icon={Ellipsis} label={'Track settings · ' + t.name} run={() => inspect(t.id)} />
           <div className="lane-controls">
             <MuteSolo track={t} />
@@ -701,7 +711,7 @@ type RowProps = {
   onDrag?: (v: boolean) => void;
 };
 const TrackRow = memo(function TrackRow({
-  t,
+  t: saved,
   i,
   rowSize,
   rowHeight,
@@ -721,6 +731,7 @@ const TrackRow = memo(function TrackRow({
   onDrag,
 }: RowProps) {
   const visibleRow = !!view;
+  const t = useMonitor(visibleRow && mode === 'automation' ? saved.id : undefined) ?? saved;
   const rows = layer?.ends.length ?? 1;
   const edited = editedSource(t, lib);
   const target =

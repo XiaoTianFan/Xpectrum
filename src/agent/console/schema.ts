@@ -391,10 +391,26 @@ export const consoleCatalog = {
   ),
   console_transport: cmd(
     'edit',
-    'Start or pause Console playback, seek, stop or change monitor level. Browser audio activation rules apply. Never records.',
+    'Play, pause, seek, stop or set monitor volume. Set per-track automation with mode and automationMode. Use adjust with track and values to record live at the audio clock. Pause or stop commits one automation pass. Starting playback with Write armed requires allowWrite. Never requests device access.',
     obj({
       ...guard,
-      action: z.enum(['play', 'pause', 'stop', 'seek', 'volume']),
+      action: z.enum(['play', 'pause', 'stop', 'seek', 'volume', 'mode', 'adjust']),
+      track: ref.optional().describe('Target track for mode or adjust'),
+      automationMode: z
+        .enum(['read', 'touch', 'latch', 'write'])
+        .optional()
+        .describe('Write overwrites enabled lanes as playback passes them and returns to Read on stop.'),
+      allowWrite: flag
+        .optional()
+        .describe('Explicitly allow play to overwrite existing automation when Write is armed.'),
+      values: z
+        .array(obj({ key, value }))
+        .min(1)
+        .max(64)
+        .optional()
+        .describe(
+          'One simultaneous move during playback. Use absolute control values including fader dB and pan. Touch releases immediately. Latch and Write hold.',
+        ),
       at: sec.optional(),
       volumeDb: num(-90, 12).optional(),
     }),

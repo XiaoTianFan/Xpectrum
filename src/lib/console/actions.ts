@@ -97,8 +97,9 @@ export function closeSource() {
     media?.placement ||
     media?.consolePrint?.edited ||
     state.audioHistory.length > 1 ||
-    (arrangement.dirty && arrangement.project.clips.some((c) => c.source === active));
+    ((arrangement.dirty || arrangement.monitor) && arrangement.project.clips.some((c) => c.source === active));
   if (pending && !window.confirm('Close this recording and remove its clips and edits from the session?')) return;
+  if (arrangement.monitor) stopConsole();
   state.closeAudioDocument();
 }
 
@@ -152,6 +153,10 @@ export function liveRevision(id: string) {
 export async function editOutput(id: string, refresh = false, stayInConsole = false) {
   const app = useAppStore.getState();
   if (app.isProcessing) return;
+  // A live output may be opened directly from the mixer, bypassing the
+  // file menu. Finish the automation pass before deciding whether the
+  // existing print is current or capturing a project for the new render.
+  if (session().monitor) stopConsole();
   const { project, library, duration } = session();
   const channel = project.tracks.find((t) => t.id === id);
   if (!channel || channel.kind === 'audio') return;
@@ -217,8 +222,8 @@ export function newSession() {
 }
 
 export function saveSession(title: string, template = false) {
-  const { project, library } = session();
   return task('Saving session', async (signal, step) => {
+    const { project, library } = session();
     const { archive } = await import('./project');
     const blob = await archive(project, library, title, signal, step, template);
     signal.throwIfAborted();

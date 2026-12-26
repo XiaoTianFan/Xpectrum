@@ -36,7 +36,9 @@ export function guard(expected?: string) {
     'STALE_REVISION',
   );
 }
-export function editable(playbackOnly = false) {
+export function editable(playbackOnly = false, allowFocus = false) {
+  if (!playbackOnly && !allowFocus)
+    check(!session().monitor, 'Pause Console playback to finish recording automation before editing.', 'BUSY');
   // The point form keeps a draft until Set point. Protect it just like a
   // drag so a collaborator cannot silently discard the local value.
   if (!playbackOnly && typeof document !== 'undefined')

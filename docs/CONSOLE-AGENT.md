@@ -73,11 +73,30 @@ For a new track or clip, set `alias: 'room'` and refer to it as `@room` in the s
 
 Call `console_presets` for instruments, sample sources, step patterns and generators. Use `device: 'sparks'` to configure Sparks. Its automation keys retain the `midi.melody.` prefix for all three roles. Use `console_notes` for the piano roll and `performed: true` for the actual generated and automated notes. Structural changes like selecting a source or changing the number of steps are edit operations. Only controls returned by `console_parameters` accept automation.
 
+## Record live control changes
+
+Read `console_state` before collaborating. Each channel reports `automationMode` and the parameter keys currently `writing`. `transport.automationPending` means a pass is awaiting completion. `console_parameters` keeps the saved points separate from `liveValue` on a pending control. The revision changes when a pass commits. Pause before applying unrelated project edits or saving.
+
+For a user-requested live adjustment, select a track and set its mode. The commands below assume the local `run` helper shown above. Wait for the desired moments during playback before sending an adjustment and pausing.
+
+```js
+const track = '#1'
+await run('console_transport', { action: 'mode', track, automationMode: 'latch' })
+await run('console_transport', { action: 'play' })
+await run('console_transport', {
+  action: 'adjust', track, values: [{ key: 'gain', value: -6 }, { key: 'pan', value: 15 }]
+})
+await run('console_transport', { action: 'pause' })
+await run('console_transport', { action: 'mode', track, automationMode: 'read' })
+```
+
+`adjust` is one gesture at the audio clock using absolute settings, including fader dB and pan. `touch` releases a single adjustment immediately. `latch` holds it. Use `console_edit` with explicit point times when timing must be predetermined. `write` overwrites all enabled curves on its track, even untouched ones. Starting playback with Write armed requires explicit `allowWrite: true`. Switching to Read ends the write on that track. Pause the transport to finish the whole pass.
+
 ## Listen, deliver and collaborate
 
 - `console_render` targets the master by default. Pass a track for a stem. Audio returns at most 30 seconds at a time. Use `inline: false` to keep the resource local until read. `console_export` can save the entire mix, a stem, a movie, MIDI or a self-contained session. Use `format: 'mid'` with an instrument track or `format: 'xpectrum'` for the project. Read resources via `api.getBlob(resource.id)`, MCP resources or the helper's save operation. Use `release` when finished.
 - `open` accepts audio, video and MIDI. Open one `.xpectrum` project in an empty session. A new independent workspace is suitable for reopening a project without disturbing someone else's tab. `console_print` creates a linked Editor recording from a supported channel. Existing edited prints are protected.
-- `console_view` can focus an existing lane and point interval, track, clip, region, devices, keys, piano roll or meters in the live session. `console_transport` controls local playback, seek and monitor gain. Browser playback may require a user gesture. No command can start recording or request microphone or MIDI device access.
+- `console_view` can focus an existing lane and point interval, track, clip, region, devices, keys, piano roll or meters in the live session. `console_transport` controls local playback, seek and monitor gain. Browser playback may require a user gesture. No command can start a microphone or MIDI take or request device access.
 - To bring up a device for someone, call `console_view` with their `track` and `panel`. Use `instrument` for the synth or sampler, `sequence`, `sparks` or `chords` for an installed MIDI device, and `eq`, `compressor`, `echo` or `reverb` for an insert. `echo` opens Delay. The other panels are `channel`, `sends` and `points`. Read `focus.panel` and `focus.panelTrack` from `console_state` and use `panel: 'close'` to dismiss a panel. If someone is entering a point, let them finish before editing or changing panels. A seek leaves the point at the time the menu was opened.
 - For a paired tab, Inspect covers metadata, parameters, MIDI note information, meters, analysis and graphs. Preview adds staging and discard. Edit adds commits, view, transport, printing and history. Listening to audio through the helper needs separate media permission. File exports including MIDI and projects require both Edit and media access. The user can audition a proposal on their computer without sharing any WAV clips.
 - A URL gives no access to an existing tab. Pair only with a trusted client and honor the user's grants. The helper exposes its current restrictions via `xpectrum_pair` with `{"action":"status"}`. Keep the tab open until any desired output has been saved.

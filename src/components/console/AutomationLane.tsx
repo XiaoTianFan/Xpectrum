@@ -1,5 +1,7 @@
+import type { RecordingTrace } from '../../lib/console/automationStroke';
+import { usePendingLane } from './liveControls';
 import { paintTrace, type Trace } from './laneTrace';
-import { memo, useLayoutEffect, useRef, useState, useMemo, type PointerEvent } from 'react';
+import { memo, useId, useLayoutEffect, useRef, useState, useMemo, type PointerEvent } from 'react';
 import { clamp, stripFor, timecode, type Point, type Track } from '../../lib/console/model';
 import {
   automationParameters,
@@ -13,7 +15,7 @@ import { ArrowDown, ArrowUp, MoveVertical, Trash2, X } from 'lucide-react';
 import { selectedSpan } from '../../lib/console/curveSelection';
 import { firstPoint, visibleCurve } from '../../lib/console/curveEdit';
 import { useShallow } from 'zustand/react/shallow';
-import { setSession, useConsole } from '../../lib/console/session';
+import { recorder, setSession, useConsole } from '../../lib/console/session';
 import { transport, useTransport } from '../../lib/console/transport';
 import { adjust, inspect } from './desk';
 import { focusPoints, pointAction, writePoints } from './automationEdit';
@@ -85,6 +87,67 @@ const BackgroundCurve = memo(
     a.parameter.min === b.parameter.min &&
     a.parameter.max === b.parameter.max,
 );
+
+// Move two clip boundaries with the audio clock. Long holds update just
+// the boundary, without redrawing a dense original path or creating points.
+const RecordingCurve = memo(function RecordingCurve({
+  trace,
+  parameter,
+  view,
+  color,
+  index,
+  current = false,
+}: Pick<BackgroundProps, 'parameter' | 'view' | 'color' | 'index'> & {
+  trace: RecordingTrace;
+  current?: boolean;
+}) {
+  const uid = useId();
+  const left = useRef<SVGRectElement>(null);
+  const right = useRef<SVGRectElement>(null);
+  const { offset, visible, scale } = view;
+  const start = clamp(trace.points[0].time * scale - offset, -16, visible + 16);
+  const last = trace.points.at(-1).time;
+  useLayoutEffect(() => {
+    let prior = -Infinity;
+    const update = () => {
+      const end = clamp(Math.max(last, transport().seconds) * scale - offset, start, visible + 16);
+      if (end === prior) return;
+      prior = end;
+      left.current.setAttribute('width', String(end - start));
+      right.current.setAttribute('x', String(end));
+    };
+    update();
+    return useTransport.subscribe(update);
+  }, [last, offset, scale, start, visible]);
+  const { plot } = visibleCurve(trace.points, (offset - 16) / scale, (offset + visible + 16) / scale, scale, false);
+  return (
+    <g>
+      <defs>
+        <clipPath id={uid + 'base'}>
+          <rect x={-16} y={-8} width={start + 16} height={116} />
+          <rect ref={right} y={-8} width={visible + 32} height={116} />
+        </clipPath>
+        <clipPath id={uid + 'pass'}>
+          <rect ref={left} x={start} y={-8} height={116} />
+        </clipPath>
+      </defs>
+      <g clipPath={'url(#' + uid + 'base)'}>
+        <BackgroundCurve parameter={parameter} points={trace.original} view={view} color={color} index={index} />
+      </g>
+      <path
+        clipPath={'url(#' + uid + 'pass)'}
+        data-recording={parameter.key}
+        data-current={current}
+        data-curve={parameter.key}
+        d={curvePoints(parameter, plot, view)}
+        stroke={current ? '#b71d36' : color}
+        fill="none"
+        strokeWidth={current ? 2.6 : 1.9}
+        vectorEffect="non-scaling-stroke"
+      />
+    </g>
+  );
+});
 
 // Only a send destination's name affects another track's list. Moving a
 // fader or drawing a point shouldn't rebuild every open lane and picker.
@@ -292,13 +355,16 @@ export const AutomationLane = memo(function AutomationLane({
   const p = activeParameter(params, kind, strip.curves);
   const keys = Object.keys(strip.curves);
   const activeIndex = keys.indexOf(p.key);
-  const ink = curveColor(activeIndex < 0 ? keys.length : activeIndex, true);
+  const pending = usePendingLane(track.id, p.key);
+  const live = recorder.trace(track.id, p.key);
+  const ink = live ? '#b71d36' : curveColor(activeIndex < 0 ? keys.length : activeIndex, true);
   const indices = new Map(keys.map((k, i) => [k, i]));
   const others = params.flatMap((q) => {
     const data = strip.curves[q.key];
     if (q === p || !data?.length) return [];
+    const trace = recorder.trace(track.id, q.key);
     const index = indices.get(q.key);
-    return [{ parameter: q, points: data, color: curveColor(index, false), index }];
+    return [{ parameter: q, points: data, trace, color: curveColor(index, false), index }];
   });
   const held = strip.bypassed?.[p.key];
   const points = held ?? strip.curves[p.key] ?? [];
@@ -311,7 +377,7 @@ export const AutomationLane = memo(function AutomationLane({
   const y = (v: number) => 100 - fraction(p, v) * 100;
   const x = (time: number) => time * scale - offset;
   const selected = useConsole((s) =>
-    s.pointSelection?.track === track.id && s.pointSelection.key === p.key ? s.pointSelection : undefined,
+    !pending && s.pointSelection?.track === track.id && s.pointSelection.key === p.key ? s.pointSelection : undefined,
   );
   const selection = selected && selectedSpan(points, selected);
   const inRange = (i: number) => !!selection && i >= selection.first && i < selection.end;
@@ -328,8 +394,14 @@ export const AutomationLane = memo(function AutomationLane({
     node.style.left = clamp(point.time * scale - scroll.current, 68, visible - 68) + 'px';
   };
   const begin = (e: PointerEvent<HTMLElement>) =>
-    !held && automationGesture(e, track.id, p, points, handles, view, setDragging);
-  const { plot, handles } = visibleCurve(points, (offset - 16) / scale, (offset + visible + 16) / scale, scale);
+    pending ? e.stopPropagation() : !held && automationGesture(e, track.id, p, points, handles, view, setDragging);
+  const { plot, handles } = visibleCurve(
+    points,
+    (offset - 16) / scale,
+    (offset + visible + 16) / scale,
+    scale,
+    !pending,
+  );
   // A keyboard or range selection may contain a point skipped at this
   // zoom. Keep both ends operable, even when thousands share the viewport.
   if (selection?.count)
@@ -341,7 +413,7 @@ export const AutomationLane = memo(function AutomationLane({
       if (plot[at] !== point) plot.splice(at, 0, point);
     }
   const [vectorOnly, fallback] = useState(false);
-  const dense = !vectorOnly && !held && plot.length >= 384;
+  const dense = !live && !vectorOnly && !held && plot.length >= 384;
   const left = selected ? x(selected.start) : 0;
   const right = selected ? x(selected.end) : 0;
   const rangeLeft = Math.max(-10, Math.min(left, (left + right) / 2 - 8));
@@ -352,6 +424,7 @@ export const AutomationLane = memo(function AutomationLane({
       aria-label={p.key + ' automation for ' + track.name}
       style={{ color: held ? '#736d67' : ink }}
       data-bypassed={!!held}
+      data-writing={!!live}
       onPointerDown={begin}
     >
       <div
@@ -427,7 +500,7 @@ export const AutomationLane = memo(function AutomationLane({
             Resume automation
           </button>
         )}
-        <Reading parameter={p} points={held ? [] : points} />
+        <Reading parameter={p} points={live ? strip.curves[p.key] : held ? [] : points} />
         {others.length > 0 && (
           <div
             className="automation-colors"
@@ -476,24 +549,40 @@ export const AutomationLane = memo(function AutomationLane({
             stroke="#71798d"
             opacity=".55"
           />
-          {others.map((other) => (
-            <BackgroundCurve key={other.parameter.key} {...other} view={view} />
-          ))}
-          {!dense && (
-            <path
-              data-curve={p.key}
-              data-current="true"
-              strokeDasharray={held ? '5 4' : undefined}
-              d={curvePoints(p, plot, view)}
-              vectorEffect="non-scaling-stroke"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2.3}
+          {others.map((other) =>
+            other.trace ? (
+              <RecordingCurve key={other.parameter.key} {...other} view={view} />
+            ) : (
+              <BackgroundCurve key={other.parameter.key} {...other} view={view} />
+            ),
+          )}
+          {live ? (
+            <RecordingCurve
+              current
+              index={activeIndex}
+              color={curveColor(activeIndex, true)}
+              parameter={p}
+              trace={live}
+              view={view}
             />
+          ) : (
+            !dense && (
+              <path
+                data-curve={p.key}
+                data-current="true"
+                strokeDasharray={held ? '5 4' : undefined}
+                d={curvePoints(p, plot, view)}
+                vectorEffect="non-scaling-stroke"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2.3}
+              />
+            )
           )}
         </svg>
         {dense && <ActiveTrace parameter={p} plot={plot} view={view} color={ink} fallback={fallback} />}
         {!held &&
+          !pending &&
           handles.map((i) => (
             <Handle
               key={i}

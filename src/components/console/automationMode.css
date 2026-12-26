@@ -1,0 +1,147 @@
+/* Read remains neutral. A solid dot distinguishes an actual write from
+   a track waiting for the user to touch a control. */
+button.automation-mode {
+  --ink: #57534c;
+  --fill: #ffffffa6;
+}
+button.automation-mode,
+.studio-dialog header button.automation-mode,
+.studio-menu button.automation-mode {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: auto;
+  height: 26px;
+  min-height: 26px;
+  padding: 0 6px;
+  margin: 0;
+  gap: 4px;
+  color: var(--ink);
+  background: var(--fill);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ink) 27%, transparent);
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+  touch-action: manipulation;
+}
+button.automation-mode[data-automation-mode='touch'] {
+  --ink: #005e60;
+  --fill: #dcf1eb;
+}
+button.automation-mode[data-automation-mode='latch'] {
+  --ink: #88470a;
+  --fill: #fff0d9;
+}
+button.automation-mode[data-automation-mode='write'] {
+  --ink: #ae152e;
+  --fill: #fce4e7;
+}
+button.automation-mode[data-writing='true'] {
+  --ink: #fff;
+  --fill: #b71d36;
+}
+.automation-mode i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1.5px solid currentColor;
+}
+.automation-mode[data-writing='true'] i {
+  background: currentColor;
+}
+.automation-mode[data-automation-mode='read'] i {
+  display: none;
+}
+.automation-mode:hover,
+.automation-mode[aria-expanded='true'] {
+  outline: 1px solid var(--ink);
+}
+.channel-strip button.automation-mode {
+  width: 100%;
+}
+.arrange-row[data-track-id] .track-head:has(> .automation-mode) {
+  grid-template-columns: 22px minmax(0, 1fr) auto 26px;
+}
+.track-head button.automation-mode {
+  height: 24px;
+  min-height: 24px;
+  gap: 2px;
+  padding: 0 5px;
+}
+@container track (width < 180px) {
+  .track-head .automation-mode > span span,
+  .track-head .automation-mode i {
+    display: none;
+  }
+  .track-head button.automation-mode {
+    width: 29px;
+    gap: 0;
+    padding: 0;
+  }
+}
+.studio-menu.mode-menu {
+  width: 268px;
+}
+.mode-menu .mode-heading {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--color-brand-blue);
+  padding: 7px 10px 10px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.mode-heading span {
+  margin-inline-start: auto;
+  color: #655f57;
+  font-weight: 500;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.studio-menu.mode-menu button {
+  justify-content: space-between;
+  padding: 9px 10px;
+  border-radius: 5px;
+  font-size: 14px;
+}
+.mode-menu small {
+  display: block;
+  font-size: 12px;
+  font-weight: 450;
+  line-height: 1.35;
+  color: #555049;
+  margin-top: 2px;
+}
+.mode-menu button[aria-pressed='true'] {
+  color: var(--color-brand-blue);
+  background: #e4ebfa;
+}
+.mode-menu button[data-automation-mode='write'] strong {
+  color: #ae152e;
+}
+.mode-menu button[data-automation-mode='write'][aria-pressed='true'] {
+  color: #ae152e;
+  background: #fce4e7;
+}
+
+@media (max-width: 570px) {
+  .panel-views .automation-mode > span span,
+  .panel-views .automation-mode i {
+    display: none;
+  }
+  .panel-views button.automation-mode {
+    width: 27px;
+    gap: 0;
+    padding: 0;
+  }
+}
+@media (max-width: 398px) {
+  .panel-views:has(.panel-track) button.automation-mode {
+    display: none;
+  }
+}

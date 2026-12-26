@@ -1,4 +1,6 @@
-import { omitLanes } from '../../lib/console/midiLanes';
+import { ride } from './liveControls';
+import { canRecord } from '../../lib/console/automationRecorder';
+import { omitLanes, midiRange, midiBaseValue } from '../../lib/console/midiLanes';
 import { slicePattern, phraseDefault } from '../../lib/console/slicePhrase';
 import { isKit } from '../../lib/console/instrument';
 import { change, commit, session, setSession } from '../../lib/console/session';
@@ -27,9 +29,23 @@ export const titles: Record<Unit, string> = {
 export { scaleTitles, chordTitles } from '../../lib/console/midiLanes';
 export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
+// A moving generator control must use the same catalog and musical
+// boundaries as the MIDI compiler. Structural edits remain normal edits.
+function recordMidi(track: Track, unit: Unit | 'progression', patch: object) {
+  if (!canRecord(session(), track.id)) return false;
+  const values: Record<string, number> = {};
+  for (const [name, v] of Object.entries(patch)) {
+    const key = 'midi.' + unit + '.' + name;
+    const spec = midiRange(key, track.midiDevices);
+    if (!spec) return false;
+    values[key] = midiBaseValue(track.midiDevices?.melody, name, spec, v);
+  }
+  return ride(track.id, values);
+}
 export function updateDevices(track: Track, patch: Partial<MidiDevices>, name: string, gesture?: string) {
   const live = session().project.tracks.find((t) => t.id === track.id);
   if (!live?.instrument) return;
+  if (patch.recorded != null && ride(track.id, { 'midi.recorded': +patch.recorded })) return;
   const updated = { ...(live.midiDevices ?? midiDefault), ...patch };
   let mix = live.mix;
   for (const unit of ['melody', 'sequence', 'chords'] as const)
@@ -78,6 +94,7 @@ export function editDevice<K extends Unit>(
 ) {
   const live = session().project.tracks.find((t) => t.id === track.id);
   if (!live?.midiDevices?.[unit]) return;
+  if (recordMidi(live, unit, patch)) return;
   const next = { ...live.midiDevices[unit], ...patch };
   if (unit === 'sequence' && ('seed' in patch || 'variation' in patch) && !('steps' in patch)) {
     const s = live.midiDevices.sequence;
@@ -120,6 +137,7 @@ export function changeProgression(
 ) {
   const c = session().project.tracks.find((t) => t.id === track.id)?.midiDevices?.chords;
   if (!c?.progression) return;
+  if (recordMidi(track, 'progression', patch)) return;
   const p = { ...c.progression, ...patch };
   if (count != null) p.locks = p.locks.filter((i) => i < count);
   if (count != null || scale || ['seed', 'ending', 'style', 'tension'].some((field) => field in patch))
@@ -137,5 +155,5 @@ export function newProgression(track: Track) {
     p.degrees = composeDegrees(p, c.scale);
     if (p.degrees.join() !== old) break;
   }
-  editDevice(track, 'chords', { progression: p });
+  if (!recordMidi(track, 'progression', { seed: p.seed })) editDevice(track, 'chords', { progression: p });
 }

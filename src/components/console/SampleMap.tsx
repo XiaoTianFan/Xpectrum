@@ -1,3 +1,4 @@
+import { ride, useRide } from './liveControls';
 import type { SampleWindow } from '../../lib/console/samplerWindow';
 import { tapAfterDrag } from './Controls';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
@@ -51,7 +52,9 @@ export function SampleMap({
   const { sampler: p, sample: s } = track.instrument;
   const pcm = useMemo(() => PcmAudio.fromChannels(s.planes, s.rate), [s]);
   const sliced = p.mode !== 'keys';
-  const automated = (key: Marker) => !sliced && typeof key === 'string' && !!track.mix.curves['sampler.' + key]?.length;
+  const writing = useRide(track.id);
+  const automated = (key: Marker) =>
+    !writing && !sliced && typeof key === 'string' && !!track.mix.curves['sampler.' + key]?.length;
   const trimMotion = automated('start') || automated('end');
   const [tool, pick] = useState<'edit' | 'pan' | 'cut'>('edit');
   const [view, setView] = useState<View>({ left: 0, length: s.frames });
@@ -129,6 +132,13 @@ export function SampleMap({
   }
   function moveMarker(key: Marker, at: number) {
     if (automated(key)) return;
+    if (writing && !sliced && typeof key === 'string') {
+      const lo =
+        key === 'start' ? 0 : key === 'loopOut' ? span.loopIn + 1 : key === 'end' ? span.start + 1 : span.start;
+      const hi =
+        key === 'end' ? s.frames : key === 'loopIn' ? span.loopOut - 1 : key === 'start' ? span.end - 1 : span.end;
+      if (ride(track.id, { ['sampler.' + key]: frame(at, lo, hi) / s.rate })) return;
+    }
     if (typeof key === 'number') {
       const lower = p.slices[key - 1].frame + 1;
       const slices = p.slices.slice();
@@ -184,7 +194,9 @@ export function SampleMap({
         ? Math.round(left + x * length)
         : typeof marker === 'number'
           ? p.slices[marker].frame
-          : p[marker];
+          : writing && !sliced
+            ? span[marker]
+            : p[marker];
     motion.current = { origin: p, x, at, view, marker, pan: tool === 'pan' || e.button !== 0 || e.shiftKey };
   }
   function move(e: ReactPointerEvent<HTMLDivElement>) {
@@ -206,6 +218,12 @@ export function SampleMap({
     else if (!sliced && !trimMotion) {
       const a = frame(d.at, 0, s.frames - 1),
         b = frame(d.at + delta, 0, s.frames);
+      if (
+        writing &&
+        a !== b &&
+        ride(track.id, { 'sampler.start': Math.min(a, b) / s.rate, 'sampler.end': Math.max(a, b) / s.rate })
+      )
+        return;
       if (a !== b) editSample(track, sampleRange(d.origin, Math.min(a, b), Math.max(a, b)), 'sample trim');
     } else if (right) place(d.view.left - delta, 0, d.view.length);
   }

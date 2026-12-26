@@ -39,6 +39,25 @@ The input and output readings come from the selected slot in the chain. If the c
 
 The delay and reverb windows both show the last three seconds of measured input and output peaks during active processing. Their left-hand diagrams describe the settings and are approximate. They do not measure an impulse response from the recording.
 
+## Record automation during playback
+
+For a first pass, choose **Touch** on a channel, press **Play** in Console and ride its fader. Release it to hear the mix come back. Pause and replay in **Read** to check the result. The red transport **Record** button is for recording microphone or MIDI takes and is separate from control automation.
+
+Set the mode on each track header or mixer strip. The same choice appears in Inserts, device windows and the parameter menu. Narrow headers show the initial. An outlined dot means the track is waiting. A solid red badge means it is writing. You can use different modes on audio tracks, instruments, buses, aux returns and Master at the same time.
+
+| Mode | During playback | When you let go |
+| --- | --- | --- |
+| **Read** | Follows saved curves. This is the default. Manual edits to available controls still change their base settings. | No automation is recorded. |
+| **Touch** | Writes only the controls you move. | Continuous controls return to the underlying curve or base over 120 ms. Switches and choices step back. |
+| **Latch** | Reads each control until you move it. | Holds that value until your next move, a mode change, pause or stop. |
+| **Write** | **Overwrites every enabled lane on this track** as the playhead advances, starting with its value at the in point. New lanes are added on first use. | Keeps writing. Pause or stop returns this track to Read to protect the next playback. |
+
+- Select **Automation** in the track header to see a pass as you make it. The curve ahead of the playhead shows the previous mix. A disabled lane stays disabled. Resume it before recording that control.
+- Drag faders, pan, send levels, insert knobs, EQ bands, synth controls or sampler controls. Two fingers can ride different controls. A stationary long press opens the parameter menu. MIDI generators take changes at the note, step, chord or repeat boundary shown in the menu.
+- Seek to skip a passage. A control still held or latched picks up at the new position. During a loop, each pass replaces the parts it writes. A latched value continues through subsequent laps until you change mode or stop.
+- Pause or stop to finish. **Undo → Record automation** restores the previous curves across all tracks in that pass. The points can then be edited, saved and mixed down like drawn automation. Session files store the curves. Reopening starts every track in Read.
+- The moving fader and pan knob show the effective level during playback. At rest they show the manual trim. A first ride can fold the initial setting into the curve to preserve the lead-in. Existing offsets stay intact when they have enough travel.
+
 ## Automate a mix
 
 Right-click a control, hold it still for about half a second on a touchscreen, or focus it and press Shift+F10 or the context menu key. This works on the mixer strip, the Inserts cards and inside device windows. A drag still adjusts the control. Hold an EQ point to choose frequency, gain or another parameter for that band.

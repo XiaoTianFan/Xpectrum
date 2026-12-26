@@ -4,7 +4,11 @@ import { useAppStore } from '../../store';
 import { claimAudioSession, releaseAudioSession, restoreAudioSession } from '../audioSession';
 import { planChanges, transferChanges, samples, sessionPlan, neededMedia, type Plan } from './graph';
 import { dbToGain, punchLane, newProject, type Library, type Project } from './model';
-import { session, useConsole } from './session';
+import { recorder, session, useConsole } from './session';
+import { AutomationQueue } from './automationQueue';
+import { AutomationClock } from './automationClock';
+import { monitorProject } from './automationRecorder';
+import { sharedPCM } from '../dsp/pcm';
 import {
   connectHardware,
   constraints,
@@ -116,6 +120,9 @@ export const recordingPhase = (phase: Phase) => ['recording', 'stopping', 'savin
 export const levels = new Map<string, { left: number; right: number; over: boolean }>();
 export const recordingPeaks = new Map<string, LivePeaks[]>();
 useConsole.subscribe((s, prev) => {
+  // Dispatch to the active driver before component subscriptions have
+  // to recalculate any visible meters, labels or automation paths.
+  current?.change?.(s, prev);
   if (prev.library.size && !s.library.size) levels.clear();
   if (s.project.tracks === prev.project.tracks || levels.size <= s.project.tracks.length) return;
   const active = new Set(s.project.tracks.map((t) => t.id));
@@ -204,7 +211,8 @@ class Driver {
   private inputReady?: () => void;
   private graphReady?: () => void;
   private measured?: (input: Float32Array) => void;
-  private change: () => void;
+  change?: (now: ReturnType<typeof session>, prev: ReturnType<typeof session>) => void;
+  private controls?: AutomationQueue;
   private serial = 0;
   private playOrigin = 0;
   constructor(
@@ -231,11 +239,33 @@ class Driver {
     return true;
   }
 
+  private readonly clock = new AutomationClock(sharedPCM);
+  private startAutomation(frame: number) {
+    if (this.capture || this.audition || this.midi) return;
+    this.clock.reset(this.serial, frame, this.ctx.currentTime, this.ctx.sampleRate);
+    recorder.begin(() => this.clock.read(this.plan, this.ctx.currentTime));
+  }
   private post(cmd: Command, buffers: Transferable[] = []) {
     if (cmd.type === 'play' || cmd.type === 'pause' || cmd.type === 'resume' || cmd.type === 'seek')
       cmd.serial = ++this.serial;
-    if (!this.disposed)
-      this.node?.port.postMessage(cmd, cmd.type === 'mix' ? transferChanges(cmd.plan, buffers) : buffers);
+    if (this.disposed || !this.node) return;
+    if (cmd.type === 'load') {
+      if (sharedPCM && !this.capture && !this.midi && !this.audition) {
+        this.controls = new AutomationQueue();
+        cmd.controls = this.controls.buffer;
+      }
+    } else if (this.controls) {
+      if (
+        cmd.type === 'mix' &&
+        !cmd.additions &&
+        !cmd.drop &&
+        session().rolling &&
+        this.controls.send(this.plan, cmd.plan)
+      )
+        return;
+      this.controls.barrier();
+    }
+    this.node.port.postMessage(cmd, cmd.type === 'mix' ? transferChanges(cmd.plan, buffers) : buffers);
   }
   private reportOutput() {
     if (!this.ctx || (!this.plan && !this.recorder)) return;
@@ -309,9 +339,10 @@ class Driver {
   release = (nextPhase: 'idle' | 'saving' = 'idle') => {
     if (this.disposed) return;
     this.disposed = true;
+    if (current === this) recorder.finish();
     this.reportOutput();
     this.controller.abort();
-    this.change?.();
+    this.change = undefined;
     this.stopAhead?.();
     this.detachMeter?.();
     this.detachRack?.();
@@ -572,14 +603,14 @@ class Driver {
         seconds: options.origin,
       });
     } else this.playPlan(plan);
-    this.change = useConsole.subscribe((now, prev) => {
+    this.change = (now, prev) => {
       if (this.disposed) return;
       if (now.library !== prev.library) {
         this.interrupt();
         return;
       }
       if (this.audition) return;
-      if (now.project === prev.project || !backing) return;
+      if (monitorProject(now) === monitorProject(prev) || !backing) return;
       // While stopped, coalesce every control edit into the revision
       // sent at the next Play. Changing actual media still releases I/O.
       if (this.parked) return;
@@ -587,8 +618,8 @@ class Driver {
       // background tab can go seconds without a frame. If new media is
       // still being prepared, update() coalesces to the latest revision.
       void this.update().catch(this.fail);
-    });
-    if (!this.audition && backing && (session().project !== project || session().library !== library))
+    };
+    if (!this.audition && backing && (monitorProject(session()) !== project || session().library !== library))
       await this.update();
   }
 
@@ -601,7 +632,8 @@ class Driver {
     try {
       do {
         this.pendingMix = false;
-        const { project, library } = session();
+        const { library } = session();
+        const project = monitorProject(session());
         const plan = this.playable(
           sessionPlan(backingProject(project, library, transport().recording), library, this.ctx.sampleRate),
         );
@@ -611,7 +643,7 @@ class Driver {
         if ([...neededMedia(delta)].some((id) => !this.bank.has(id))) {
           additions = await prepareBank(plan, library, this.controller.signal, () => {}, this.bank);
           if (this.disposed) return;
-          if (this.pendingMix && session().project !== project) continue;
+          if (this.pendingMix && monitorProject(session()) !== project) continue;
           for (const [id, value] of additions) this.bank.set(id, value);
         }
         let drop: number[];
@@ -623,8 +655,21 @@ class Driver {
               this.bank.delete(id);
             }
         }
+        // Turning on a loop behind the cursor is a seek, not a series of
+        // played laps. Cut the pass on the old clock before moving into it.
+        const jump =
+          plan.loop &&
+          (!this.plan.loop || this.plan.end !== plan.end) &&
+          session().monitor &&
+          this.clock.read(this.plan, this.ctx.currentTime).time * plan.rate >= plan.end;
         this.post({ type: 'mix', plan: delta, additions, drop }, additions ? transferBank(additions) : []);
-        this.plan = plan;
+        if (jump) {
+          recorder.seek(() => {
+            this.plan = plan;
+            this.post({ type: 'seek', frame: plan.start, playing: true });
+            this.clock.reset(this.serial, plan.start, this.ctx.currentTime, plan.rate);
+          });
+        } else this.plan = plan;
       } while (this.pendingMix && !this.disposed);
     } finally {
       this.updating = false;
@@ -642,7 +687,11 @@ class Driver {
     this.playOrigin = frame;
     const transfers: Transferable[] = [];
     const prepared = this.midi || this.capture ? undefined : parts.take(plan, frame, transfers);
-    this.post({ type: 'play', frame, prepared }, transfers);
+    this.post(
+      { type: 'play', frame, prepared, cursor: this.audition || this.midi ? undefined : this.clock.cursor },
+      transfers,
+    );
+    this.startAutomation(frame);
     for (const cmd of this.queued) this.post(cmd);
     this.queued.length = 0;
     set({ phase: 'playing', progress: 0, seconds: frame / plan.rate });
@@ -655,6 +704,7 @@ class Driver {
     if (this.capture || this.midi || !this.plan || this.updating || !['playing', 'paused'].includes(transport().phase))
       return false;
     this.parked = true;
+    recorder.finish();
     this.reportOutput();
     this.post({ type: 'pause' });
     set({ phase: 'idle' });
@@ -692,6 +742,7 @@ class Driver {
       if (!this.disposed && !this.parked) {
         this.playOrigin = this.firstFrame(this.plan);
         this.post({ type: 'resume' });
+        this.startAutomation(this.playOrigin);
         set({ phase: 'playing' });
       }
     } catch (e) {
@@ -699,6 +750,7 @@ class Driver {
     }
   }
   pause() {
+    recorder.finish();
     if (this.midi) {
       const origin = this.playOrigin / this.ctx.sampleRate;
       this.release();
@@ -721,10 +773,11 @@ class Driver {
   }
   seek(seconds: number) {
     if (this.parked) return;
-    this.post({
-      type: 'seek',
-      frame: samples(seconds, this.ctx.sampleRate),
-      playing: transport().phase === 'playing',
+    const playing = transport().phase === 'playing';
+    const frame = samples(seconds, this.ctx.sampleRate);
+    recorder.seek(() => {
+      this.post({ type: 'seek', frame, playing });
+      if (playing) this.clock.reset(this.serial, frame, this.ctx.currentTime, this.ctx.sampleRate);
     });
   }
 
@@ -786,6 +839,10 @@ class Driver {
         break;
       case 'clock': {
         if (this.parked || data.serial !== this.serial) break;
+        if (data.playing && session().rolling) {
+          this.clock.report(data, this.ctx.currentTime, this.ctx.sampleRate);
+          recorder.tick();
+        }
         if (data.sample) displaySample(data.sample);
         if (data.scope) displayRack(data.scope);
         const rate = this.ctx.sampleRate;
@@ -1025,7 +1082,13 @@ export function mixRate() {
 if (typeof window !== 'undefined') {
   window.addEventListener('pagehide', () => current?.interrupt());
   window.addEventListener('beforeunload', (e) => {
-    if (transport().midi || recordingPhase(transport().phase) || session().dirty || transport().recovery.length) {
+    if (
+      transport().midi ||
+      recordingPhase(transport().phase) ||
+      session().monitor ||
+      session().dirty ||
+      transport().recovery.length
+    ) {
       e.preventDefault();
       e.returnValue = true;
     }

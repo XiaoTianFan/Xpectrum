@@ -1,3 +1,4 @@
+import { ride, useRide } from './liveControls';
 import { padControl } from '../../lib/console/samplerLanes';
 import { useLaneReading, useSampleValues } from './laneReadout';
 import { tapAfterDrag } from './Controls';
@@ -67,6 +68,7 @@ export function SamplerSlices({
 }) {
   const { sample: s, sampler: p } = track.instrument;
   const zone = p.slices[index];
+  const writing = useRide(track.id);
   const { curves } = track.mix;
   const lane = (k: string) => padControl(index, k);
   const group = useLaneReading(curves[lane('group')], zone.group);
@@ -74,6 +76,8 @@ export function SamplerSlices({
   const shown = useSampleValues(curves, zone, padKeys, lane(''));
   const { o, setup, tab, show, bpm, data, cuts } = tools;
   function change(patch: Partial<Slice>, key?: string) {
+    const keys = Object.keys(patch);
+    if (keys.length === 1 && ride(track.id, { [lane(keys[0])]: Number(patch[keys[0]]) })) return;
     const slices = p.slices.slice();
     slices[index] = { ...zone, ...patch };
     editSample(track, { slices }, key ? 'slice-' + index + '-' + key : undefined);
@@ -88,7 +92,7 @@ export function SamplerSlices({
         label={label}
         name={'Slice ' + label}
         lane={lane(key)}
-        automated={!!curves[lane(key)]?.length}
+        automated={!writing && !!curves[lane(key)]?.length}
         value={shown[key]}
         min={min}
         max={max}
@@ -256,7 +260,7 @@ export function SamplerSlices({
               Choke group
               <select
                 value={group}
-                disabled={!!curves[lane('group')]?.length}
+                disabled={!writing && !!curves[lane('group')]?.length}
                 onChange={(e) => change({ group: +e.target.value })}
               >
                 {Array.from({ length: 9 }, (_, i) => (
@@ -271,8 +275,8 @@ export function SamplerSlices({
               className="utility-button"
               data-lane-key={lane('reverse')}
               aria-pressed={reversed}
-              disabled={!!curves[lane('reverse')]?.length}
-              onClick={() => change({ reverse: !zone.reverse })}
+              disabled={!writing && !!curves[lane('reverse')]?.length}
+              onClick={() => change({ reverse: !reversed })}
             >
               Reverse pad
             </button>

@@ -1,3 +1,4 @@
+import { monitorProject } from '../../lib/console/automationRecorder';
 import { lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { useConsole } from '../../lib/console/session';
@@ -12,7 +13,7 @@ const close = () => adjust({ device: undefined });
 // one editor. Keep its state when the rack scrolls out or switches panes.
 export function DeviceDialog() {
   const request = useDesk((s) => s.device);
-  const track = useConsole((s) => request && s.project.tracks.find((t) => t.id === request.id));
+  const track = useConsole((s) => request && monitorProject(s).tracks.find((t) => t.id === request.id));
   if (!request || !track?.instrument) return null;
   const { unit } = request;
   return createPortal(

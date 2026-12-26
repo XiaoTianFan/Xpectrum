@@ -1,3 +1,4 @@
+import { monitorProject } from '../../lib/console/automationRecorder';
 import { useShallow } from 'zustand/react/shallow';
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { AddTracks } from './AddTracks';
@@ -145,7 +146,9 @@ export default function Console() {
 
 function LowerPane({ selected, keyboard, withKeys }: { selected?: string; keyboard?: string; withKeys: boolean }) {
   const bottom = useDesk((s) => s.bottom);
-  const track = useConsole((s) => (bottom === 'inserts' ? s.project.tracks.find((t) => t.id === selected) : undefined));
+  const track = useConsole((s) =>
+    bottom === 'inserts' ? monitorProject(s).tracks.find((t) => t.id === selected) : undefined,
+  );
   const keys = useConsole((s) =>
     keyboard && (withKeys || bottom === 'piano')
       ? s.project.tracks.find((t) => t.id === keyboard && t.instrument)
