@@ -136,6 +136,36 @@ A browser worker ran the same mixer as the synth benchmark with 32 instruments, 
 
 These are renderer timings. The offline worker test excludes hardware latency, speaker buffering and initial preparation. Even the faster path can exceed a real-time deadline under this load. The Node benchmark prints the one-time preparation cost separately.
 
+## Automation from Console controls and agents
+
+The first two comparisons use the previous release [33f3296](https://github.com/XiaoTianFan/Xpectrum/commit/33f3296c8366276b2d66141e977b5b626869a617). Both builds received the same edit in alternating order. The figures are the medians of three process medians on Linux with Node 24.22.3. The first test times playback planning and the change sent to the processor. The second prepares display points and handles. Neither includes the device queue or drawing time.
+
+| Work per edit | Previous (ms) | Updated (ms) |
+| --- | ---: | ---: |
+| Change a two-point gain lane over 50,000 one-shot sampler notes | 0.496 | 0.0066 |
+| Pan a 490-second view of a 50,000-point lane at 2.4 pixels per second | 0.565 | 0.075 |
+
+An edit to a fader reuses the unchanged sampler schedule and its duration. When panning, the display retains the extrema in each column. Dense active lanes repaint only the changed tiles plus adjacent joins. In Chromium 156 at 1536 × 1024, the four-track playback probe above recorded a median **33.98 → 24.10 ms** between drag readouts and **80.35 → 68.24 ms** at the 95th percentile. Each figure is the median of three pairs of two-trial runs. These timings vary with browser load. The browser tests also compare the pixels after a local edit, reopening the lane and undoing the edit, then simulate losing the canvas.
+
+### Instrument automation
+
+The previous release lacked these lane types. The following comparison uses [81d386c](https://github.com/XiaoTianFan/Xpectrum/commit/81d386cb5b28e7fff91906381b0c4665cc5ad1dd) from development as the baseline, with the same three-run method. The probe checks stereo samples for the kit, pitch signatures for the progression and the complete generated notes for Sparks.
+
+| Work | Development build (ms) | Updated (ms) |
+| --- | ---: | ---: |
+| Render 128 frames at 48 kHz, 64 pads with gain and pan lanes of 2,048 points each | 0.0818 | 0.0172 |
+| List controls for that kit | 0.276 | 0.0358 |
+| Change the voicing center of eight seventh chords over 16 repeats | 3.48 | 1.58 |
+| Change Sparks temperature, melody | 67.65 | 2.33 |
+| Change Sparks temperature, bass | 10.43 | 0.737 |
+| Change Sparks temperature, percussion | 49.20 | 7.30 |
+
+The sampler follows the sounding pads. Sparks reuses the recorded prompt and repeated network inputs. Each Sparks case has 30,000 recorded notes, 64 steps and 32 repeats. Generation runs outside the audio thread.
+
+### Live output check
+
+The offline agent browser test connects a probe to the running stereo worklet. It moves pan from the device menu, disables and resumes the curve, writes through the agent and undoes the change. The five transitions kept one processor alive. For the constant 0.125 input, the louder channel stayed above 0.11, each sample step stayed below 0.003 and the transitions took 2–5 ms. This checks continuity inside the browser. Measure hardware latency separately with loopback.
+
 ## Reproduce
 
 Use the same machine, browser and power settings for both builds. Install dependencies with `npm ci` and run `npm run build` in each checkout. Set `XPECTRUM_CHROMIUM` if the local Chromium executable is outside the standard locations. From the revised checkout run the following commands with `BASE` pointing to the built previous checkout.
@@ -155,6 +185,10 @@ npm run bench:console -- --synth --prepared
 npm run bench:console -- --loops
 npm run bench:console:patterns
 npm run bench:console:sampler
+XPECTRUM_BASE="$BASE" npm run bench:console:response
+# For this comparison use a second checkout of 81d386c as LANE_BASE.
+XPECTRUM_BASE="$LANE_BASE" npm run bench:console:lanes
+npm run test:agent
 npm run bench:console:browser -- --stretch
 SETTLE_MS=0 npm run bench:console:browser -- --stretch
 npm run bench:console:automation
