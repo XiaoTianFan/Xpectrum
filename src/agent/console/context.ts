@@ -2,7 +2,7 @@ import { session, useConsole, commit } from '../../lib/console/session';
 import { useStudio } from '../../lib/console/actions';
 import { transport } from '../../lib/console/transport';
 import { displayedTracks } from '../../lib/console/trackLayout';
-import { buildPlan } from '../../lib/console/graph';
+import { sessionPlan } from '../../lib/console/graph';
 import { type Project, type Library, type Track, type Strip, editedSource, changeTrack } from '../../lib/console/model';
 import { check, get, type Job } from '../jobs';
 import { update, type ReviewChange } from '../linkState';
@@ -88,16 +88,14 @@ export function publish(c: Context, label: string, changes: ReviewChange[], appl
   guard(rev);
   editable();
   check(c.project !== session().project, 'This batch made no changes.');
-  // Validate all routes and compile the same performance used by the
-  // transport before exposing a proposal. Do not replace the live plan.
-  const plan = buildPlan(c.project, c.library, 48000);
-  const picture = c.project.videos?.find((v) => v.enabled && c.library.get(v.source)?.video);
-  const duration = Math.max(plan.frames / plan.rate, picture ? picture.start + picture.length : 0);
   const aliases = Object.fromEntries(c.aliases);
   if (apply) {
+    // Commit already validates the plan before publishing any session state.
     commit(label, () => c.project);
-    return { revision, applied: true, label, duration, aliases };
+    return { revision, applied: true, label, duration: session().duration, aliases };
   }
+  const plan = sessionPlan(c.project, c.library, 48000, 'preview');
+  const duration = plan.frames / plan.rate;
   const id = crypto.randomUUID();
   staged = { project: c.project, library: c.library, aliases: c.aliases, id, label, changes, duration };
   // A proposed edit can be minutes from the current transport. Cue the

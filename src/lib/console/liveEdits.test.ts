@@ -43,6 +43,22 @@ function update(mixer: Mixer, next: Plan) {
   const delta = planChanges(next, mixer.plan);
   mixer.update(mergeChanges(mixer.plan, structuredClone(delta)));
 }
+test('Console previews reuse the clip schedule without disturbing live channels, including failed routing', () => {
+  const { t, project, library, plan } = audio();
+  const live = plan(project);
+  const edited = changeTrack(project, t.id, { mix: { ...t.mix, curves: { pan: [{ time: 0, value: 25 }] } } });
+  const peek = (p: Project) => sessionPlan(p, library, rate, 'preview');
+  const preview = peek(edited);
+  assert.equal(preview.channels[0].voices, live.channels[0].voices);
+  assert.equal(preview.channels[1], live.channels[1]);
+  assert.deepEqual(preview, buildPlan(edited, library, rate));
+  assert.equal(plan(project), live);
+  const invalid = changeTrack(edited, t.id, { output: 'missing' });
+  assert.throws(() => peek(invalid), /invalid output/);
+  assert.throws(() => plan(invalid), /invalid output/);
+  assert.equal(plan(project), live);
+  assert.deepEqual(plan(edited), preview);
+});
 test('live point edits bridge from the last audible trim, even across callbacks, interrupted edits and seeks', () => {
   for (const [lane, value, expected] of [
     ['gain', -90, 0],

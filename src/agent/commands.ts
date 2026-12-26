@@ -24,7 +24,14 @@ import { features, analyze, measure, meters } from './readings';
 import { match, fingerprint } from './matching';
 import { read, release } from './resources';
 
-const consoleTools = () => import('./console/commands');
+// Keep the lazy boundary, but avoid a fresh browser module-loading task on
+// every point edit while the transport is running. Retry a failed preload.
+let consoleModule: Promise<typeof import('./console/commands')> | undefined;
+const consoleTools = () =>
+  (consoleModule ??= import('./console/commands').catch((error) => {
+    consoleModule = undefined;
+    throw error;
+  }));
 const commands: { [N in Name]: (args: Args<N>, job: Job) => object | Promise<object> } = {
   console_state: async (a) => (await consoleTools()).state(a),
   console_presets: async () => (await consoleTools()).presets(),

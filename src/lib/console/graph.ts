@@ -250,7 +250,9 @@ function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
   return channels ? { ...prior.audio, channels } : prior.audio;
 }
 
-export function sessionPlan(project: Project, lib: Library, rate: number) {
+// A review can reuse the live clip windows and unchanged strips, but must
+// never displace the plan used by the next transport or fader update.
+export function sessionPlan(project: Project, lib: Library, rate: number, mode: 'live' | 'preview' = 'live') {
   let cache = recent.get(lib);
   if (!cache) {
     cache = new Map();
@@ -270,7 +272,7 @@ export function sessionPlan(project: Project, lib: Library, rate: number) {
     const end = project.range ? Math.min(frames, samples(project.range.end, rate)) : frames;
     plan = { ...audio, frames, end, loop: project.loop && end > audio.start };
   }
-  cache.set(rate, { project, windows, audio, plan });
+  if (mode === 'live') cache.set(rate, { project, windows, audio, plan });
   return plan;
 }
 
