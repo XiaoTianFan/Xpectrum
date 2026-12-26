@@ -781,3 +781,69 @@ test('dense lanes · partial pencil repaint matches a full trace, undo and conte
   assert.ok((await path.getAttribute('d')).length > 1000);
   ok();
 });
+
+test('native device review follows its track and survives orientation changes with a point menu open', async (t) => {
+  const { page, call, fail, ok } = await workspace(t);
+  await call(
+    'console_edit',
+    apply(
+      add('keys'),
+      add('kit', 'sampler'),
+      { op: 'device', track: '@keys', device: 'sequence', preset: 'kit' },
+      { op: 'device', track: '@keys', device: 'sparks', sparks: { seed: 123 } },
+      { op: 'device', track: '@keys', device: 'progression', count: 4 },
+    ),
+  );
+  const s = await call('console_state');
+  const [first, second] = s.tracks.filter((t) => t.kind === 'instrument').map((t) => t.id);
+  async function panel(track, panel, title) {
+    const r = await call('console_view', { panel, track });
+    assert.equal(r.focus.panel, panel === 'close' ? undefined : panel);
+    assert.equal(r.focus.panelTrack, panel === 'close' ? undefined : track);
+    if (title) {
+      const w = page.getByRole('dialog', { name: title });
+      await w.waitFor({ timeout: 5000 });
+      assert.equal(await w.getAttribute('data-lane-track'), track);
+      assert.equal(await page.locator('dialog.studio-dialog[open]').count(), 1);
+    } else await page.locator('dialog.studio-dialog[open]').waitFor({ state: 'hidden' });
+  }
+  await call('console_view', { track: first, pane: 'inserts', layout: 'both' });
+  await panel(first, 'instrument', /^Synthesizer/);
+  const menu = page.getByRole('dialog', { name: 'Parameter automation' });
+  await page.locator('dialog.synth [data-lane-key="synth.cutoff"] .device-dial').click({ button: 'right' });
+  await menu.getByLabel('Edit point value').click();
+  await menu.getByLabel('Automation point value').fill('867.1');
+  await page.setViewportSize({ width: 844, height: 390 });
+  await page.locator('.desk-lower').waitFor({ state: 'detached' });
+  assert.equal(await menu.getByLabel('Automation point value').inputValue(), '867.1');
+  await fail('console_view', { track: first, panel: 'channel' }, 'BUSY');
+  await fail('console_edit', apply(lane(first, 'synth.cutoff', [0, 1250])), 'BUSY');
+  await call('console_transport', { action: 'seek', at: 0.5 });
+  assert.equal(await menu.getByLabel('Automation point value').inputValue(), '867.1');
+  await menu.getByRole('button', { name: 'Set point' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.locator('dialog.synth').waitFor();
+  const cutoff = await call('console_parameters', { track: first, key: 'synth.cutoff' });
+  assert.equal(cutoff.controls[0].current, 867.1);
+  assert.equal(cutoff.points[0].time, 0);
+  await page.setViewportSize({ width: 1160, height: 860 });
+  for (const [name, title] of [
+    ['sequence', /Step sequencer/],
+    ['sparks', /Sparks/],
+    ['chords', /Chord generator/],
+    ['eq', /^Equalizer/],
+    ['compressor', /^Compressor/],
+    ['echo', /^Delay/],
+    ['reverb', /^Reverb/],
+    ['channel', /Instrument/],
+    ['sends', /Instrument/],
+    ['points', /Instrument/],
+  ])
+    await panel(first, name, title);
+  await panel(second, 'instrument', /^Sampler/);
+  await fail('console_view', { track: 'master', panel: 'instrument' });
+  await fail('console_view', { track: second, panel: 'sparks' });
+  assert.equal((await call('console_state')).focus.panelTrack, second);
+  await panel(second, 'close');
+  ok();
+});

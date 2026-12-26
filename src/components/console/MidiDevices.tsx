@@ -1,8 +1,7 @@
 import { useSynthReadout } from './laneReadout';
 import { useMidiReadout } from './midiReadout';
 import { parts } from '../../lib/console/sparksTypes';
-import { lazy, Suspense, useMemo, useState } from 'react';
-import { createPortal } from 'react-dom';
+import { useMemo } from 'react';
 import { AudioLines, Cable, ChevronRight, Dices, ListMusic, Network, Piano, Plus, Power, Rows3 } from 'lucide-react';
 import {
   instrumentAutomation,
@@ -15,7 +14,7 @@ import { change, session, useConsole } from '../../lib/console/session';
 import { recordingPhase, useTransport } from '../../lib/console/transport';
 import { grids, midiDefault, performedNotes, type Clock } from '../../lib/console/midiDevices';
 import { DeviceCard, DeviceControls, DeviceKnob } from './DeviceControls';
-import { automate } from './desk';
+import { automate, editDevicePanel } from './desk';
 import {
   chordTitles,
   changeProgression,
@@ -33,9 +32,6 @@ import { StepDisplay, PhraseDisplay, CurrentChord, LiveProgression } from './Pat
 import './midiDevices.css';
 
 import { SamplerDevice } from './SamplerDevice';
-const SamplerEditor = lazy(() => import('./SamplerEditor'));
-const InstrumentEditor = lazy(() => import('./InstrumentEditor'));
-const PatternEditor = lazy(() => import('./PatternEditor'));
 const units = Object.keys(titles) as Unit[];
 const presetGroups = [...new Set(instrumentPresets.map((p) => p.group))];
 const icons = { sequence: Rows3, melody: Network, chords: ListMusic };
@@ -396,7 +392,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
 }
 
 export function MidiDevices({ track }: { track: Track }) {
-  const [dialog, show] = useState<Unit | 'synth'>();
+  const show = (unit: Unit | 'instrument') => editDevicePanel(track.id, unit);
   const printed = useConsole((s) => !!editedSource(track, s.library));
   if (printed)
     return (
@@ -415,25 +411,10 @@ export function MidiDevices({ track }: { track: Track }) {
           track.midiDevices?.[unit] && <UnitCard unit={unit} key={unit} track={track} open={() => show(unit)} />,
       )}
       {track.instrument.sampler ? (
-        <SamplerDevice track={track} open={() => show('synth')} />
+        <SamplerDevice track={track} open={() => show('instrument')} />
       ) : (
-        <SynthDevice key="synth" track={track} open={() => show('synth')} />
+        <SynthDevice key="synth" track={track} open={() => show('instrument')} />
       )}
-      {dialog &&
-        createPortal(
-          <Suspense fallback={null}>
-            {dialog === 'synth' ? (
-              track.instrument.sampler ? (
-                <SamplerEditor track={track} close={() => show(undefined)} />
-              ) : (
-                <InstrumentEditor track={track} close={() => show(undefined)} />
-              )
-            ) : (
-              track.midiDevices?.[dialog] && <PatternEditor unit={dialog} track={track} close={() => show(undefined)} />
-            )}
-          </Suspense>,
-          document.body,
-        )}
     </>
   );
 }

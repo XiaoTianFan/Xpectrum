@@ -9,7 +9,6 @@ import {
   type CSSProperties,
   type PointerEvent,
 } from 'react';
-import { createPortal } from 'react-dom';
 import { Piano, SlidersHorizontal } from 'lucide-react';
 import { useConsole, session, change, setSession } from '../../lib/console/session';
 import { useTransport, recordingPhase } from '../../lib/console/transport';
@@ -19,12 +18,10 @@ import { performedNotes, shiftPerformance } from '../../lib/console/midiDevices'
 import { noteBounds } from '../../lib/console/midiNotes';
 import { usePerformance, toggleMidiTake } from '../../lib/console/midiPerformance';
 import { useSize, tapAfterDrag } from './Controls';
-import { showRecordingKeys } from './desk';
+import { showRecordingKeys, editDevicePanel } from './desk';
 import './midi.css';
 
 const Editor = lazy(() => import('./MidiEditor'));
-const Synth = lazy(() => import('./InstrumentEditor'));
-const Sampler = lazy(() => import('./SamplerEditor'));
 
 export function PianoRoll({ track }: { track: Track }) {
   return track?.instrument ? (
@@ -41,37 +38,23 @@ export function PianoRoll({ track }: { track: Track }) {
 }
 
 export function InstrumentPanel({ track }: { track: Track }) {
-  const [open, setOpen] = useState(false);
   if (!track.instrument) return null;
   const name = instrumentName(track.instrument);
   return (
-    <>
-      <button
-        type="button"
-        className="midi-patch-button"
-        aria-label={'Edit instrument · ' + track.name}
-        title={track.instrument.sampler ? name : 'Synthesizer · ' + name}
-        onClick={(e) => {
-          e.stopPropagation();
-          setSession({ track: track.id, selected: [] });
-          setOpen(true);
-        }}
-      >
-        <SlidersHorizontal size={13} />
-        <span>{name}</span>
-      </button>
-      {open &&
-        createPortal(
-          <Suspense fallback={null}>
-            {track.instrument.sampler ? (
-              <Sampler track={track} close={() => setOpen(false)} />
-            ) : (
-              <Synth track={track} close={() => setOpen(false)} />
-            )}
-          </Suspense>,
-          document.body,
-        )}
-    </>
+    <button
+      type="button"
+      className="midi-patch-button"
+      aria-label={'Edit instrument · ' + track.name}
+      title={track.instrument.sampler ? name : 'Synthesizer · ' + name}
+      onClick={(e) => {
+        e.stopPropagation();
+        setSession({ track: track.id, selected: [] });
+        editDevicePanel(track.id);
+      }}
+    >
+      <SlidersHorizontal size={13} />
+      <span>{name}</span>
+    </button>
   );
 }
 

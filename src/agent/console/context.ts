@@ -36,7 +36,15 @@ export function guard(expected?: string) {
     'STALE_REVISION',
   );
 }
-export function editable() {
+export function editable(playbackOnly = false) {
+  // The point form keeps a draft until Set point. Protect it just like a
+  // drag so a collaborator cannot silently discard the local value.
+  if (!playbackOnly && typeof document !== 'undefined')
+    check(
+      !document.querySelector('dialog.lane-menu[open] .lane-entry'),
+      'Finish entering the automation point and retry.',
+      'BUSY',
+    );
   const t = transport();
   check(
     !t.midi &&

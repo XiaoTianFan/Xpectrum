@@ -4,7 +4,7 @@ import { session, setSession, setLaneTools } from '../../lib/console/session';
 import { navigate, onConsole, useStudio } from '../../lib/console/actions';
 import { transport, seek, setVolume, stopConsole, toggleConsole, useTransport } from '../../lib/console/transport';
 import { focusPoints } from '../../components/console/automationEdit';
-import { adjust, automate, chooseTrackView, zoom } from '../../components/console/desk';
+import { adjust, automate, chooseTrackView, zoom, inspect, editDevicePanel } from '../../components/console/desk';
 import { editable, read, findClip, findTrack, validRange, guard, liveRevision, only } from './context';
 import { focus, playback } from './inspect';
 import { findParameter } from './parameters';
@@ -19,6 +19,19 @@ export function view(a: Args<'console_view'>) {
     const x = a.clip ? findClip(c, a.clip) : undefined;
     const t = findTrack(c, a.track ?? x?.track ?? session().track);
     const id = t.id;
+    const panel = a.panel;
+    const unit = panel === 'sparks' ? 'melody' : panel;
+    if (panel) {
+      check(
+        !document.querySelector('dialog[open]:not([data-lane-track])'),
+        'Finish the open dialog before showing another panel.',
+        'BUSY',
+      );
+      if (panel === 'sends') check(t.kind !== 'master', 'Master has no sends.');
+      if (unit === 'instrument') check(!!t.instrument, 'Select an instrument track.');
+      if (unit === 'sequence' || unit === 'melody' || unit === 'chords')
+        check(!!t.instrument && !!t.midiDevices?.[unit], 'Install this MIDI device on the track first.');
+    }
     check(!x || x.track === id, 'Choose the track that owns this clip.');
     check(!(a.pane === 'piano' || a.keys) || !!t.instrument, 'Piano roll and keys require an instrument.');
     check(!(a.region && (a.clip || a.lane)) && !(a.clip && a.lane), 'Choose one region, clip or parameter lane.');
@@ -34,7 +47,9 @@ export function view(a: Args<'console_view'>) {
     if (a.points) validRange(a.points);
     const region = a.region && { ...validRange(a.region), tracks: a.region.tracks.map((k) => findTrack(c, k).id) };
     navigate('console');
-    if (a.track || x || region) setSession({ track: id, selected: x ? [x.id] : [], region, pointSelection: undefined });
+    if (panel === 'close') adjust({ inspector: undefined, device: undefined });
+    if (a.track || x || region || (panel && panel !== 'close' && id !== session().track))
+      setSession({ track: id, selected: x ? [x.id] : [], region, pointSelection: undefined });
     if (a.trackMode) chooseTrackView(id, a.trackMode);
     if (a.trackMode === 'stretch' && x) setLaneTools(id, { stretchClip: x.id });
     if (parameter) {
@@ -53,6 +68,11 @@ export function view(a: Args<'console_view'>) {
       ...(region && { regionTool: true }),
       ...((t.kind === 'aux' || t.kind === 'bus' || t.kind === 'master') && { showOutputs: true }),
     });
+    if (unit === 'instrument' || unit === 'sequence' || unit === 'melody' || unit === 'chords')
+      editDevicePanel(id, unit);
+    else if (unit === 'channel' || unit === 'sends' || unit === 'points')
+      inspect(id, unit === 'channel' ? 'Channel' : unit === 'sends' ? 'Sends' : 'Automation');
+    else if (unit && unit !== 'close') inspect(id, 'Inserts', unit);
   }
   return { revision: liveRevision(), focus: focus() };
 }
@@ -83,7 +103,7 @@ function waitForPlayback(signal: AbortSignal) {
   });
 }
 export async function control(a: Args<'console_transport'>, job: Job) {
-  editable();
+  editable(true);
   guard(a.ifConsoleRevision);
   check((a.action === 'volume') === (a.volumeDb !== undefined), 'Specify volumeDb only with volume.');
   check(a.at === undefined || a.action === 'play' || a.action === 'seek', 'Specify at only with play or seek.');

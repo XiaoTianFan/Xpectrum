@@ -34,12 +34,25 @@ export function playback() {
 export function focus() {
   const s = session();
   const { view, consoleMeters } = useStudio.getState();
-  const { bottom, pane, keys, grid, follow, zoom } = desk();
+  const { bottom, pane, keys, grid, follow, zoom, device, inspector } = desk();
+  const panel = device
+    ? device.unit === 'melody'
+      ? 'sparks'
+      : device.unit
+    : inspector
+      ? inspector.section === 'Inserts'
+        ? (inspector.insert ?? 'eq')
+        : inspector.section === 'Automation'
+          ? 'points'
+          : inspector.section.toLowerCase()
+      : undefined;
+  const panelTrack = device?.id ?? inspector?.id;
   const track = s.project.tracks.find((t) => t.id === s.track);
   return {
     view: view === 'spectrogram' ? 'editor' : view === 'metering' ? 'meters' : view,
     consoleMeters,
     track: s.track,
+    ...(view === 'console' && panel && s.project.tracks.some((t) => t.id === panelTrack) && { panel, panelTrack }),
     clipIds: s.selected,
     region: s.region,
     trackMode: track && trackView(track, s.laneTools),

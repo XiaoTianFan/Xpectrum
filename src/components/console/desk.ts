@@ -25,7 +25,8 @@ import {
   setLaneTools,
   type TrackView,
 } from '../../lib/console/session';
-import { popup } from '../../lib/console/actions';
+import { popup, useStudio } from '../../lib/console/actions';
+import type { Unit } from './midiDeviceEdit';
 import { recordingPhase, seek, transport } from '../../lib/console/transport';
 import { toggleMidiTake } from '../../lib/console/midiPerformance';
 
@@ -44,6 +45,7 @@ type Desk = {
   reveal?: string;
   matching?: boolean;
   sourceLane?: { id: string; key: string };
+  device?: { id: string; unit: Unit | 'instrument' };
   ratio: number;
   zoom: number;
   offset: number;
@@ -110,6 +112,7 @@ export function automate(id: string, parameter = 'gain') {
   }));
   adjust({
     inspector: undefined,
+    device: undefined,
     showOutputs: true,
     reveal: id,
     pane: desk().pane === 'mixer' ? 'both' : desk().pane,
@@ -126,9 +129,12 @@ export function showRecordingKeys(id: string) {
   if (desk().pane === 'timeline' || !document.querySelector('.desk-lower')) showPiano(id);
   adjust({ keys: true });
 }
+export function editDevicePanel(id: string, unit: Unit | 'instrument' = 'instrument') {
+  adjust({ device: { id, unit }, inspector: undefined });
+}
 export function inspect(id: string, section: InspectorSection = 'Channel', insert?: InsertId) {
   setSession({ track: id });
-  adjust({ inspector: { id, section, insert } });
+  adjust({ inspector: { id, section, insert }, device: undefined });
 }
 export function focusClip(clip: Clip, detail = false) {
   setSession({ track: clip.track, selected: [clip.id] });
@@ -337,7 +343,18 @@ export function shortcuts(e: KeyboardEvent) {
   e.preventDefault();
 }
 
+// Device dialogs live above the resizable panes. Rotation must not close
+// one and interrupt a gesture. A removed owner or workspace change must.
+useStudio.subscribe((s, prev) => {
+  if (prev.view === 'console' && s.view !== 'console') adjust({ device: undefined, inspector: undefined });
+});
 useConsole.subscribe((s, prev) => {
+  const request = desk().device;
+  if (request && s.project.tracks !== prev.project.tracks) {
+    const t = s.project.tracks.find((t) => t.id === request.id);
+    if (!t?.instrument || (request.unit !== 'instrument' && !t.midiDevices?.[request.unit]))
+      adjust({ device: undefined });
+  }
   if (!s.library.size && prev.library.size) {
     adjust({ offset: 0, zoom: 1, multiple: false, inspector: undefined, detail: undefined, selectedMarker: undefined });
     if (!recordingPhase(transport().phase)) seek(0);

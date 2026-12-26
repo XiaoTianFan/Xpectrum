@@ -357,6 +357,25 @@ export const consoleCatalog = {
       view: z.enum(['console', 'meters', 'editor']).default('console'),
       track: ref.optional(),
       pane: z.enum(['mixer', 'inserts', 'piano']).optional(),
+      panel: z
+        .enum([
+          'channel',
+          'sends',
+          'points',
+          'instrument',
+          'sequence',
+          'sparks',
+          'chords',
+          'eq',
+          'compressor',
+          'echo',
+          'reverb',
+          'close',
+        ])
+        .optional()
+        .describe(
+          'Open a detail panel for the user. instrument opens the selected synth or sampler. sparks opens the installed Sparks device. echo is Delay. close dismisses the current detail panel.',
+        ),
       keys: flag.optional(),
       layout: z.enum(['timeline', 'both', 'mixer']).optional(),
       follow: flag.optional(),
