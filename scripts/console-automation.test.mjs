@@ -226,3 +226,37 @@ test('hold a choice and save a discrete point on a phone, keeping the device ope
   await page.keyboard.press('Escape');
   assert.deepEqual((await session()).mix.curves['synth.a'], [{ time: 0, value: index }]);
 });
+
+test('numeric point entry stays in the visible viewport while a phone keyboard opens and pans', async (t) => {
+  const { page, menu, open, press, activate, session } = await start(t, true);
+  const gesture = await hold(page, menu);
+  await open();
+  const dial = page.locator('dialog.synth [data-lane-key="synth.cutoff"] .device-dial');
+  await gesture(dial);
+  await press('Edit point value');
+  const value = menu.getByLabel('Automation point value');
+  await value.fill('427.5');
+  // Headless Chromium has no on-screen keyboard. Simulate the resize
+  // followed by an independent pan with an unchanged layout viewport.
+  const keyboard = async (offsetTop, height, event) => {
+    await page.evaluate(
+      ({ offsetTop, height, event }) => {
+        Object.defineProperties(visualViewport, {
+          offsetTop: { configurable: true, value: offsetTop },
+          height: { configurable: true, value: height },
+        });
+        visualViewport.dispatchEvent(new Event(event));
+      },
+      { offsetTop, height, event },
+    );
+    const box = await menu.boundingBox();
+    assert.ok(box.y >= offsetTop + 7 && box.y + box.height <= offsetTop + height - 7, JSON.stringify(box));
+    assert.equal(await value.evaluate((el) => document.activeElement === el), true);
+  };
+  await keyboard(0, 307, 'resize');
+  await keyboard(134, 307, 'scroll');
+  await keyboard(0, 844, 'resize');
+  await activate('Set point');
+  await page.keyboard.press('Escape');
+  assert.deepEqual((await session()).mix.curves['synth.cutoff'], [{ time: 0, value: 427.5 }]);
+});
