@@ -1,10 +1,10 @@
 import type { Plan, Revision, AudioEditBuffers } from './graph';
 import type { Mixer } from './render';
-import { applyCurvePatch } from './pointOps';
+import { applyCurvePatch, type CurvePatch } from './pointOps';
 import type { Point } from './model';
 
-// A bounded, single-writer, single-reader path for the common case of one
-// moving control. Port delivery can be deferred until after a large paint
+// A bounded, single-writer, single-reader path for the common case of a
+// single gesture. Port delivery can be deferred until after a large paint
 // in WebKit. Publish the value before paint and read it at the next audio
 // quantum. No blocking, retries or worklet allocation on an idle quantum.
 //
@@ -13,10 +13,12 @@ import type { Point } from './model';
 // slots first. Later slots wait for that command, even across a seek or a
 // re-order. A full ring falls back to the port without losing an edit.
 const slots = 32;
-const fields = 9;
+const header = 5;
+const curveHeader = 5;
 const maxKey = 64;
-const maxPoints = 24;
-const stride = fields + maxKey / 4 + maxPoints * 2;
+// A 24 KiB payload across 32 slots. One slot fits a four-axis
+// move and its short Touch return, or a longer individual lane edit.
+const stride = 96;
 const bytes = 8 + slots * stride * 8;
 
 export class AutomationQueue {
@@ -33,6 +35,27 @@ export class AutomationQueue {
   barrier() {
     this.epoch++;
   }
+  // Pack all axes of an EQ drag (or another compound gesture) in the
+  // same slot. The producer never publishes a partially written slot.
+  private pack(offset: number, limit: number, key: string, points: Point[] | Float64Array, patch?: CurvePatch) {
+    if (!key || key.length > maxKey || !Array.isArray(points)) return 0;
+    const words = Math.ceil(key.length / 4);
+    if (offset + curveHeader + words + points.length * 2 > limit) return 0;
+    const dst = this.data;
+    dst[offset++] = patch?.start ?? -1;
+    dst[offset++] = patch?.tail ?? 0;
+    dst[offset++] = patch?.held ?? NaN;
+    dst[offset++] = points.length;
+    dst[offset++] = key.length;
+    for (let j = 0; j < key.length; j++) this.text[4 * offset + j] = key.charCodeAt(j);
+    offset += words;
+    for (const p of points) {
+      dst[offset++] = p.time;
+      dst[offset++] = p.value;
+    }
+    return offset;
+  }
+
   send(previous: Plan, change: Revision) {
     if (
       change.channels.length !== 1 ||
@@ -52,41 +75,30 @@ export class AutomationQueue {
     if (!strip?.curves) return false;
     for (const k in edit) if (k !== 'id' && k !== 'strip' && k !== 'patches') return false;
     for (const k in strip) if (k !== 'curves' && k !== 'gain' && k !== 'pan') return false;
-    let key: string;
-    for (const k in strip.curves) {
-      if (key) return false;
-      key = k;
-    }
-    for (const k in edit.patches) {
-      if (key) return false;
-      key = k;
-    }
-    if (!key || key.length > maxKey) return false;
-    const patch = edit.patches?.[key];
-    const points = patch ? patch.values : strip.curves[key];
-    if (!Array.isArray(points) || points.length > maxPoints) return false;
     const i = previous.channels.findIndex((c) => c.id === edit.id);
     if (i < 0) return false;
     const write = Atomics.load(this.cursors, 0);
     const next = (write + 1) % slots;
     if (next === Atomics.load(this.cursors, 1)) return false;
     const dst = this.data;
-    let offset = write * stride;
-    dst[offset++] = this.epoch;
-    dst[offset++] = i;
-    dst[offset++] = strip.gain ?? NaN;
-    dst[offset++] = strip.pan ?? NaN;
-    dst[offset++] = patch?.start ?? -1;
-    dst[offset++] = patch?.tail ?? 0;
-    dst[offset++] = patch?.held ?? NaN;
-    dst[offset++] = points.length;
-    dst[offset++] = key.length;
-    for (let j = 0; j < key.length; j++) this.text[4 * offset + j] = key.charCodeAt(j);
-    offset += maxKey / 4;
-    for (const p of points) {
-      dst[offset++] = p.time;
-      dst[offset++] = p.value;
+    const base = write * stride;
+    const limit = base + stride;
+    let offset = base + header;
+    for (const key in strip.curves) {
+      offset = this.pack(offset, limit, key, strip.curves[key]);
+      if (!offset) return false;
     }
+    for (const key in edit.patches) {
+      const patch = edit.patches[key];
+      offset = this.pack(offset, limit, key, patch.values, patch);
+      if (!offset) return false;
+    }
+    if (offset === base + header) return false;
+    dst[base] = this.epoch;
+    dst[base + 1] = i;
+    dst[base + 2] = strip.gain ?? NaN;
+    dst[base + 3] = strip.pan ?? NaN;
+    dst[base + 4] = offset;
     Atomics.store(this.cursors, 0, next);
     return true;
   }
@@ -103,33 +115,36 @@ export class AutomationQueue {
       const index = src[offset++];
       const gain = src[offset++],
         pan = src[offset++];
-      const start = src[offset++],
-        tail = src[offset++],
-        held = src[offset++];
-      const count = src[offset++],
-        length = src[offset++];
-      const key = String.fromCharCode(...this.text.subarray(4 * offset, 4 * offset + length));
-      offset += maxKey / 4;
-      const values: Point[] = new Array(count);
-      for (let j = 0; j < count; j++) values[j] = { time: src[offset++], value: src[offset++] };
+      const limit = src[offset++];
       const plan = mixer.plan,
         channels = plan.channels.slice();
       const channel = channels[index],
         old = channel.strip;
-      const points =
-        start < 0
-          ? values
-          : applyCurvePatch(
-              old.curves[key] ?? [],
-              {
-                start,
-                tail,
-                values,
-                held: Number.isNaN(held) ? undefined : held,
-              },
-              buffers,
-            );
-      const strip = { ...old, curves: { ...old.curves, [key]: points } };
+      const strip = { ...old, curves: { ...old.curves } };
+      while (offset < limit) {
+        const start = src[offset++],
+          tail = src[offset++],
+          held = src[offset++];
+        const count = src[offset++],
+          length = src[offset++];
+        const key = String.fromCharCode(...this.text.subarray(4 * offset, 4 * offset + length));
+        offset += Math.ceil(length / 4);
+        const values: Point[] = new Array(count);
+        for (let j = 0; j < count; j++) values[j] = { time: src[offset++], value: src[offset++] };
+        strip.curves[key] =
+          start < 0
+            ? values
+            : applyCurvePatch(
+                old.curves[key] ?? [],
+                {
+                  start,
+                  tail,
+                  values,
+                  held: Number.isNaN(held) ? undefined : held,
+                },
+                buffers,
+              );
+      }
       if (!Number.isNaN(gain)) strip.gain = gain;
       if (!Number.isNaN(pan)) strip.pan = pan;
       channels[index] = { ...channel, strip };

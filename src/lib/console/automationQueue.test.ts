@@ -57,12 +57,59 @@ test('shared controls and the fallback port produce identical plans for trims, i
   assert.deepEqual(mixer.plan, current);
 });
 
+test('one slot publishes every axis together, including held dense curves and their release', () => {
+  const { t, take, at, make, plan, mixer, sendTo, read } = fixture();
+  const token = Symbol();
+  const updates = { pan: -44, gain: -8, 'fx.midHz': 1500, 'fx.mid': 2 };
+  take.input(t.id, 'touch', at(0.5), updates, token);
+  const first = make();
+  assert.ok(sendTo.send(plan, planChanges(first, plan)));
+  assert.deepEqual(mixer.plan, plan);
+  read();
+  assert.deepEqual(mixer.plan, first);
+  for (const [key, value] of Object.entries(updates))
+    assert.equal(mixer.plan.channels[0].strip.curves[key][0].value, value);
+  take.input(t.id, 'touch', at(0.55), { pan: 15, 'fx.midHz': 1750, 'fx.mid': -4 }, token);
+  const next = make();
+  assert.ok(sendTo.send(first, planChanges(next, first)));
+  read();
+  assert.deepEqual(mixer.plan, next);
+  take.release(at(2.5), token);
+  const end = make();
+  assert.ok(sendTo.send(next, planChanges(end, next)));
+  read();
+  assert.deepEqual(mixer.plan, end);
+});
+
+test('a compound update too large for a slot leaves no partial axes or stale values', () => {
+  const { t, take, at, make, plan, mixer, sendTo, read } = fixture();
+  take.input(t.id, 'latch', at(0.3), { gain: -2, pan: 80 });
+  const next = make();
+  const revision = planChanges(next, plan);
+  const points = Array.from({ length: 24 }, (_, i) => ({ time: i * 0.1, value: i }));
+  revision.channels[0].strip.curves['fx.mid'] = points;
+  revision.channels[0].strip.curves['fx.treble'] = points;
+  assert.equal(sendTo.send(plan, revision), false);
+  read();
+  assert.deepEqual(mixer.plan, plan);
+  assert.ok(sendTo.send(plan, planChanges(next, plan)));
+  read();
+  assert.deepEqual(mixer.plan, next);
+});
+
 test('port revisions are barriers even when another gesture was published before port delivery', () => {
-  const { t, take, at, make, plan, mixer, sendTo, receive, buffers, read } = fixture();
+  const { p, t, take, at, make, plan, mixer, sendTo, receive, buffers, read } = fixture();
   take.input(t.id, 'latch', at(1), { gain: 2 });
   const first = make();
   assert.ok(sendTo.send(plan, planChanges(first, plan)));
   take.input(t.id, 'latch', at(2), { gain: -12, pan: -7 });
+  // A base insert edit goes through the port between the two gestures.
+  take.rebase({
+    ...p,
+    tracks: p.tracks.map((track) =>
+      track.id === t.id ? { ...t, mix: { ...t.mix, fx: { ...t.mix.fx, threshold: -26 } } } : track,
+    ),
+  });
   const second = make();
   const fallback = planChanges(second, first);
   assert.ok(!sendTo.send(first, fallback));
