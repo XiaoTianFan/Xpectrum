@@ -402,24 +402,25 @@ test('Console timeline uses the same clip, region, stretch and marker semantics 
   ok();
 });
 
+const deviceRig = () => [
+  add('synth'),
+  add('pads', 'sampler'),
+  add('bass'),
+  add('kit', 'sampler'),
+  { op: 'device', track: '@synth', device: 'chords' },
+  { op: 'device', track: '@synth', device: 'sparks', sparks: { part: 'melody', seed: 4 } },
+  { op: 'device', track: '@bass', device: 'sparks', sparks: { part: 'bass', seed: 12 } },
+  { op: 'device', track: '@kit', device: 'sparks', sparks: { part: 'percussion', seed: 7 } },
+  { op: 'device', track: '@kit', device: 'sequence', preset: 'pulse' },
+  { op: 'device', track: '@kit', device: 'progression', count: 3, progression: { repeats: 1, seed: 24 } },
+  { op: 'sample', track: '@pads', mode: 'slices', slice: { method: 'equal', count: 4 } },
+  { op: 'add', kind: 'aux', alias: 'room' },
+  { op: 'channel', track: '@synth', sends: [{ to: '@room', gain: -6 }] },
+];
+
 test('every published control round-trips through manual and automated writes across device families', async (t) => {
   const { call, ok } = await workspace(t);
-  const p = await call(
-    'console_edit',
-    edit([
-      add('synth'),
-      add('pads', 'sampler'),
-      add('bass'),
-      add('kit', 'sampler'),
-      { op: 'device', track: '@synth', device: 'chords' },
-      { op: 'device', track: '@synth', device: 'sparks', sparks: { part: 'melody', seed: 4 } },
-      { op: 'device', track: '@bass', device: 'sparks', sparks: { part: 'bass', seed: 12 } },
-      { op: 'device', track: '@kit', device: 'sparks', sparks: { part: 'percussion', seed: 7 } },
-      { op: 'device', track: '@kit', device: 'sequence', preset: 'pulse' },
-      { op: 'device', track: '@kit', device: 'progression', count: 3, progression: { repeats: 1, seed: 24 } },
-      { op: 'sample', track: '@pads', mode: 'slices', slice: { method: 'equal', count: 4 } },
-    ]),
-  );
+  const p = await call('console_edit', edit(deviceRig()));
   let previewId = p.previewId;
   const checked = new Set();
   for (const track of ['@synth', '@pads', '@bass', '@kit']) {
@@ -443,7 +444,7 @@ test('every published control round-trips through manual and automated writes ac
   }
   assert.ok(checked.has('midi.sequence.transpose'), 'Sparks percussion leaves sequencer transposition available');
   t.diagnostic('Unique parameter keys checked ' + checked.size);
-  assert.ok(checked.size > 130);
+  assert.ok(checked.size >= 239);
   const v = await call('console_export', { format: 'xpectrum', previewId });
   assert.ok(v.resource.size > 500);
   ok();
@@ -962,5 +963,105 @@ test('native device review follows its track and survives orientation changes wi
   await fail('console_view', { track: second, panel: 'sparks' });
   assert.equal((await call('console_state')).focus.panelTrack, second);
   await panel(second, 'close');
+  ok();
+});
+
+test('the agent catalog and context menus cover each other across instruments, sends, MIDI devices and inserts', async (t) => {
+  const { call, page, ok } = await workspace(t);
+  await page.setViewportSize({ width: 1550, height: 1050 });
+  const { aliases } = await call('console_edit', apply(...deviceRig()));
+  const published = new Set(),
+    opened = new Set();
+  const dialog = page.locator('dialog.studio-dialog[open]');
+  const panels = {
+    synth: ['channel', 'sends', 'eq', 'compressor', 'echo', 'reverb', 'instrument', 'chords', 'sparks'],
+    pads: ['instrument'],
+    bass: ['sparks'],
+    kit: ['instrument', 'sparks', 'sequence', 'chords'],
+  };
+  for (const [alias, devices] of Object.entries(panels)) {
+    const track = aliases[alias];
+    const { controls } = await call('console_parameters', { track, limit: 2048 });
+    const names = new Map(controls.map((c) => [c.key, c.label]));
+    for (const key of names.keys()) published.add(key);
+    async function visit(root) {
+      // Run each group inside the browser to avoid several protocol round
+      // trips per control. The pointer hit tests live in console-automation.
+      const entries = await root.locator('[data-lane-key]:visible').evaluateAll(
+        async (nodes, { id, checked }) => {
+          const seen = new Set(checked),
+            results = [];
+          const menu = () => document.querySelector('dialog.lane-menu[open]');
+          async function waitFor(open, key) {
+            const start = performance.now();
+            while (!!menu() !== open) {
+              if (performance.now() - start > 3000)
+                throw Error('Menu did not ' + (open ? 'open' : 'close') + ' for ' + key);
+              await new Promise(requestAnimationFrame);
+            }
+          }
+          for (const el of nodes) {
+            const key = el.dataset.laneKey;
+            if (el.closest('[data-lane-track]')?.dataset.laneTrack !== id || !key || seen.has(key)) continue;
+            el.dispatchEvent(
+              new MouseEvent('contextmenu', { button: 2, bubbles: true, cancelable: true, clientX: 180, clientY: 260 }),
+            );
+            await waitFor(true, key);
+            const heading = menu().querySelector('.lane-heading');
+            results.push([key, heading.querySelector('select')?.value ?? heading.querySelector('strong')?.textContent]);
+            heading.querySelector('[aria-label="Dismiss automation menu"]').click();
+            await waitFor(false, key);
+            seen.add(key);
+          }
+          return results;
+        },
+        { id: track, checked: [...opened] },
+      );
+      for (const [key, target] of entries) {
+        assert.ok(names.has(key), 'No agent address for ' + key);
+        assert.ok(target === key || target === names.get(key), key + ' opened ' + target);
+        opened.add(key);
+      }
+    }
+    const view = { track, layout: 'both', pane: 'inserts' };
+    if (alias === 'synth') {
+      await call('console_view', view);
+      await page.locator('[data-lane-key="midi.recorded"]').first().waitFor();
+      await visit(page.locator('body'));
+    }
+    for (const panel of devices) {
+      await call('console_view', { ...view, panel });
+      await dialog.waitFor();
+      if (alias === 'kit' && panel === 'instrument')
+        await dialog.locator('[data-lane-key="sampler.loop"] select').selectOption('forward');
+      await visit(dialog);
+      if (panel === 'eq') {
+        for (const band of await dialog.locator('.eq-bands button').all()) {
+          await band.click();
+          await visit(dialog);
+        }
+      }
+      if (alias === 'pads' && panel === 'instrument') {
+        for (const tab of await dialog.locator('[aria-label="Slice tools"] button').all()) {
+          await tab.click();
+          await visit(dialog);
+          const next = dialog.getByLabel('Next slice');
+          if (await next.isVisible()) {
+            for (let i = 1; i < 4; i++) {
+              await next.click();
+              await visit(dialog);
+            }
+          }
+        }
+      }
+      await call('console_view', { panel: 'close' });
+      await dialog.waitFor({ state: 'hidden' });
+    }
+  }
+  t.diagnostic('Distinct parameter menus opened ' + opened.size);
+  assert.deepEqual(
+    [...published].filter((k) => !opened.has(k)),
+    [],
+  );
   ok();
 });

@@ -171,6 +171,19 @@ The previous release lacked these lane types. The following comparison uses [81d
 
 The sampler follows the sounding pads. Sparks reuses the recorded prompt and repeated network inputs. Each Sparks case has 30,000 recorded notes, 64 steps and 32 repeats. Generation runs outside the audio thread.
 
+### Local agent edits
+
+Once the first Console request loads its module, further calls reuse it. A preview can share the live clip schedule without replacing it. Applying the edit validates the session once, before publishing. Merging a stroke only combines points inside its time span. Points at the exact same time are replaced and surrounding points keep their original values.
+
+The offline probe uses Chromium 156 at 1420 × 940. It issues 70 serial `console_state` calls, then plays a looping stereo file with a 50,000-point gain curve. Each of 42 consecutive edits changes the same three points. The test checks that exactly three points went to the same running worklet each time. The edit timer starts at the page API call and stops immediately before sending the message. It excludes the render quantum, the gain ramp, device latency and any connection to an external agent.
+
+| Warm operation in the page | Earlier median (ms) | Updated median (ms) | Earlier p95 (ms) | Updated p95 (ms) |
+| --- | ---: | ---: | ---: | ---: |
+| Read Console state | 0.325 | 0.030 | 1.18 | 0.13 |
+| Send three changed gain points | 17.25 | 1.37 | 47.73 | 4.03 |
+
+These figures compare [41f0042](https://github.com/XiaoTianFan/Xpectrum/commit/41f0042) with [aa8c245](https://github.com/XiaoTianFan/Xpectrum/commit/aa8c245), both development builds with Console tools. Each column gives the median of three runs in alternating order. Each run discards the first ten reads and six edits. The three updated median edit times were 1.37, 2.00 and 1.04 ms.
+
 ### Live output check
 
 The offline agent browser test connects a probe to the running stereo worklet. It moves pan from the device menu, disables and resumes the curve, writes through the agent and undoes the change. The five transitions kept one processor alive. For the constant 0.125 input, the louder channel stayed above 0.11, each sample step stayed below 0.003 and the transitions took 2–5 ms. This checks continuity inside the browser. Measure hardware latency separately with loopback.
@@ -204,6 +217,9 @@ XPECTRUM_BASE="$BASE" npm run bench:console:response
 # For this comparison use a second checkout of 81d386c as LANE_BASE.
 XPECTRUM_BASE="$LANE_BASE" npm run bench:console:lanes
 npm run test:agent
+# Set AGENT_BASE to a built checkout of 41f0042 for this comparison.
+npm run bench:console:agent
+XPECTRUM_BASE="$AGENT_BASE" npm run bench:console:agent
 npm run bench:console:browser -- --stretch
 SETTLE_MS=0 npm run bench:console:browser -- --stretch
 npm run bench:console:automation
