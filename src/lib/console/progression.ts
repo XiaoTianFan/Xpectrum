@@ -176,6 +176,17 @@ function voicings(p: Progression, notes: number[]): Voicing[] {
   return vs;
 }
 function travel(a: number[], b: number[]) {
+  if (a.length !== b.length) {
+    // A colour change can add/remove a voice. Pair the outer voices
+    // and distribute inner voices by register without crossing them.
+    const n = Math.max(a.length, b.length);
+    let cost = 0;
+    for (let i = 0; i < n; i++) {
+      const d = Math.abs(a[Math.round((i * (a.length - 1)) / (n - 1))] - b[Math.round((i * (b.length - 1)) / (n - 1))]);
+      cost += d + Math.max(0, d - 4) ** 2 * 0.7 - (d ? 0 : 1.2);
+    }
+    return cost;
+  }
   let cost = 0;
   for (let j = 0; j < a.length; j++) {
     const delta = Math.abs(a[j] - b[j]);
@@ -194,11 +205,16 @@ export function voiceProgression(c: Chords): ProgressionStep[] {
   const p = c.progression;
   if (!p) return [];
   const info = p.degrees.map((d) => chordInfo(c.key, c.scale, d, p.colour));
-  const vs = info.map((chord) => voicings(p, chord.notes));
-  const wrap = p.ending === 'loop' || p.repeats > 1;
-  const leading = p.leading / 100;
+  const result = voicePath(info, () => p, p.ending === 'loop' || p.repeats > 1);
+  cached.set(c, result);
+  return result;
+}
+function voicePath(info: ReturnType<typeof chordInfo>[], settings: (i: number) => Progression, wrap: boolean) {
+  const vs = info.map((chord, i) => voicings(settings(i), chord.notes));
   const links = vs.map((to, i) =>
-    to.map((t) => vs[(i + vs.length - 1) % vs.length].map((f) => travel(f.pitches, t.pitches) * leading)),
+    to.map((t) =>
+      vs[(i + vs.length - 1) % vs.length].map((f) => travel(f.pitches, t.pitches) * (settings(i).leading / 100)),
+    ),
   );
   let best = Infinity,
     selected: number[] = [];
@@ -229,26 +245,39 @@ export function voiceProgression(c: Chords): ProgressionStep[] {
       for (let i = vs.length - 1; i > 0; i--) selected[i - 1] = back[i][selected[i]];
     }
   }
-  const result = info.map((chord, i) => ({ ...chord, pitches: vs[i][selected[i]].pitches }));
-  cached.set(c, result);
-  return result;
+  return info.map((chord, i) => ({ ...chord, pitches: vs[i][selected[i]].pitches }));
 }
-export const progressionEnd = (c: Chords | undefined, bpm: number) => {
+export const progressionEnd = (c: Chords | undefined, bpm: number, automated = false) => {
   const p = c?.progression;
-  return c?.enabled && c.mode === 'progression' && p
+  return (c?.enabled || automated) && c?.mode === 'progression' && p
     ? p.start + (60 / bpm) * p.degrees.length * p.beats * p.repeats
     : 0;
 };
-export function progressionNotes(c: Chords, bpm: number) {
-  const p = c.progression,
+// Recompute the voicing path only for controls which change pitches.
+// Gate, level, rhythm and strum reuse the existing progression.
+export function progressionNotes(c: Chords, bpm: number, steps?: Chords[], pitched = false) {
+  const base = c.progression,
     result: MidiNote[] = [];
-  if (!c.enabled || c.mode !== 'progression' || !p) return result;
-  const chords = voiceProgression(c);
-  const seconds = (p.beats * 60) / bpm;
-  const arp = p.rhythm === 'rise' || p.rhythm === 'fall' || p.rhythm === 'broken';
-  const divisions = p.rhythm === 'hold' ? 1 : Math.max(1, Math.round(p.beats * (arp ? 2 : 1)));
-  const span = seconds / divisions;
-  for (let i = 0; i < chords.length * p.repeats; i++) {
+  if ((!c.enabled && !steps) || c.mode !== 'progression' || !base) return result;
+  const chords =
+    steps && pitched
+      ? voicePath(
+          steps.map(({ key, scale, progression: p }, i) =>
+            chordInfo(key, scale, p.degrees[i % p.degrees.length], p.colour),
+          ),
+          (i) => steps[i].progression,
+          base.ending === 'loop' || base.repeats > 1,
+        )
+      : voiceProgression(c);
+  const seconds = (base.beats * 60) / bpm;
+  let sort = false;
+  for (let i = 0; i < base.degrees.length * base.repeats; i++) {
+    if (steps && !steps[i].enabled) continue;
+    const p = steps?.[i]?.progression ?? base;
+    sort ||= p.strum < 0;
+    const arp = p.rhythm === 'rise' || p.rhythm === 'fall' || p.rhythm === 'broken';
+    const divisions = p.rhythm === 'hold' ? 1 : Math.max(1, Math.round(p.beats * (arp ? 2 : 1)));
+    const span = seconds / divisions;
     const chord = chords[i % chords.length],
       ns = chord.pitches;
     const m = ns.length;
@@ -276,6 +305,6 @@ export function progressionNotes(c: Chords, bpm: number) {
       }
     }
   }
-  if (p.strum < 0) result.sort((a, b) => a.start - b.start);
+  if (sort) result.sort((a, b) => a.start - b.start);
   return result;
 }

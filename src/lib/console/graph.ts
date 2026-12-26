@@ -16,6 +16,7 @@ import { applyCurvePatch, curvePatch, type CurvePatch } from './pointOps';
 import { insertTail } from './rack';
 import { AudioEditBuffers, changedSpan, spliceItems } from './arrayEdit';
 export { AudioEditBuffers };
+import { sameMidi, midiMotion, omitLanes } from './midiLanes';
 import { patternEnd, performedInstrument } from './midiDevices';
 import { samplerDurationChanged } from './samplerDuration';
 import { instrumentEnd, type MidiNote, type InstrumentState } from './instrument';
@@ -177,11 +178,16 @@ const recent = new WeakMap<Library, Map<number, SessionPlan>>();
 // Preserve strip identity across renders when only the arrangement changes.
 const activeStrips = new WeakMap<Strip, Strip>();
 function renderStrip(strip: Strip) {
-  if (!strip.bypassed) return strip;
   let result = activeStrips.get(strip);
   if (!result) {
-    const { bypassed, ...active } = strip;
-    result = active;
+    // MIDI decisions are already baked into the scheduled events.
+    // Don't send the source control curves to the audio processor.
+    const hasMidi = Object.keys(midiMotion(strip.curves)).length > 0;
+    if (!hasMidi && !strip.bypassed) result = strip;
+    else {
+      const { bypassed, ...active } = hasMidi ? omitLanes(strip, 'midi.') : strip;
+      result = active;
+    }
     activeStrips.set(strip, result);
   }
   return result;
@@ -230,7 +236,8 @@ function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
       !!from.curves.solo?.length !== !!to.curves.solo?.length ||
       (dst.mute && !!from.curves.mute?.length !== !!to.curves.mute?.length) ||
       (dst.instrument &&
-        (from.curves['synth.release'] !== to.curves['synth.release'] ||
+        (!sameMidi(midiMotion(from.curves), midiMotion(to.curves)) ||
+          from.curves['synth.release'] !== to.curves['synth.release'] ||
           (dst.instrument.sampler && samplerDurationChanged(dst.instrument.sampler, from.curves, to.curves)))) ||
       (project.tail === 'auto' && insertTail(from) !== insertTail(to))
     )
@@ -491,7 +498,13 @@ export function buildPlan(
     if (instrument)
       end = Math.max(
         end,
-        samples(Math.max(patternEnd(t.midiDevices, project.bpm), instrumentEnd(instrument, strip.curves)), rate),
+        samples(
+          Math.max(
+            patternEnd(t.midiDevices, project.bpm, midiMotion(t.mix.curves)),
+            instrumentEnd(instrument, strip.curves),
+          ),
+          rate,
+        ),
       );
     if (end && project.tail === 'auto') end += samples(insertTail(strip), rate);
     ends.set(t.id, end);

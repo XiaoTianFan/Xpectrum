@@ -1,3 +1,4 @@
+import { useMidiReadout } from './midiReadout';
 import { tapAfterDrag } from './Controls';
 import { useState } from 'react';
 import { LockKeyhole, LockKeyholeOpen, Dices } from 'lucide-react';
@@ -21,6 +22,8 @@ import { useComputerKeys, MidiKeyboard } from './MidiKeyboard';
 export function ProgressionEditor({ track }: { track: Track }) {
   const c = track.midiDevices.chords,
     p = c.progression;
+  const read = useMidiReadout(track, 'progression'),
+    ch = useMidiReadout(track, 'chords');
   const [cursor, set] = useState(0);
   const i = Math.min(p.degrees.length - 1, cursor);
   const active = useProgressionPosition(c);
@@ -41,9 +44,13 @@ export function ProgressionEditor({ track }: { track: Track }) {
   return (
     <>
       <div className="pattern-fields">
-        <label>
+        <label data-lane-key={ch.key('key')}>
           Key
-          <select value={c.key} onChange={(e) => editDevice(track, 'chords', { key: +e.target.value })}>
+          <select
+            disabled={ch.automated('key')}
+            value={ch.value('key', c.key)}
+            onChange={(e) => editDevice(track, 'chords', { key: +e.target.value })}
+          >
             {names.map((v, i) => (
               <option key={i} value={i}>
                 {v}
@@ -54,11 +61,21 @@ export function ProgressionEditor({ track }: { track: Track }) {
         <Choice
           label="Scale"
           options={scaleTitles}
-          value={c.scale}
+          {...ch.field('scale', c.scale)}
           update={(scale) => changeProgression(track, {}, undefined, undefined, scale)}
         />
-        <Choice label="Style" options={traditions} value={p.style} update={(style) => change({ style })} />
-        <Choice label="Ending" options={endings} value={p.ending} update={(ending) => change({ ending })} />
+        <Choice
+          label="Style"
+          options={traditions}
+          {...read.field('style', p.style)}
+          update={(style) => change({ style })}
+        />
+        <Choice
+          label="Ending"
+          options={endings}
+          {...read.field('ending', p.ending)}
+          update={(ending) => change({ ending })}
+        />
         <Numeric
           label="Chords"
           min={2}
@@ -119,8 +136,18 @@ export function ProgressionEditor({ track }: { track: Track }) {
         <ProgressionDisplay c={c} />
       </div>
       <div className="pattern-fields">
-        <Choice label="Voicing" options={colours} value={p.colour} update={(colour) => change({ colour })} />
-        <Choice label="Rhythm" options={patterns} value={p.rhythm} update={(rhythm) => change({ rhythm })} />
+        <Choice
+          label="Voicing"
+          options={colours}
+          {...read.field('colour', p.colour)}
+          update={(colour) => change({ colour })}
+        />
+        <Choice
+          label="Rhythm"
+          options={patterns}
+          {...read.field('rhythm', p.rhythm)}
+          update={(rhythm) => change({ rhythm })}
+        />
         <label>
           Beats / chord
           <select value={p.beats} onChange={(e) => change({ beats: +e.target.value })}>
@@ -151,7 +178,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
         <DeviceControls columns={4}>
           <DeviceKnob
             label="Tension"
-            value={p.tension}
+            {...read.field('tension', p.tension)}
             min={0}
             max={100}
             unit="%"
@@ -160,7 +187,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
           />
           <DeviceKnob
             label="Voice leading"
-            value={p.leading}
+            {...read.field('leading', p.leading)}
             min={0}
             max={100}
             unit="%"
@@ -169,7 +196,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
           />
           <DeviceKnob
             label="Register"
-            value={p.centre}
+            {...read.field('centre', p.centre)}
             min={43}
             max={81}
             display={noteName(p.centre)}
@@ -178,7 +205,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
           />
           <DeviceKnob
             label="Spread"
-            value={p.spread}
+            {...read.field('spread', p.spread)}
             min={0}
             max={2}
             display={['Close', 'Drop 2', 'Wide'][p.spread]}
@@ -186,7 +213,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
           />
           <DeviceKnob
             label="Strum"
-            value={p.strum}
+            {...read.field('strum', p.strum)}
             min={-100}
             max={100}
             disabled={arp}
@@ -195,7 +222,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
           />
           <DeviceKnob
             label="Gate"
-            value={p.gate}
+            {...read.field('gate', p.gate)}
             min={5}
             max={150}
             unit="%"
@@ -204,7 +231,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
           />
           <DeviceKnob
             label="Velocity"
-            value={p.velocity}
+            {...read.field('velocity', p.velocity)}
             min={1}
             max={127}
             neutral={88}

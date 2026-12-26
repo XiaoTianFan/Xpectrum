@@ -3,16 +3,18 @@ import { drumPitches } from './sparksTypes';
 import { clamp } from './model';
 import { randomSequence, starterNames, starterSequence, type Sequencer, type Step } from './midiDevices';
 
-const legacy = (Object.keys(starterNames) as (keyof typeof starterNames)[]).map((name) => ({
-  name,
-  steps: starterSequence(name).steps,
-}));
+let legacy: Array<{ name: keyof typeof starterNames; steps: Step[][] }>;
+const legacyPresets = () =>
+  (legacy ??= (Object.keys(starterNames) as (keyof typeof starterNames)[]).map((name) => ({
+    name,
+    steps: starterSequence(name).steps,
+  })));
 export function presetOf(s: Sequencer) {
   if (s.preset) return s.preset;
   // Older projects only recorded the grid. Compare fields independent of
   // key order, usually leaving after the first mismatch without serializing.
   const grid = s.origin?.steps ?? s.steps;
-  return legacy.find(
+  return legacyPresets().find(
     ({ steps }) =>
       steps.length === grid.length &&
       grid.every(

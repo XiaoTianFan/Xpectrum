@@ -12,6 +12,7 @@ import {
   transport,
   useTransport,
 } from './transport';
+import { activeChords } from './midiLanes';
 import { chordVoices } from './midiDevices';
 import { closePreview, previewInstrument } from './midiPreview';
 import {
@@ -201,7 +202,7 @@ export function noteOn(
   const voices = chordVoices(
     event.pitch,
     event.velocity,
-    auditionCut === undefined ? t.midiDevices?.chords : undefined,
+    auditionCut === undefined ? activeChords(t, event.start) : undefined,
   );
   const play = sound(
     track,

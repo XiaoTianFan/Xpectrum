@@ -1,3 +1,4 @@
+import { useMidiReadout } from './midiReadout';
 import { parts } from '../../lib/console/sparksTypes';
 import { lazy, Suspense, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -128,6 +129,7 @@ function SynthDevice({ track, open }: { key?: string; track: Track; open: () => 
 
 function SourceDevice({ track, open }: { key?: string; track: Track; open: (unit: Unit) => void }) {
   const d = track.midiDevices ?? midiDefault;
+  const read = useMidiReadout(track, 'input');
   const n = useConsole((s) => performedNotes(track, s.project).length);
   const blocked = useTransport((s) => recordingPhase(s.phase) || s.midi);
   const limit = printLimit(track);
@@ -143,7 +145,9 @@ function SourceDevice({ track, open }: { key?: string; track: Track; open: (unit
       <button
         className="source-select"
         aria-label="Play recorded MIDI"
-        aria-pressed={d.recorded}
+        data-lane-key="midi.recorded"
+        aria-pressed={read.value('recorded', d.recorded)}
+        disabled={read.automated('recorded')}
         title="Play the piano roll alongside any enabled generators. Live keys remain available."
         onClick={() => updateDevices(track, { recorded: !d.recorded }, 'Toggle recorded MIDI')}
       >
@@ -159,6 +163,7 @@ function SourceDevice({ track, open }: { key?: string; track: Track; open: (unit
           <button
             key={unit}
             className="source-select"
+            data-lane-key={existing ? 'midi.' + unit + '.enabled' : undefined}
             data-on={!!existing?.enabled}
             aria-label={(existing ? 'Edit ' : 'Add ') + name}
             onClick={() => (existing ? open(unit) : insertDevice(track, unit))}
@@ -187,6 +192,8 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
   const d = track.midiDevices,
     value = d[unit],
     Icon = icons[unit];
+  const read = useMidiReadout(track, unit);
+  const progression = useMidiReadout(track, 'progression');
   const seq = d.sequence,
     m = d.melody,
     ch = d.chords;
@@ -205,7 +212,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
         name={titles[unit] + ' ' + label}
         min={min}
         max={max}
-        value={clock[k]}
+        {...(k === 'repeats' ? { value: clock[k] } : read.field(k, clock[k]))}
         unit={unitLabel}
         neutral={neutral}
         disabled={k === 'swing' && clock.division % 2 !== 0}
@@ -218,8 +225,9 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
       title={titles[unit]}
       icon={<Icon size={15} />}
       deviceId={unit}
-      enabled={value.enabled}
-      toggle={() => editDevice(track, unit, { enabled: !value.enabled })}
+      powerLane={read.key('enabled')}
+      enabled={read.value('enabled', value.enabled)}
+      toggle={read.automated('enabled') ? undefined : () => editDevice(track, unit, { enabled: !value.enabled })}
       open={open}
       width={unit === 'sequence' ? 288 : 246}
       className="midi-device"
@@ -247,7 +255,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
             onClick={open}
             aria-label={'View Sparks · ' + parts[m.part ?? 'melody']}
           >
-            <PhraseDisplay m={m} />
+            <PhraseDisplay m={m} track={track} />
             <span className="part-label">{parts[m.part ?? 'melody']}</span>
           </button>
           <DeviceControls>
@@ -258,7 +266,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
               max={170}
               step={1}
               unit="%"
-              value={m.temperature}
+              {...read.field('temperature', m.temperature)}
               neutral={95}
               update={(v) => editDevice(track, 'melody', { temperature: v }, 'temperature', true)}
             />
@@ -267,7 +275,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
               name="Sparks density"
               min={1}
               max={5}
-              value={m.density + 1}
+              {...read.field('density', m.density + 1)}
               neutral={3}
               update={(v) => editDevice(track, 'melody', { density: v - 1 }, 'density', true)}
             />
@@ -291,7 +299,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
             <DeviceKnob
               label="Leading"
               name="Progression voice leading"
-              value={ch.progression.leading}
+              {...progression.field('leading', ch.progression.leading)}
               min={0}
               max={100}
               unit="%"
@@ -301,7 +309,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
             <DeviceKnob
               label="Gate"
               name="Progression gate"
-              value={ch.progression.gate}
+              {...progression.field('gate', ch.progression.gate)}
               min={5}
               max={150}
               unit="%"
@@ -311,7 +319,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
             <DeviceKnob
               label="Velocity"
               name="Progression velocity"
-              value={ch.progression.velocity}
+              {...progression.field('velocity', ch.progression.velocity)}
               min={1}
               max={127}
               neutral={88}
@@ -339,7 +347,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
               name="Chord inversion"
               min={-3}
               max={3}
-              value={ch.inversion}
+              {...read.field('inversion', ch.inversion)}
               neutral={0}
               update={(v) => editDevice(track, 'chords', { inversion: v }, 'inversion')}
             />
@@ -348,7 +356,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
               name="Chord spread"
               min={0}
               max={2}
-              value={ch.spread}
+              {...read.field('spread', ch.spread)}
               neutral={0}
               update={(v) => editDevice(track, 'chords', { spread: v }, 'spread')}
             />
@@ -358,7 +366,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
               min={1}
               max={125}
               unit="%"
-              value={ch.level}
+              {...read.field('level', ch.level)}
               neutral={80}
               update={(v) => editDevice(track, 'chords', { level: v }, 'level')}
             />
@@ -366,7 +374,9 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
           <select
             className="pattern-select"
             aria-label="Chord shape"
-            value={ch.shape}
+            data-lane-key={read.key('shape')}
+            disabled={read.automated('shape')}
+            value={read.value('shape', ch.shape)}
             onChange={(e) => editDevice(track, 'chords', { shape: e.target.value as typeof ch.shape })}
           >
             {Object.entries(chordTitles).map(([id, name]) => (

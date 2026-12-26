@@ -98,7 +98,9 @@ function Choices({ target, close }: { target: Request; close(): void }) {
             ? 'Read at note onset'
             : p.timing === 'step'
               ? 'Read at each step'
-              : 'Read at each chord'}
+              : p.timing === 'repeat'
+                ? 'Read at each repeat'
+                : 'Read at each chord'}
         </small>
       )}
       <hr />

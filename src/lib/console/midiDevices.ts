@@ -1,6 +1,10 @@
 // The project owns the inputs, including a snapshot of a neural phrase.
 // Render plans only see ordinary notes. No random draws, model evaluation
 // or chord expansion on the audio thread or in an offline render block.
+import { generateSparks } from './sparks';
+import { varySequence } from './variation';
+import { isKit } from './instrument';
+import { midiMotion, sameMidi, sampleMidi, sameLanes, audible, type Lanes, type MidiMotion } from './midiLanes';
 import { padPitch, type SamplerPatch } from './sampler';
 import { drumPitches, type SparksOptions } from './sparksTypes';
 import { changedSpan, spliceItems } from './arrayEdit';
@@ -9,7 +13,7 @@ import { clamp, maxTime, type Project, type Track } from './model';
 
 import { randomSequence, scalePitch, nearestDegree, type Scale } from './tonality';
 export { scales, randomSequence, scalePitch, nearestDegree, type Scale } from './tonality';
-import { progressionEnd, progressionNotes, type Progression } from './progression';
+import { composeDegrees, progressionEnd, progressionNotes, type Progression } from './progression';
 export const chordIntervals = {
   diatonic: [0, 2, 4],
   diatonic7: [0, 2, 4, 6],
@@ -224,11 +228,16 @@ export function stepTime(clock: Clock, i: number, bpm: number) {
   const offbeat = clock.division % 2 === 0 && i % 2 === 1;
   return clock.start + ((i + (offbeat ? clock.swing / 100 : 0)) * 60) / (bpm * clock.division);
 }
-export function currentStep(clock: Clock, time: number, bpm: number, count: number) {
+const nominal = (clock: Clock, i: number, bpm: number) => clock.start + (i * 60) / (bpm * clock.division);
+export function currentStep(clock: Clock, time: number, bpm: number, count: number, lanes?: Lanes) {
   let index = Math.floor(((time - clock.start) * clock.division * bpm) / 60 + 1e-8);
-  if (index % 2 === 1 && time < stepTime(clock, index, bpm) - 1e-8) index--;
-  if (index < 0 || index >= clock.repeats * count) return -1;
-  return 'mode' in clock ? stepOrder(clock as Sequencer)[index] : index % count;
+  const settings = lanes ? sampleMidi({ ...clock }, lanes, nominal(clock, index, bpm)) : clock;
+  if (index % 2 === 1 && time < stepTime(settings, index, bpm) - 1e-8) {
+    index--;
+    if (lanes) sampleMidi(settings, lanes, nominal(clock, index, bpm));
+  }
+  if (index < 0 || index >= clock.repeats * count || (lanes && !settings.enabled)) return -1;
+  return 'mode' in clock ? stepOrder(clock as Sequencer, (settings as Sequencer).mode)[index] : index % count;
 }
 function hit(
   notes: MidiNote[],
@@ -256,51 +265,111 @@ function hit(
 }
 // The same order drives note scheduling and the moving play indicator.
 // Random skips never shift the order or change the timing of other hits.
-const orders = new WeakMap<Sequencer, Uint8Array>();
-function stepOrder(s: Sequencer) {
-  const cached = orders.get(s);
+const orders = new WeakMap<Sequencer, Map<Sequencer['mode'], Uint8Array>>();
+function stepOrder(s: Sequencer, mode = s.mode) {
+  let byMode = orders.get(s);
+  if (!byMode) orders.set(s, (byMode = new Map()));
+  const cached = byMode.get(mode);
   if (cached) return cached;
   const result = new Uint8Array(s.count * s.repeats);
   const order = Array.from({ length: s.count }, (_, i) => i);
   const rng = randomSequence(s.seed);
-  if (s.mode === 'reverse') order.reverse();
+  if (mode === 'reverse') order.reverse();
   for (let repeat = 0; repeat < s.repeats; repeat++) {
-    if (s.mode === 'shuffle')
+    if (mode === 'shuffle')
       for (let i = s.count - 1; i >= 1; i--) {
         const j = Math.floor(rng() * (i + 1));
         [order[i], order[j]] = [order[j], order[i]];
       }
-    if (s.mode === 'alternate' && repeat) order.reverse();
+    if (mode === 'alternate' && repeat) order.reverse();
     result.set(order, repeat * s.count);
   }
-  orders.set(s, result);
+  byMode.set(mode, result);
   return result;
 }
-export function sequenceNotes(s: Sequencer, bpm: number) {
+export function sequenceNotes(s: Sequencer, bpm: number, lanes?: Lanes, drums = false, pads?: SamplerPatch) {
   const notes: MidiNote[] = [];
-  const order = stepOrder(s);
+  let order = stepOrder(s);
   const muted = new Set(s.muted);
+  const clock = lanes ? { ...s } : s;
+  let steps = s.steps;
+  const variants = lanes?.some((l) => l.name === 'variation') ? new Map<number, Step[][]>() : undefined;
   for (let slot = 0; slot < order.length; slot++) {
+    if (lanes) {
+      const time = nominal(s, slot, bpm);
+      if (variants && slot % s.count === 0) {
+        const amount = sampleMidi(clock, lanes, time, true).variation;
+        // Reuse the stored grid at its original value. Other values
+        // share an immutable motif and a deterministic alternative seed.
+        steps = variants.get(amount);
+        if (!steps) {
+          const seed = s.origin && s.origin.seed !== s.seed ? s.seed : (s.seed ^ 0x9e3779b1) >>> 0;
+          steps = amount === (s.variation ?? 60) ? s.steps : varySequence(s, seed, amount, drums, pads).steps;
+          variants.set(amount, steps);
+        }
+      }
+      sampleMidi(clock, lanes, time);
+      if (!clock.enabled) continue;
+      order = stepOrder(s, clock.mode);
+    }
     const index = order[slot];
     if (muted.has(index)) continue;
-    for (const step of s.steps[index] ?? []) {
+    for (const step of steps[index] ?? []) {
       if (
         step.chance < 100 &&
         randomSequence(s.seed ^ Math.imul(slot + 1, 0x9e3779b1) ^ step.pitch)() * 100 >= step.chance
       )
         continue;
-      hit(notes, 'step-' + slot + '-' + step.pitch, s, bpm, slot, step.length, step.pitch, step.velocity);
+      hit(notes, 'step-' + slot + '-' + step.pitch, clock, bpm, slot, step.length, step.pitch, step.velocity);
     }
   }
   return notes;
 }
-export function melodyNotes(m: Melody, { bpm, beats }: Tempo, pads?: SamplerPatch) {
+// Reuse generated phrases when the same settings recur. The model is
+// evaluated once per distinct repeat, never per note or render quantum.
+const variants = new WeakMap<Melody, { source: unknown; bpm: number; beats: number; results: Map<string, Melody> }>();
+function phraseAt(base: Melody, bpm: number, beats: number, time: number, lanes: Lanes, track?: Track) {
+  const source =
+    base.prompt === 'sequence'
+      ? track?.midiDevices?.sequence
+      : base.prompt === 'recorded'
+        ? track?.instrument.notes
+        : undefined;
+  let cache = variants.get(base);
+  if (!cache || cache.source !== source || cache.bpm !== bpm || cache.beats !== beats) {
+    cache = { source, bpm, beats, results: new Map() };
+    variants.set(base, cache);
+  }
+  const updates = sampleMidi({} as Partial<Melody>, lanes, time, true, base.part);
+  const settings = { ...base, ...updates };
+  const key = JSON.stringify(updates);
+  let result = cache.results.get(key);
+  if (!result) {
+    const prompt = !source ? [] : Array.isArray(source) ? source : sequenceNotes({ ...source, repeats: 1 }, bpm);
+    result = generateSparks(settings, bpm, beats, prompt);
+    if (cache.results.size >= 48) cache.results.delete(cache.results.keys().next().value);
+    cache.results.set(key, result);
+  }
+  return result;
+}
+export function melodyNotes(m: Melody, { bpm, beats }: Tempo, pads?: SamplerPatch, lanes?: Lanes, track?: Track) {
   // Preserve the pitched transpose setting across role changes without
   // rerouting fixed kit notes or playing past the last available slice.
   if (m.part === 'percussion' && m.transpose) m = { ...m, transpose: 0 };
+  const base = m;
+  const generate = lanes?.some(
+    (l) => l.spec.timing === 'repeat' && (!l.spec.parts || l.spec.parts.includes(m.part ?? 'melody')),
+  );
+  if (lanes) m = { ...base };
   const notes: MidiNote[] = [];
   for (let i = 0; i < m.tokens.length * m.repeats; i++) {
     const idx = i % m.tokens.length;
+    if (lanes) {
+      const at = nominal(base, i, bpm);
+      if (generate && !idx) m = { ...phraseAt(base, bpm, beats, at, lanes, track) };
+      sampleMidi(m, lanes, at, false, base.part);
+      if (!m.enabled) continue;
+    }
     if (m.part === 'percussion') {
       const hits = m.groove?.[idx] ?? [];
       for (const h of hits) {
@@ -339,15 +408,15 @@ export function melodyNotes(m: Melody, { bpm, beats }: Tempo, pads?: SamplerPatc
   }
   return m.part === 'percussion' ? notes.sort((a, b) => a.start - b.start) : notes;
 }
-export function patternEnd(devices: MidiDevices, bpm: number) {
+export function patternEnd(devices: MidiDevices, bpm: number, motion?: MidiMotion) {
   if (!devices) return 0;
   const { sequence, melody } = devices;
   return Math.min(
     maxTime,
     Math.max(
-      sequence?.enabled ? stepTime(sequence, sequence.count * sequence.repeats, bpm) : 0,
-      progressionEnd(devices.chords, bpm),
-      melody?.enabled ? stepTime(melody, melody.tokens.length * melody.repeats, bpm) : 0,
+      audible(sequence, motion?.sequence) ? stepTime(sequence, sequence.count * sequence.repeats, bpm) : 0,
+      progressionEnd(devices.chords, bpm, !!motion?.chords?.some((l) => l.name === 'enabled')),
+      audible(melody, motion?.melody) ? stepTime(melody, melody.tokens.length * melody.repeats, bpm) : 0,
     ),
   );
 }
@@ -357,12 +426,89 @@ const empty: MidiNote[] = [];
 // too would keep hundreds of thousands of notes alive per channel. A
 // visible timeline, session plan or export owns its current output. Older
 // harmonies can be reclaimed and deterministically rebuilt on demand.
-type Collection = { mapping: number; inputs: MidiNote[]; output: WeakRef<MidiNote[]>; bpm: number; beats: number };
+type Collection = {
+  raw?: MidiNote[];
+  seqMapping: number;
+  motion: MidiMotion;
+  prompt: unknown;
+  mapping: number;
+  inputs: MidiNote[];
+  output: WeakRef<MidiNote[]>;
+  bpm: number;
+  beats: number;
+};
 const rendered = new WeakMap<MidiDevices, Collection>();
 const harmonies = new WeakMap<Chords, WeakRef<MidiNote[]>>();
 const sources = new WeakMap<MidiNote[], MidiNote[]>();
 
-function harmony(notes: MidiNote[], chords: Chords) {
+function playProgression(c: Chords, bpm: number, motion: MidiMotion) {
+  const { chords, progression } = motion;
+  if (!chords && !progression) return progressionNotes(c, bpm);
+  const p = c.progression;
+  const play: Chords[] = [];
+  let basis = p;
+  const structural = progression?.some((l) => l.spec.timing === 'repeat');
+  const pitch =
+    chords?.some((l) => l.name === 'key' || l.name === 'scale') ||
+    progression?.some((l) => !['rhythm', 'strum', 'gate', 'velocity'].includes(l.name));
+  for (let i = 0; i < p.degrees.length * p.repeats; i++) {
+    const time = p.start + (i * p.beats * 60) / bpm;
+    const ch = sampleMidi({ ...c }, chords, time);
+    if (structural && i % p.degrees.length === 0) {
+      basis = sampleMidi({ ...p }, progression, time, true);
+      if (basis.style !== p.style || basis.ending !== p.ending || basis.tension !== p.tension)
+        basis.degrees = composeDegrees(basis, ch.scale);
+    }
+    ch.progression = sampleMidi({ ...basis }, progression, time);
+    play.push(ch);
+  }
+  return progressionNotes(c, bpm, play, !!pitch);
+}
+
+function movingHarmony(notes: MidiNote[], c: Chords, lanes: Lanes) {
+  const settings = { ...c },
+    out: MidiNote[] = [];
+  const shapes = new Map<string, ReturnType<typeof chordShape>[]>();
+  let lookup: ReturnType<typeof chordShape>[];
+  let last = -1;
+  for (const n of notes) {
+    if (n.start !== last) {
+      last = n.start;
+      const { shape, scale, key, inversion, spread } = settings;
+      sampleMidi(settings, lanes, last);
+      if (
+        !lookup ||
+        settings.shape !== shape ||
+        settings.scale !== scale ||
+        settings.key !== key ||
+        settings.inversion !== inversion ||
+        settings.spread !== spread
+      ) {
+        const id = [settings.shape, settings.scale, settings.key, settings.inversion, settings.spread].join('/');
+        lookup = shapes.get(id);
+        if (!lookup) {
+          if (shapes.size >= 64) shapes.clear();
+          shapes.set(id, (lookup = []));
+        }
+      }
+    }
+    if (!settings.enabled) {
+      out.push(n);
+      continue;
+    }
+    const shape = (lookup[n.pitch] ??= chordShape(n.pitch, settings));
+    for (let i = 0; i < shape.length; i++) {
+      const { pitch, root } = shape[i];
+      const velocity = root ? n.velocity : accent(n.velocity, settings);
+      if (!i && pitch === n.pitch && velocity === n.velocity) out.push(n);
+      else out.push({ ...n, id: i ? n.id + '-v' + i : n.id, pitch, velocity });
+    }
+  }
+  sources.set(out, notes);
+  return out;
+}
+function harmony(notes: MidiNote[], chords: Chords, lanes?: Lanes) {
+  if (lanes && chords && chords.mode !== 'progression' && notes.length) return movingHarmony(notes, chords, lanes);
   if (!chords?.enabled || chords.mode === 'progression' || !notes.length) return notes;
   const prev = harmonies.get(chords)?.deref();
   const source = prev && sources.get(prev);
@@ -407,18 +553,43 @@ function harmony(notes: MidiNote[], chords: Chords) {
 // same performance. Keep the three generated parts independent, and give
 // them the lifetime of the audible notes, never the undo history.
 type Generator = Sequencer | Melody | Chords;
-type Phrase = { bpm: number; beats: number; mapping: number; output: WeakRef<MidiNote[]> };
+type Phrase = {
+  bpm: number;
+  beats: number;
+  mapping: number;
+  output: WeakRef<MidiNote[]>;
+  lanes?: Lanes;
+  additional?: Lanes;
+  prompt?: unknown;
+};
 const phrases = new WeakMap<Generator, Phrase>();
 const layersOf = new WeakMap<MidiNote[], MidiNote[][]>();
-function phrase(device: Generator, bpm: number, beats: number, mapping: number, make: () => MidiNote[]) {
-  if (!device?.enabled) return empty;
+function phrase(
+  device: Generator,
+  bpm: number,
+  beats: number,
+  mapping: number,
+  make: () => MidiNote[],
+  lanes?: Lanes,
+  additional?: Lanes,
+  prompt?: unknown,
+) {
+  if (!audible(device, lanes)) return empty;
   const saved = phrases.get(device);
-  if (saved && saved.bpm === bpm && saved.beats === beats && saved.mapping === mapping) {
+  if (
+    saved &&
+    saved.bpm === bpm &&
+    saved.beats === beats &&
+    saved.mapping === mapping &&
+    saved.prompt === prompt &&
+    sameLanes(saved.lanes, lanes) &&
+    sameLanes(saved.additional, additional)
+  ) {
     const notes = saved.output.deref();
     if (notes) return notes;
   }
   const notes = make();
-  phrases.set(device, { bpm, beats, mapping, output: new WeakRef(notes) });
+  phrases.set(device, { bpm, beats, mapping, lanes, additional, prompt, output: new WeakRef(notes) });
   return notes;
 }
 function firstAt(notes: MidiNote[], time: number) {
@@ -463,37 +634,100 @@ function combine(inputs: MidiNote[], parts: MidiNote[][], previous?: Collection)
 
 export function performedNotes(track: Track, tempo: Tempo) {
   const raw = track.instrument?.notes ?? empty;
-  const d = track.midiDevices;
-  if (!d || (d.recorded && !d.sequence?.enabled && !d.melody?.enabled && !d.chords?.enabled)) return raw;
-  const inputs = d.recorded ? raw : empty;
-  // The first eight slices can serve as the percussion bank. Other
-  // patch edits keep the exact same compiled MIDI and the same note ids.
-  const sampler = track.instrument?.sampler;
-  const pads = d.melody?.part === 'percussion' && sampler?.mode === 'slices' ? sampler : undefined;
-  const mapping = pads ? (pads.mapping === 'kit' ? 129 : pads.base + 1) * 128 + Math.min(8, pads.slices.length) : 0;
-  const known = rendered.get(d);
+  const d = track.midiDevices ?? midiDefault;
+  const motion = midiMotion(track.mix?.curves);
   if (
-    known &&
-    known.mapping === mapping &&
-    known.inputs === inputs &&
-    known.bpm === tempo.bpm &&
-    known.beats === tempo.beats
+    !motion.input &&
+    d.recorded &&
+    !audible(d.sequence, motion.sequence) &&
+    !audible(d.melody, motion.melody) &&
+    !audible(d.chords, motion.chords)
+  )
+    return raw;
+  const previous = rendered.get(d);
+  let inputs = d.recorded || motion.input ? raw : empty;
+  if (motion.input) {
+    if (previous?.raw === raw && sameLanes(previous.motion.input, motion.input)) inputs = previous.inputs;
+    else inputs = raw.filter((n) => motion.input[0].cursor.read(n.start, true) > 0);
+  }
+  if (d === midiDefault) return inputs;
+  // Mapping affects generated drum hits and step variation, not pitched
+  // notes or stored grids. A new prompt only matters during generation.
+  const sampler = track.instrument?.sampler;
+  const pads = sampler?.mode === 'slices' ? sampler : undefined;
+  const drums = d.melody?.part === 'percussion';
+  const vary = motion.sequence?.some((l) => l.name === 'variation');
+  const kit = vary && isKit(track.instrument);
+  const map = pads ? (pads.mapping === 'kit' ? 129 : pads.base + 1) * 128 + pads.slices.length : 0;
+  const seqMapping = vary ? map + (kit ? 65536 : 0) : 0;
+  const mapping = drums ? map : 0;
+  const m = d.melody;
+  const prompt = motion.melody?.some((l) => l.spec.timing === 'repeat')
+    ? m?.prompt === 'sequence'
+      ? d.sequence
+      : m?.prompt === 'recorded'
+        ? raw
+        : undefined
+    : undefined;
+  if (
+    previous &&
+    previous.mapping === mapping &&
+    previous.seqMapping === seqMapping &&
+    previous.inputs === inputs &&
+    previous.bpm === tempo.bpm &&
+    previous.beats === tempo.beats &&
+    previous.prompt === prompt &&
+    sameMidi(previous.motion, motion)
   ) {
-    const output = known.output.deref();
+    const output = previous.output.deref();
     if (output) return output;
   }
   const { bpm, beats } = tempo;
   const notes = combine(
     inputs,
     [
-      phrase(d.sequence, bpm, 0, 0, () => sequenceNotes(d.sequence, bpm)),
-      phrase(d.melody, bpm, beats, mapping, () => melodyNotes(d.melody, tempo, pads)),
-      phrase(d.chords?.mode === 'progression' ? d.chords : undefined, bpm, 0, 0, () => progressionNotes(d.chords, bpm)),
+      phrase(
+        d.sequence,
+        bpm,
+        0,
+        seqMapping,
+        () => sequenceNotes(d.sequence, bpm, motion.sequence, kit, pads),
+        motion.sequence,
+      ),
+      phrase(
+        m,
+        bpm,
+        beats,
+        mapping,
+        () => melodyNotes(m, tempo, drums ? pads : undefined, motion.melody, track),
+        motion.melody,
+        undefined,
+        prompt,
+      ),
+      phrase(
+        d.chords?.mode === 'progression' ? d.chords : undefined,
+        bpm,
+        0,
+        0,
+        () => playProgression(d.chords, bpm, motion),
+        motion.chords,
+        motion.progression,
+      ),
     ],
-    known,
+    previous,
   );
-  const output = harmony(notes, d.chords);
-  rendered.set(d, { mapping, inputs, output: new WeakRef(output), bpm: tempo.bpm, beats: tempo.beats });
+  const output = harmony(notes, d.chords, motion.chords);
+  rendered.set(d, {
+    motion,
+    prompt,
+    mapping,
+    seqMapping,
+    inputs,
+    raw: motion.input ? raw : undefined,
+    output: new WeakRef(output),
+    bpm,
+    beats,
+  });
   return output;
 }
 // Display the most recent input chord at the cursor, including through
@@ -552,7 +786,7 @@ export function shiftPerformance(track: Track, offset: number, tempo: Tempo): Pa
   const end = Math.max(
     noteSummary(notes).end,
     noteSummary(performedNotes(track, tempo)).end,
-    patternEnd(d, tempo.bpm),
+    patternEnd(d, tempo.bpm, midiMotion(track.mix.curves)),
     d?.sequence?.start ?? 0,
     d?.melody?.start ?? 0,
     d?.chords?.progression?.start ?? 0,

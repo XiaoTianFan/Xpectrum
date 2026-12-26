@@ -1,3 +1,4 @@
+import { omitLanes } from '../../lib/console/midiLanes';
 import { slicePattern, phraseDefault } from '../../lib/console/slicePhrase';
 import { isKit } from '../../lib/console/instrument';
 import { change, commit, session, setSession } from '../../lib/console/session';
@@ -25,32 +26,7 @@ export const titles: Record<Unit, string> = {
   melody: 'Sparks',
   chords: 'Chord generator',
 };
-export const scaleTitles = {
-  major: 'Major',
-  minor: 'Natural minor',
-  harmonic: 'Harmonic minor',
-  dorian: 'Dorian',
-  mixolydian: 'Mixolydian',
-  lydian: 'Lydian',
-  phrygian: 'Phrygian',
-};
-export const chordTitles = {
-  diatonic: 'In key · Triads',
-  diatonic7: 'In key · Sevenths',
-  major: 'Major',
-  minor: 'Minor',
-  major7: 'Major 7',
-  minor7: 'Minor 7',
-  dominant: 'Dominant 7',
-  sus2: 'Suspended 2',
-  sus4: 'Suspended 4',
-  diminished: 'Diminished',
-  augmented: 'Augmented',
-  add9: 'Add 9',
-  fifth: 'Fifth',
-  octaves: 'Octaves',
-};
-
+export { scaleTitles, chordTitles } from '../../lib/console/midiLanes';
 export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 
 function compose(m: Melody, track: Track) {
@@ -69,7 +45,13 @@ export function updateDevices(track: Track, patch: Partial<MidiDevices>, name: s
   const live = session().project.tracks.find((t) => t.id === track.id);
   if (!live?.instrument) return;
   const updated = { ...(live.midiDevices ?? midiDefault), ...patch };
-  change(track.id, { midiDevices: updated }, name, gesture ? 'device:' + track.id + ':' + gesture : undefined);
+  let mix = live.mix;
+  for (const unit of ['melody', 'sequence', 'chords'] as const)
+    if (live.midiDevices?.[unit] && !updated[unit]) {
+      mix = omitLanes(mix, 'midi.' + unit + '.');
+      if (unit === 'chords') mix = omitLanes(mix, 'midi.progression.');
+    }
+  change(track.id, { midiDevices: updated, mix }, name, gesture ? 'device:' + track.id + ':' + gesture : undefined);
 }
 export function insertDevice(track: Track, unit: Unit) {
   const patch: Partial<MidiDevices> = {};
@@ -152,7 +134,7 @@ export function printPerformance(track: Track) {
   const destination: Track = {
     ...base,
     channels: track.channels,
-    mix: track.mix,
+    mix: omitLanes(track.mix, 'midi.'),
     output: track.output,
     sends: track.sends,
     solo: track.solo,

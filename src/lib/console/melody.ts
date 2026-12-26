@@ -1,10 +1,11 @@
 // Browser-only inference for the quantized recurrent network trained in
-// dsp/pattern. This module loads with the insert pane, never the worklet.
+// dsp/pattern. Weights are decoded only on first use by the MIDI compiler.
 import { guideDegree } from './sparksTypes';
 import { MELODY_WEIGHTS } from './melodyWeights';
 import type { MidiNote } from './instrument';
 import { clamp } from './model';
-import { type Melody, nearestDegree, randomSequence, scales } from './midiDevices';
+import type { Melody } from './midiDevices';
+import { nearestDegree, randomSequence, scales } from './tonality';
 
 const width = 64;
 const fields = [23, 22, 23, 23, 16, 5, 4, 2];

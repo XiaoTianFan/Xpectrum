@@ -1,3 +1,4 @@
+import { midiMotion, activeChords, type Lanes } from '../../lib/console/midiLanes';
 import { padPitch } from '../../lib/console/sampler';
 import { parts, drumNames } from '../../lib/console/sparksTypes';
 import { useLayoutEffect, useRef, useMemo, useState } from 'react';
@@ -29,6 +30,7 @@ export function useStepMarker<T extends Element>(
   count: number,
   layout = 0,
   follow?: (n: number) => void,
+  lanes?: Lanes,
 ) {
   const ref = useRef<T>(null);
   const previousPage = useRef(-1);
@@ -47,8 +49,8 @@ export function useStepMarker<T extends Element>(
     };
     const update = (s: ReturnType<typeof transport>) => {
       const next =
-        clock.enabled && (s.phase === 'playing' || s.phase === 'recording')
-          ? currentStep(clock, s.seconds, bpm, count)
+        (clock.enabled || lanes) && (s.phase === 'playing' || s.phase === 'recording')
+          ? currentStep(clock, s.seconds, bpm, count, lanes)
           : -1;
       if (at === next) return;
       const page = Math.floor(next / 16);
@@ -64,7 +66,7 @@ export function useStepMarker<T extends Element>(
       stop();
       clear();
     };
-  }, [clock, count, layout, bpm, follow]);
+  }, [clock, count, layout, bpm, follow, lanes]);
   return ref;
 }
 export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
@@ -77,6 +79,7 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
     s.count,
     offset,
     s.mode !== 'shuffle' && s.count > 16 ? set : undefined,
+    midiMotion(track.mix.curves).sequence,
   );
   const pad = track.instrument.sampler;
   const pitch = pad?.mode === 'slices' ? padPitch(pad, 0) : track.instrument.patch.kit === 'off' ? 60 : 36;
@@ -127,9 +130,9 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
   );
 }
 
-export function PhraseDisplay({ m }: { m: Melody }) {
+export function PhraseDisplay({ m, track }: { m: Melody; track: Track }) {
   const n = m.tokens.length,
-    marker = useStepMarker<SVGSVGElement>(m, n);
+    marker = useStepMarker<SVGSVGElement>(m, n, 0, undefined, midiMotion(track.mix.curves).melody);
   if (m.part === 'percussion') {
     const slot = 640 / n;
     return (
@@ -200,7 +203,9 @@ export function PhraseDisplay({ m }: { m: Melody }) {
 }
 
 export function useVoicing(track: Track, example: number) {
-  const c = track.midiDevices.chords;
+  const motion = midiMotion(track.mix.curves).chords;
+  const clock = useTransport((s) => (motion ? Math.floor(s.seconds * 24) / 24 : 0));
+  const c = activeChords(track, clock);
   const performance = useConsole((s) => performedNotes(track, s.project));
   const read = useMemo(() => chordReadout(performance), [performance]);
   const held = usePerformance((s) => s.held.find((h) => h.track === track.id));
@@ -210,7 +215,10 @@ export function useVoicing(track: Track, example: number) {
       : undefined,
   );
   const root = held?.event.pitch ?? active ?? example;
-  return { root, voices: (held?.voices ?? chordVoices(root, 100, { ...c, enabled: true })).map((n) => n.pitch) };
+  return {
+    root,
+    voices: (held?.voices ?? chordVoices(root, 100, motion ? c : { ...c, enabled: true })).map((n) => n.pitch),
+  };
 }
 
 export function CurrentChord({ track }: { track: Track }) {

@@ -1,3 +1,5 @@
+import { midiMotion } from '../../lib/console/midiLanes';
+import { useMidiReadout } from './midiReadout';
 import { padIndex, padPitch } from '../../lib/console/sampler';
 import { isKit } from '../../lib/console/instrument';
 import { useMemo, useState, type ReactNode } from 'react';
@@ -29,6 +31,7 @@ import { ChordDisplay, useStepMarker, useVoicing } from './PatternDisplay';
 type Props = { unit: Unit; track: Track; close: () => void };
 function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' | 'melody'; children: ReactNode }) {
   const device = track.midiDevices[unit];
+  const read = useMidiReadout(track, unit);
   const fixedKit = unit === 'melody' && track.midiDevices.melody.part === 'percussion';
   const bpm = useConsole((s) => s.project.bpm);
   const beats = useConsole((s) => s.project.beats);
@@ -92,7 +95,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             max={150}
             unit="%"
             neutral={85}
-            value={device.gate}
+            {...read.field('gate', device.gate)}
             update={(v) => change({ gate: v }, 'gate')}
           />
           <DeviceKnob
@@ -101,7 +104,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             max={75}
             unit="%"
             disabled={device.division % 2 !== 0}
-            value={device.swing}
+            {...read.field('swing', device.swing)}
             update={(v) => change({ swing: v }, 'swing')}
           />
           <DeviceKnob
@@ -110,7 +113,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             max={36}
             unit="st"
             neutral={0}
-            value={fixedKit ? 0 : device.transpose}
+            {...(fixedKit ? { value: 0 } : read.field('transpose', device.transpose))}
             disabled={fixedKit}
             update={(v) => change({ transpose: v }, 'transpose')}
           />
@@ -120,7 +123,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             max={150}
             unit="%"
             neutral={100}
-            value={device.velocity}
+            {...read.field('velocity', device.velocity)}
             update={(v) => change({ velocity: v }, 'velocity')}
           />
         </DeviceControls>
@@ -137,7 +140,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
           <div className="variation-edit">
             <Numeric
               label="Variation %"
-              value={track.midiDevices.sequence.variation ?? 60}
+              {...read.field('variation', track.midiDevices.sequence.variation ?? 60)}
               min={0}
               max={100}
               update={(v) => editDevice(track, 'sequence', { variation: v }, 'variation')}
@@ -191,7 +194,13 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
   const lo = Math.min(first, Math.floor((s.count - 1) / 16) * 16),
     cols = Math.min(s.count - lo, 16);
   const [current, focus] = useState({ step: lo, pitch: pads ? padPitch(pads, 0) : base });
-  const marker = useStepMarker<HTMLDivElement>(s, s.count, lo * 128 + base);
+  const marker = useStepMarker<HTMLDivElement>(
+    s,
+    s.count,
+    lo * 128 + base,
+    undefined,
+    midiMotion(track.mix.curves).sequence,
+  );
   const preset = useMemo(() => presetOf(s), [s.preset, s.origin, s.steps]);
   const change = (patch: Partial<Sequencer>, gesture?: string) => editDevice(track, 'sequence', patch, gesture);
   const step = clamp(current.step, lo, lo + cols - 1),
@@ -425,6 +434,7 @@ function NoteGrid({ s, track }: { s: Sequencer; track: Track }) {
 
 function Sequence({ track }: { track: Track }) {
   const s = track.midiDevices.sequence;
+  const read = useMidiReadout(track, 'sequence');
   return (
     <>
       <NoteGrid s={s} track={track} />
@@ -439,7 +449,7 @@ function Sequence({ track }: { track: Track }) {
         <Choice
           label="Order"
           options={{ forward: 'Forward', reverse: 'Reverse', alternate: 'Alternate', shuffle: 'Shuffle' }}
-          value={s.mode}
+          {...read.field('mode', s.mode)}
           update={(mode) => editDevice(track, 'sequence', { mode })}
         />
       </ClockPanel>
@@ -476,10 +486,12 @@ function ChordPanel({ track }: { track: Track }) {
 }
 function ManualChord({ track }: { track: Track }) {
   const c = track.midiDevices.chords;
+  const read = useMidiReadout(track, 'chords');
+  const shape = read.value('shape', c.shape);
   const [root, set] = useState(60 + c.key);
   const voicing = useVoicing(track, root);
   const change = (patch: Partial<Chords>, key?: string) => editDevice(track, 'chords', patch, key);
-  const diatonic = c.shape === 'diatonic' || c.shape === 'diatonic7';
+  const diatonic = shape === 'diatonic' || shape === 'diatonic7';
   useComputerKeys(track, true);
   return (
     <>
@@ -487,13 +499,19 @@ function ManualChord({ track }: { track: Track }) {
         <ChordDisplay c={c} {...voicing} />
       </div>
       <div className="pattern-fields">
-        <Choice label="Shape" options={chordTitles} value={c.shape} update={(shape) => change({ shape })} />
+        <Choice
+          label="Shape"
+          options={chordTitles}
+          {...read.field('shape', c.shape)}
+          update={(shape) => change({ shape })}
+        />
         {diatonic && (
           <>
-            <label>
+            <label data-lane-key={read.key('key')}>
               Key
               <select
-                value={c.key}
+                disabled={read.automated('key')}
+                value={read.value('key', c.key)}
                 onChange={(e) => {
                   change({ key: +e.target.value });
                   set(60 + +e.target.value);
@@ -506,7 +524,12 @@ function ManualChord({ track }: { track: Track }) {
                 ))}
               </select>
             </label>
-            <Choice label="Scale" options={scaleTitles} value={c.scale} update={(scale) => change({ scale })} />
+            <Choice
+              label="Scale"
+              options={scaleTitles}
+              {...read.field('scale', c.scale)}
+              update={(scale) => change({ scale })}
+            />
           </>
         )}
         <label>
@@ -525,7 +548,7 @@ function ManualChord({ track }: { track: Track }) {
           label="Inversion"
           min={-3}
           max={3}
-          value={c.inversion}
+          {...read.field('inversion', c.inversion)}
           neutral={0}
           update={(inversion) => change({ inversion }, 'inversion')}
         />
@@ -533,15 +556,15 @@ function ManualChord({ track }: { track: Track }) {
           label="Spread"
           min={0}
           max={2}
-          value={c.spread}
-          display={['Close', 'Open', 'Wide'][c.spread]}
+          {...read.field('spread', c.spread)}
+          display={['Close', 'Open', 'Wide'][read.value('spread', c.spread)]}
           update={(spread) => change({ spread }, 'spread')}
         />
         <DeviceKnob
           label="Voice velocity"
           min={1}
           max={125}
-          value={c.level}
+          {...read.field('level', c.level)}
           neutral={80}
           unit="%"
           update={(level) => change({ level }, 'level')}
@@ -591,8 +614,10 @@ function Listen({ track, unit }: { track: Track; unit: Unit }) {
 }
 export default function PatternEditor({ unit, track, close }: Props) {
   const device = track.midiDevices[unit];
+  const read = useMidiReadout(track, unit);
   return (
     <Dialog
+      trackId={track.id}
       title={titles[unit]}
       close={close}
       icon={<Music2 />}
@@ -613,11 +638,13 @@ export default function PatternEditor({ unit, track, close }: Props) {
           <button
             className="utility-button"
             aria-label={'Enable ' + titles[unit]}
-            aria-pressed={device.enabled}
+            data-lane-key={read.key('enabled')}
+            disabled={read.automated('enabled')}
+            aria-pressed={read.value('enabled', device.enabled)}
             onClick={() => editDevice(track, unit, { enabled: !device.enabled })}
           >
             <Power size={15} />
-            {device.enabled ? 'On' : 'Off'}
+            {read.value('enabled', device.enabled) ? 'On' : 'Off'}
           </button>
           <div style={{ flex: 1 }} />
           <Listen track={track} unit={unit} />

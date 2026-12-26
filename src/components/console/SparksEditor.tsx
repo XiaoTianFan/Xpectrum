@@ -1,3 +1,4 @@
+import { useMidiReadout } from './midiReadout';
 import { tapAfterDrag } from './Controls';
 import type { ReactNode } from 'react';
 import { isKit } from '../../lib/console/instrument';
@@ -24,6 +25,7 @@ import { X } from 'lucide-react';
 
 export function SparksEditor({ track, children }: { track: Track; children: ReactNode }) {
   const m = track.midiDevices.melody;
+  const read = useMidiReadout(track, 'melody');
   const part = m.part ?? 'melody',
     drums = part === 'percussion',
     bass = part === 'bass';
@@ -59,7 +61,7 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
     return (
       <DeviceKnob
         label={label}
-        value={(m[key] as number) ?? neutral}
+        {...read.field(key, (m[key] as number) ?? neutral)}
         neutral={neutral}
         unit={unit}
         min={min}
@@ -83,7 +85,7 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
         ))}
       </div>
       <div className="pattern-graph">
-        <PhraseDisplay m={m} />
+        <PhraseDisplay m={m} track={track} />
       </div>
       {!track.instrument.sampler && (drums !== kit || (bass && track.instrument.patch.preset !== 'finger')) && (
         <div className="sparks-route">
@@ -130,27 +132,31 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
             <Choice
               label="Groove"
               options={drumStyles}
-              value={m.drumStyle ?? 'rock'}
+              {...read.field('drumStyle', m.drumStyle ?? 'rock')}
               update={(drumStyle) => generate({ drumStyle })}
             />
             <Choice
               label="Timekeeper"
               options={cymbalChoices}
-              value={m.cymbal ?? 'auto'}
+              {...read.field('cymbal', m.cymbal ?? 'auto')}
               update={(cymbal) => generate({ cymbal })}
             />
             <Choice
               label="Ghost notes"
               options={ghostLevels}
-              value={m.ghosts ?? 'natural'}
+              {...read.field('ghosts', m.ghosts ?? 'natural')}
               update={(ghosts) => generate({ ghosts })}
             />
           </>
         ) : (
           <>
-            <label>
+            <label data-lane-key={read.key('root')}>
               Tonic
-              <select value={m.root} onChange={(e) => editDevice(track, 'melody', { root: +e.target.value })}>
+              <select
+                disabled={read.automated('root')}
+                value={read.value('root', m.root)}
+                onChange={(e) => editDevice(track, 'melody', { root: +e.target.value })}
+              >
                 {Array.from({ length: 73 }, (_, i) => (
                   <option key={i} value={24 + i}>
                     {noteName(i + 24)}
@@ -158,19 +164,24 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
                 ))}
               </select>
             </label>
-            <Choice label="Scale" options={scaleTitles} value={m.scale} update={(scale) => generate({ scale })} />
+            <Choice
+              label="Scale"
+              options={scaleTitles}
+              {...read.field('scale', m.scale)}
+              update={(scale) => generate({ scale })}
+            />
             {bass ? (
               <Choice
                 label="Style"
                 options={bassStyles}
-                value={bassStyle}
+                {...read.field('bassStyle', bassStyle)}
                 update={(bassStyle) => generate({ bassStyle })}
               />
             ) : (
               <Choice
                 label="Contour"
                 options={contours}
-                value={m.contour ?? 'free'}
+                {...read.field('contour', m.contour ?? 'free')}
                 update={(contour) => generate({ contour })}
               />
             )}
@@ -216,7 +227,7 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
           min={1}
           max={5}
           neutral={3}
-          value={m.density + 1}
+          {...read.field('density', m.density + 1)}
           update={(v) => generate({ density: v - 1 }, 'density')}
         />
         {drums ? (
