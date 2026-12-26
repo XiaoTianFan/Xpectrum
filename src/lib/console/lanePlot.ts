@@ -48,6 +48,41 @@ function project(points: Point[], scale: number, first: number, end: number, out
     if (i - start > 1) out.push(points[i - 1]);
   }
 }
+// A ride grows at the right edge. The recorder can move its tip, but
+// vertices before that tip are immutable. Keep completed screen columns
+// and reproject only the unfinished edge. This cache is separate from
+// pages for saved curves, which are immutable in their entirety.
+type LivePage = { scale: number; start: number; end: number; path: Point[] };
+const livePages = new WeakMap<Point[], LivePage>();
+
+export function livePlot(
+  points: Point[],
+  count: number,
+  tip: Point,
+  entry: Point | undefined,
+  first: number,
+  last: number,
+  scale: number,
+) {
+  // count excludes the mutable tip. An older render can finish after
+  // more moves have arrived, so always use its captured tip and count.
+  const start = Math.min(count, Math.max(0, firstPoint(points, first) - 1));
+  const stop = Math.min(count, firstPoint(points, last) + 1);
+  const next = stop < count ? points[stop] : tip;
+  const end = Math.max(start, Math.min(stop, binStart(points, Math.floor(next.time * scale), scale)));
+  let page = livePages.get(points);
+  if (!page || page.scale !== scale || page.start !== start || page.end > end) {
+    page = { scale, start, end: start, path: start === 0 && entry ? [entry] : [] };
+    livePages.set(points, page);
+  }
+  project(points, scale, page.end, end, page.path);
+  page.end = end;
+  const path = page.path.slice();
+  project(points, scale, end, stop, path);
+  if (stop === count) path.push(tip);
+  return path;
+}
+
 function pageFor(source: Point[], scale: number, left: number, right: number) {
   const page = pages.get(source);
   if (page && page.scale === scale && page.lo <= left && page.hi >= right) return page;

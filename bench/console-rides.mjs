@@ -5,6 +5,9 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { AutomationQueue } from '../src/lib/console/automationQueue.ts';
 import { AutomationTake } from '../src/lib/console/automationTake.ts';
+import { AutomationStroke } from '../src/lib/console/automationStroke.ts';
+import { automationParameters } from '../src/lib/console/automation.ts';
+import { visibleCurve } from '../src/lib/console/curveEdit.ts';
 import { newProject, newTrack, newClip } from '../src/lib/console/model.ts';
 import { PcmAudio } from '../src/lib/dsp/pcm.ts';
 import { sessionPlan, planChanges, transferChanges, mergeChanges, AudioEditBuffers } from '../src/lib/console/graph.ts';
@@ -104,3 +107,38 @@ for (const path of ['port', 'shared'])
       }),
     );
   }
+
+// A deliberately irregular seven-minute gesture at 100 Hz. Alternating
+// values defeat simplification. Compare repeated full trail snapshots with
+// drawing just the unfinished columns, separately from the audio timing.
+const track = newTrack('audio', 1);
+const level = automationParameters(track, track.mix).find((p) => p.key === 'gain');
+const ride = new AutomationStroke(level, [], 1, -23, 0);
+const source = [{ time: 1, value: -23 }];
+const guard = [{ time: 0.997, value: 0 }];
+const previous = [],
+  incremental = [];
+for (let i = 1; i <= 42400; i++) {
+  const time = 1 + i / 100,
+    value = i % 2 ? -24 : -23;
+  ride.move(time, value);
+  source.push({ time, value });
+  if (i <= 42000) continue;
+  const before = performance.now();
+  const old = visibleCurve([...guard, ...source], 0, 463, 2.6, false).plot;
+  const middle = performance.now();
+  const active = ride.trace().plot(0, 463, 2.6);
+  const done = performance.now();
+  previous.push(middle - before);
+  incremental.push(done - middle);
+  assert.equal(active.at(-1).value, old.at(-1).value);
+  assert.equal(active.at(-1).time, old.at(-1).time);
+}
+console.log(
+  JSON.stringify({
+    vertices: source.length,
+    redraws: previous.length,
+    'full snapshot + plot p50 / p95 ms': report(previous),
+    'incremental plot p50 / p95 ms': report(incremental),
+  }),
+);

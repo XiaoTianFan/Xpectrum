@@ -62,6 +62,21 @@ button.automation-mode[data-writing='true'] {
 .channel-strip button.automation-mode {
   width: 100%;
 }
+.strip-title:has(.automation-mode) {
+  gap: 3px;
+}
+.strip-title button.automation-mode {
+  width: 30px;
+  padding: 0;
+  gap: 0;
+}
+.strip-title button.automation-mode > span span,
+.strip-title button.automation-mode i {
+  display: none;
+}
+.strip-title button.automation-mode:hover {
+  color: var(--ink);
+}
 .arrange-row[data-track-id] .track-head:has(> .automation-mode) {
   grid-template-columns: 22px minmax(0, 1fr) auto 26px;
 }

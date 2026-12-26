@@ -97,16 +97,18 @@ const RecordingCurve = memo(function RecordingCurve({
   color,
   index,
   current = false,
+  rasterBase = false,
 }: Pick<BackgroundProps, 'parameter' | 'view' | 'color' | 'index'> & {
   trace: RecordingTrace;
   current?: boolean;
+  rasterBase?: boolean;
 }) {
   const uid = useId();
   const left = useRef<SVGRectElement>(null);
   const right = useRef<SVGRectElement>(null);
   const { offset, visible, scale } = view;
-  const start = clamp(trace.points[0].time * scale - offset, -16, visible + 16);
-  const last = trace.points.at(-1).time;
+  const start = clamp(trace.start * scale - offset, -16, visible + 16);
+  const last = trace.tip.time;
   useLayoutEffect(() => {
     let prior = -Infinity;
     const update = () => {
@@ -114,26 +116,30 @@ const RecordingCurve = memo(function RecordingCurve({
       if (end === prior) return;
       prior = end;
       left.current.setAttribute('width', String(end - start));
-      right.current.setAttribute('x', String(end));
+      right.current?.setAttribute('x', String(end));
     };
     update();
     return useTransport.subscribe(update);
-  }, [last, offset, scale, start, visible]);
-  const { plot } = visibleCurve(trace.points, (offset - 16) / scale, (offset + visible + 16) / scale, scale, false);
+  }, [last, offset, scale, start, visible, rasterBase]);
+  const plot = trace.plot((offset - 16) / scale, (offset + visible + 16) / scale, scale);
   return (
     <g>
       <defs>
-        <clipPath id={uid + 'base'}>
-          <rect x={-16} y={-8} width={start + 16} height={116} />
-          <rect ref={right} y={-8} width={visible + 32} height={116} />
-        </clipPath>
+        {!rasterBase && (
+          <clipPath id={uid + 'base'}>
+            <rect x={-16} y={-8} width={start + 16} height={116} />
+            <rect ref={right} y={-8} width={visible + 32} height={116} />
+          </clipPath>
+        )}
         <clipPath id={uid + 'pass'}>
           <rect ref={left} x={start} y={-8} height={116} />
         </clipPath>
       </defs>
-      <g clipPath={'url(#' + uid + 'base)'}>
-        <BackgroundCurve parameter={parameter} points={trace.original} view={view} color={color} index={index} />
-      </g>
+      {!rasterBase && (
+        <g clipPath={'url(#' + uid + 'base)'}>
+          <BackgroundCurve parameter={parameter} points={trace.original} view={view} color={color} index={index} />
+        </g>
+      )}
       <path
         clipPath={'url(#' + uid + 'pass)'}
         data-recording={parameter.key}
@@ -311,9 +317,40 @@ function ActiveTrace({
   view,
   color,
   fallback,
-}: Pick<BackgroundProps, 'parameter' | 'view' | 'color'> & { plot: Point[]; fallback: (on: boolean) => void }) {
+  start,
+  tip,
+}: Pick<BackgroundProps, 'parameter' | 'view' | 'color'> & {
+  plot: Point[];
+  fallback: (on: boolean) => void;
+  start?: number;
+  tip?: number;
+}) {
   const [ref, { width, height }] = useSize<HTMLCanvasElement>();
   const prior = useRef<Trace>(undefined);
+  // A dense saved curve can contain thousands of segments. Keep its
+  // pixels during a ride and reveal only the unplayed section and the
+  // lead-in. Moving the boundary never parses or strokes that path again.
+  useLayoutEffect(() => {
+    const node = ref.current;
+    if (start === undefined) {
+      node.style.clipPath = '';
+      return;
+    }
+    const { scale, offset, visible } = view;
+    const left = clamp(start * scale - offset, 0, visible);
+    let last = -Infinity;
+    const update = () => {
+      const right = clamp(Math.max(tip, transport().seconds) * scale - offset, left, visible);
+      if (last === right) return;
+      last = right;
+      const a = left + 'px';
+      const b = right + 'px';
+      node.style.clipPath =
+        'polygon(0 0,' + a + ' 0,' + a + ' 100%,' + b + ' 100%,' + b + ' 0,100% 0,100% 100%,0 100%)';
+    };
+    update();
+    return useTransport.subscribe(update);
+  }, [view, start, tip]);
   useLayoutEffect(() => {
     // Mobile browsers can evict canvases under memory pressure. The SVG
     // renderer uses exactly the same points, including the selection.
@@ -413,7 +450,16 @@ export const AutomationLane = memo(function AutomationLane({
       if (plot[at] !== point) plot.splice(at, 0, point);
     }
   const [vectorOnly, fallback] = useState(false);
-  const dense = !live && !vectorOnly && !held && plot.length >= 384;
+  const original = live?.original;
+  const savedPlot = useMemo(
+    () =>
+      original?.length >= 384
+        ? visibleCurve(original, (offset - 16) / scale, (offset + visible + 16) / scale, scale, false).plot
+        : undefined,
+    [original, offset, visible, scale],
+  );
+  const raster = live ? savedPlot : plot;
+  const dense = !vectorOnly && !held && raster?.length >= 384;
   const left = selected ? x(selected.start) : 0;
   const right = selected ? x(selected.end) : 0;
   const rangeLeft = Math.max(-10, Math.min(left, (left + right) / 2 - 8));
@@ -535,7 +581,7 @@ export const AutomationLane = memo(function AutomationLane({
       )}
       <div
         className="automation-plot"
-        data-dense={handles.length > visible / 18}
+        data-dense={!!live || handles.length > visible / 18}
         style={{ left: offset, width: visible }}
       >
         <svg viewBox={'0 0 ' + visible + ' 100'} preserveAspectRatio="none" aria-hidden="true">
@@ -559,6 +605,7 @@ export const AutomationLane = memo(function AutomationLane({
           {live ? (
             <RecordingCurve
               current
+              rasterBase={dense}
               index={activeIndex}
               color={curveColor(activeIndex, true)}
               parameter={p}
@@ -580,7 +627,17 @@ export const AutomationLane = memo(function AutomationLane({
             )
           )}
         </svg>
-        {dense && <ActiveTrace parameter={p} plot={plot} view={view} color={ink} fallback={fallback} />}
+        {dense && (
+          <ActiveTrace
+            parameter={p}
+            plot={raster}
+            view={view}
+            color={curveColor(activeIndex, true)}
+            fallback={fallback}
+            start={live?.start}
+            tip={live?.tip.time}
+          />
+        )}
         {!held &&
           !pending &&
           handles.map((i) => (

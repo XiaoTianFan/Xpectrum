@@ -334,16 +334,18 @@ function EditButton({ t, source, print, empty }: { t: Track; source?: number; pr
 
 const ChannelStrip = memo(function ChannelStrip({
   t: sourceTrack,
+  compact,
   tracks,
   source,
   visible,
 }: {
   t: Track;
+  compact: boolean;
   tracks: Track[];
   source?: number;
   visible: boolean;
 }) {
-  const t = useMonitor(sourceTrack.id) ?? sourceTrack;
+  const t = useMonitor(sourceTrack);
   const focused = useConsole((s) => s.track === t.id);
   const [inside, setInside] = useState(false);
   const lib = useConsole((s) => s.library);
@@ -384,6 +386,7 @@ const ChannelStrip = memo(function ChannelStrip({
         >
           {t.name}
         </button>
+        {compact && <AutomationModeControl id={t.id} name={t.name} />}
         <button title="Channel settings" aria-label={'Channel settings · ' + t.name} onClick={() => inspect(t.id)}>
           <SlidersHorizontal size={16} />
         </button>
@@ -440,7 +443,7 @@ const ChannelStrip = memo(function ChannelStrip({
               </select>
             )}
           </div>
-          <AutomationModeControl id={t.id} name={t.name} />
+          {!compact && <AutomationModeControl id={t.id} name={t.name} />}
           <div className="strip-actions">
             <MuteSolo track={t} />
             <button
@@ -606,7 +609,7 @@ export function Mixer() {
     return { first, focused };
   }, [clips, selected]);
   const ref = useRef<HTMLDivElement>(null);
-  useMixerScroll(ref);
+  const compact = useMixerScroll(ref);
   const visible = useStripWindow(ref, tracks.length);
   const rows = routes.reduce((max, t) => Math.max(max, t.sends.length), 0);
   const instruments = routes.some((t) => t.kind === 'instrument');
@@ -615,6 +618,7 @@ export function Mixer() {
       ref={ref}
       className="mixer-scroll studio-rack"
       data-instruments={instruments}
+      data-compact={compact}
       aria-label="Mixer"
       role="region"
       tabIndex={0}
@@ -622,6 +626,7 @@ export function Mixer() {
     >
       {tracks.map((t, index) => (
         <ChannelStrip
+          compact={compact}
           visible={index >= visible.first && index < visible.end}
           key={t.id}
           t={t}

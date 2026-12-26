@@ -731,7 +731,7 @@ const TrackRow = memo(function TrackRow({
   onDrag,
 }: RowProps) {
   const visibleRow = !!view;
-  const t = useMonitor(visibleRow && mode === 'automation' ? saved.id : undefined) ?? saved;
+  const t = useMonitor(saved, visibleRow && mode === 'automation');
   const rows = layer?.ends.length ?? 1;
   const edited = editedSource(t, lib);
   const target =

@@ -15,13 +15,27 @@
 .studio-rack[data-instruments='true'] {
   --patch: 30px;
 }
+.mixer-scroll.studio-rack[data-compact='true'] {
+  padding-bottom: 5px;
+}
+/* The mode shares the sticky title on short strips. Reclaim its 31px
+   row and let the fader approach its 126px minimum on shorter screens.
+   Jump to faders can then show the held peak below the pinned title. */
+.studio-rack[data-compact='true'] .channel-strip {
+  --reclaim: 31px;
+}
+@supports (height: 1cqh) {
+  .studio-rack[data-compact='true'] .channel-strip {
+    --reclaim: clamp(31px, 320px - 100cqh, 55px);
+  }
+}
 .studio-rack .channel-strip {
   --inset: 5px;
   --strip-paper: #f6f4f1;
   --strip-line: #d2cec8;
   --strip-control: #fffefa;
   height: auto;
-  min-height: calc(567px + var(--patch) + var(--rows));
+  min-height: calc(567px + var(--patch) + var(--rows) - var(--reclaim, 0px));
   gap: 5px;
   padding: 0 var(--inset) 7px;
   align-self: stretch;
@@ -336,7 +350,7 @@
     height: 31px;
   }
   .studio-rack .channel-strip {
-    min-height: calc(591px + var(--patch) + var(--rows));
+    min-height: calc(591px + var(--patch) + var(--rows) - var(--reclaim, 0px));
   }
   .studio-rack .slot-switch,
   .studio-rack .slot-grip {
@@ -680,8 +694,15 @@
   background: var(--blue);
 }
 
-/* The static fader and pan dial are trims. A separate teal tick follows
-   the playhead without moving the hardware-style control under a finger. */
+/* Keep the moving knobs and meters independent of each other, the
+   scrollable strip contents, and the sticky title and insert stack. */
+.studio-rack .channel-strip .fader-area,
+.studio-rack .channel-strip .pan-control {
+  contain: layout;
+  transform: translateZ(0);
+}
+
+/* Teal markers show the effective level when a lane adds to a trim. */
 .studio-rack .moving-pan,
 .studio-rack .moving-gain {
   position: absolute;

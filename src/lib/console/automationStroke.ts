@@ -1,4 +1,5 @@
 import { curveValue, type AutomationParameter } from './automation';
+import { livePlot } from './lanePlot';
 import { clamp, maxTime, type Point } from './model';
 import { firstPoint, heldCurve, splicePoints } from './pointOps';
 
@@ -10,7 +11,12 @@ const bridge = 0.003;
 const limit = 50000;
 const epsilon = 1e-7;
 
-export type RecordingTrace = { original: Point[]; points: Point[] };
+export type RecordingTrace = {
+  original: Point[];
+  start: number;
+  tip: Point;
+  plot: (first: number, last: number, scale: number) => Point[];
+};
 
 export type StrokeEnd = 'release' | 'stop' | 'wrap';
 
@@ -111,7 +117,6 @@ export class AutomationStroke {
   move(time: number, value: number) {
     if (value === this.value) return false;
     this.moved = true;
-    this.drawing = undefined;
     const n = this.points.length;
     const last = this.points[n - 1];
     if (time <= last.time + epsilon) {
@@ -138,6 +143,7 @@ export class AutomationStroke {
     this.lastMove = time;
     if (this.points.length > limit) {
       this.points = thin(this.points, limit >> 1);
+      this.drawing = undefined;
       this.line.reset(this.points.at(-1));
       this.changedFrom = 0;
       this.limited = true;
@@ -154,12 +160,24 @@ export class AutomationStroke {
     return this.override;
   }
 
-  // The plot keeps the unplayed path visible ahead of the punch. Avoid
-  // duplicating its (potentially 50,000-point) lead-in on pointer moves.
+  fits(test: (value: number) => boolean) {
+    return this.entry.every((p) => test(p.value)) && this.points.every((p) => test(p.value));
+  }
+
+  // A redraw retains the old curve and a fixed tip. The shared prefix
+  // only grows. Thinning replaces the whole array, so earlier renders
+  // still see the same vertices without a full copy per pointer event.
   trace(): RecordingTrace {
-    return (this.drawing ??= {
-      original: this.original.length ? this.original : [{ time: 0, value: this.before }],
-      points: [...this.entry, ...this.points],
+    const points = this.points;
+    const tip = points.at(-1);
+    if (this.drawing?.tip === tip) return this.drawing;
+    const count = points.length - 1;
+    const entry = this.entry[0];
+    return (this.drawing = {
+      original: this.drawing?.original ?? (this.original.length ? this.original : [{ time: 0, value: this.before }]),
+      start: entry?.time ?? this.start,
+      tip,
+      plot: (first, last, scale) => livePlot(points, count, tip, entry, first, last, scale),
     });
   }
 

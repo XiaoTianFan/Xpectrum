@@ -43,7 +43,7 @@ The delay and reverb windows both show the last three seconds of measured input 
 
 For a first pass, choose **Touch** on a channel, press **Play** in Console and ride its fader. Release it to hear the mix come back. Pause and replay in **Read** to check the result. The red transport **Record** button is for recording microphone or MIDI takes and is separate from control automation.
 
-Set the mode on each track header or mixer strip. The same choice appears in Inserts, device windows and the parameter menu. Narrow headers show the initial. An outlined dot means the track is waiting. A solid red badge means it is writing. You can use different modes on audio tracks, instruments, buses, aux returns and Master at the same time.
+Set the mode on each track header or mixer strip. The same choice appears in Inserts, device windows and the parameter menu. Narrow headers show the initial. In a short mixer, the switch stays in the channel title while you scroll. An outlined dot means the track is waiting. A solid red badge means it is writing. You can use different modes on audio tracks, instruments, buses, aux returns and Master at the same time.
 
 | Mode | During playback | When you let go |
 | --- | --- | --- |

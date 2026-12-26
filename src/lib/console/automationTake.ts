@@ -111,10 +111,7 @@ class Channel {
       if (!lane.keepTrim && offset && (relative < p.min || relative > p.max || (gain && offset <= mutedDb))) {
         const adjust = (n: number) => (gain && (n <= mutedDb || offset <= mutedDb) ? mutedDb : offset + n);
         const fits = (n: number) => adjust(n) >= p.min && adjust(n) <= p.max;
-        if (
-          lane.old.every((point) => fits(point.value)) &&
-          (!lane.stroke || lane.stroke.trace().points.every((point) => fits(point.value)))
-        ) {
+        if (lane.old.every((point) => fits(point.value)) && (!lane.stroke || lane.stroke.fits(fits))) {
           lane.center = true;
           lane.old = lane.old.map((point) => ({ time: point.time, value: adjust(point.value) }));
           lane.parameter = { ...p, value: offset };

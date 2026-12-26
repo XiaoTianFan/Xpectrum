@@ -10,6 +10,7 @@ export const useMixerJump = create<Jump>(() => ({ show: false, toTop: false }));
 // under the pointer on both axes. Lock once per touch or trackpad gesture.
 // Leave native scrollbars, keyboard access and browser zoom intact.
 export function useMixerScroll(ref: RefObject<HTMLDivElement>) {
+  const [compact, setCompact] = useState(false);
   useEffect(() => {
     const el = ref.current;
     let frame = 0;
@@ -43,7 +44,12 @@ export function useMixerScroll(ref: RefObject<HTMLDivElement>) {
         el.scrollTop = useMixerJump.getState().toTop ? 0 : el.scrollHeight;
       },
     });
-    const size = new ResizeObserver(position);
+    const size = new ResizeObserver(() => {
+      // In short panes the mode row scrolls away before the faders
+      // are in reach. Keep the mode with the pinned title there.
+      setCompact(el.clientHeight < 380);
+      position();
+    });
     size.observe(el);
     const master = el.querySelector('.master-strip');
     if (master) size.observe(master);
@@ -146,6 +152,7 @@ export function useMixerScroll(ref: RefObject<HTMLDivElement>) {
       el.removeEventListener('click', click, true);
     };
   }, [ref]);
+  return compact;
 }
 
 // Retain every title and drop target in the flex row. Mount costly EQ,

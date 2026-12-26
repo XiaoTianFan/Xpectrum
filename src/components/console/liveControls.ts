@@ -1,13 +1,16 @@
 import { mix, recorder, session, setSession, useConsole } from '../../lib/console/session';
-import { clamp, mutedDb, valueAt, type Point } from '../../lib/console/model';
+import { clamp, mutedDb, valueAt, type Point, type Track } from '../../lib/console/model';
 import { canRecord, monitorTrack, pendingLane } from '../../lib/console/automationRecorder';
 import type { AutomationInput } from '../../lib/console/automationTake';
 
 export function useRide(id: string) {
   return useConsole((s) => canRecord(s, id));
 }
-export function useMonitor(id?: string) {
-  return useConsole((s) => (id ? monitorTrack(s, id) : undefined));
+// Subscribing to an optional monitor would flip every mounted strip
+// between undefined and its saved track on the first and last move.
+// Return the stable source on both sides unless this strip changed.
+export function useMonitor(source: Track, active = true) {
+  return useConsole((s) => (active ? (monitorTrack(s, source.id) ?? source) : source));
 }
 export function usePendingLane(id: string, key: string) {
   return useConsole((s) => pendingLane(s, id, key));

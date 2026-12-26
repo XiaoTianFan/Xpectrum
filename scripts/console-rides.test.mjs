@@ -120,7 +120,7 @@ test('Touch and Latch with the mouse, live curve, Write on master and undo/redo 
 });
 
 test('two fingers write separate Touch faders and pausing during a second grab cannot change the trim', async (t) => {
-  const { page, call, transport, later, position, control } = await studio(t, true);
+  const { page, call, transport, later, position, control, mode } = await studio(t, true);
   await call('view', { pane: 'mixer', layout: 'mixer' });
   // The panel is full height here. Use its mode buttons directly.
   const strips = page.locator('.channel-strip .automation-mode');
@@ -172,6 +172,25 @@ test('two fingers write separate Touch faders and pausing during a second grab c
   await hands('Move', a(0.8));
   await hands('End');
   assert.equal((await call('state')).revision, after.revision);
+
+  // The compact switch stays in the title after scrolling to the faders.
+  // Tap it after a resize and ensure the peak readout isn't behind it.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await call('view', { pane: 'mixer', layout: 'both', track: '#1' });
+  await page.locator('.strip-title .automation-mode').first().waitFor();
+  const rack = page.getByRole('region', { name: 'Mixer', exact: true });
+  await rack.evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.waitForFunction(() => {
+    const bounds = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const title = bounds('.strip-title');
+    const rack = bounds('.studio-rack');
+    return (
+      title.top >= rack.top - 1 &&
+      title.bottom <= bounds('.strip-meters output').top &&
+      bounds('.volume-fader').bottom <= rack.bottom + 1
+    );
+  });
+  await mode(0, 'Latch', strips);
 });
 
 test('an automated insert, a send, generator, synth and sample pad record from both strips and device windows', async (t) => {
@@ -245,4 +264,56 @@ test('an automated insert, a send, generator, synth and sample pad record from b
   await transport('pause');
   assert.equal((await call('state')).history.undo, 'Record automation');
   for (const [track, key] of expected) assert.ok((await control(track, key)).count >= 3, key);
+});
+
+test('a live pass reuses a dense original and keeps the new stroke visible after canvas loss', async (t) => {
+  const { page, button, mode, call, later, position } = await studio(t);
+  const points = Array.from({ length: 12000 }, (_, i) => ({
+    time: i * 0.003,
+    value: Math.round(30 * Math.sin(i / 82)),
+  }));
+  await call('edit', { mode: 'apply', operations: [{ op: 'automation', track: '#1', key: 'pan', points }] });
+  await call('view', { track: '#1', lane: 'pan' });
+  await mode(0, 'Latch');
+  const plot = page.locator('.automation-plot').first();
+  const base = plot.locator('canvas[data-curve="pan"]');
+  const curve = plot.locator('path[data-recording="pan"]');
+  await base.waitFor();
+  await base.evaluate((el) => {
+    const ctx = el.getContext('2d');
+    const stroke = ctx.stroke.bind(ctx);
+    el.strokes = 0;
+    ctx.stroke = (...args) => {
+      el.strokes++;
+      return stroke(...args);
+    };
+  });
+  await button('Play').click();
+  await later(0.22);
+  const pan = page.getByLabel('Pan Vox', { exact: true });
+  await pan.press('End');
+  await curve.waitFor({ state: 'attached' });
+  const counters = () => base.evaluate((el) => ({ clip: el.style.clipPath, strokes: el.strokes }));
+  const first = await counters();
+  assert.ok(first.clip.startsWith('polygon('));
+  const at = await position();
+  await pan.press('Home');
+  await later(at + 0.18);
+  const second = await counters();
+  assert.notEqual(second.clip, first.clip);
+  assert.equal(second.strokes, first.strokes);
+  // A lost or evicted canvas falls back to the same SVG as a sparse curve.
+  await base.dispatchEvent('contextlost');
+  await base.waitFor({ state: 'detached' });
+  await plot.locator('svg g[clip-path] path[data-curve="pan"]').waitFor({ state: 'attached' });
+  await pan.press('End');
+  const resume = await position();
+  await later(resume + 0.18);
+  await button('Pause').click();
+  assert.equal(await curve.count(), 0);
+  const saved = await call('parameters', { track: '#1', key: 'pan', at: resume + 0.12 });
+  assert.equal(saved.controls[0].current, 100);
+  await call('history', { action: 'undo' });
+  const prior = await call('parameters', { track: '#1', key: 'pan' });
+  assert.equal(prior.total, points.length);
 });

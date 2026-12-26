@@ -424,3 +424,55 @@ test('every exposed channel, synth, pad, sampler, MIDI and insert lane can round
     take.view.tracks.map((t) => t.mix.curves),
   );
 });
+
+test('the live overview preserves every column extreme, even after zoom, retracing and replacement of the tip', () => {
+  const t = newTrack('audio', 1);
+  const p = automationParameters(t, t.mix)[0];
+  const s = new AutomationStroke(p, [], 0, -7, 0);
+  const kept = [];
+  // Alternating steps prevent line thinning. Single-sample peaks must
+  // survive at both the coarse overview and sample-level zoom.
+  const all = [pt(0, -7)];
+  for (let i = 1; i <= 24000; i++) {
+    const value = i % 2 === 0 ? -12 - (i % 19) : -10 + (i % 17);
+    all.push(pt(i / 100, value));
+    s.move(i / 100, value);
+    if (i === 8200 || i === 21002) {
+      const a = s.trace();
+      kept.push({ a, plot: a.plot(0, 240, 5) });
+      s.move(i / 100, -42);
+      all.at(-1).value = -42;
+    }
+    if (i % 29 === 0) s.trace().plot(0, 240, 5);
+  }
+  const trace = s.trace();
+  const check = () => {
+    const plot = trace.plot(0, 240, 5);
+    const bins = new Map();
+    for (const point of all) {
+      const pixel = Math.floor(point.time * 5);
+      const values = bins.get(pixel) ?? [];
+      values.push(point.value);
+      bins.set(pixel, values);
+    }
+    assert.ok(plot.length <= bins.size * 4 + 1);
+    const visible = new Set(plot.map((pt) => Math.floor(pt.time * 5) + ' ' + pt.value));
+    for (const [bin, values] of bins)
+      for (const v of [values[0], Math.min(...values), Math.max(...values), values.at(-1)])
+        assert.ok(visible.has(bin + ' ' + v), bin + ' lost ' + v);
+    return plot;
+  };
+  const overview = check();
+  const zoom = trace.plot(12, 13, 2000);
+  assert.deepEqual(
+    zoom.filter((p) => p.time >= 12 && p.time < 13),
+    all.slice(1200, 1300),
+  );
+  assert.deepEqual(trace.plot(242, 250, 400), [all.at(-1)]);
+  for (const { a, plot } of kept.reverse()) assert.deepEqual(a.plot(0, 240, 5), plot);
+  assert.deepEqual(check(), overview);
+  const original = trace.plot(0, 240, 5);
+  for (let i = 24001; i <= 50200; i++) s.move(i / 100, i % 2 ? -12 : -19);
+  assert.ok(s.limited);
+  assert.deepEqual(trace.plot(0, 240, 5), original);
+});
