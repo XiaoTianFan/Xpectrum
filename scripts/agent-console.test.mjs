@@ -1,0 +1,368 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { distribution, wav } from './agent-fixtures.mjs';
+
+async function workspace(t) {
+  const { browser, requests, url } = await distribution(t);
+  const page = await browser.newPage({ viewport: { width: 1160, height: 860 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url + '/agent/');
+  assert.equal((await page.evaluate(() => xpectrum.ready)).offline, true);
+  await page.context().setOffline(true);
+  requests.length = 0;
+  const call = (name, params = {}) => page.evaluate(([name, args]) => xpectrum.call(name, args), [name, params]);
+  const fail = async (name, args, code = 'INVALID_ARGUMENT') => {
+    const error = await page.evaluate(
+      async ([name, args]) => {
+        try {
+          await xpectrum.call(name, args);
+          return null;
+        } catch (e) {
+          return { code: e.code, message: e.message };
+        }
+      },
+      [name, args],
+    );
+    assert.equal(error?.code, code, JSON.stringify(error));
+  };
+  const file = async () => call('open', { files: [{ name: 'test.wav', base64: wav().toString('base64') }] });
+  const ok = () => {
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+  };
+  return { page, call, fail, file, ok };
+}
+const edit = (operations, extra = {}) => ({ operations, ...extra });
+const apply = (...ops) => edit(ops, { mode: 'apply' });
+const add = (alias = 's', instrument = 'synth') => ({ op: 'add', kind: 'instrument', instrument, alias });
+const lane = (track, key, ...pairs) => ({
+  op: 'automation',
+  track,
+  key,
+  points: pairs.map(([time, value]) => ({ time, value })),
+});
+const stage = { op: 'channel', track: '#1', gain: -3 };
+test('local Console tools · atomic preview, routing, automation, media, review, undo and revision conflicts', async (t) => {
+  const { call, file, page, fail, ok } = await workspace(t);
+  const opened = await file();
+  const state = await call('console_state');
+  assert.equal(state.revision, opened.console.revision);
+  assert.equal(state.media.length, 1);
+  assert.equal(state.tracks[0].id, state.clips[0].track);
+  const track = state.tracks[0].id;
+  const rev = { ifConsoleRevision: state.revision };
+  const p = await call('console_parameters', { track });
+  assert.ok(p.controls.some((v) => v.key === 'fx.midHz'));
+  const req = edit(
+    [
+      { op: 'add', kind: 'bus', alias: 'sum' },
+      { op: 'add', kind: 'aux', alias: 'room' },
+      { ...stage, output: '@sum', sends: [{ to: '@room', gain: -90 }] },
+      lane(track, 'gain', [0, 0], [0.9, 0], [1, -6]),
+      {
+        op: 'parameters',
+        track: '@sum',
+        values: [
+          { key: 'fx.bassShape', value: 'Bell' },
+          { key: 'fx.compressorOn', value: false },
+        ],
+      },
+    ],
+    rev,
+  );
+  const a = await call('console_edit', req);
+  assert.equal(a.applied, false);
+  const preview = { previewId: a.previewId };
+  assert.equal((await call('console_state')).tracks.length, 2);
+  const pending = await call('console_state', preview);
+  assert.equal(pending.tracks.length, 4);
+  assert.equal(pending.tracks[0].output, a.aliases.sum);
+  assert.equal((await call('console_parameters', { ...preview, track, key: 'gain', at: 1.2 })).controls[0].current, -9);
+  const range = { start: 1.2, end: 1.85 };
+  const levels = (args = {}) => call('console_render', { range, kind: 'levels', ...args });
+  const before = await levels(),
+    after = await levels(preview);
+  assert.ok(Math.abs(before.samplePeakDbfs - after.samplePeakDbfs - 9) < 0.01);
+  const png = await call('console_render', { kind: 'spectrogram', ...preview, range });
+  assert.equal(Buffer.from(png.base64, 'base64').readUInt32BE(0), 0x89504e47);
+  assert.equal(png.start, range.start);
+  const wave = await call('console_render', { kind: 'waveform', ...preview, range, inline: false });
+  assert.equal(wave.resource.mimeType, 'image/png');
+  for (const kind of ['audio', 'waveform']) {
+    const result = await page.evaluate(
+      async (args) =>
+        (
+          await xpectrum.rpc({
+            id: 57,
+            jsonrpc: '2.0',
+            method: 'tools/call',
+            params: { name: 'xpectrum_console_render', arguments: args },
+          })
+        ).result,
+      { kind, ...preview, range },
+    );
+    assert.equal(result.content[1].type, kind === 'audio' ? 'audio' : 'image');
+    assert.ok(!('base64' in result.structuredContent));
+  }
+  const reject = (ops) => fail('console_edit', edit(ops, preview));
+  await reject([stage, { op: 'channel', track: '@room', output: '@room' }]);
+  await reject([stage, lane(track, 'mute', [0, 0.6])]);
+  await reject([stage, lane(track, 'fx.enabled', [0, 'bad'])]);
+  await reject([stage, lane(track, 'gain', [0, 0], [0, 0])]);
+  await reject([stage, { op: 'parameters', track, values: [{ key: '__proto__', value: true }] }]);
+  assert.equal((await call('console_state', preview)).tracks[0].gain, -3);
+  const result = await call('console_review', { ...preview, action: 'apply', ...rev });
+  assert.notEqual(result.revision, state.revision);
+  await fail('console_state', preview, 'STALE_PREVIEW');
+  await fail('console_edit', edit([stage], rev), 'STALE_REVISION');
+  assert.ok(Math.abs((await levels()).samplePeakDbfs - after.samplePeakDbfs) < 0.001);
+  await call('console_history', { action: 'undo' });
+  assert.equal((await call('console_state')).tracks.length, 2);
+  await call('console_history', { action: 'redo' });
+  const mode = (mode, extra = {}) => ({ op: 'automation', track, key: 'gain', mode, ...extra });
+  await call('console_edit', apply(mode('disable')));
+  const read = () => call('console_parameters', { track, key: 'gain', at: 1.2 });
+  assert.equal((await read()).controls[0].automation, 'disabled');
+  assert.ok(Math.abs((await levels()).samplePeakDbfs - before.samplePeakDbfs + 3) < 0.01);
+  await call(
+    'console_edit',
+    apply(
+      mode('resume'),
+      mode('merge', { points: [{ time: 1.2, value: -2 }] }),
+      mode('shift', { range: { start: 1, end: 1.1 }, amount: 1, seconds: 0.01 }),
+    ),
+  );
+  assert.equal((await read()).points[2].value, -5);
+  await call('console_edit', apply(mode('erase', { range: { start: 0.5, end: 1.14 } })));
+  assert.deepEqual((await read()).points, [
+    { time: 0, value: 0 },
+    { time: 1.2, value: -2 },
+  ]);
+  await call('console_edit', apply(mode('clear')));
+  assert.equal((await read()).points.length, 0);
+  const draft = await call('console_edit', edit([stage]));
+  await call('console_edit', apply({ op: 'channel', track, gain: 0 }));
+  await fail('console_review', { previewId: draft.previewId, action: 'apply' }, 'STALE_PREVIEW');
+  const out = await call('console_export', {
+    range,
+    level: 'true',
+    levelDb: -3,
+    channel: 'mid',
+    depth: 16,
+    dither: 'triangular',
+  });
+  assert.equal(out.outputChannels, 1);
+  assert.equal(out.resource.size, Math.round((range.end - range.start) * 48000) * 2 + 44);
+  const focus = await call('console_view', { track, pane: 'inserts', lane: 'fx.bassHz' });
+  assert.equal(focus.focus.lane, 'fx.bassHz');
+  assert.equal(focus.focus.trackMode, 'automation');
+  const seek = await call('console_transport', { action: 'seek', at: 1.25 });
+  assert.equal(seek.transport.seconds, 1.25);
+  const printed = await call('console_print');
+  assert.equal(printed.source, (await call('state')).activeTrack);
+  assert.equal((await call('console_print')).reused, true);
+  ok();
+});
+
+test('MIDI, instruments, performed output, discrete choices, sessions and MIDI roundtrip', async (t) => {
+  const { call, fail, file, page, ok } = await workspace(t);
+  const opened = await file();
+  const state = await call('console_state');
+  const source = opened.tracks[0].id;
+  const clip = state.clips[0].id;
+  const presets = await call('console_presets');
+  assert.ok(presets.synth.length > 16 && presets.sequence.presets.kit);
+  const seq = { op: 'device', track: '@pads', device: 'sequence', preset: 'kit' };
+  const p = await call(
+    'console_edit',
+    edit([
+      add('keys'),
+      add('pads', 'sampler'),
+      add('bass'),
+      {
+        op: 'parameters',
+        track: '@keys',
+        values: [
+          { key: 'synth.a', value: 'sine' },
+          { key: 'synth.polyphony', value: 5 },
+        ],
+      },
+      {
+        op: 'notes',
+        mode: 'append',
+        track: '@keys',
+        notes: [
+          { start: 0.23, pitch: 64, duration: 0.33 },
+          { start: 0.75, pitch: 67, duration: 0.13 },
+        ],
+      },
+      { op: 'notes', mode: 'quantize', track: '@keys', division: 2 },
+      { op: 'notes', mode: 'transpose', track: '@keys', range: { start: 0, end: 0.5 }, semitones: -2 },
+      lane('@keys', 'synth.cutoff', [0, 550], [1, 8000]),
+      lane('@keys', 'synth.a', [0, 'sine'], [0.5, 'triangle']),
+      lane('@keys', 'midi.recorded', [0, true], [0.7, false]),
+      { op: 'device', track: '@keys', device: 'progression', count: 4, progression: { seed: 91, repeats: 1 } },
+      lane('@keys', 'midi.progression.strum', [0, -25], [4, 15]),
+      { op: 'device', track: '@bass', device: 'sparks', guide: '@keys', sparks: { part: 'bass', seed: 99 } },
+      lane('@bass', 'midi.melody.syncopation', [0, 5], [5, 75]),
+      {
+        op: 'sample',
+        track: '@pads',
+        clip,
+        range: { start: 0.5, end: 1.5 },
+        mode: 'slices',
+        slice: { method: 'equal', count: 8 },
+      },
+      seq,
+      lane('@pads', 'midi.sequence.swing', [0, 20], [1, 30]),
+      lane('@pads', 'sampler.pad.1.gain', [0, -10], [1, -2]),
+      { op: 'parameters', track: '@pads', values: [{ key: 'sampler.pad.1.reverse', value: true }] },
+    ]),
+  );
+  const prev = { previewId: p.previewId };
+  const recorded = await call('console_notes', { ...prev, track: '@keys' });
+  assert.equal(recorded.notes[0].start, 0.25);
+  assert.equal(recorded.notes[0].pitch, 62);
+  const output = await call('console_notes', { ...prev, track: '@keys', performed: true });
+  assert.ok(output.total >= 12);
+  const performed = await call('console_notes', { ...prev, track: '@bass', performed: true });
+  assert.ok(performed.total > 0);
+  const control = (key, track = '@keys') => call('console_parameters', { ...prev, track, key, at: 1 });
+  assert.equal((await control('synth.a')).controls[0].display, 'triangle');
+  assert.equal((await control('sampler.pad.1.gain', '@pads')).controls[0].current, -2);
+  await fail(
+    'console_edit',
+    edit([{ op: 'parameters', track: '@keys', values: [{ key: 'synth.cutoff', value: 1750 }] }], prev),
+  );
+  const next = await call(
+    'console_edit',
+    edit(
+      [
+        { op: 'parameters', track: '@keys', values: [{ key: 'synth.cutoff', value: 1750 }], bypassAutomation: true },
+        { op: 'parameters', track: '@pads', values: [{ key: 'midi.sequence.variation', value: 80 }] },
+        { op: 'device', track: '@pads', device: 'sequence', newSeed: true },
+        { op: 'notes', track: '@bass', mode: 'print', alias: 'printed' },
+      ],
+      prev,
+    ),
+  );
+  await fail('console_state', prev, 'STALE_PREVIEW');
+  const proposal = { previewId: next.previewId };
+  const current = await call('console_state', { ...proposal, track: '@pads' });
+  const pads = current.tracks.find((t) => t.id === p.aliases.pads);
+  assert.ok(pads.settings.patch.slices[0].reverse);
+  assert.equal(pads.settings.patch.slices.length, 8);
+  assert.ok(!JSON.stringify(current).includes('planes'));
+  const levels = await call('console_render', { ...proposal, track: '@printed', kind: 'levels' });
+  assert.ok(levels.samplePeakDbfs !== null);
+  const mid = await call('console_export', { ...proposal, format: 'mid', track: '@keys' });
+  assert.equal(mid.notes, output.total);
+  const packed = await call('console_export', { ...proposal, format: 'xpectrum' });
+  const midi = await call('read', { id: mid.resource.id });
+  assert.equal(Buffer.from(midi.base64, 'base64').toString('ascii', 0, 4), 'MThd');
+  assert.equal((await call('console_state')).tracks.length, 2);
+  await call('console_review', { ...proposal, action: 'apply' });
+  const key = p.aliases.keys;
+  assert.equal(
+    (await call('console_parameters', { track: key, key: 'synth.cutoff' })).controls[0].automation,
+    'disabled',
+  );
+  await call(
+    'console_edit',
+    apply({
+      op: 'sample',
+      track: p.aliases.pads,
+      pieces: [
+        { clip, range: { start: 0.5, end: 0.75 } },
+        { source, range: { start: 0.8, end: 1.2 } },
+      ],
+      roots: 'step',
+    }),
+  );
+  assert.equal(
+    (await call('console_state', { track: p.aliases.pads })).tracks.find((t) => t.id === p.aliases.pads).settings.patch
+      .slices.length,
+    2,
+  );
+  await call('open', { files: [{ name: 'out.mid', base64: midi.base64 }] });
+  assert.equal((await call('console_state')).tracks.find((t) => t.name === 'out').notes, mid.notes);
+  const bytes = await call('read', { id: packed.resource.id, length: 3 * 1024 * 1024 });
+  assert.ok(bytes.done);
+  const input = { files: [{ name: 'roundtrip.xpectrum', base64: bytes.base64 }] };
+  await fail('open', input);
+  await page.reload();
+  await page.evaluate(() => xpectrum.ready);
+  await call('open', input);
+  const restored = await call('console_state', { track: key });
+  assert.equal(restored.tracks.length, current.tracks.length);
+  assert.deepEqual(restored.tracks.find((t) => t.id === key).disabledLanes, ['synth.cutoff']);
+  assert.deepEqual(
+    (await call('console_notes', { track: key, performed: true })).notes.map((n) => n.pitch),
+    output.notes.map((n) => n.pitch),
+  );
+  ok();
+});
+test('Console timeline uses the same clip, region, stretch and marker semantics offline', async (t) => {
+  const { call, file, fail, ok } = await workspace(t);
+  await file();
+  const {
+    clips: [clip],
+  } = await call('console_state');
+  const changes = await call(
+    'console_edit',
+    apply(
+      { op: 'project', bpm: 132, range: { start: 0.08, end: 0.38 }, loop: true },
+      { op: 'add', kind: 'audio', alias: 'copy' },
+      {
+        op: 'clip',
+        track: '@copy',
+        source: clip.source,
+        alias: 'x',
+        start: 1,
+        offset: 0.25,
+        length: 1.5,
+        gain: -2,
+        fadeIn: 0.02,
+      },
+      { op: 'cut', clip: '@x', splitAt: 2, alias: 'right' },
+      { op: 'stretch', clip: '@right', percent: 200 },
+      { op: 'marker', name: 'cut', time: 2 },
+      {
+        op: 'region',
+        action: 'copy',
+        tracks: [clip.track],
+        range: { start: 0, end: 0.5 },
+        destination: '@copy',
+        at: 4,
+      },
+      { op: 'move', track: '@copy', near: clip.track },
+    ),
+  );
+  const s = await call('console_state');
+  assert.equal(s.tracks[0].id, changes.aliases.copy);
+  assert.equal(s.clips.length, 4);
+  assert.equal(s.clips.find((x) => x.id === changes.aliases.right).duration, 1);
+  assert.equal(s.timeline.markers[0].time, 2);
+  assert.equal(s.timeline.loop, true);
+  await fail(
+    'console_edit',
+    apply({
+      op: 'stretch',
+      clip: clip.id,
+      pins: [
+        { x: 0, y: 1 },
+        { x: 1, y: 0 },
+      ],
+    }),
+  );
+  await call(
+    'console_edit',
+    apply(
+      { op: 'region', action: 'delete', tracks: [changes.aliases.copy], range: { start: 4, end: 5 } },
+      { op: 'marker', remove: s.timeline.markers[0].id },
+    ),
+  );
+  assert.equal((await call('console_state')).clips.length, 3);
+  ok();
+});

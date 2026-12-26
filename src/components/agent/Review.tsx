@@ -1,6 +1,7 @@
 import { connectHardware, createOutput, resumeOutput } from '../../lib/console/devices';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Square, Play } from 'lucide-react';
+import { stopConsole, transport, useTransport } from '../../lib/console/transport';
 import { resolve } from '../../agent/session';
 import { record, type ReviewInfo } from '../../agent/linkState';
 import { amplitude } from '../../lib/playbackGain';
@@ -12,7 +13,10 @@ type Choice = 'Original' | 'Preview';
 
 // Bounded, human-initiated local audition. No media passes to the agent,
 // no full-track copy, and no interference with its resource handles.
-export default function Review({ review }: { review: ReviewInfo }) {
+let stopOther: () => void;
+export default function Review({ review, changes }: { review: ReviewInfo; changes?: string[] }) {
+  const pending = useRef<AbortController>(null);
+  const [loading, setLoading] = useState<Choice>();
   const context = useRef<AudioContext>(null);
   const player = useRef<{ node: AudioBufferSourceNode; fader: GainNode; origin: number }>(null);
   const [playing, setPlaying] = useState<Choice | null>(null);
@@ -33,15 +37,27 @@ export default function Review({ review }: { review: ReviewInfo }) {
     last.fader.gain.linearRampToValueAtTime(0, now + 0.008);
     last.node.stop(now + 0.008);
   }
+  const cancel = useCallback(() => {
+    pending.current?.abort();
+    pending.current = null;
+    setLoading(undefined);
+    release();
+    setPlaying(null);
+  }, []);
   useEffect(() => {
+    const detach = useTransport.subscribe((now, last) => {
+      if (now.phase !== last.phase && ['playing', 'checking', 'recording'].includes(now.phase)) cancel();
+    });
     const off = useAppStore.subscribe((s, prev) => {
       if (s.isPlaying && !prev.isPlaying) {
-        release();
-        setPlaying(null);
+        cancel();
       }
     });
     return () => {
       off();
+      detach();
+      if (stopOther === cancel) stopOther = undefined;
+      pending.current?.abort();
       release();
       void context.current?.close();
       context.current = null;
@@ -49,24 +65,36 @@ export default function Review({ review }: { review: ReviewInfo }) {
   }, []);
   const audition = async (choice: Choice) => {
     setError('');
-    if (choice === playing) {
-      release();
-      setPlaying(null);
+    if (stopOther !== cancel) stopOther?.();
+    stopOther = cancel;
+    if (choice === playing || choice === loading) {
+      cancel();
       return;
     }
+    const controller = new AbortController();
+    const { signal } = controller;
+    pending.current?.abort();
+    pending.current = controller;
+    setLoading(choice);
     try {
       const s = useAppStore.getState();
       if (s.isPlaying) s.setIsPlaying(false);
-      const { audio } = resolve({
-        version: choice === 'Original' ? 'current' : 'preview',
-        previewId: choice === 'Preview' ? review.id : undefined,
-      });
-      const pcm = audio.audioBuffer;
-      const first = Math.floor(start * pcm.sampleRate);
-      const count = Math.min(Math.ceil(span * pcm.sampleRate), pcm.length - first);
-      if (count <= 0) throw Error('This take ends before the chosen excerpt.');
+      if (transport().phase === 'playing' || transport().phase === 'preparing') stopConsole();
       const ctx = (context.current ??= createOutput());
       await resumeOutput(ctx);
+      signal.throwIfAborted();
+      const pcm = changes
+        ? await (
+            await import('../../agent/console/render')
+          ).reviewPcm(review.id, choice === 'Preview', start, span, signal)
+        : resolve({
+            version: choice === 'Original' ? 'current' : 'preview',
+            previewId: choice === 'Preview' ? review.id : undefined,
+          }).audio.audioBuffer;
+      signal.throwIfAborted();
+      const first = changes ? 0 : Math.floor(start * pcm.sampleRate);
+      const count = Math.min(Math.ceil(span * pcm.sampleRate), pcm.length - first);
+      if (count <= 0) throw Error('This take ends before the chosen excerpt.');
       const buffer = ctx.createBuffer(pcm.numberOfChannels, count, pcm.sampleRate);
       for (let c = 0; c < pcm.numberOfChannels; c++) pcm.copyTo(buffer.getChannelData(c), 0, c, first, count);
       const node = ctx.createBufferSource(),
@@ -79,7 +107,7 @@ export default function Review({ review }: { review: ReviewInfo }) {
       release();
       const end = now + buffer.duration - offset;
       const fade = Math.min(0.008, (end - now) / 2);
-      const gain = amplitude(playbackDb(s));
+      const gain = amplitude(changes ? transport().volume : playbackDb(s));
       fader.gain.setValueAtTime(0, now);
       fader.gain.linearRampToValueAtTime(gain, now + fade);
       fader.gain.setValueAtTime(gain, end - fade);
@@ -94,14 +122,19 @@ export default function Review({ review }: { review: ReviewInfo }) {
       player.current = { node, fader, origin: now - offset };
       setPlaying(choice);
     } catch (e) {
+      if (signal.aborted) return;
       release();
       setError(e.message);
       setPlaying(null);
+    } finally {
+      if (pending.current === controller) {
+        pending.current = null;
+        setLoading(undefined);
+      }
     }
   };
   const decide = async (action: 'Apply' | 'Keep copy' | 'Discard') => {
-    release();
-    setPlaying(null);
+    cancel();
     setSaving(true);
     setError('');
     try {
@@ -109,10 +142,16 @@ export default function Review({ review }: { review: ReviewInfo }) {
         action === 'Keep copy'
           ? (name ?? 'Track').replace(/[\\/\x00-\x1f]/g, '-').slice(0, 80) + ' · ' + review.label
           : undefined;
-      await window.xpectrum.call(action === 'Discard' ? 'discard' : 'apply', {
-        previewId: review.id,
-        ...(copyName ? { copyName } : {}),
-      });
+      if (changes)
+        await window.xpectrum.call('console_review', {
+          action: action === 'Apply' ? 'apply' : 'discard',
+          previewId: review.id,
+        });
+      else
+        await window.xpectrum.call(action === 'Discard' ? 'discard' : 'apply', {
+          previewId: review.id,
+          ...(copyName ? { copyName } : {}),
+        });
       record('You · ' + action);
     } catch (e) {
       setError(e.message);
@@ -121,14 +160,27 @@ export default function Review({ review }: { review: ReviewInfo }) {
     }
   };
   return (
-    <section className="agent-review" aria-label="Review proposed edit">
+    <section className="agent-review" aria-label={changes ? 'Review Console changes' : 'Review proposed edit'}>
       <div className="agent-line">
         <strong>{review.label}</strong>
         <small>
           {formatTime(start)} – {formatTime(Math.min(start + span, limit))}
         </small>
       </div>
-      <p title={name}>{name}</p>
+      {changes ? (
+        <>
+          <small>
+            Console · {changes.length} {changes.length === 1 ? 'change' : 'changes'} · One undo step
+          </small>
+          <ol className="agent-changes">
+            {changes.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ol>
+        </>
+      ) : (
+        <p title={name}>{name}</p>
+      )}
       {limit > span && (
         <input
           type="range"
@@ -138,8 +190,7 @@ export default function Review({ review }: { review: ReviewInfo }) {
           step={0.05}
           value={start}
           onChange={(e) => {
-            release();
-            setPlaying(null);
+            cancel();
             setStart(+e.target.value);
           }}
         />
@@ -149,25 +200,27 @@ export default function Review({ review }: { review: ReviewInfo }) {
           <button
             key={choice}
             aria-pressed={playing === choice}
-            disabled={start >= (choice === 'Original' ? review.sourceLength : review.duration)}
+            disabled={saving || start >= (choice === 'Original' ? review.sourceLength : review.duration)}
             onClick={() => audition(choice)}
           >
             {playing === choice ? <Square size={13} fill="currentColor" /> : <Play size={15} />}
-            {choice}
+            {loading === choice ? 'Stop render' : choice}
           </button>
         ))}
       </div>
       <div className="agent-decisions">
-        {(['Discard', 'Keep copy', 'Apply'] as const).map((a) => (
-          <button
-            key={a}
-            disabled={saving}
-            className={a === 'Apply' ? 'agent-primary' : 'agent-secondary'}
-            onClick={() => decide(a)}
-          >
-            {a}
-          </button>
-        ))}
+        {(['Discard', 'Keep copy', 'Apply'] as const)
+          .filter((a) => !changes || a !== 'Keep copy')
+          .map((a) => (
+            <button
+              key={a}
+              disabled={saving || !!loading}
+              className={a === 'Apply' ? 'agent-primary' : 'agent-secondary'}
+              onClick={() => decide(a)}
+            >
+              {a}
+            </button>
+          ))}
       </div>
       {error && <p role="alert">{error}</p>}
     </section>

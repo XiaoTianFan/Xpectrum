@@ -206,7 +206,7 @@ export function createClient({ editor, contract, link, dir }) {
   async function save(id, name, signal) {
     check(dir, 'Grant an output directory with --output-dir.');
     const item = await resource(id);
-    const ext = typeof name === 'string' && name.match(/\.(wav|aiff?|mp3|mp4|mov|webm|png|csv|json)$/i)?.[0];
+    const ext = typeof name === 'string' && name.match(/\.(wav|aiff?|mp3|mp4|mov|webm|png|csv|json|mid|xpectrum)$/i)?.[0];
     check(
       ext &&
         name.length <= 180 &&

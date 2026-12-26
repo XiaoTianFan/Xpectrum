@@ -24,7 +24,20 @@ import { features, analyze, measure, meters } from './readings';
 import { match, fingerprint } from './matching';
 import { read, release } from './resources';
 
+const consoleTools = () => import('./console/commands');
 const commands: { [N in Name]: (args: Args<N>, job: Job) => object | Promise<object> } = {
+  console_state: async (a) => (await consoleTools()).state(a),
+  console_presets: async () => (await consoleTools()).presets(),
+  console_parameters: async (a) => (await consoleTools()).parameters(a),
+  console_notes: async (a) => (await consoleTools()).notes(a),
+  console_edit: async (a, j) => (await consoleTools()).edit(a, j),
+  console_review: async (a, j) => (await consoleTools()).review(a, j),
+  console_history: async (a) => (await consoleTools()).undo(a),
+  console_view: async (a) => (await consoleTools()).view(a),
+  console_transport: async (a, j) => (await consoleTools()).control(a, j),
+  console_render: async (a, j) => (await consoleTools()).audition(a, j),
+  console_export: async (a, j) => (await consoleTools()).output(a, j),
+  console_print: async (a, j) => (await consoleTools()).print(a, j),
   state: (args) => state(args.points, true),
   open: importBytes,
   focus: (args) => focus(args.track),
@@ -58,7 +71,19 @@ const commands: { [N in Name]: (args: Args<N>, job: Job) => object | Promise<obj
   release: (args) => release(args.id),
   cancel: (args) => cancel(args.jobId),
 };
-const lightweight = new Set<Name>(['state', 'features', 'effects', 'profiles', 'read', 'release', 'cancel']);
+const lightweight = new Set<Name>([
+  'state',
+  'console_state',
+  'console_parameters',
+  'console_presets',
+  'console_notes',
+  'features',
+  'effects',
+  'profiles',
+  'read',
+  'release',
+  'cancel',
+]);
 
 // All protocols return detached JSON. An agent cannot mutate a live store,
 // a metering buffer, a preset, or an undo entry through a result reference.

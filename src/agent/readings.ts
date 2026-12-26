@@ -97,6 +97,9 @@ export async function analyze(args: Args<'analyze'>, job: Job) {
 export async function measure(args: Args<'measure'>, job: Job) {
   const { audio, info } = resolve(args);
   const pcm = audio.audioBuffer;
+  return { ...info, ...(await measurePcm(pcm, args, job)) };
+}
+export async function measurePcm(pcm: PcmAudio, args: { start: number; end?: number }, job: Job, offset = 0) {
   const { first, last, count, start, end } = interval(pcm, args);
   const scan = levelScan(pcm.sampleRate);
   const channels = pcm.planes.map(() => ({
@@ -136,9 +139,8 @@ export async function measure(args: Args<'measure'>, job: Job) {
   if (first === 0 && last === pcm.length) trackLevels.set(pcm, reading);
   const denom = channels.length > 1 ? Math.sqrt(channels[0].energy * channels[1].energy) : 0;
   return {
-    ...info,
-    start,
-    end,
+    start: start + offset,
+    end: end + offset,
     integratedLufs: reading.lufs,
     samplePeakDbfs: reading.peakDb,
     truePeakDbtp: Math.max(...channels.map((c) => c.tp)),

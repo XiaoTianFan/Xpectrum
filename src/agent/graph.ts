@@ -1,3 +1,4 @@
+import type { PcmAudio } from '../lib/dsp/pcm';
 import type { SelectionArea } from '../store';
 import { frequencyToNormalized, normalizedToFrequency } from '../lib/spectrogramView';
 import type { Args } from './catalog';
@@ -140,7 +141,42 @@ function drawSpectrum(ctx: Ctx, values: Float32Array, width: number, height: num
 export async function graph(args: Args<'graph'>, job: Job) {
   const target = resolve(args);
   const { audio, info } = target;
-  const pcm = audio.audioBuffer;
+  const graph = await graphPcm(
+    audio.audioBuffer,
+    args,
+    job,
+    target.item.label,
+    info.version,
+    0,
+    info.operation,
+    args.selections ? targetRegions(target) : [],
+  );
+  return { ...info, ...graph };
+}
+export async function graphPcm(
+  pcm: PcmAudio,
+  args: Pick<
+    Args<'graph'>,
+    | 'view'
+    | 'channel'
+    | 'width'
+    | 'height'
+    | 'scale'
+    | 'low'
+    | 'high'
+    | 'peakDb'
+    | 'floorDb'
+    | 'inline'
+    | 'start'
+    | 'end'
+  >,
+  job: Job,
+  label: string,
+  version: string,
+  offset = 0,
+  operation?: string,
+  shown: SelectionArea[] = [],
+) {
   const range = interval(pcm, args);
   const { view, width, height, scale, channel, low, high = pcm.sampleRate / 2, peakDb, floorDb } = args;
   check(low < high && high <= pcm.sampleRate / 2, 'Choose a frequency band within 0 Hz and Nyquist.');
@@ -162,7 +198,6 @@ export async function graph(args: Args<'graph'>, job: Job) {
   const rowHeight = Math.floor((height - 60 - gap * (count - 1)) / count);
   const times = ticks(range.start, range.end, w);
   const xTime = (sec: number) => ((sec - range.start) / (range.end - range.start)) * w;
-  const shown = args.selections ? targetRegions(target) : [];
   const peaks = view === 'spectrogram' ? null : await waveform(pcm, range, channel, w, job);
   ctx.fillStyle = paper;
   ctx.fillRect(0, 0, width, height);
@@ -173,10 +208,10 @@ export async function graph(args: Args<'graph'>, job: Job) {
   ctx.font = '12px system-ui, sans-serif';
   ctx.fillStyle = ink;
   const title =
-    target.item.label +
+    label.slice(0, 32) +
     '  ·  ' +
-    info.version +
-    (width >= 620 && info.operation ? ' / ' + info.operation : '') +
+    version +
+    (width >= 620 && operation ? ' / ' + operation : '') +
     '  ·  ' +
     pcm.sampleRate / 1000 +
     ' kHz';
@@ -186,7 +221,7 @@ export async function graph(args: Args<'graph'>, job: Job) {
     if (view === 'waveform') ctx.fillText('Amplitude  ±' + Number(amp.toFixed(2)), width - 16, 16);
     else legend(ctx, width - 16, scale, floorDb, peakDb);
   }
-  const xAt = (v: number) => xTime(v * audio.duration);
+  const xAt = (v: number) => xTime(v * pcm.duration);
   const yAt = (v: number) =>
     ((frequencyToNormalized(normalizedToFrequency(v, pcm.sampleRate), pcm.sampleRate, scale) - top) / (bottom - top)) *
     rowHeight;
@@ -207,7 +242,7 @@ export async function graph(args: Args<'graph'>, job: Job) {
         line(ctx, 0, rowHeight / 2, w, rowHeight / 2, '#a79690');
         drawWave(ctx, peaks[c].min, peaks[c].max, amp, rowHeight);
       } else {
-        const values = await spectrogram(audio, range, channel, index, w, rowHeight, hz, job);
+        const values = await spectrogram(pcm, range, channel, index, w, rowHeight, hz, job);
         drawSpectrum(ctx, values, w, rowHeight, floorDb, peakDb);
       }
       for (const t of times.slice(1, -1)) {
@@ -249,7 +284,7 @@ export async function graph(args: Args<'graph'>, job: Job) {
   const digits = Math.max(2, Math.min(6, Math.ceil(-Math.log10((range.end - range.start) / times.length)) + 2));
   for (const [index, time] of times.entries()) {
     ctx.textAlign = index === 0 ? 'left' : index === times.length - 1 ? 'right' : 'center';
-    ctx.fillText(Number(time.toFixed(digits)) + ' s', left + xTime(time), height - 13, 94);
+    ctx.fillText(Number((time + offset).toFixed(digits)) + ' s', left + xTime(time), height - 13, 94);
   }
   job.signal.throwIfAborted();
   const blob = await new Promise<Blob>((resolve, reject) =>
@@ -257,15 +292,14 @@ export async function graph(args: Args<'graph'>, job: Job) {
   );
   canvas.width = canvas.height = 0;
   return {
-    ...info,
-    start: range.start,
-    end: range.end,
+    start: offset + range.start,
+    end: offset + range.end,
     width,
     height,
     view,
     channel,
     peakDb,
     ...(view !== 'waveform' && { low, high, scale, floorDb, fftSize: WINDOW_SIZE }),
-    ...(await media(blob, info.version + '-' + view + '.png', args.inline, job.signal)),
+    ...(await media(blob, version + '-' + view + '.png', args.inline, job.signal)),
   };
 }

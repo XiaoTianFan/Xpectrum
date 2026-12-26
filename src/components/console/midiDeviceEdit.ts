@@ -2,15 +2,13 @@ import { omitLanes } from '../../lib/console/midiLanes';
 import { slicePattern, phraseDefault } from '../../lib/console/slicePhrase';
 import { isKit } from '../../lib/console/instrument';
 import { change, commit, session, setSession } from '../../lib/console/session';
-import { addTrack, changeTrack, newTrack, type Track } from '../../lib/console/model';
-import { asPart, generateSparks } from '../../lib/console/sparks';
-import { expressionLimit, noteLimit, noteSummary } from '../../lib/console/instrument';
+import { type Track } from '../../lib/console/model';
+import { asPart } from '../../lib/console/sparks';
+import { compose, printLimitFor, printPerformanceTo } from '../../lib/console/midiEditing';
 import {
   chordDefault,
   melodyDefault,
   midiDefault,
-  performedNotes,
-  sequenceNotes,
   starterSequence,
   type Melody,
   type MidiDevices,
@@ -28,18 +26,6 @@ export const titles: Record<Unit, string> = {
 };
 export { scaleTitles, chordTitles } from '../../lib/console/midiLanes';
 export const newSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
-
-function compose(m: Melody, track: Track) {
-  const { bpm, beats } = session().project;
-  const seq = track.midiDevices?.sequence;
-  const prompt =
-    m.prompt === 'sequence' && seq
-      ? sequenceNotes({ ...seq, repeats: 1 }, bpm)
-      : m.prompt === 'recorded'
-        ? track.instrument.notes
-        : [];
-  return generateSparks(m, bpm, beats, prompt);
-}
 
 export function updateDevices(track: Track, patch: Partial<MidiDevices>, name: string, gesture?: string) {
   const live = session().project.tracks.find((t) => t.id === track.id);
@@ -78,6 +64,7 @@ export function insertDevice(track: Track, unit: Unit) {
     patch.melody = compose(
       isKit(track.instrument) || track.instrument.sampler?.mode === 'slices' ? asPart(m, 'percussion') : m,
       track,
+      session().project,
     );
   }
   updateDevices(track, patch, 'Add ' + titles[unit]);
@@ -104,7 +91,7 @@ export function editDevice<K extends Unit>(
     updateDevices(live, { sequence: updated }, 'Vary step sequence', gesture ? unit + ':' + gesture : undefined);
     return;
   }
-  const value = unit === 'melody' && generate ? compose(next as Melody, live) : next;
+  const value = unit === 'melody' && generate ? compose(next as Melody, live, session().project) : next;
   updateDevices(
     live,
     { [unit]: value },
@@ -113,54 +100,17 @@ export function editDevice<K extends Unit>(
   );
 }
 
-export function printLimit(track: Track) {
-  const { project } = session();
-  const notes = performedNotes(track, project);
-  if (!notes.length) return 'No MIDI output';
-  if (project.tracks.length >= 512) return 'No free tracks';
-  if (notes.length > noteLimit || noteSummary(notes).expressions > expressionLimit)
-    return 'Reduce pattern length or repeats';
-  return '';
+export function printLimit(t: Track) {
+  return printLimitFor(t, session().project);
 }
-
-// A new playable track retains the sound, routing, and automation, while
-// the original inputs are still available to edit. The operation, including
-// handing any mute/solo automation to the new part, is one undo step.
 export function printPerformance(track: Track) {
-  const { project } = session();
   if (printLimit(track)) return;
-  const notes = performedNotes(track, project).map((n) => ({ ...n, id: crypto.randomUUID() }));
-  const base = newTrack('instrument', project.tracks.length, track.name.slice(0, 490) + ' · MIDI');
-  const destination: Track = {
-    ...base,
-    channels: track.channels,
-    mix: omitLanes(track.mix, 'midi.'),
-    output: track.output,
-    sends: track.sends,
-    solo: track.solo,
-    instrument: { ...track.instrument, notes },
-  };
-  let index = 2;
-  while (project.tracks.some((t) => t.name === destination.name)) destination.name = base.name + ' ' + index++;
-  commit('Print MIDI to new track', (p) =>
-    addTrack(
-      changeTrack(p, track.id, {
-        mute: true,
-        solo: false,
-        // An active mute curve takes precedence over the button. In that
-        // case the printed copy owns the original mute and solo curves.
-        ...((track.mix.curves.mute?.length || track.mix.curves.solo?.length) && {
-          mix: { ...track.mix, curves: { ...track.mix.curves, mute: [], solo: [] } },
-        }),
-      }),
-      destination,
-    ),
-  );
+  const { project, destination } = printPerformanceTo(track, session().project);
+  commit('Print MIDI to new track', () => project);
   setSession({ track: destination.id, selected: [], region: undefined });
   showPiano(destination.id);
   adjust({ reveal: destination.id });
 }
-
 export function changeProgression(
   track: Track,
   patch: Partial<Progression>,

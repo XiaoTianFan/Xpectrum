@@ -248,7 +248,7 @@ test('published entry, native tool registry, local fetch and workers run with no
     };
   }, media);
   assert.equal(report.version, '3.1.0');
-  assert.equal(report.count, 29);
+  assert.equal(report.count, 41);
   assert.equal(report.initial.tracks.length, 0);
   assert.equal(report.result.tracks.length, 1);
   assert.ok(report.bad >= 400 && report.invalid >= 400);
@@ -308,7 +308,7 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
     await window.registered;
     return window.toolManager.tools.size;
   });
-  assert.equal(n, 29);
+  assert.equal(n, 41);
   assert.ok(!requests.some((x) => x.endsWith('.bin') || x.includes('xpectrum-offline-')));
   const data = await page.evaluate(async (base64) => {
     const tools = window.toolManager.tools;

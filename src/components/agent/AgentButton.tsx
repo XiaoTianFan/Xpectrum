@@ -6,7 +6,8 @@ const Dialog = lazy(() => import('./AgentDialog'));
 
 export function AgentButton() {
   const [open, setOpen] = useState(false);
-  const { phase, task, review, error } = useSyncExternalStore(subscribe, snapshot);
+  const { phase, task, review: editor, consoleReview, error } = useSyncExternalStore(subscribe, snapshot);
+  const review = editor ?? consoleReview;
   const online = phase === 'connected';
   const label = review ? 'Review' : online ? 'Paired' : phase === 'idle' ? 'Agent' : 'Connecting';
   return (

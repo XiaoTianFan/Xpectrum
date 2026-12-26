@@ -39,7 +39,7 @@ const knots = (interval: boolean) =>
         (!interval || (ps[0]?.y === 0 && ps.at(-1)?.y === 1)) &&
         ps.every((p, i) => !i || (p.x > ps[i - 1].x && (!interval || p.y > ps[i - 1].y))),
     );
-const warp = z
+export const warp = z
   .object({
     kind: z.literal('stretch'),
     mode: z.enum(['interval', 'curve']),

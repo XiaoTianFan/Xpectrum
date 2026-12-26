@@ -78,3 +78,6 @@
 .agent-review p:not([role=alert]) {text-overflow:ellipsis;overflow:hidden;white-space:nowrap;margin-top:-4px}
 .agent-review input {width:100%;accent-color:var(--color-brand-blue)}
 .agent-review .agent-secondary {padding:0 4px}
+
+.agent-changes {display:block;margin:0;max-height:130px;overflow:auto;overscroll-behavior:contain;padding:0 5px 0 20px;list-style:decimal;font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
+.agent-changes li+li{margin-top:4px}

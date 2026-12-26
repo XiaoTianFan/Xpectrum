@@ -1,0 +1,260 @@
+import type { Args } from '../catalog';
+import { consoleCatalog } from './schema';
+import { check, runJob, type Job } from '../jobs';
+import { findTrack, guard, read, validRange, proposal } from './context';
+import { graphPcm } from '../graph';
+import { measurePcm } from '../readings';
+import { media, save } from '../resources';
+import { planMixdown } from '../../lib/console/mixdown';
+import { renderChannel } from '../../lib/console/prepare';
+import { encodePcmWav, exportName, exportRecording } from '../../lib/exportAudio';
+import { fileGain, measureMix } from '../../lib/export/mixLevels';
+import type { ExportOptions } from '../../lib/export/pcm';
+import { isKit } from '../../lib/console/instrument';
+import { writeMidi } from '../../lib/console/midiFile';
+import { archive } from '../../lib/console/project';
+import { session } from '../../lib/console/session';
+import { performedNotes } from '../../lib/console/midiDevices';
+import { sliceMidiNote } from '../../lib/console/instrument';
+import type { PcmAudio } from '../../lib/dsp/pcm';
+import type { Project, Library } from '../../lib/console/model';
+import { checkChannel } from '../media';
+type Read = Args<'console_render'>;
+type Save = Args<'console_export'>;
+
+// Small, weakly held cache shared by A/B listening, graphs and readings.
+// Never keep the source, an old project or a long bounce alive for the cache.
+type Entry = { project: WeakRef<Project>; library: WeakRef<Library>; key: string; audio: PcmAudio };
+const recent: Entry[] = [];
+function asserted(c: ReturnType<typeof read>, job: Job) {
+  job.signal.throwIfAborted();
+  guard(c.revision);
+  if (c.previewId) proposal(c.previewId);
+}
+async function render(a: Read | Save, job: Job) {
+  const c = read(a);
+  const { project, library } = c;
+  const track = findTrack(c, a.track);
+  const { rate, automation, ignoreMuteSolo } = a;
+  const video = 'format' in a && (a.format === 'mov' || a.format === 'mp4' || a.format === 'webm');
+  const lane = video ? project.videos?.find((v) => v.enabled) : undefined;
+  check(!video || lane, 'Enable one video lane before exporting a movie.');
+  const listen = 'kind' in a && a.kind === 'audio';
+  const scope = a.range ? validRange(a.range) : lane ? { start: lane.start, end: lane.start + lane.length } : undefined;
+  const settings = {
+    channel: track.id,
+    rate,
+    scope,
+    tail: a.tail ?? (scope ? 0 : project.tail),
+    automation,
+    ignoreMuteSolo,
+    video: lane,
+  };
+  let mix = planMixdown(project, library, settings);
+  if (listen && !scope && mix.duration > 10) mix = { ...mix, end: 10 * rate, duration: 10 };
+  check(!listen || mix.duration <= 30, 'Limit listening to 30 seconds including tails, or use console_export.');
+  const start = mix.first / rate,
+    end = mix.end / rate;
+  const key = JSON.stringify([
+    track.id,
+    rate,
+    automation,
+    ignoreMuteSolo,
+    mix.first,
+    mix.end,
+    mix.through,
+    settings.tail,
+  ]);
+  let audio = recent.find(
+    (x) => x.key === key && x.project.deref() === project && x.library.deref() === library,
+  )?.audio;
+  if (!audio) {
+    ({ audio } = await renderChannel(
+      mix.plan,
+      library,
+      track.id,
+      job.signal,
+      (p) => job.update(p * 0.65, 'Rendering ' + track.name),
+      { start, end },
+    ));
+    asserted(c, job);
+    if (globalThis.WeakRef && audio.length * audio.numberOfChannels <= 4_000_000) {
+      recent.unshift({ key, project: new WeakRef(project), library: new WeakRef(library), audio });
+      recent.length = Math.min(2, recent.length);
+    }
+  }
+  return {
+    c,
+    audio,
+    track,
+    picture: mix.picture,
+    info: {
+      revision: c.revision,
+      previewId: c.previewId,
+      track: track.id,
+      rate,
+      start,
+      end,
+      duration: audio.duration,
+      channels: audio.numberOfChannels,
+      frames: audio.length,
+    },
+  };
+}
+// The person reviewing a proposal hears the unquantized mix. No shared
+// resource is created and no agent permission is needed for local playback.
+export async function reviewPcm(id: string, proposed: boolean, start: number, span: number, signal: AbortSignal) {
+  return runJob('console_render', { signal }, async (job) => {
+    proposal(id);
+    const a = consoleCatalog.console_render.schema.parse({ previewId: proposed ? id : undefined });
+    const c = read(a);
+    const mix = planMixdown(c.project, c.library, {
+      channel: 'master',
+      rate: a.rate,
+      tail: c.project.tail,
+      automation: true,
+      ignoreMuteSolo: false,
+    });
+    const end = Math.min(start + span, mix.duration);
+    check(end > start, 'The chosen excerpt is past the end of this mix.');
+    const window = { start, end };
+    const p = await render({ ...a, range: window }, job);
+    proposal(id);
+    return p.audio;
+  });
+}
+export async function audition(a: Read, job: Job) {
+  const { audio, info, track } = await render(a, job);
+  const { signal } = job;
+  const { kind, inline } = a;
+  const next = { signal, update: (f: number) => job.update(0.65 + 0.35 * f, kind) };
+  const title = info.previewId ? 'preview' : 'current';
+  if (kind === 'audio') {
+    const blob = new Blob([encodePcmWav(audio, 16)], { type: 'audio/wav' });
+    return { ...info, kind, depth: 16, ...(await media(blob, title + '-console.wav', inline, signal)) };
+  }
+  if (kind === 'levels') return { ...info, kind, ...(await measurePcm(audio, { start: 0 }, next, info.start)) };
+  const plot = await graphPcm(
+    audio,
+    { ...a, view: kind, channel: 'source', start: 0 },
+    next,
+    track.name,
+    title,
+    info.start,
+  );
+  return { ...info, kind, ...plot };
+}
+
+export async function output(a: Save, job: Job) {
+  const c = read(a);
+  const { format, rate, depth = 24, bitrate = 256, channel, dither, level } = a;
+  const { signal } = job;
+  const { project: p, library, previewId, revision } = c;
+  const track = findTrack(c, a.track);
+  const name = a.name ?? (track.kind === 'master' ? session().title : track.name);
+  const base = exportName(name.replace(/\.(xpectrum|mid)$/i, ''), 'wav').slice(0, -4);
+  if (format === 'xpectrum') {
+    check(
+      track.kind === 'master' && !a.range && a.automation && !a.ignoreMuteSolo,
+      'Project files always contain the whole session.',
+    );
+    const blob = await archive(p, library, base, signal, (f) => job.update(f, 'Saving project'), a.template);
+    asserted(c, job);
+    return { revision, previewId, format, template: a.template, resource: save(blob, base + '.xpectrum') };
+  }
+  check(!a.template, 'Templates require xpectrum format.');
+  if (format === 'mid') {
+    check(track.instrument, 'Choose an instrument track to export MIDI.');
+    let notes = a.performed
+      ? performedNotes(a.automation ? track : { ...track, mix: { ...track.mix, curves: {} } }, p)
+      : track.instrument.notes;
+    if (a.range) {
+      const { start, end } = validRange(a.range);
+      notes = notes
+        .filter((n) => n.start < end && n.start + n.duration > start)
+        .map((n) => {
+          const event = sliceMidiNote(n, Math.max(start, n.start), Math.min(end, n.start + n.duration));
+          return { ...event, start: event.start - start };
+        });
+    }
+    const bytes = writeMidi(notes, p.bpm, p.beats, isKit(track.instrument));
+    return {
+      revision,
+      previewId,
+      format,
+      track: track.id,
+      notes: notes.length,
+      resource: save(new Blob([bytes], { type: 'audio/midi' }), base + '.mid'),
+    };
+  }
+  const compressed = format === 'mp3' || format === 'mp4' || format === 'webm';
+  const movie = format === 'mp4' || format === 'webm' || format === 'mov';
+  const rates =
+    format === 'mp3'
+      ? [32000, 44100, 48000]
+      : format === 'mp4'
+        ? [44100, 48000]
+        : format === 'webm'
+          ? [48000]
+          : undefined;
+  check(!rates || rates.includes(rate), 'Unsupported sample rate for ' + format + '.');
+  check(
+    compressed ? a.depth === undefined : a.bitrate === undefined,
+    'Choose depth for PCM or bitrate for compressed audio.',
+  );
+  check(dither === 'off' || (!compressed && depth !== 32), 'Dither requires 16-bit or 24-bit PCM.');
+  check(
+    level === 'off' ? a.levelDb === undefined : a.levelDb !== undefined && (level === 'gain' || a.levelDb <= 0),
+    'Specify levelDb for gain or peak normalization. Peak targets cannot exceed zero.',
+  );
+  const { audio, info, picture } = await render(a, job);
+  checkChannel(audio, channel);
+  check(
+    !(format === 'mp4' && bitrate > 256 && (channel !== 'source' || audio.numberOfChannels === 1)),
+    'Mono MP4 supports up to 256 kbps.',
+  );
+  const options: ExportOptions = {
+    scope: 'all',
+    format: movie ? 'wav' : format,
+    channel,
+    dither,
+    rate,
+    depth,
+    bitrate,
+  };
+  const peak =
+    level === 'sample' || level === 'true'
+      ? await measureMix(audio, options, level === 'true', signal, (f) =>
+          job.update(0.65 + 0.12 * f, 'Measuring peaks'),
+        )
+      : undefined;
+  const gain = fileGain({ mode: level, level: a.levelDb, reduceOnly: a.reduceOnly }, peak, options);
+  const stats = { saturated: 0 };
+  const progress = (pct: number) => job.update(0.77 + 0.0023 * pct, 'Encoding ' + format);
+  const blob = movie
+    ? await (
+        await import('../../lib/export/movie')
+      ).exportMovie(
+        picture,
+        audio,
+        [],
+        { ...options, gain, exactDuration: picture.trimmed },
+        format,
+        signal,
+        progress,
+        undefined,
+        stats,
+      )
+    : await exportRecording(audio, [], { ...options, gain }, signal, progress, stats);
+  asserted(c, job);
+  return {
+    ...info,
+    format,
+    channel,
+    outputChannels: channel === 'source' ? audio.numberOfChannels : 1,
+    ...(compressed ? { bitrate } : { depth, dither }),
+    gainDb: 20 * Math.log10(gain),
+    saturated: stats.saturated,
+    resource: save(blob, exportName(name, format)),
+  };
+}

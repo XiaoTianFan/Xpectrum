@@ -1,9 +1,10 @@
+import { guideFor } from '../../lib/console/midiEditing';
 import { useMidiReadout } from './midiReadout';
 import { tapAfterDrag } from './Controls';
 import type { ReactNode } from 'react';
 import { isKit } from '../../lib/console/instrument';
 import { newInstrument, noteName, presetName } from '../../lib/console/instrument';
-import { clamp, type Track } from '../../lib/console/model';
+import { type Track } from '../../lib/console/model';
 import { change, useConsole } from '../../lib/console/session';
 import type { Melody } from '../../lib/console/midiDevices';
 import {
@@ -42,20 +43,7 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
   function borrow(id: string) {
     const t = guides.find((t) => t.id === id);
     if (!t) return;
-    const c = t.midiDevices.chords,
-      p = c.progression;
-    const length = p.beats * p.degrees.length;
-    const division =
-      [4, 3, 2, 1].find((n) => n <= m.division && Number.isInteger(n * length) && n * length <= 64) ?? m.division;
-    generate({
-      guide: { name: t.name.slice(0, 140), degrees: p.degrees, beats: p.beats, start: p.start },
-      start: p.start,
-      repeats: p.repeats,
-      scale: c.scale,
-      root: clamp(Math.floor(m.root / 12) * 12 + c.key, 24, 96),
-      division,
-      tokens: new Array(clamp(Math.round(division * length), 4, 64)).fill(0),
-    });
+    generate(guideFor(t, m));
   }
   function knob(key: keyof Melody, label: string, neutral: number, min = 0, max = 100, unit = '%') {
     return (

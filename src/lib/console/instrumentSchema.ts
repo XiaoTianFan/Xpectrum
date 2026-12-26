@@ -34,7 +34,7 @@ const seconds = 24 * 3600;
 const numbers = Object.fromEntries(
   instrumentAutomation.map(({ key, min, max }) => [key, z.number().min(min).max(max)]),
 ) as Record<SynthParameter, z.ZodNumber>;
-const note = z
+export const note = z
   .object({
     id: z.uuid(),
     start: z.number().min(0).max(seconds),
@@ -62,7 +62,7 @@ const frame = z
   .int()
   .min(0)
   .max(96000 * maxSampleSeconds);
-const sampler = z
+export const sampler = z
   .object({
     ...samplerValues,
     preset: keys(samplerPresets),

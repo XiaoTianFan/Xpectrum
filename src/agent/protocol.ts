@@ -22,10 +22,18 @@ export async function toolResult(
     const result = await call(name, input, { signal, onProgress });
     let structuredContent: object = result;
     const content: object[] = [];
-    if ((name === 'audio' || name === 'graph') && 'base64' in result && typeof result.base64 === 'string') {
+    if (
+      (name === 'audio' || name === 'graph' || name === 'console_render') &&
+      'base64' in result &&
+      typeof result.base64 === 'string'
+    ) {
       const { base64: data, ...meta } = result as { base64: string; resource: Resource };
       structuredContent = meta;
-      content.push({ type: name === 'audio' ? 'audio' : 'image', data, mimeType: meta.resource.mimeType });
+      content.push({
+        type: meta.resource.mimeType.startsWith('audio/') ? 'audio' : 'image',
+        data,
+        mimeType: meta.resource.mimeType,
+      });
     } else if ('resource' in result) {
       const { uri, name, mimeType, size } = result.resource as Resource;
       content.push({ type: 'resource_link', uri, name, mimeType, size });

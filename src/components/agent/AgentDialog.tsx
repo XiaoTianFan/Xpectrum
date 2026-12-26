@@ -7,9 +7,9 @@ import './agent.css';
 const Review = lazy(() => import('./Review'));
 const help = 'https://github.com/XiaoTianFan/Xpectrum/blob/master/docs/CONNECT.md';
 const accessNotes = {
-  inspect: 'Read track names, selections, analysis, graphs and waveform data.',
-  preview: 'Inspect, switch tracks, select regions and stage changes. You decide what to apply.',
-  edit: 'Use all editing tools, including Apply, Undo, playback and closing tracks.',
+  inspect: 'Read tracks, MIDI notes, routing, parameters, analysis and graphs.',
+  preview: 'Inspect, select regions and propose Editor or Console changes. You decide what to apply.',
+  edit: 'Edit tracks and the Console, control playback and undo changes. Recording stays manual.',
 };
 const guide = 'https://xpectrum.xiaotianfanx.com/agent/connect.txt';
 const download = 'https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs';
@@ -23,7 +23,7 @@ const briefs = {
       download +
       ' and run node xpectrum.mjs --pair --serve with Node 22+.',
     'Keep the process running. Keep the loopback URL and bearer token private. Give me only the XPT pairing code.',
-    'Wait for me to approve in Agent → This tab. Check the connection and granted permissions, then read the editor state.',
+    'Wait for me to approve in Agent → This tab. Check the connection and granted permissions, then read state and console_state.',
     'Use structured Xpectrum tools. Leave edits as previews unless I ask you to apply them. Do not share my files.',
   ].join(' '),
   separate: [
@@ -34,7 +34,7 @@ const briefs = {
       ' to download and verify ' +
       download +
       ' and run the standalone helper with Node 22+, Chrome or Chromium, and --input for each authorized file.',
-    'Use MCP or --batch for JSON operations. Inspect state and measure before and after. Preserve my originals and save only to new files. Do not upload recordings.',
+    'Use MCP or --batch for JSON operations. Inspect state and console_state, then measure before and after. Preserve my originals and save only to new files. Do not upload recordings.',
   ].join(' '),
 };
 function CopyText({ command, label }: { command: string; label?: string }) {
@@ -202,7 +202,9 @@ function PairForm() {
               <Headphones size={16} />
               Share WAV clips {access === 'edit' ? 'and media exports' : ''}
             </label>
-            <p>All modes share measurements and graphs. Your client may send results to its AI provider.</p>
+            <p>
+              All modes share MIDI, settings, measurements and graphs. Your client may send results to its AI provider.
+            </p>
             <button className="agent-primary" disabled={!code.trim()}>
               <Link2 size={17} />
               Connect to this tab
@@ -284,7 +286,7 @@ function Connected() {
 
 export default function AgentDialog({ close }: { close: () => void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const { phase, review } = useSyncExternalStore(subscribe, snapshot);
+  const { phase, review, consoleReview } = useSyncExternalStore(subscribe, snapshot);
   useEffect(() => {
     const dialog = ref.current;
     dialog.showModal();
@@ -303,11 +305,18 @@ export default function AgentDialog({ close }: { close: () => void }) {
       <div className="agent-content">
         <header>
           <Bot size={23} />
-          <h2 id="agent-title">{phase === 'idle' && !review ? 'Connect an agent' : 'Agent session'}</h2>
+          <h2 id="agent-title">
+            {phase === 'idle' && !review && !consoleReview ? 'Connect an agent' : 'Agent session'}
+          </h2>
           <button onClick={close} aria-label="Close agent panel">
             <X size={19} />
           </button>
         </header>
+        {consoleReview && (
+          <Suspense fallback={<p>Preparing Console review…</p>}>
+            <Review key={consoleReview.id} review={consoleReview} changes={consoleReview.changes} />
+          </Suspense>
+        )}
         {review && (
           <Suspense fallback={<p>Preparing review…</p>}>
             <Review key={review.id} review={review} />

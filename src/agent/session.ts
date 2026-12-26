@@ -9,6 +9,8 @@ import { playbackDb } from '../lib/loudnessMatch';
 import type { Args } from './catalog';
 import { get, check, status, lockEditor, type Job } from './jobs';
 import { describeRegion } from './regions';
+import { session as consoleSession } from '../lib/console/session';
+import { liveRevision, editable, guard } from './console/context';
 import { clearInvalidReview } from './linkState';
 
 export const current = (s = get()) => s.audioHistory[s.currentHistoryIndex];
@@ -141,6 +143,11 @@ export function state(points = false, includeJob = false) {
   const s = get(),
     source = current(s);
   return {
+    console: {
+      revision: liveRevision(),
+      tracks: consoleSession().project.tracks.length,
+      duration: consoleSession().duration,
+    },
     activeTrack: source ? s.activeRecording : null,
     revision: revision(source),
     tracks: s.recordings.map(({ id, label, name, color }) => {
@@ -186,10 +193,29 @@ export async function openFiles(items: ImportItem[], job: Job) {
     items.length > 0 && items.every(({ file }) => file instanceof File && file.size > 0),
     'Provide nonempty local File objects.',
   );
+  editable();
   const s = get();
+  if (items.some(({ file }) => /\.xpectrum$/i.test(file.name))) {
+    const { openProject } = await import('./console/documents');
+    await openProject(
+      items.map((v) => v.file),
+      job,
+    );
+    return state();
+  }
+  const rev = liveRevision();
+  check(consoleSession().project.tracks.length + items.length <= 512, 'Maximum 512 Console tracks.');
+  const isMidi = ({ file }: ImportItem) => /\.midi?$/i.test(file.name);
+  const midi = items.filter(isMidi);
+  items = items.filter((v) => !isMidi(v));
+  const importer = midi.length ? await import('./console/documents') : undefined;
   stopLiveInput();
   const results: ImportedRecording[] = [];
   await lockEditor(async () => {
+    const tracks = await importer?.loadMidi(
+      midi.map((v) => v.file),
+      job,
+    );
     for (const [i, { file, audioTrack }] of items.entries()) {
       job.signal.throwIfAborted();
       results.push(
@@ -206,7 +232,9 @@ export async function openFiles(items: ImportItem[], job: Job) {
     }
     job.signal.throwIfAborted();
     check(s.documentId === get().documentId, 'Document changed while opening files.', 'STALE_REVISION');
-    s.openFiles(results);
+    guard(rev);
+    if (results.length) s.openFiles(results);
+    if (tracks?.length) importer.insertMidi(tracks);
   });
   return state();
 }

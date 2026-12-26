@@ -1,0 +1,92 @@
+import type { Args } from '../catalog';
+import { check, type Job } from '../jobs';
+import { session, setSession, setLaneTools } from '../../lib/console/session';
+import { navigate, onConsole, useStudio } from '../../lib/console/actions';
+import { transport, seek, setVolume, stopConsole, toggleConsole, useTransport } from '../../lib/console/transport';
+import { adjust, automate, chooseTrackView } from '../../components/console/desk';
+import { editable, read, findClip, findTrack, validRange, guard, liveRevision, only } from './context';
+import { focus, playback } from './inspect';
+import { findParameter } from './parameters';
+
+export function view(a: Args<'console_view'>) {
+  editable();
+  const c = read(a);
+  if (a.view !== 'console') {
+    only(a, 'view', 'ifConsoleRevision');
+    navigate(a.view === 'editor' ? 'spectrogram' : 'metering', true);
+  } else {
+    const x = a.clip ? findClip(c, a.clip) : undefined;
+    const t = findTrack(c, a.track ?? x?.track ?? session().track);
+    const id = t.id;
+    check(!x || x.track === id, 'Choose the track that owns this clip.');
+    check(!(a.pane === 'piano' || a.keys) || !!t.instrument, 'Piano roll and keys require an instrument.');
+    check(!(a.region && (a.clip || a.lane)) && !(a.clip && a.lane), 'Choose one region, clip or parameter lane.');
+    check(!a.lane || !a.trackMode || a.trackMode === 'automation', 'Lanes require automation mode.');
+    if (a.lane) findParameter(c, t, a.lane);
+    const region = a.region && { ...validRange(a.region), tracks: a.region.tracks.map((k) => findTrack(c, k).id) };
+    navigate('console');
+    if (a.track || x || region) setSession({ track: id, selected: x ? [x.id] : [], region, pointSelection: undefined });
+    if (a.trackMode) chooseTrackView(id, a.trackMode);
+    if (a.trackMode === 'stretch' && x) setLaneTools(id, { stretchClip: x.id });
+    if (a.lane) automate(id, a.lane);
+    adjust({
+      reveal: id,
+      ...(a.pane && { bottom: a.pane, pane: 'both' }),
+      ...(a.keys !== undefined && { keys: a.keys, pane: 'both' }),
+      ...(region && { regionTool: true }),
+      ...((t.kind === 'aux' || t.kind === 'bus' || t.kind === 'master') && { showOutputs: true }),
+    });
+  }
+  return { revision: liveRevision(), focus: focus() };
+}
+function waitForPlayback(signal: AbortSignal) {
+  if (transport().phase !== 'preparing') return;
+  return new Promise<void>((resolve, reject) => {
+    const done = () => {
+      unsubscribe();
+      signal.removeEventListener('abort', abort);
+      clearTimeout(timer);
+    };
+    const abort = () => {
+      done();
+      stopConsole();
+      reject(signal.reason);
+    };
+    const unsubscribe = useTransport.subscribe((s) => {
+      if (s.phase === 'preparing') return;
+      done();
+      resolve();
+    });
+    const timer = setTimeout(() => {
+      done();
+      resolve();
+    }, 5000);
+    signal.addEventListener('abort', abort, { once: true });
+    if (signal.aborted) abort();
+  });
+}
+export async function control(a: Args<'console_transport'>, job: Job) {
+  editable();
+  guard(a.ifConsoleRevision);
+  check((a.action === 'volume') === (a.volumeDb !== undefined), 'Specify volumeDb only with volume.');
+  check(a.at === undefined || a.action === 'play' || a.action === 'seek', 'Specify at only with play or seek.');
+  if (a.action === 'volume') setVolume(a.volumeDb);
+  else if (a.action === 'stop') stopConsole(true);
+  else if (a.action === 'pause') {
+    if (transport().phase === 'playing') toggleConsole();
+  } else {
+    check(a.action === 'play' || a.at !== undefined, 'Specify seek time.');
+    check(a.at === undefined || a.at <= session().duration, 'Choose a time inside the Console duration.');
+    if (a.action === 'play') {
+      check(session().duration > 0, 'Place audio or MIDI on the timeline first.');
+      if (!onConsole(useStudio.getState())) navigate('console');
+    }
+    if (a.at !== undefined) seek(a.at);
+    if (a.action === 'play' && transport().phase !== 'playing') {
+      toggleConsole();
+      await waitForPlayback(job.signal);
+      if (transport().phase === 'idle' && transport().error) check(false, transport().error, 'PLAYBACK_UNAVAILABLE');
+    }
+  }
+  return { revision: liveRevision(), transport: playback() };
+}

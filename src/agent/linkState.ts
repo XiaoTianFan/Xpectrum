@@ -9,6 +9,7 @@ type Snapshot = {
   grant?: Grant;
   error?: string;
   review?: ReviewInfo;
+  consoleReview?: ReviewInfo & { changes: string[] };
   activity: Entry[];
   task?: { name: string; progress: number; phase: string };
 };

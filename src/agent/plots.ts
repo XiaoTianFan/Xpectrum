@@ -4,7 +4,6 @@ import { HOP_SIZE, WINDOW_SIZE, loadKernel, BINS } from '../lib/dsp/kernel';
 import { PAGE_SIZE, type PcmAudio } from '../lib/dsp/pcm';
 import { yieldToBrowser } from '../lib/dsp/yield';
 import { sourceBlock } from '../lib/export/render';
-import type { AudioHistoryState } from '../store';
 import type { Args } from './catalog';
 import { checkChannel, interval } from './media';
 import { resolve } from './session';
@@ -133,7 +132,7 @@ export async function samples(args: Args<'samples'>, job: Job) {
 // The single active job owns this kernel and never mutates the source.
 let plotKernel: ReturnType<typeof loadKernel>;
 export async function spectrogram(
-  audio: AudioHistoryState,
+  pcm: PcmAudio,
   range: Range,
   channel: Channel,
   index: number,
@@ -142,7 +141,7 @@ export async function spectrogram(
   hz: (row: number) => number,
   job: Job,
 ) {
-  const { audioBuffer: pcm, sampleRate: rate } = audio;
+  const rate = pcm.sampleRate;
   const { input, output, readBand } = await (plotKernel ??= loadKernel());
   const n = BINS + 1;
   const stride = range.count / width;

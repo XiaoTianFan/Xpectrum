@@ -57,16 +57,26 @@ async function batch(client) {
   for await (const data of process.stdin) input.push(data);
   const steps = JSON.parse(Buffer.concat(input).toString());
   check(Array.isArray(steps) && steps.length, 'Expected a JSON array of steps.');
-  let last;
+  let last, mix, revision;
   const results = [];
   for (const { tool, args = {}, save } of steps) {
+    const consoleTool = tool.startsWith('console_');
     if (args.previewId === '$preview') {
-      check(last, 'No preview to reference.');
-      args.previewId = last;
+      const id = consoleTool ? mix : last;
+      check(id, 'No preview to reference.');
+      args.previewId = id;
     }
-    if (save && (tool === 'audio' || tool === 'graph')) args.inline = false;
+    if (args.ifConsoleRevision === '$consoleRevision') {
+      check(revision, 'Read console_state first.');
+      args.ifConsoleRevision = revision;
+    }
+    if (save && (tool === 'audio' || tool === 'graph' || tool === 'console_render')) args.inline = false;
     const result = await client.call(tool, args);
-    if (result.previewId) last = result.previewId;
+    if (consoleTool) {
+      revision = result.revision ?? revision;
+      if (tool === 'console_edit') mix = result.previewId;
+      if (tool === 'console_review' || tool === 'console_history') mix = undefined;
+    } else if (result.previewId) last = result.previewId;
     if (tool === 'discard' || tool === 'apply') last = undefined;
     const saved = save ? await client.save(result.resource?.id, save) : undefined;
     results.push({ tool, result, saved });

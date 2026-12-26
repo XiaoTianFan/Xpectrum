@@ -30,7 +30,7 @@
     "bench:whole-track": "node --import tsx bench/whole-track.mjs",
     "bench:dsp": "node bench/serve.mjs",
     "agent:mcp": "node scripts/xpectrum-mcp.mjs",
-    "test:agent": "node --test --test-concurrency=1 scripts/agent.test.mjs scripts/companion.test.mjs",
+    "test:agent": "node --test --test-concurrency=1 scripts/agent.test.mjs scripts/agent-console.test.mjs scripts/companion.test.mjs",
     "test:console:browser": "node --test --test-concurrency=1 scripts/console*.test.mjs",
     "test:console": "node --import tsx --test src/lib/console/*.test.ts"
   },

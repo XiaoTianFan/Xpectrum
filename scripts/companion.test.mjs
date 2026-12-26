@@ -187,6 +187,46 @@ test(
     await call('audio', {}, 'FORBIDDEN');
     await call('export', {}, 'FORBIDDEN');
     await call('transport', { action: 'play' }, 'FORBIDDEN');
+    // Console previews stay reviewable even without granting WAV access.
+    assert.deepEqual(status.restricted.console_edit, { mode: 'preview' });
+    const live = await call('console_state');
+    const proposal = {
+      operations: [
+        { op: 'channel', track: live.tracks[0].id, pan: 35 },
+        { op: 'automation', track: 'master', key: 'gain', points: [{ time: 0, value: -3 }] },
+      ],
+    };
+    await call('console_edit', { ...proposal, mode: 'apply' }, 'FORBIDDEN');
+    const proposed = await call('console_edit', proposal);
+    const ref = { previewId: proposed.previewId };
+    assert.ok(ref.previewId);
+    assert.equal((await call('console_state', ref)).tracks[0].pan, 35);
+    await call('console_review', { ...ref, action: 'apply' }, 'FORBIDDEN');
+    await call('console_export', { ...ref, format: 'xpectrum' }, 'FORBIDDEN');
+    await call('console_render', ref, 'FORBIDDEN');
+    await call('console_render', { ...ref, kind: 'audio' }, 'FORBIDDEN');
+    await call('console_print', {}, 'FORBIDDEN');
+    await call('console_view', { view: 'console' }, 'FORBIDDEN');
+    assert.ok((await call('console_render', { ...ref, kind: 'levels' })).samplePeakDbfs < 0);
+    assert.equal(
+      (await call('console_render', { ...ref, kind: 'waveform', inline: false })).resource.mimeType,
+      'image/png',
+    );
+    const review = page.getByRole('region', { name: 'Review Console changes' });
+    await press('Original');
+    await review.locator('button[aria-pressed=true]').waitFor();
+    await press('Preview');
+    await review.locator('button[aria-pressed=true]').filter({ hasText: 'Preview' }).waitFor();
+    await press('Apply');
+    await review.waitFor({ state: 'hidden' });
+    await call('console_edit', proposal, 'STALE_REVISION');
+    const applied = await call('console_state');
+    assert.equal(applied.tracks[0].pan, 35);
+    assert.deepEqual(applied.tracks.at(-1).activeLanes, ['gain']);
+    await call('console_history', { action: 'undo' }, 'FORBIDDEN');
+    const again = await call('console_edit', proposal);
+    await call('console_review', { previewId: again.previewId, action: 'discard' });
+    await review.waitFor({ state: 'hidden' });
     await call('select', { regions: [{ type: 'time', start: 0.1, end: 0.9 }] });
     const p = await call('gain', { gainDb: -5 });
     await call('apply', { previewId: p.previewId }, 'FORBIDDEN');
