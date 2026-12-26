@@ -4,7 +4,7 @@ import type { PcmAudio } from '../dsp/pcm';
 import type { VideoSource } from '../importAudio';
 import type { VideoLane } from './video';
 import type { RackOptions } from './rack';
-import type {MidiDevices} from './midiDevices';
+import type { MidiDevices } from './midiDevices';
 import { newInstrument, type InstrumentState } from './instrument';
 import { stretchFrames, type Stretch } from '../processors/warp';
 
@@ -41,6 +41,8 @@ export type Strip = {
   invert: boolean;
   fx: Insert;
   curves: Record<Automation, Point[]>;
+  // Disabled curves belong to the edit history and session, never the render plan.
+  bypassed?: Record<Automation, Point[]>;
 };
 export type Send = { to: string; gain: number; pre: boolean };
 // Source window in seconds. Once stretched, trims and cuts address the
@@ -51,7 +53,7 @@ export type Track = {
   kind: Kind;
   channels?: 1 | 2;
   instrument?: InstrumentState;
-  midiDevices?:MidiDevices;
+  midiDevices?: MidiDevices;
   warp?: ClipWarp;
   // Document that originally generated this lane. Other documents can
   // also be placed on the lane, e.g. another take recorded while armed.
@@ -256,13 +258,20 @@ export function removeTrack(p: Project, id: string): Project {
 // Removing it must not leave a dangling reference in the session file.
 function pruneSends(t: Track): Track {
   const keep = (strip: Strip) => {
-    const drop = Object.keys(strip.curves).filter(
+    const drop = [...Object.keys(strip.curves), ...Object.keys(strip.bypassed ?? {})].filter(
       (k) => k.startsWith('send.') && !t.sends.some((s) => k.startsWith('send.' + s.to + '.')),
     );
     if (!drop.length) return strip;
     const curves = { ...strip.curves };
-    for (const k of drop) delete curves[k];
-    return { ...strip, curves };
+    const bypassed = { ...strip.bypassed };
+    for (const k of drop) {
+      delete curves[k];
+      delete bypassed[k];
+    }
+    const next = { ...strip, curves };
+    if (Object.keys(bypassed).length) next.bypassed = bypassed;
+    else delete next.bypassed;
+    return next;
   };
   return { ...t, mix: keep(t.mix), ...(t.edited && { edited: keep(t.edited) }) };
 }

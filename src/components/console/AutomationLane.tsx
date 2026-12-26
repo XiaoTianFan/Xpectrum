@@ -1,27 +1,25 @@
 import { memo, useLayoutEffect, useRef, useState, useMemo, type PointerEvent } from 'react';
-import { clamp, stripFor, timecode, valueAt, type Point, type Track } from '../../lib/console/model';
+import { clamp, stripFor, timecode, type Point, type Track } from '../../lib/console/model';
 import {
   automationParameters,
   fraction,
+  curveValue,
   activeParameter,
   parameterLabel,
   type AutomationParameter,
 } from '../../lib/console/automation';
 import { ArrowDown, ArrowUp, MoveVertical, Trash2, X } from 'lucide-react';
 import { selectedSpan } from '../../lib/console/curveSelection';
-import { firstPoint, toggleAt, visibleCurve } from '../../lib/console/curveEdit';
+import { firstPoint, visibleCurve } from '../../lib/console/curveEdit';
 import { useShallow } from 'zustand/react/shallow';
 import { setSession, useConsole } from '../../lib/console/session';
 import { transport, useTransport } from '../../lib/console/transport';
 import { adjust, inspect } from './desk';
-import { focusPoints, pointAction } from './automationEdit';
+import { focusPoints, pointAction, writePoints } from './automationEdit';
 import { automationGesture } from './automationGesture';
 import { tapAfterDrag } from './Controls';
 import { DrawingTools } from './TimelineTools';
 import type { Viewport } from './timelineGestures';
-
-const pointValue = (p: AutomationParameter, points: Point[], time: number) =>
-  (p.toggle || p.discrete || p.choices ? toggleAt : valueAt)(points, time, p.value);
 
 function selectParameter(id: string, key: string) {
   setSession((s) => ({ track: id, pointSelection: undefined, automation: { ...s.automation, [id]: key } }));
@@ -115,8 +113,9 @@ export function ParameterPicker({ track }: { track: Track }) {
     groups.get(p.group).push(p);
   }
   return (
-    <div className="lane-parameter" onClick={(e) => e.stopPropagation()}>
+    <div className="lane-parameter" data-lane-track={track.id} onClick={(e) => e.stopPropagation()}>
       <select
+        data-lane-key={selected.key}
         value={selected.key}
         aria-label={'Automation parameter · ' + track.name}
         title={selected.group + ' · ' + selected.label}
@@ -126,7 +125,7 @@ export function ParameterPicker({ track }: { track: Track }) {
           <optgroup key={group} label={group}>
             {params.map((p) => (
               <option key={p.key} value={p.key}>
-                {strip.curves[p.key]?.length ? '● ' : ''}
+                {strip.curves[p.key]?.length ? '● ' : strip.bypassed?.[p.key]?.length ? '○ ' : ''}
                 {p.label}
               </option>
             ))}
@@ -150,7 +149,7 @@ function Reading({ parameter: p, points }: { parameter: AutomationParameter; poi
   useLayoutEffect(() => {
     let old = '';
     const refresh = () => {
-      const label = parameterLabel(p, pointValue(p, points, transport().seconds));
+      const label = parameterLabel(p, curveValue(p, points, transport().seconds));
       if (label !== old && span.current) span.current.textContent = old = label;
     };
     refresh();
@@ -184,7 +183,8 @@ export const AutomationLane = memo(function AutomationLane({
     const index = keys.indexOf(q.key);
     return [{ parameter: q, points: data, color: curveColor(index, false), index }];
   });
-  const points = strip.curves[p.key] ?? [];
+  const held = strip.bypassed?.[p.key];
+  const points = held ?? strip.curves[p.key] ?? [];
   const { offset, visible, scale } = view;
   const [dragging, setDragging] = useState<Point>();
   const y = (v: number) => 100 - fraction(p, v) * 100;
@@ -195,7 +195,8 @@ export const AutomationLane = memo(function AutomationLane({
   const selection = selected && selectedSpan(points, selected);
   const select = (time: number) => focusPoints({ track: track.id, key: p.key, start: time, end: time });
   const inRange = (i: number) => !!selection && i >= selection.first && i < selection.end;
-  const begin = (e: PointerEvent<HTMLElement>) => automationGesture(e, track.id, p, points, handles, view, setDragging);
+  const begin = (e: PointerEvent<HTMLElement>) =>
+    !held && automationGesture(e, track.id, p, points, handles, view, setDragging);
   const { plot, handles } = visibleCurve(points, (offset - 16) / scale, (offset + visible + 16) / scale, scale);
   // A keyboard or range selection may contain a point skipped at this
   // zoom. Keep both ends operable, even when thousands share the viewport.
@@ -216,7 +217,8 @@ export const AutomationLane = memo(function AutomationLane({
     <div
       className="automation-lane"
       aria-label={p.key + ' automation for ' + track.name}
-      style={{ color: ink }}
+      style={{ color: held ? '#736d67' : ink }}
+      data-bypassed={!!held}
       onPointerDown={begin}
     >
       <div
@@ -283,7 +285,16 @@ export const AutomationLane = memo(function AutomationLane({
             </button>
           </div>
         )}
-        <Reading parameter={p} points={points} />
+        {held && (
+          <button
+            className="resume-curve"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => writePoints(track.id, p.key, held)}
+          >
+            Resume automation
+          </button>
+        )}
+        <Reading parameter={p} points={held ? [] : points} />
         {others.length > 0 && (
           <div
             className="automation-colors"
@@ -338,6 +349,7 @@ export const AutomationLane = memo(function AutomationLane({
           <path
             data-curve={p.key}
             data-current="true"
+            strokeDasharray={held ? '5 4' : undefined}
             d={path}
             vectorEffect="non-scaling-stroke"
             fill="none"
@@ -345,36 +357,38 @@ export const AutomationLane = memo(function AutomationLane({
             strokeWidth={2.3}
           />
         </svg>
-        {handles.map((i) => {
-          const point = points[i];
-          return (
-            <button
-              data-point={i}
-              key={i}
-              aria-label={'Select ' + p.key + ' point ' + (i + 1)}
-              aria-pressed={inRange(i)}
-              title={timecode(point.time, true) + ' · ' + parameterLabel(p, point.value) + ' · Alt-click to remove'}
-              style={{ left: x(point.time), top: y(point.value) + '%' }}
-              onClick={(e) => {
-                if (!e.detail) select(point.time);
-              }}
-              onKeyDown={(e) => {
-                if (e.altKey || e.ctrlKey || e.metaKey) return;
-                if (!['Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
-                e.preventDefault();
-                e.stopPropagation();
-                if (!inRange(i)) select(point.time);
-                if (e.key === 'Delete' || e.key === 'Backspace') pointAction('delete');
-                else
-                  pointAction(
-                    e.key.toLowerCase() as 'arrowup' | 'arrowdown' | 'arrowleft' | 'arrowright',
-                    e.shiftKey,
-                    1 / view.scale,
-                  );
-              }}
-            />
-          );
-        })}
+        {!held &&
+          handles.map((i) => {
+            const point = points[i];
+            return (
+              <button
+                data-point={i}
+                key={i}
+                aria-label={'Select ' + p.key + ' point ' + (i + 1)}
+                aria-pressed={inRange(i)}
+                title={timecode(point.time, true) + ' · ' + parameterLabel(p, point.value) + ' · Alt-click to remove'}
+                style={{ left: x(point.time), top: y(point.value) + '%' }}
+                onClick={(e) => {
+                  if (!e.detail) select(point.time);
+                }}
+                onKeyDown={(e) => {
+                  if (e.altKey || e.ctrlKey || e.metaKey) return;
+                  if (!['Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key))
+                    return;
+                  e.preventDefault();
+                  e.stopPropagation();
+                  if (!inRange(i)) select(point.time);
+                  if (e.key === 'Delete' || e.key === 'Backspace') pointAction('delete');
+                  else
+                    pointAction(
+                      e.key.toLowerCase() as 'arrowup' | 'arrowdown' | 'arrowleft' | 'arrowright',
+                      e.shiftKey,
+                      1 / view.scale,
+                    );
+                }}
+              />
+            );
+          })}
         {dragging && (
           <output style={{ left: clamp(x(dragging.time), 68, visible - 68) }}>
             {timecode(dragging.time, true)} · {parameterLabel(p, dragging.value)}

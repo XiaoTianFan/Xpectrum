@@ -13,6 +13,8 @@ import {
 import { fftSize, observeRack, type RackReading } from '../../lib/console/rackMeter';
 import { StereoSpectrum, transfer } from '../../lib/console/rackDisplay';
 import { mixRate, useTransport } from '../../lib/console/transport';
+import { graphLanes } from './insertControls';
+import { wasHeld } from './laneGesture';
 import { drag, useSize } from './Controls';
 
 type Pen = CanvasRenderingContext2D;
@@ -322,7 +324,23 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
   }, [track, id, active]);
 
   function start(e: ReactPointerEvent<HTMLCanvasElement>) {
-    if (!e.isPrimary || e.button !== 0 || !(id === 'eq' || id === 'compressor')) return;
+    if (!e.isPrimary || !(id === 'eq' || id === 'compressor')) return;
+    const direct = e.pointerType === 'mouse';
+    function gesture(write: (event: PointerEvent) => void, tap: boolean) {
+      if (e.button !== 0) return;
+      let changed = false;
+      if (tap && direct) write(e.nativeEvent);
+      drag(
+        e,
+        (event) => {
+          changed = true;
+          write(event);
+        },
+        (event) => {
+          if (event.type === 'pointerup' && !direct && !changed && tap && !wasHeld(e.nativeEvent)) write(e.nativeEvent);
+        },
+      );
+    }
     const bounds = e.currentTarget.getBoundingClientRect();
     const p = plot(size.width, size.height, id === 'eq' ? size.width - 32 : size.width - 16);
     const u = e.clientX - bounds.left,
@@ -330,8 +348,7 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
     if (id === 'compressor') {
       const set = (x: number) =>
         update({ threshold: Math.min(0, Math.round((-60 + 66 * ratio(x, p.left, p.right)) * 10) / 10) }, 'threshold');
-      set(u);
-      drag(e, (event) => set(event.clientX - bounds.left));
+      gesture((event) => set(event.clientX - bounds.left), true);
       return;
     }
     const { x, hz, y } = freqScale(rate, p);
@@ -359,9 +376,12 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
       else patch[key] = Math.round(10 * lerp(18, -18, ratio(y0 + dy, p.top, p.bottom))) / 10;
       update(patch, 'eq-' + key);
     };
+    const lanes = graphLanes(id, key);
+    e.currentTarget.dataset.laneKey = lanes['data-lane-key'];
+    e.currentTarget.dataset.otherKeys = lanes['data-other-keys'];
+    if (e.button !== 0) return;
     select(key);
-    if (!near) write(0, 0, e.shiftKey);
-    drag(e, (event) => write(event.clientX - e.clientX, event.clientY - e.clientY, event.shiftKey));
+    gesture((event) => write(event.clientX - e.clientX, event.clientY - e.clientY, event.shiftKey), !near);
   }
   const title =
     id === 'eq'
@@ -391,6 +411,7 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
       <div className="insert-chart" ref={box}>
         <canvas
           ref={canvas}
+          {...graphLanes(id, selected)}
           aria-label={title}
           title={title}
           onPointerDown={start}

@@ -135,6 +135,7 @@ function roomPlot(f: ResolvedInsert) {
     ),
   };
 }
+import { graphLanes } from './insertControls';
 export function DevicePlot({
   id,
   fx,
@@ -166,6 +167,7 @@ export function DevicePlot({
     <button
       type="button"
       className="device-plot"
+      {...graphLanes(id, band)}
       aria-label={'Open ' + name + ' graph'}
       title={'Open ' + name + ' · Live input and output'}
       onClick={open}

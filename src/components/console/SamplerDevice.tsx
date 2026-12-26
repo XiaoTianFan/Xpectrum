@@ -59,6 +59,7 @@ export function SamplerDevice({ track, open }: { track: Track; open: () => void 
         log={key === 'release'}
         update={(v) => editSample(track, { [key]: v }, key)}
         disabled={automated}
+        lane={lane}
         automated={automated}
         automate={() => automate(track.id, lane)}
       />

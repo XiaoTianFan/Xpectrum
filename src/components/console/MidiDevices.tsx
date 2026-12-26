@@ -55,6 +55,7 @@ function SynthDevice({ track, open }: { key?: string; track: Track; open: () => 
         unit={unit}
         neutral={neutral[key]}
         log={log}
+        lane={id}
         automated={!!curve?.length}
         automate={() => automate(track.id, id)}
         update={(v) => {

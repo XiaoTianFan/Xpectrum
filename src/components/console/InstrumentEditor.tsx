@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { ArrowRight, ChevronLeft, ChevronRight, Piano, RotateCcw, Spline } from 'lucide-react';
+import { touchRange } from './Controls';
 import { Dialog, NumericEntry, tapAfterDrag } from './Controls';
 import { DeviceKnob, DeviceControls } from './DeviceControls';
 import { change, finishChange, session } from '../../lib/console/session';
@@ -154,12 +155,15 @@ function Rail({ control, label, value, neutral, locked, update, lane }: RailProp
     '%,#d6d3cd ' +
     Math.max(origin, pct) +
     '%)';
+  function set(v: number) {
+    update(log ? Math.round((min * (max / min) ** (v / 10000)) / step) * step : v);
+  }
   function reset() {
     update(neutral);
     finishChange();
   }
   return (
-    <div className="synth-rail">
+    <div className="synth-rail" data-lane-key={'synth.' + control}>
       {label && <span title={name}>{label}</span>}
       <input
         aria-label={name}
@@ -172,10 +176,8 @@ function Rail({ control, label, value, neutral, locked, update, lane }: RailProp
         disabled={locked}
         style={{ backgroundImage: fill }}
         {...parameterReset(reset, locked)}
-        onChange={(e) => {
-          const v = e.currentTarget.valueAsNumber;
-          update(log ? Math.round((min * (max / min) ** (v / 10000)) / step) * step : v);
-        }}
+        onPointerDown={(e) => touchRange(e, set)}
+        onChange={(e) => set(e.currentTarget.valueAsNumber)}
         onKeyDown={(e) => {
           if (!log) return;
           const dir =
@@ -248,7 +250,7 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
     const { label: name, choices } = selectors[k];
     const active = locked(k);
     return (
-      <div className="synth-choice">
+      <div className="synth-choice" data-lane-key={'synth.' + k}>
         {label && <span title={name}>{label}</span>}
         <select
           aria-label={name}
@@ -284,6 +286,7 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
         log={log || continuous || k === 'lfoFade'}
         disabled={disabled}
         display={continuous && !p[k] ? (k === 'noiseDecay' && p.kit !== 'off' ? 'Kit' : 'Hold') : undefined}
+        lane={'synth.' + k}
         automated={locked(k)}
         automate={() => lane(k)}
         update={(v) => update({ [k]: v }, k)}
@@ -343,6 +346,7 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
   const off = p.filter === 'off';
   return (
     <Dialog
+      trackId={track.id}
       title={'Synthesizer · ' + track.name}
       icon={<Piano size={20} />}
       close={close}

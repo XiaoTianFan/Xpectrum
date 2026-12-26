@@ -89,7 +89,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
     const label = display ?? config.label;
     const max = config.unit === 'Hz' ? Math.min(config.max, eqMaxHz(rate)) : config.max;
     return (
-      <div className="plugin-field" key={key} data-automated={lane}>
+      <div className="plugin-field" key={key} data-lane-key={'fx.' + key} data-automated={lane}>
         <Slider
           label={label}
           value={Number(fx[key])}
@@ -135,7 +135,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
           ))}
         </div>
         <div className="eq-type">
-          <label>
+          <label data-lane-key={'fx.' + (cut ? selected : selected + 'On')}>
             <input
               type="checkbox"
               checked={b.enabled}
@@ -148,6 +148,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
           {!cut && (
             <>
               <select
+                data-lane-key={shapeLane}
                 disabled={autoShape}
                 aria-label="Band shape"
                 value={b.type}
@@ -184,6 +185,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
   return (
     <Dialog
       className="insert-dialog"
+      trackId={track.id}
       title={name + ' · ' + track.name}
       icon={<Icon />}
       close={close}
@@ -234,6 +236,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
       <div className="plugin-tools">
         <button
           className="plugin-power"
+          data-lane-key={'fx.' + id + 'On'}
           aria-pressed={!enabled}
           disabled={automated(`${id}On` as const)}
           onClick={() => update({ [id + 'On']: !enabled })}
@@ -241,7 +244,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
           <Power size={14} />
           {enabled ? 'Bypass' : 'Bypassed'}
         </button>
-        <label>
+        <label data-lane-key="fx.enabled">
           <input
             type="checkbox"
             checked={!fx.enabled}

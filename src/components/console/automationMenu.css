@@ -1,0 +1,48 @@
+[data-lane-track] [data-lane-key] {
+  -webkit-touch-callout: none;
+}
+[data-lane-track] [data-lane-key] :is(select,button,input):disabled:not([data-lane-key]) {
+  pointer-events: none;
+}
+[data-lane-track] [data-lane-key] input[type='range'] {
+  touch-action: none;
+}
+.studio-menu.lane-menu {
+  width: min(285px, calc(100vw - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.lane-heading, .lane-status {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 5px 10px;
+}
+.lane-heading { padding-right: 1px; }
+.lane-heading > div { min-width: 0; }
+.lane-heading small, .lane-heading strong {
+  display: block;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.lane-heading small { font-size: 12px; color: #66625f; }
+.lane-heading strong { font-size: 15px; }
+.studio-menu .lane-heading button {
+  width: 38px;
+  justify-content: center;
+  flex: none;
+}
+.lane-status { color: #615c59; font-size: 12px; font-variant-numeric: tabular-nums; }
+.lane-status span:first-child { color: var(--color-brand-blue); font-weight: 650; }
+.lane-status[data-on='true'] span:last-child { color: #006658; }
+.studio-menu.lane-menu .lane-primary, .automation-legend .resume-curve {
+  background: #e7ecf9;
+  color: var(--color-brand-blue);
+  font-weight: 650;
+}
+.studio-menu.lane-menu .lane-primary:is(:hover,:focus-visible) { background: #dbe4fc; }
+.lane-menu kbd { font-variant-numeric: tabular-nums; }
+.automation-lane[data-bypassed='true'] .automation-plot { cursor: default; }
+.automation-legend .resume-curve { padding: 4px 8px; }

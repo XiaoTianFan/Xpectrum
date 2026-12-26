@@ -56,3 +56,21 @@ export const settings: Record<Exclude<InsertId, 'eq'>, { name: string; patch: Pa
     { name: 'Hall', patch: { room: 24, decay: 3.2, predelay: 32, damping: 5400, roomWidth: 125 } },
   ],
 };
+
+// Give the same multiaxis control a single chooser in both layouts.
+export function graphLanes(id: InsertId, band: BandKey) {
+  if (id === 'compressor')
+    return { 'data-lane-key': 'fx.threshold', 'data-other-keys': 'fx.ratio fx.knee fx.makeup fx.blend' };
+  if (id === 'echo')
+    return { 'data-lane-key': 'fx.echo', 'data-other-keys': 'fx.delayMs fx.feedback fx.pingPong fx.echoTone' };
+  if (id === 'reverb')
+    return { 'data-lane-key': 'fx.room', 'data-other-keys': 'fx.decay fx.predelay fx.damping fx.roomWidth' };
+  const key = 'fx.' + band;
+  return {
+    'data-lane-key': key,
+    'data-other-keys':
+      band === 'lowpass' || band === 'highpass'
+        ? key + 'Q'
+        : [key + 'Hz', key + 'Q', key + 'Shape', key + 'On'].join(' '),
+  };
+}

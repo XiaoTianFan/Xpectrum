@@ -78,8 +78,14 @@ export function chooseTrackView(id: string, mode: TrackView) {
   adjust({ regionTool: false });
 }
 export function automate(id: string, parameter = 'gain') {
-  setLaneTools(id, { mode: 'automation' });
-  setSession((s) => ({ track: id, automation: { ...s.automation, [id]: parameter } }));
+  setSession((s) => ({
+    track: id,
+    selected: [],
+    region: undefined,
+    pointSelection: undefined,
+    laneTools: { ...s.laneTools, [id]: { ...s.laneTools[id], mode: 'automation', automationTool: 'point' } },
+    automation: { ...s.automation, [id]: parameter },
+  }));
   adjust({
     inspector: undefined,
     showOutputs: true,

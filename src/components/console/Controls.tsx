@@ -9,6 +9,7 @@ import {
 import { X } from 'lucide-react';
 import { clamp } from '../../lib/console/model';
 import { finishChange } from '../../lib/console/session';
+import { wasHeld } from './laneGesture';
 import { parameterReset } from '../parameterReset';
 
 export function Dialog({
@@ -19,6 +20,7 @@ export function Dialog({
   close,
   className = '',
   locked = false,
+  trackId,
 }: {
   title: string;
   icon?: ReactNode;
@@ -27,6 +29,7 @@ export function Dialog({
   close: () => void;
   className?: string;
   locked?: boolean;
+  trackId?: string;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   useLayoutEffect(() => {
@@ -37,6 +40,7 @@ export function Dialog({
   return (
     <dialog
       ref={ref}
+      data-lane-track={trackId}
       className={'studio-dialog ' + className}
       aria-label={title}
       onCancel={(e) => {
@@ -137,7 +141,13 @@ export function tapAfterDrag(e: ReactTouchEvent<HTMLButtonElement>) {
     button.removeEventListener('touchend', finish);
     button.removeEventListener('touchcancel', finish);
     const end = event.changedTouches[0];
-    if (event.type !== 'touchend' || !event.cancelable || event.touches.length || end?.identifier !== start.identifier)
+    if (
+      event.defaultPrevented ||
+      event.type !== 'touchend' ||
+      !event.cancelable ||
+      event.touches.length ||
+      end?.identifier !== start.identifier
+    )
       return;
     if (Math.hypot(end.clientX - start.clientX, end.clientY - start.clientY) >= 7) return;
     event.preventDefault();
@@ -161,7 +171,7 @@ export function drag(
   const el = owner ?? e.currentTarget;
   el.setPointerCapture(e.pointerId);
   const adjust = (event: PointerEvent) => {
-    if (event.pointerId === e.pointerId) move(event);
+    if (event.pointerId === e.pointerId && !wasHeld(e.nativeEvent)) move(event);
   };
   const cancel = () => end(new PointerEvent('pointercancel', { pointerId: e.pointerId, pointerType: e.pointerType }));
   const escape = (key: KeyboardEvent) => {
@@ -225,6 +235,7 @@ type NumberControl = {
   neutral?: number;
   disabled?: boolean;
   unit?: string;
+  lane?: string;
 };
 
 // Keep intermediate strings (a minus, a decimal point) out of the audio
@@ -303,11 +314,12 @@ export function Slider({
   update,
   unit = '',
   neutral = 0,
+  lane,
   disabled = false,
 }: NumberControl) {
   const precision = step >= 1 ? 0 : step >= 0.1 ? 1 : step >= 0.01 ? 2 : 6;
   return (
-    <div className="studio-slider">
+    <div className="studio-slider" data-lane-key={lane}>
       <span>
         {label}
         <span className="slider-value">
@@ -327,6 +339,9 @@ export function Slider({
       </span>
       <input
         type="range"
+        onPointerDown={(e) => {
+          if (e.currentTarget.closest('[data-lane-key]')) touchRange(e, update);
+        }}
         aria-label={label}
         value={value}
         min={min}
@@ -345,4 +360,38 @@ export function Slider({
       />
     </div>
   );
+}
+
+// A native range can jump on touch-down. Defer that first write until
+// the tap finishes, or the finger moves far enough to start a drag.
+export function touchRange(e: ReactPointerEvent<HTMLInputElement>, set: (value: number) => void, vertical = false) {
+  if (e.pointerType === 'mouse' || !e.isPrimary || e.button !== 0 || e.currentTarget.disabled) return;
+  const input = e.currentTarget;
+  const rect = input.getBoundingClientRect();
+  const span = vertical ? rect.height : rect.width;
+  const pad = Math.min(9, span / 4);
+  const at = (event: PointerEvent) => (vertical ? rect.bottom - event.clientY : event.clientX - rect.left);
+  const lo = +input.min,
+    hi = +input.max,
+    step = +input.step || 1;
+  const original = input.valueAsNumber;
+  const thumb = pad + ((span - pad * 2) * (original - lo)) / (hi - lo);
+  const offset = at(e.nativeEvent) - thumb;
+  const grab = Math.abs(offset) <= pad + 3;
+  let moved = false;
+  const move = (event: PointerEvent) => {
+    if (wasHeld(e.nativeEvent)) return;
+    const unit = (at(event) - pad - (grab ? offset : 0)) / Math.max(1, span - pad * 2);
+    const value = clamp(Number((lo + step * Math.round((unit * (hi - lo)) / step)).toFixed(7)), lo, hi);
+    if (value !== input.valueAsNumber) set(value);
+    moved = true;
+  };
+  const blockNative = (ev: TouchEvent) => {
+    if (ev.cancelable) ev.preventDefault();
+  };
+  input.addEventListener('touchstart', blockNative, { passive: false, once: true });
+  drag(e, move, (event) => {
+    input.removeEventListener('touchstart', blockNative);
+    if (!moved && !grab && event.type === 'pointerup') move(event);
+  });
 }

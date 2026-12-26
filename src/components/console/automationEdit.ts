@@ -1,7 +1,7 @@
-import { activeParameter, automationParameters } from '../../lib/console/automation';
+import { activeParameter, automationParameters, withLane } from '../../lib/console/automation';
 import { nudgePoints, removeSelection, selectedSpan, type CurveSelection } from '../../lib/console/curveSelection';
-import { stripFor, type Point } from '../../lib/console/model';
-import { mix, session, setLaneTools, setSession, trackView } from '../../lib/console/session';
+import { editedSource, stripFor, type Point } from '../../lib/console/model';
+import { change, session, setLaneTools, setSession, trackView } from '../../lib/console/session';
 
 export function focusPoints(range: CurveSelection) {
   const s = session(),
@@ -30,15 +30,21 @@ export function regionToPoints() {
   return true;
 }
 
-export function writePoints(id: string, key: string, points: Point[], gesture?: string) {
+export function writePoints(id: string, key: string, points: Point[], gesture?: string, bypass = false) {
   const s = session(),
     t = s.project.tracks.find((t) => t.id === id);
   if (!t || points.length > 50000) return;
-  const current = stripFor(t, s.library).curves;
-  if (current[key] === points || (!current[key] && !points.length)) return;
-  const curves = { ...current, [key]: points };
-  if (!points.length && key !== 'gain' && key !== 'pan') delete curves[key];
-  mix(id, { curves }, gesture);
+  const current = stripFor(t, s.library);
+  const strip = withLane(current, key, points, bypass);
+  if (current === strip) return;
+  change(
+    id,
+    editedSource(t, s.library) ? { edited: strip } : { mix: strip },
+    (bypass ? 'Disable' : !points.length ? 'Clear' : 'Edit') + ' automation · ' + t.name,
+    gesture,
+  );
+  if (s.pointSelection?.track === id && s.pointSelection.key === key && (bypass || !points.length))
+    setSession({ pointSelection: undefined });
 }
 
 type Command = 'delete' | 'all' | 'arrowup' | 'arrowdown' | 'arrowleft' | 'arrowright';

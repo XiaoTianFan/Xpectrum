@@ -11,6 +11,7 @@ import {
 import { type Track, clamp, valueAt } from '../../lib/console/model';
 import { useTransport } from '../../lib/console/transport';
 import { DeviceKnob } from './DeviceControls';
+import { touchRange } from './Controls';
 import { automate } from './desk';
 import { editSample } from './samplerEdit';
 
@@ -104,6 +105,7 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
           close();
           automate(track.id, item.id);
         }}
+        lane={item.id}
         automated={automated}
       />
     );
@@ -140,11 +142,12 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
         )}
       </div>
       {index === 0 ? (
-        <div className="rack-pan">
+        <div className="rack-pan" data-lane-key="sampler.pan">
           <label>
             <span>Balance</span>
             <input
               aria-label="Sample pan"
+              onPointerDown={(e) => touchRange(e, (v) => editSample(track, { pan: v }, 'pan'))}
               type="range"
               min={-100}
               max={100}

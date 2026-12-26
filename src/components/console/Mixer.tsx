@@ -17,6 +17,7 @@ import {
   SlidersVertical,
 } from 'lucide-react';
 import { useAppStore } from '../../store';
+import { touchRange } from './Controls';
 import { parameterReset } from '../parameterReset';
 import { canRoute } from '../../lib/console/graph';
 import { change, finishChange, mix, setSession, useConsole } from '../../lib/console/session';
@@ -142,7 +143,7 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
   const effective = clamp(strip.pan + valueAt(strip.curves.pan, time, 0), -100, 100);
   const update = (pan: number) => mix(t.id, { pan: clamp(Math.round(pan), -100, 100) }, 'pan' + t.id);
   return (
-    <div className="pan-control">
+    <div className="pan-control" data-lane-key="pan">
       <span>L</span>
       <button
         className="pan-dial"
@@ -218,11 +219,12 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
             </span>
           ))}
         </div>
-        <div className="volume-fader" ref={ref}>
+        <div className="volume-fader" data-lane-key="gain" ref={ref}>
           {moving && <span className="moving-gain" aria-hidden="true" style={{ bottom: height(effective) + '%' }} />}
           <input
             type="range"
             aria-orientation="vertical"
+            onPointerDown={(e) => touchRange(e, (v) => change(decibel(v)), true)}
             aria-label={'Fader ' + t.name}
             min={0}
             max={100}
@@ -243,7 +245,7 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
         </div>
         <Meters id={t.id} name={t.name} />
       </div>
-      <div className="gain-readout">
+      <div className="gain-readout" data-lane-key="gain">
         {edit ? (
           <input
             type="number"
@@ -344,6 +346,7 @@ const ChannelStrip = memo(function ChannelStrip({
     <section
       className={'channel-strip' + (master ? ' master-strip' : '') + (focused ? ' focused' : '')}
       data-strip-id={t.id}
+      data-lane-track={t.id}
       aria-label={t.name + ' channel'}
       onFocusCapture={() => setInside(true)}
       onBlurCapture={(e) => {

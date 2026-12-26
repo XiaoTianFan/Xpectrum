@@ -13,6 +13,7 @@ import {
   type ResolvedInsert,
   type InsertId,
 } from '../../lib/console/rack';
+import { touchRange } from './Controls';
 import { parameterReset } from '../parameterReset';
 import { drag } from './Controls';
 import { appendSend, canAddAux, canAddSend, sendTargets, sendAt } from '../../lib/console/rackSends';
@@ -36,6 +37,7 @@ const MiniEQ = memo(function MiniEQ({ id, name, fx }: { id: string; name: string
   return (
     <button
       className="strip-eq"
+      data-lane-key="fx.eqAmount"
       aria-label={'Inserts · ' + name}
       title={'Edit equalizer · ' + name}
       data-bypass={!fx.enabled || !insertOn(fx, 'eq')}
@@ -80,6 +82,7 @@ export function InsertSlots({ t, strip }: { t: Track; strip: Strip }) {
             >
               <button
                 className="slot-switch"
+                data-lane-key={'fx.' + id + 'On'}
                 aria-pressed={on}
                 disabled={!!strip.curves['fx.' + id + 'On']?.length}
                 title={(on ? 'Bypass ' : 'Enable ') + name}
@@ -217,6 +220,7 @@ export function SendStack({
               </button>
               <button
                 className="send-stage"
+                data-lane-key={'send.' + s.to + '.pre'}
                 aria-label={'Pre-fader send ' + (i + 1) + ' · ' + t.name}
                 aria-pressed={pre}
                 data-lane={!!stageLane}
@@ -240,9 +244,10 @@ export function SendStack({
                 {pre ? 'Pre' : 'Post'}
               </button>
             </div>
-            <div>
+            <div data-lane-key={'send.' + s.to + '.gain'}>
               <input
                 type="range"
+                onPointerDown={(e) => touchRange(e, set)}
                 min={mutedDb}
                 max={12}
                 step={0.1}

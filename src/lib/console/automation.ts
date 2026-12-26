@@ -1,5 +1,6 @@
 import { samplerParameters } from './sampler';
-import { clamp, type Point, type Strip, type Track } from './model';
+import { toggleAt } from './curveEdit';
+import { clamp, valueAt, type Point, type Strip, type Track } from './model';
 import { instrumentAutomation, instrumentDiscreteAutomation } from './instrument';
 import { insertParameters, insertRange } from './rack';
 
@@ -106,4 +107,29 @@ export function parameterLabel(p: AutomationParameter, value: number) {
   if (p.toggle) return value >= 0.5 ? 'On' : 'Off';
   if (p.unit === 'dB' && value <= -90) return '−∞ dB';
   return Number(value.toFixed(p.step < 0.1 ? 2 : p.step < 1 ? 1 : 0)) + (p.unit ? ' ' + p.unit : '');
+}
+
+export function curveValue(p: AutomationParameter, points: Point[], time: number) {
+  return (p.toggle || p.discrete || p.choices ? toggleAt : valueAt)(points, time, p.value);
+}
+
+// At most one copy of a lane is present. Required trim slots stay in the
+// active dictionary even while bypassed, for older sessions and DSP code.
+export function withLane(strip: Strip, key: string, points: Point[], bypass = false): Strip {
+  const off = bypass && points.length > 0;
+  if (points === (off ? strip.bypassed?.[key] : strip.curves[key]) && (points.length || !strip.bypassed?.[key]))
+    return strip;
+  if (!points.length && !strip.curves[key]?.length && !strip.bypassed?.[key]) return strip;
+  const curves = { ...strip.curves };
+  if (!off && points.length) curves[key] = points;
+  else if (key === 'gain' || key === 'pan') curves[key] = [];
+  else delete curves[key];
+  const next = { ...strip, curves };
+  if (off) next.bypassed = { ...strip.bypassed, [key]: points };
+  else if (strip.bypassed?.[key]) {
+    next.bypassed = { ...strip.bypassed };
+    delete next.bypassed[key];
+    if (!Object.keys(next.bypassed).length) delete next.bypassed;
+  }
+  return next;
 }

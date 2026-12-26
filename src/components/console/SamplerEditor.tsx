@@ -338,6 +338,7 @@ export default function SamplerEditor({ track, close }: EditorProps) {
   useComputerKeys(track, true);
   return (
     <Dialog
+      trackId={track.id}
       title="Sampler"
       icon={<AudioLines size={20} />}
       className="midi-voice sampler"

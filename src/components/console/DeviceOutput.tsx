@@ -165,6 +165,7 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
             <button
               type="button"
               className="device-rack-switch"
+              data-lane-key="fx.enabled"
               aria-label="Enable all inserts"
               aria-pressed={enabled}
               disabled={!!curves['fx.enabled']?.length}
@@ -183,6 +184,7 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
             <DeviceKnob
               label="Gain"
               name="Output gain"
+              lane="gain"
               min={mutedDb}
               max={12}
               step={0.1}
@@ -196,6 +198,7 @@ export function DeviceOutput({ track, strip, enabled }: { track: Track; strip: S
             <DeviceKnob
               label="Pan"
               name="Output pan"
+              lane="pan"
               min={-100}
               max={100}
               value={pan}

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { PcmAudio } from '../dsp/pcm';
 import { changeTrack, newClip, newTrack, newProject, removeTrack, type Library, type Point } from './model';
-import { automationParameters, fraction, parameterAt, validLane } from './automation';
+import { automationParameters, fraction, parameterAt, validLane, withLane, curveValue } from './automation';
 import { editCurve, visibleCurve } from './curveEdit';
 import { buildPlan, mergeChanges, planChanges, revisionOf } from './graph';
 import { Mixer } from './render';
@@ -191,4 +191,43 @@ test('pre-fader sends keep the same signal when a static polarity value becomes 
   near(output[20], 0);
   near(output[900], 1);
   assert.deepEqual(read(512, 97, 512)[0], output.slice(512, 1024));
+});
+
+test('a suspended curve is inert, round-trips separately, can resume exactly and follows send removal', async () => {
+  const { voice, other, aux, graph, read } = example();
+  other.mute = true;
+  voice.sends = [{ to: aux.id, pre: false, gain: -90 }];
+  const send = 'send.' + aux.id + '.gain';
+  const points = [at(0, -18), at(300, unit)];
+  const baseline = read();
+  voice.mix = withLane(voice.mix, 'gain', points);
+  const active = read();
+  assert.notDeepEqual(active, baseline);
+  voice.mix = withLane(voice.mix, 'gain', points, true);
+  voice.mix = withLane(voice.mix, send, points, true);
+  assert.deepEqual(read(), baseline);
+  assert.equal(graph().channels.find((c) => c.id === voice.id).strip.bypassed, undefined);
+  const p = newProject();
+  p.tracks.unshift(voice, aux);
+  voice.output = p.tracks.at(-1).id;
+  const signal = new AbortController().signal;
+  const data = await archive(p, new Map(), 'Suspended', signal, () => {});
+  const { project } = await readArchive(data, signal, () => {});
+  const strip = project.tracks[0].mix;
+  assert.deepEqual(strip.bypassed, { gain: points, [send]: points });
+  assert.deepEqual(strip.curves.gain, []);
+  const restored = withLane(strip, 'gain', strip.bypassed.gain);
+  assert.deepEqual(restored.curves.gain, points);
+  assert.deepEqual(withLane(restored, send, []).bypassed, undefined);
+  assert.deepEqual(removeTrack(project, aux.id).tracks[0].mix.bypassed, { gain: points });
+  const params = automationParameters(voice, strip);
+  assert.equal(
+    curveValue(
+      params.find((p) => p.key === 'mute'),
+      [at(0, 0), at(100, 1)],
+      90 / rate,
+    ),
+    0,
+  );
+  near(curveValue(params[0], points, 150 / rate), (-18 + unit) / 2);
 });

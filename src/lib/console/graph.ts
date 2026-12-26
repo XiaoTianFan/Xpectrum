@@ -172,6 +172,20 @@ const recent = new WeakMap<Library, Map<number, SessionPlan>>();
 // A strip edit normally has no effect on voice windows, routing, solo
 // reachability or duration. Reuse the existing channel graph in that case.
 // Re-evaluate tails and solo topology whenever their inputs could change.
+// An inactive 50,000 point curve must never travel to the audio thread.
+// Preserve strip identity across renders when only the arrangement changes.
+const activeStrips = new WeakMap<Strip, Strip>();
+function renderStrip(strip: Strip) {
+  if (!strip.bypassed) return strip;
+  let result = activeStrips.get(strip);
+  if (!result) {
+    const { bypassed, ...active } = strip;
+    result = active;
+    activeStrips.set(strip, result);
+  }
+  return result;
+}
+
 function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
   const a = prior.project;
   if (
@@ -223,7 +237,7 @@ function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
     channels ??= prior.audio.channels.slice();
     const k = channels[i].id === dst.id ? i : channels.findIndex((c) => c.id === dst.id);
     if (k < 0) return;
-    channels[k] = { ...channels[k], strip: to };
+    channels[k] = { ...channels[k], strip: renderStrip(to) };
   }
   return channels ? { ...prior.audio, channels } : prior.audio;
 }
@@ -454,7 +468,7 @@ export function buildPlan(
   const channels: Channel[] = [];
   for (const t of sorted) {
     const print = replace.get(t.id);
-    const strip = print ? (t.edited ?? newStrip()) : t.mix;
+    const strip = renderStrip(print ? (t.edited ?? newStrip()) : t.mix);
     const instrument = print ? undefined : performedInstrument(t, project);
     const warp = t.kind === 'instrument' ? undefined : t.warp;
     const incoming: Voice[] = print

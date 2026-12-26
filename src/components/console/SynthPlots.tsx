@@ -5,6 +5,7 @@ import { Synth } from '../../lib/console/synth';
 import { ModalBody } from '../../lib/console/synthBody';
 import { envelopeAt, motion } from '../../lib/console/synthMotion';
 import { Oscillator, tables } from '../../lib/console/synthWaves';
+import { wasHeld } from './laneGesture';
 import { drag } from './Controls';
 
 type Played = { patch: SynthPatch; pitch: number; velocity: number };
@@ -122,6 +123,8 @@ export function FilterPlot({ patch: p, pitch, velocity, locked, update }: Filter
   return (
     <div
       className="synth-xy"
+      data-lane-key="synth.cutoff"
+      data-other-keys="synth.resonance synth.filter synth.filterAmount"
       data-locked={locked || !active}
       title={
         active && !locked
@@ -131,7 +134,9 @@ export function FilterPlot({ patch: p, pitch, velocity, locked, update }: Filter
       onPointerDown={(e) => {
         if (!active || locked || e.button !== 0 || !e.isPrimary) return;
         const rect = e.currentTarget.getBoundingClientRect();
+        let moved = false;
         function move(event: PointerEvent) {
+          moved = true;
           const x = clamp((event.clientX - rect.left) / rect.width, 0, 1);
           const y = 1 - clamp((event.clientY - rect.top) / (0.8 * rect.height), 0, 1);
           update(Math.round(hz(x)), Number((0.5 * 16 ** y).toFixed(2)));
@@ -140,12 +145,13 @@ export function FilterPlot({ patch: p, pitch, velocity, locked, update }: Filter
           e,
           move,
           (end) => {
-            if (end.type !== 'pointerup') update(p.cutoff, p.resonance);
+            if (end.type !== 'pointerup' && moved) update(p.cutoff, p.resonance);
+            else if (end.type === 'pointerup' && !moved && !wasHeld(e.nativeEvent)) move(end);
           },
           undefined,
           true,
         );
-        move(e.nativeEvent);
+        if (e.pointerType === 'mouse') move(e.nativeEvent);
       }}
     >
       <svg

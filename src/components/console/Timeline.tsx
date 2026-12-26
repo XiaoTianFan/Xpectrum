@@ -473,10 +473,11 @@ export function MuteSolo({ track }: { track: Track }) {
   const time = useMixerTime(!!(curves.mute?.length || curves.solo?.length), ref);
   const active = (key: 'mute' | 'solo') => (curves[key]?.length ? toggleAt(curves[key], time, 0) === 1 : track[key]);
   return (
-    <div ref={ref} className="mute-solo">
+    <div ref={ref} className="mute-solo" data-lane-track={track.id}>
       <button
         aria-label={'Mute ' + track.name}
         title={curves.mute?.length ? 'Edit mute automation' : 'Mute'}
+        data-lane-key="mute"
         data-automated={!!curves.mute?.length}
         aria-pressed={active('mute')}
         onClick={() =>
@@ -489,6 +490,7 @@ export function MuteSolo({ track }: { track: Track }) {
         <button
           aria-label={'Solo ' + track.name}
           title={curves.solo?.length ? 'Edit solo automation' : 'Solo · Shift for exclusive solo'}
+          data-lane-key="solo"
           data-automated={!!curves.solo?.length}
           aria-pressed={active('solo')}
           onClick={(e) => {

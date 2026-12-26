@@ -17,7 +17,8 @@ import { useState, type CSSProperties } from 'react';
 import { useAppStore } from '../../store';
 import { editOutput, showSource } from '../../lib/console/actions';
 import { inputChoices, inputLabel, lastRoute } from '../../lib/console/devices';
-import { automationParameters } from '../../lib/console/automation';
+import { writePoints } from './automationEdit';
+import { automationParameters, curveValue } from '../../lib/console/automation';
 import { canRoute } from '../../lib/console/graph';
 import {
   clipLength,
@@ -38,7 +39,8 @@ import {
   type Track,
 } from '../../lib/console/model';
 import { change, commit, finishChange, mix, updateClip, useConsole } from '../../lib/console/session';
-import { seek, transport } from '../../lib/console/transport';
+import { toggleAt } from '../../lib/console/curveEdit';
+import { seek, transport, useTransport } from '../../lib/console/transport';
 import { automate, adjust, clipAction, focusClip, inspect, useDesk, type InspectorSection } from './desk';
 import { Dialog, NumberField, NumericEntry, Slider } from './Controls';
 import { appendSend, canAddSend, canAddAux, sendTargets, sendAt } from '../../lib/console/rackSends';
@@ -52,6 +54,8 @@ const close = () => {
 };
 
 function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
+  const invert = strip.curves.invert;
+  const polarity = useTransport((s) => (invert?.length ? !!toggleAt(invert, s.seconds, +strip.invert) : strip.invert));
   const busy = useAppStore((s) => s.isProcessing);
   const tracks = useConsole((s) => s.project.tracks);
   const lib = useConsole((s) => s.library);
@@ -156,6 +160,7 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
       </div>
       <Slider
         label="Fader"
+        lane="gain"
         value={strip.gain}
         min={mutedDb}
         max={12}
@@ -163,10 +168,22 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
         unit=" dB"
         update={(gain) => mix(t.id, { gain }, 'fader')}
       />
-      <Slider label="Pan" value={strip.pan} min={-100} max={100} update={(pan) => mix(t.id, { pan }, 'pan')} />
+      <Slider
+        label="Pan"
+        lane="pan"
+        value={strip.pan}
+        min={-100}
+        max={100}
+        update={(pan) => mix(t.id, { pan }, 'pan')}
+      />
       <div className="studio-checks">
-        <label>
-          <input type="checkbox" checked={strip.invert} onChange={() => mix(t.id, { invert: !strip.invert })} />
+        <label data-lane-key="invert">
+          <input
+            type="checkbox"
+            checked={polarity}
+            disabled={!!invert?.length}
+            onChange={() => mix(t.id, { invert: !strip.invert })}
+          />
           Invert polarity
         </label>
         {t.kind === 'audio' && (
@@ -323,6 +340,7 @@ function Sends({ track: t, strip }: { track: Track; strip: Strip }) {
               </select>
               <select
                 aria-label={'Send position ' + (i + 1)}
+                data-lane-key={'send.' + s.to + '.pre'}
                 disabled={!!stageLane}
                 value={pre ? 'pre' : 'post'}
                 onChange={(e) => edit(i, { pre: e.target.value === 'pre' })}
@@ -338,6 +356,7 @@ function Sends({ track: t, strip }: { track: Track; strip: Strip }) {
             </div>
             <Slider
               label="Send level"
+              lane={'send.' + s.to + '.gain'}
               value={gain}
               disabled={!!levelLane}
               min={mutedDb}
@@ -397,14 +416,14 @@ function Automation({ t, strip }: { t: Track; strip: Strip }) {
   const { key, min, max, step, unit, toggle, choices } = param;
   const name = key === 'gain' || key === 'pan' ? key : param.label;
   const points = strip.curves[key] ?? [];
-  const update = (list: Point[]) => mix(t.id, { curves: { ...strip.curves, [key]: list } });
+  const update = (list: Point[]) => writePoints(t.id, key, list);
   // Only mount one page of inputs for freehand curves with many points.
   const limit = 40;
   const start = Math.min(page, Math.max(0, Math.ceil(points.length / limit) - 1)) * limit;
   const add = () => {
     const time = transport().seconds;
     const existing = points.find((p) => Math.abs(p.time - time) < 1e-6);
-    const point = existing ?? { time, value: param.value };
+    const point = existing ?? { time, value: curveValue(param, points, time) };
     const result = existing ? points : withPoint(points, point);
     if (!existing) update(result);
     setPage(Math.floor(result.indexOf(point) / limit));
@@ -425,110 +444,125 @@ function Automation({ t, strip }: { t: Track; strip: Strip }) {
               {entries.map((p) => (
                 <option key={p.key} value={p.key}>
                   {p.label}
-                  {strip.curves[p.key]?.length ? ' · ' + strip.curves[p.key].length : ''}
+                  {strip.curves[p.key]?.length
+                    ? ' · ' + strip.curves[p.key].length
+                    : strip.bypassed?.[p.key]?.length
+                      ? ' · Off'
+                      : ''}
                 </option>
               ))}
             </optgroup>
           ))}
         </select>
       </label>
-      <div className="curve-group">
+      {strip.bypassed?.[key] ? (
         <div className="device-actions">
-          <button className="utility-button primary" onClick={() => automate(t.id, key)}>
-            <Pencil size={14} /> Draw {name}
+          <button className="utility-button primary" onClick={() => update(strip.bypassed[key])}>
+            Resume automation · {strip.bypassed[key].length} points
           </button>
-          <button className="studio-link" disabled={!points.length} onClick={() => update([])}>
+          <button className="studio-link" onClick={() => update([])}>
             Clear {name}
           </button>
         </div>
-        <p className="studio-note">
-          {key === 'gain' || key === 'pan'
-            ? 'Points offset the channel setting.'
-            : 'Points override the channel setting.'}
-          {toggle || choices ? ' Values switch at each point.' : ''}
-        </p>
-        <button className="studio-link" onClick={add}>
-          <Plus size={15} />
-          Point at playhead
-        </button>
-        {points.length > limit && (
+      ) : (
+        <div className="curve-group">
           <div className="device-actions">
-            <button className="studio-link" disabled={!start} onClick={() => setPage(start / limit - 1)}>
-              Previous
+            <button className="utility-button primary" onClick={() => automate(t.id, key)}>
+              <Pencil size={14} /> Draw {name}
             </button>
-            <span>
-              {start + 1}–{Math.min(points.length, start + limit)} of {points.length}
-            </span>
-            <button
-              className="studio-link"
-              disabled={start + limit >= points.length}
-              onClick={() => setPage(start / limit + 1)}
-            >
-              Next
+            <button className="studio-link" disabled={!points.length} onClick={() => update([])}>
+              Clear {name}
             </button>
           </div>
-        )}
-        {points.slice(start, start + limit).map((p, n) => {
-          const i = start + n;
-          const set = (delta: Partial<Point>) => update(withPoint(points, { ...p, ...delta }, i));
-          const id = key + ' point ' + (i + 1);
-          return (
-            <div className="point-row" key={id}>
-              <Action
-                small
-                icon={LocateFixed}
-                label={'Go to ' + id}
-                run={() => {
-                  seek(p.time);
-                  close();
-                }}
-              />
-              <span className="slider-value">
-                <NumericEntry
-                  label={'Time of ' + id}
-                  value={p.time}
-                  min={0}
-                  max={maxTime}
-                  step={0.001}
-                  precision={6}
-                  update={(time) => set({ time })}
-                />{' '}
-                s
+          <p className="studio-note">
+            {key === 'gain' || key === 'pan'
+              ? 'Points offset the channel setting.'
+              : 'Points override the channel setting.'}
+            {toggle || choices ? ' Values switch at each point.' : ''}
+          </p>
+          <button className="studio-link" onClick={add}>
+            <Plus size={15} />
+            Point at playhead
+          </button>
+          {points.length > limit && (
+            <div className="device-actions">
+              <button className="studio-link" disabled={!start} onClick={() => setPage(start / limit - 1)}>
+                Previous
+              </button>
+              <span>
+                {start + 1}–{Math.min(points.length, start + limit)} of {points.length}
               </span>
-              <span className="slider-value">
-                {toggle || choices ? (
-                  <select
-                    aria-label={'Value of ' + id}
-                    value={Math.round(p.value)}
-                    onChange={(e) => set({ value: +e.target.value })}
-                  >
-                    {(choices ?? ['Off', 'On']).map((choice, i) => (
-                      <option key={i} value={i}>
-                        {choice}
-                      </option>
-                    ))}
-                  </select>
-                ) : (
-                  <>
-                    <NumericEntry
-                      label={'Value of ' + id}
-                      value={p.value}
-                      min={min}
-                      max={max}
-                      step={step}
-                      neutral={param.value}
-                      precision={step < 0.01 ? 6 : 2}
-                      update={(value) => set({ value })}
-                    />
-                    {unit}
-                  </>
-                )}
-              </span>
-              <Action small icon={X} label={'Delete ' + id} run={() => update(points.filter((v) => v !== p))} />
+              <button
+                className="studio-link"
+                disabled={start + limit >= points.length}
+                onClick={() => setPage(start / limit + 1)}
+              >
+                Next
+              </button>
             </div>
-          );
-        })}
-      </div>
+          )}
+          {points.slice(start, start + limit).map((p, n) => {
+            const i = start + n;
+            const set = (delta: Partial<Point>) => update(withPoint(points, { ...p, ...delta }, i));
+            const id = key + ' point ' + (i + 1);
+            return (
+              <div className="point-row" key={id}>
+                <Action
+                  small
+                  icon={LocateFixed}
+                  label={'Go to ' + id}
+                  run={() => {
+                    seek(p.time);
+                    close();
+                  }}
+                />
+                <span className="slider-value">
+                  <NumericEntry
+                    label={'Time of ' + id}
+                    value={p.time}
+                    min={0}
+                    max={maxTime}
+                    step={0.001}
+                    precision={6}
+                    update={(time) => set({ time })}
+                  />{' '}
+                  s
+                </span>
+                <span className="slider-value">
+                  {toggle || choices ? (
+                    <select
+                      aria-label={'Value of ' + id}
+                      value={Math.round(p.value)}
+                      onChange={(e) => set({ value: +e.target.value })}
+                    >
+                      {(choices ?? ['Off', 'On']).map((choice, i) => (
+                        <option key={i} value={i}>
+                          {choice}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <>
+                      <NumericEntry
+                        label={'Value of ' + id}
+                        value={p.value}
+                        min={min}
+                        max={max}
+                        step={step}
+                        neutral={param.value}
+                        precision={step < 0.01 ? 6 : 2}
+                        update={(value) => set({ value })}
+                      />
+                      {unit}
+                    </>
+                  )}
+                </span>
+                <Action small icon={X} label={'Delete ' + id} run={() => update(points.filter((v) => v !== p))} />
+              </div>
+            );
+          })}
+        </div>
+      )}
     </>
   );
 }
@@ -769,6 +803,7 @@ export function Inspector() {
       icon={<SlidersHorizontal />}
       close={close}
       className="channel-dialog"
+      trackId={t.id}
       footer={
         <>
           <span className="channel-kind" style={{ '--strip': t.color } as CSSProperties}>

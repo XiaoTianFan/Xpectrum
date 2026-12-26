@@ -22,6 +22,7 @@ export type DeviceCardProps = {
   detailLabel?: string;
   style?: CSSProperties;
   deviceId?: string;
+  powerLane?: string;
 };
 
 export function DeviceCard({
@@ -39,6 +40,7 @@ export function DeviceCard({
   detailLabel,
   style,
   deviceId,
+  powerLane,
 }: DeviceCardProps) {
   const label = (
     <>
@@ -59,6 +61,7 @@ export function DeviceCard({
           <button
             type="button"
             className="device-enabled"
+            data-lane-key={powerLane}
             aria-label={enabledLabel ?? 'Enable ' + title}
             aria-pressed={enabled !== false}
             title={toggle ? (enabled === false ? 'Enable ' : 'Bypass ') + title : title + ' · Automated'}
@@ -112,6 +115,7 @@ export type DeviceKnobProps = {
   log?: boolean;
   disabled?: boolean;
   update: (value: number) => void;
+  lane?: string;
   automate?: () => void;
   automated?: boolean;
   // Additive automation keeps a usable base trim and a separate playhead tick.
@@ -166,6 +170,7 @@ export function DeviceKnob({
   log = false,
   disabled = false,
   update,
+  lane,
   automate,
   automated = false,
   effective,
@@ -218,7 +223,12 @@ export function DeviceKnob({
     };
   }, []);
   return (
-    <div className="device-knob" data-automated={automated || effective !== undefined} data-disabled={locked}>
+    <div
+      data-lane-key={lane}
+      className="device-knob"
+      data-automated={automated || effective !== undefined}
+      data-disabled={locked}
+    >
       <span className="device-label" title={name}>
         {label}
       </span>

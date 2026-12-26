@@ -69,6 +69,7 @@ const strip = z.object({
   gain,
   pan,
   invert: z.boolean(),
+  bypassed: z.record(z.string(), points(real(-100000, 100000))).optional(),
   curves: z.object({ gain: points(gain), pan: points(pan) }).catchall(points(real(-100000, 100000))),
   fx: z
     .object({
@@ -195,7 +196,12 @@ export function validateSessionHeader(input: unknown) {
         (t.kind === 'audio' && t.warp) ||
         (t.kind === 'master' && t.channels === 1) ||
         [t.mix, t.edited].some(
-          (strip) => strip && Object.entries(strip.curves).some(([k, ps]) => !validLane(k, ps, t)),
+          (strip) =>
+            strip &&
+            (Object.entries(strip.curves).some(([k, ps]) => !validLane(k, ps, t)) ||
+              Object.entries(strip.bypassed ?? {}).some(
+                ([k, ps]) => !ps.length || strip.curves[k]?.length || !validLane(k, ps, t),
+              )),
         ),
     ) ||
     new Set(returns).size !== returns.length ||
@@ -312,7 +318,7 @@ export function mixerTemplate(project: Project): Project {
       }),
       live: false,
       solo: false,
-      mix: { ...t.mix, curves: { gain: [], pan: [] } },
+      mix: { ...t.mix, curves: { gain: [], pan: [] }, bypassed: undefined },
     })),
   };
 }

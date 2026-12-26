@@ -162,6 +162,7 @@ function AudioDevice(props: InsertProps) {
       <DeviceKnob
         key={key}
         name={caption}
+        lane={'fx.' + key}
         label={label ?? config.label}
         min={config.min}
         max={hz ? Math.min(config.max, eqMaxHz(rate)) : config.max}
@@ -195,6 +196,7 @@ function AudioDevice(props: InsertProps) {
                 type="button"
                 aria-label={'Enable ' + bands[band]}
                 aria-pressed={selected.enabled}
+                data-lane-key={'fx.' + (cut ? band : band + 'On')}
                 disabled={automated(cut ? band : band + 'On')}
                 onClick={() =>
                   updateInsert(
@@ -209,6 +211,7 @@ function AudioDevice(props: InsertProps) {
                 <select
                   aria-label={bands[band] + ' shape'}
                   value={selected.type}
+                  data-lane-key={'fx.' + band + 'Shape'}
                   disabled={automated(band + 'Shape')}
                   onChange={(e) => updateInsert(track, { [band + 'Shape']: e.target.value as Shape })}
                 >
@@ -274,6 +277,7 @@ function AudioDevice(props: InsertProps) {
       open={open}
       description={'Open ' + name + ' editor'}
       enabled={enabled}
+      powerLane={'fx.' + power}
       toggle={automated(power) ? undefined : () => updateInsert(track, { [power]: !enabled })}
       actions={
         <>
@@ -338,6 +342,7 @@ function TrackDevices({ track, before }: LaneProps) {
       role="region"
       aria-label="Inserts"
       data-device-track={track.id}
+      data-lane-track={track.id}
       data-bypass={!fx.enabled}
       onKeyDown={navigateDevices}
     >

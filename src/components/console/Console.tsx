@@ -5,6 +5,7 @@ import { useConsole } from '../../lib/console/session';
 import { clamp } from '../../lib/console/model';
 import { adjust, shortcuts, useDesk } from './desk';
 import { drag, useSize } from './Controls';
+import { AutomationMenu } from './AutomationMenu';
 import { Inspector } from './Inspector';
 import { Mixer, MixerHeader } from './Mixer';
 import { Timeline } from './Timeline';
@@ -150,6 +151,7 @@ export default function Console() {
       </div>
       <Loading />
       <Inspector />
+      <AutomationMenu />
     </main>
   );
 }
