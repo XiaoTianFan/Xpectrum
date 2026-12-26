@@ -309,3 +309,42 @@ test('changing an LFO rate preserves phase through a sustained note', () => {
     assert.ok(difference(a, b) < 0.0002);
   }
 });
+
+test('wheel lanes add to per-note expression, respect MIDI limits and leave the recording intact', () => {
+  const before = structuredClone(held.expression);
+  for (const [bend, mod] of [
+    [2, 127],
+    [-2, -127],
+    [0.45, 6],
+    [-1, -12],
+  ]) {
+    const note = {
+      ...held,
+      expression: held.expression.map((v) => ({
+        ...v,
+        bend: Math.max(-2, Math.min(v.bend + bend, 2)),
+        modulation: Math.max(0, Math.min(127, v.modulation + mod)),
+      })),
+    };
+    const result = render(patch, {
+      'synth.bendOffset': [{ time: 0, value: bend }],
+      'synth.modOffset': [{ time: 0, value: mod }],
+    });
+    const expected = render(patch, undefined, 17, 11747, note);
+    assert.ok(difference(result, expected) < 1e-9);
+  }
+  const curves = {
+    'synth.bendOffset': [
+      { time: 0, value: -1 },
+      { time: 0.097, value: 1 },
+    ],
+    'synth.modOffset': [
+      { time: 0, value: 12 },
+      { time: 0.101, value: -63 },
+    ],
+  };
+  const normal = render(patch, curves);
+  assert.deepEqual(normal, render(patch, curves, 61));
+  assert.ok(difference(normal, render(patch)) > 0.01);
+  assert.deepEqual(held.expression, before);
+});

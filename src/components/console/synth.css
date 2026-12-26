@@ -112,6 +112,14 @@
   background: var(--wheel-ink);
   box-shadow: 0 1px 1px #2119002b;
 }
+.synth-wheel-rail > i {
+  position: absolute;
+  inset-inline: -1px;
+  height: 2px;
+  margin-bottom: -1px;
+  background: #00816c;
+  box-shadow: 0 0 0 1px white;
+}
 .synth-wheel-rail > span::after {
   content: '';
   position: absolute;
@@ -364,8 +372,7 @@
   align-items: center;
   gap: 6px;
 }
-.synth-wave .synth-choice > span,
-.synth-lfo .synth-choice > span {
+.synth-wave .synth-choice > span {
   width: 43px;
 }
 .synth-map {
@@ -516,7 +523,7 @@
 }
 .synth-lfo {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 24%;
+  grid-template-columns: minmax(0, 1fr) repeat(2, 23%);
   gap: 6px;
   align-items: center;
 }
@@ -651,7 +658,7 @@
     margin-right: 0;
   }
   .synth .synth-lfo {
-    grid-template-columns: minmax(0, 1fr) minmax(64px, 19%);
+    grid-template-columns: minmax(0, 1fr) repeat(2, minmax(52px, 21%));
   }
   .synth-panel .device-label,
   .synth-panel .device-number,
@@ -674,8 +681,7 @@
   }
 }
 @media (min-width: 850px) and (max-width: 1129px) {
-  .synth-wave .synth-choice > span,
-  .synth-lfo .synth-choice > span {
+  .synth-wave .synth-choice > span {
     width: 37px;
     font-size: 10px;
   }

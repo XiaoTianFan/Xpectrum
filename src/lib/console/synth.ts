@@ -41,6 +41,12 @@ const frame = (seconds: number, rate: number) => Math.round(seconds * rate + 1e-
 // original seven-bit value. The wheel defaults to one semitone of vibrato
 // and can also act independently as a unipolar source in the matrix.
 const vibratoCents = (cc1: number) => (cc1 * 100) / 127;
+// The patch supplies a reversible trim. A wheel can be different for
+// every held note, so combine it here, before the modulation matrix.
+// Neither the live controller nor any recorded expression is rewritten.
+const wheelBend = (p: SynthPatch, bend: number) => (p.bendOffset ? limit(bend + p.bendOffset, -2, 2) : bend);
+const wheelMod = (p: SynthPatch, depth: number) =>
+  p.modOffset ? limit(depth + vibratoCents(p.modOffset), 0, 100) : depth;
 
 function envelope(p: SynthPatch, t: number, hold: number, drum?: Drum) {
   const on = Math.min(t, hold),
@@ -228,10 +234,13 @@ class Voice {
       if (expression) this.controls();
       const drum = tone.kit?.[pitch],
         t = from / this.rate;
-      const base = (drum?.frequency ?? this.baseHz) * 2 ** ((p.pitch + this.bend) / 12);
+      const base = (drum?.frequency ?? this.baseHz) * 2 ** ((p.pitch + wheelBend(p, this.bend)) / 12);
       const hz = TAU * p.rate;
       const advance =
-        t + ((2 ** ((p.vibrato + this.modulation * p.wheelVibrato * 0.01) / 1200) - 1) * (1 - Math.cos(hz * t))) / hz;
+        t +
+        ((2 ** ((p.vibrato + wheelMod(p, this.modulation) * p.wheelVibrato * 0.01) / 1200) - 1) *
+          (1 - Math.cos(hz * t))) /
+          hz;
       const slope = (drum?.sweepMs ?? p.sweepTime) / (1000 * cutoffDepth);
       const sweep = slope ? (2 ** (((drum?.sweep ?? 0) + p.sweep) / 12) - 1) * slope * (1 - Math.exp(-t / slope)) : 0;
       const phase = base * (advance + sweep);
@@ -323,19 +332,9 @@ class Voice {
     }
     const s = motion(p.motionA, speed * t + this.biasA, this.seed) * (p.lfoFade ? Math.min(1, t / p.lfoFade) : 1),
       e = motion(p.motionA, speed * end + this.biasA, this.seed) * (p.lfoFade ? Math.min(1, end / p.lfoFade) : 1);
+    const modulation = wheelMod(p, this.modulation);
     const m = p.depth1 || p.depth2 || p.depth3 || p.depth4 ? this.route : undefined;
-    m?.evaluate(
-      p,
-      end,
-      hold,
-      e,
-      second * end + this.biasB,
-      envEnd,
-      this.velocity,
-      this.pitch,
-      this.modulation,
-      this.seed,
-    );
+    m?.evaluate(p, end, hold, e, second * end + this.biasB, envEnd, this.velocity, this.pitch, modulation, this.seed);
     const panL = 1 - limit(m?.pan ?? 0, 0, 1),
       panR = 1 + limit(m?.pan ?? 0, -1, 0);
     const fresh = !Number.isFinite(this.amp);
@@ -361,14 +360,12 @@ class Voice {
         p.drift *
         (0.65 * sin(0.000173 * end + this.seed * 0.013) + 0.35 * sin(0.000317 * end + this.seed * 0.047))
       : 0;
-    const bend = this.bend + drift + (m?.pitch ?? 0);
+    const bend = wheelBend(p, this.bend) + drift + (m?.pitch ?? 0);
     const ratio = bend ? 2 ** ((p.pitch + bend) / 12) : tone.transpose;
     const fundamental = ((drum?.frequency ?? this.baseHz) * ratio) / this.rate;
     const sweep = drum?.sweep ? 2 ** ((drum.sweep + p.sweep) / 12) - 1 : tone.sweep;
     const pitchTime = drum?.sweepMs ?? p.sweepTime;
-    const wobble = this.modulation
-      ? 2 ** ((p.vibrato + this.modulation * 0.01 * p.wheelVibrato) / 1200) - 1
-      : tone.wobble;
+    const wobble = modulation ? 2 ** ((p.vibrato + modulation * 0.01 * p.wheelVibrato) / 1200) - 1 : tone.wobble;
     if (fresh || !(p.drift || m?.pitch))
       this.frequency = fundamental * Math.max(0, 1 + (sweep ? sweep * decay(pitchTime, t) : 0) + wobble * s);
     const target = fundamental * Math.max(0, 1 + (sweep ? sweep * decay(pitchTime, end) : 0) + wobble * e);

@@ -305,10 +305,11 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
     return (
       <div className="synth-lfo">
         <div>
-          {choose(shape, first ? 'LFO 1' : 'LFO 2')}
+          {choose(shape)}
           <MotionPlot shape={p[shape]} rate={p[rate]} fade={first ? p.lfoFade : 0} />
         </div>
-        {knob(rate, 'Rate')}
+        {knob(rate, first ? 'LFO 1' : 'LFO 2')}
+        {first ? knob('bendOffset', 'Bend ±') : knob('modOffset', 'Mod ±')}
       </div>
     );
   }
@@ -323,7 +324,11 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
       footer={
         <div>
           <MidiMessage />
-          <MidiKeyboard track={track} modal wheels={<SynthWheels key={track.id} />} />
+          <MidiKeyboard
+            track={track}
+            modal
+            wheels={<SynthWheels key={track.id} bend={p.bendOffset} mod={p.modOffset} />}
+          />
         </div>
       }
     >
@@ -483,7 +488,7 @@ export default function InstrumentEditor({ track, close }: { track: Track; close
           {envelope(false)}
           {envelope(true)}
         </Section>
-        <Section title="Motion" aside="LFO 1 + 2">
+        <Section title="Motion" aside="LFOs · Wheel offsets">
           {modulator(true)}
           {modulator(false)}
           <DeviceControls columns={4}>

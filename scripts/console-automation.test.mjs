@@ -260,3 +260,24 @@ test('numeric point entry stays in the visible viewport while a phone keyboard o
   await page.keyboard.press('Escape');
   assert.deepEqual((await session()).mix.curves['synth.cutoff'], [{ time: 0, value: 427.5 }]);
 });
+
+test('wheel offsets can be written by touch or opened by right-click without changing the live MIDI wheel', async (t) => {
+  const { page, open, menu, press, activate, select, session } = await start(t, true);
+  const gesture = await hold(page, menu);
+  await open();
+  const mod = page.getByRole('slider', { name: 'Modulation wheel', exact: true });
+  await mod.press('PageUp');
+  assert.equal(await mod.getAttribute('aria-valuenow'), '10');
+  await gesture(mod);
+  await press('Edit point value');
+  await menu.getByLabel('Automation point value').fill('32');
+  await activate('Set point');
+  assert.equal(await mod.getAttribute('aria-valuenow'), '10');
+  await mod.locator('.synth-wheel-rail i').waitFor({ state: 'attached' });
+  await page.getByRole('slider', { name: 'Pitch wheel', exact: true }).click({ button: 'right' });
+  await activate('Automate parameter');
+  assert.equal(await select.inputValue(), 'synth.bendOffset');
+  const { mix } = await session();
+  assert.deepEqual(mix.curves['synth.bendOffset'], [{ time: 0, value: 0 }]);
+  assert.deepEqual(mix.curves['synth.modOffset'], [{ time: 0, value: 32 }]);
+});

@@ -1,16 +1,18 @@
 import { useEffect, useRef, type PointerEvent } from 'react';
 import { performanceState, playWheel, resetWheels, usePerformance } from '../../lib/console/midiPerformance';
+import { wasHeld } from './laneGesture';
 import { parameterReset } from '../parameterReset';
 
 type Axis = 'bend' | 'modulation';
-type Contact = { id: number; y: number; start: number; scale: number };
+type Contact = { id: number; y: number; start: number; scale: number; pending?: Event };
 
-function Wheel({ kind }: { kind: Axis }) {
+function Wheel({ kind, offset }: { kind: Axis; offset: number }) {
   const value = usePerformance((s) => s.wheels[kind]);
   const pitch = kind === 'bend';
   const label = pitch ? 'Pitch wheel' : 'Modulation wheel';
   const min = pitch ? -2 : 0;
   const max = pitch ? 2 : 127;
+  const result = Math.max(min, Math.min(max, value + offset));
   const amount = pitch ? (value > 0 ? '+' : '') + value.toFixed(2) : String(value);
   const held = useRef<Contact>();
   const keyboard = useRef('');
@@ -45,18 +47,30 @@ function Wheel({ kind }: { kind: Axis }) {
     const full = rail.height > 20;
     const range = max - min;
     const travel = full ? rail.height : 88;
+    // A primary touch may turn into a context hold. Keep the raw MIDI
+    // controller untouched until it moves or taps. A second finger can
+    // still bend a note immediately while the first is playing the keys.
+    const pending = e.pointerType !== 'mouse' && e.isPrimary ? e.nativeEvent : undefined;
     let start = value;
     if (full && !e.shiftKey) {
       const fraction = (rail.bottom - e.clientY) / travel;
-      playWheel(kind, min + fraction * range);
-      start = performanceState().wheels[kind];
+      start = Math.min(max, Math.max(min, min + fraction * range));
+      if (!pending) {
+        playWheel(kind, start);
+        start = performanceState().wheels[kind];
+      }
     }
-    held.current = { id: e.pointerId, y: e.clientY, start, scale: range / (e.shiftKey ? 4 * travel : travel) };
+    held.current = { id: e.pointerId, y: e.clientY, start, scale: range / (e.shiftKey ? 4 * travel : travel), pending };
   }
 
   function up(e: PointerEvent<HTMLSpanElement>) {
     if (held.current?.id !== e.pointerId) return;
+    const { pending, start } = held.current;
     held.current = undefined;
+    if (pending) {
+      if (e.type === 'pointerup' && !wasHeld(pending) && !pitch) playWheel(kind, start);
+      return;
+    }
     if (pitch || e.type !== 'pointerup') playWheel(kind, 0);
   }
   return (
@@ -70,6 +84,7 @@ function Wheel({ kind }: { kind: Axis }) {
       aria-valuetext={amount + (pitch ? ' semitones' : ' of 127')}
       className="synth-wheel"
       data-midi-wheel={kind}
+      data-lane-key={pitch ? 'synth.bendOffset' : 'synth.modOffset'}
       tabIndex={0}
       title={
         (pitch ? 'Pitch bend · ±2 semitones · release to center' : 'Modulation · CC1 · double-tap to clear') +
@@ -79,7 +94,9 @@ function Wheel({ kind }: { kind: Axis }) {
       onPointerDown={down}
       onPointerMove={(e) => {
         const contact = held.current;
-        if (contact?.id === e.pointerId) playWheel(kind, contact.start + (contact.y - e.clientY) * contact.scale);
+        if (contact?.id !== e.pointerId || (contact.pending && wasHeld(contact.pending))) return;
+        contact.pending = undefined;
+        playWheel(kind, contact.start + (contact.y - e.clientY) * contact.scale);
       }}
       onPointerUp={up}
       onPointerCancel={up}
@@ -110,18 +127,19 @@ function Wheel({ kind }: { kind: Axis }) {
       <span>{pitch ? 'Pitch' : 'Mod'}</span>
       <span className="synth-wheel-rail">
         <span style={{ bottom: ((value - min) * 100) / (max - min) + '%' }} />
+        {offset !== 0 && <i aria-hidden style={{ bottom: ((result - min) * 100) / (max - min) + '%' }} />}
       </span>
       <b>{amount}</b>
     </span>
   );
 }
 
-export function SynthWheels() {
+export function SynthWheels({ bend, mod }: { key?: string; bend: number; mod: number }) {
   useEffect(() => resetWheels, []);
   return (
     <span className="synth-wheels">
-      <Wheel kind="bend" />
-      <Wheel kind="modulation" />
+      <Wheel kind="bend" offset={bend} />
+      <Wheel kind="modulation" offset={mod} />
     </span>
   );
 }

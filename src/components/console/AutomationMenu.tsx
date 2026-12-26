@@ -137,6 +137,11 @@ function Choices({ target, close }: { target: Request; close(): void }) {
           With {key === 'gain' ? 'fader' : 'pan'} · {parameterLabel(p, current)}
         </small>
       )}
+      {(key === 'synth.bendOffset' || key === 'synth.modOffset') && (
+        <small className="lane-timing">
+          Adds to live and recorded {key === 'synth.bendOffset' ? 'pitch bend (±2 st)' : 'modulation (CC1, 0–127)'}
+        </small>
+      )}
       {p.timing && (
         <small className="lane-timing">
           {differs && 'Current ' + parameterLabel(p, current) + ' · '}

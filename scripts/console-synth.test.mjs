@@ -20,10 +20,10 @@ async function surface(t, viewport, inserts) {
   await dialog.waitFor();
   const grid = dialog.locator('.synth-grid');
   const dials = grid.locator('.device-knob');
-  assert.equal(await dials.count(), 38);
+  assert.equal(await dials.count(), 40);
   assert.equal(await grid.locator('input[type=range]').count(), 12);
   assert.equal(await grid.locator('select').count(), 17);
-  assert.equal(await grid.locator('[aria-label^="Automate "]').count(), 67);
+  assert.equal(await grid.locator('[aria-label^="Automate "]').count(), 69);
   // A coarse pointer normally requests large form entries. Verify those
   // rules never let a compact input sit over its neighbour in this modal.
   const boxes = await dialog.evaluate((d) => {
