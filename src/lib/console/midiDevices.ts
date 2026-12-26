@@ -253,7 +253,9 @@ export function currentStep(clock: Clock, time: number, bpm: number, count: numb
     if (lanes) sampleMidi(settings, lanes, nominal(clock, index, bpm));
   }
   if (index < 0 || index >= clock.repeats * count || (lanes && !settings.enabled)) return -1;
-  return 'mode' in clock ? stepOrder(clock as Sequencer, (settings as Sequencer).mode)[index] : index % count;
+  if (!('mode' in clock)) return index % count;
+  if (lanes) sampleMidi(settings, lanes, nominal(clock, index - (index % count), bpm), true);
+  return stepOrder(clock as Sequencer, (settings as Sequencer).mode, settings.seed)[index];
 }
 function hit(
   notes: MidiNote[],
@@ -281,15 +283,16 @@ function hit(
 }
 // The same order drives note scheduling and the moving play indicator.
 // Random skips never shift the order or change the timing of other hits.
-const orders = new WeakMap<Sequencer, Map<Sequencer['mode'], Uint8Array>>();
-function stepOrder(s: Sequencer, mode = s.mode) {
+const orders = new WeakMap<Sequencer, Map<string | number, Uint8Array>>();
+function stepOrder(s: Sequencer, mode = s.mode, seed = s.seed) {
+  const key = mode === 'shuffle' ? seed : mode;
   let byMode = orders.get(s);
   if (!byMode) orders.set(s, (byMode = new Map()));
-  const cached = byMode.get(mode);
+  const cached = byMode.get(key);
   if (cached) return cached;
   const result = new Uint8Array(s.count * s.repeats);
   const order = Array.from({ length: s.count }, (_, i) => i);
-  const rng = randomSequence(s.seed);
+  const rng = randomSequence(seed);
   if (mode === 'reverse') order.reverse();
   for (let repeat = 0; repeat < s.repeats; repeat++) {
     if (mode === 'shuffle')
@@ -300,7 +303,8 @@ function stepOrder(s: Sequencer, mode = s.mode) {
     if (mode === 'alternate' && repeat) order.reverse();
     result.set(order, repeat * s.count);
   }
-  byMode.set(mode, result);
+  if (byMode.size >= 64) byMode.delete(byMode.keys().next().value);
+  byMode.set(key, result);
   return result;
 }
 export function sequenceNotes(s: Sequencer, bpm: number, lanes?: Lanes, drums = false, pads?: SamplerPatch) {
@@ -309,31 +313,36 @@ export function sequenceNotes(s: Sequencer, bpm: number, lanes?: Lanes, drums = 
   const muted = new Set(s.muted);
   const clock = lanes ? { ...s } : s;
   let steps = s.steps;
-  const variants = lanes?.some((l) => l.name === 'variation') ? new Map<number, Step[][]>() : undefined;
+  const variants = lanes?.some((l) => l.spec.timing === 'repeat') ? new Map<number, Step[][]>() : undefined;
   for (let slot = 0; slot < order.length; slot++) {
     if (lanes) {
       const time = nominal(s, slot, bpm);
       if (variants && slot % s.count === 0) {
-        const amount = sampleMidi(clock, lanes, time, true).variation;
-        // Reuse the stored grid at its original value. Other values
-        // share an immutable motif and a deterministic alternative seed.
-        steps = variants.get(amount);
+        sampleMidi(clock, lanes, time, true);
+        const amount = clock.variation ?? 60;
+        const key = clock.seed * 101 + amount;
+        // Soloing an unchanged seed preserves the user's edited grid.
+        // Variation by itself can also introduce a new pattern from the
+        // original grid. A changed seed drives shuffle and chance too.
+        steps = variants.get(key);
         if (!steps) {
-          const seed = s.origin && s.origin.seed !== s.seed ? s.seed : (s.seed ^ 0x9e3779b1) >>> 0;
-          steps = amount === (s.variation ?? 60) ? s.steps : varySequence(s, seed, amount, drums, pads).steps;
-          variants.set(amount, steps);
+          const changed = clock.seed !== s.seed;
+          const seed = changed || (s.origin && s.origin.seed !== s.seed) ? clock.seed : (s.seed ^ 0x9e3779b1) >>> 0;
+          steps =
+            !changed && amount === (s.variation ?? 60) ? s.steps : varySequence(s, seed, amount, drums, pads).steps;
+          variants.set(key, steps);
         }
       }
       sampleMidi(clock, lanes, time);
       if (!clock.enabled) continue;
-      order = stepOrder(s, clock.mode);
+      order = stepOrder(s, clock.mode, clock.seed);
     }
     const index = order[slot];
     if (muted.has(index)) continue;
     for (const step of steps[index] ?? []) {
       if (
         step.chance < 100 &&
-        randomSequence(s.seed ^ Math.imul(slot + 1, 0x9e3779b1) ^ step.pitch)() * 100 >= step.chance
+        randomSequence(clock.seed ^ Math.imul(slot + 1, 0x9e3779b1) ^ step.pitch)() * 100 >= step.chance
       )
         continue;
       hit(notes, 'step-' + slot + '-' + step.pitch, clock, bpm, slot, step.length, step.pitch, step.velocity);
@@ -513,7 +522,7 @@ export function progressionPlayback(c: Chords, bpm: number, motion: MidiMotion):
     const ch = sampleMidi({ ...c }, chords, time);
     if (structural && i % p.degrees.length === 0) {
       basis = sampleMidi({ ...p }, progression, time, true);
-      if (basis.style !== p.style || basis.ending !== p.ending || basis.tension !== p.tension)
+      if (basis.seed !== p.seed || basis.style !== p.style || basis.ending !== p.ending || basis.tension !== p.tension)
         basis.degrees = composeDegrees(basis, ch.scale);
     }
     ch.progression = sampleMidi({ ...basis }, progression, time);
@@ -740,7 +749,7 @@ export function performedNotes(track: Track, tempo: Tempo) {
   const sampler = track.instrument?.sampler;
   const pads = sampler?.mode === 'slices' ? sampler : undefined;
   const drums = d.melody?.part === 'percussion';
-  const vary = motion.sequence?.some((l) => l.name === 'variation');
+  const vary = motion.sequence?.some((l) => l.spec.timing === 'repeat');
   const kit = vary && isKit(track.instrument);
   const map = pads ? (pads.mapping === 'kit' ? 129 : pads.base + 1) * 128 + pads.slices.length : 0;
   const seqMapping = vary ? map + (kit ? 65536 : 0) : 0;

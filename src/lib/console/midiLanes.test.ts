@@ -11,10 +11,12 @@ import {
   currentStep,
   chordDefault,
   sequenceDefault,
+  sequenceNotes,
   melodyDefault,
   type MidiDevices,
 } from './midiDevices';
-import { progressionDefault } from './progression';
+import { varySequence } from './variation';
+import { progressionDefault, composeDegrees } from './progression';
 import { archive, readArchive } from './project';
 import { Mixer } from './render';
 function project(devices?: MidiDevices) {
@@ -251,4 +253,40 @@ test('neutral automation preserves the stored Sparks phrase and all repeats of a
       played.filter((n) => n.id.startsWith('progression-' + i + '-')).map((n) => n.pitch),
     );
   }
+});
+
+test('automated seeds change at repeat boundaries and survive save, reopening and random transport access', async () => {
+  const seq = { ...sequence, mode: 'shuffle' as const, variation: 91, repeats: 3 };
+  const start = project({ recorded: false, sequence: seq });
+  const key = 'midi.sequence.seed';
+  const p = lane(start, key, [0, seq.seed], [0.16, 0xffffffff], [0.78, seq.seed]);
+  const motion = midiMotion(p.tracks[0].mix.curves);
+  const original = sequenceNotes(seq, 120);
+  const second = sequenceNotes(varySequence(seq, 0xffffffff, 91), 120);
+  const mid = (n: { start: number }) => n.start >= 0.5 && n.start < 1;
+  assert.deepEqual(notes(p).filter(mid), second.filter(mid));
+  assert.deepEqual(
+    notes(p).filter((n) => !mid(n)),
+    original.filter((n) => !mid(n)),
+  );
+  assert.deepEqual(midiLatch(p.tracks[0], key, 120, 0.45), { value: seq.seed, at: 0 });
+  assert.deepEqual(midiLatch(p.tracks[0], key, 120, 0.5), { value: 0xffffffff, at: 0.5 });
+  for (const t of [1.05, 0.02, 0.75, 0.53, 0.12, 0.92]) {
+    const compare = t >= 0.5 && t < 1 ? { ...seq, seed: 0xffffffff } : seq;
+    assert.equal(currentStep(seq, t, 120, 4, motion.sequence), currentStep(compare, t, 120, 4));
+  }
+  const prog = { ...progressionDefault, repeats: 2, beats: 1, locks: [2] };
+  const chords = { ...chordDefault, mode: 'progression' as const, progression: prog };
+  const melody = { ...melodyDefault, tokens: [9, 3, 4, 8] };
+  let q = project({ recorded: true, chords, melody });
+  q = lane(q, 'midi.melody.seed', [0, melody.seed], [0.3, 13]);
+  q = lane(q, 'midi.progression.seed', [0, prog.seed], [1.1, 244]);
+  const t = q.tracks[0];
+  assert.equal(sparksDisplay(t, q, 0).phrase, melody);
+  assert.equal(sparksDisplay(t, q, 1).phrase.seed, 13);
+  const { steps } = progressionPlayback(chords, q.bpm, midiMotion(t.mix.curves));
+  assert.equal(steps[3].progression.degrees, prog.degrees);
+  assert.deepEqual(steps[4].progression.degrees, composeDegrees({ ...prog, seed: 244 }, chords.scale));
+  assert.equal(steps[4].progression.degrees[2], prog.degrees[2]);
+  assert.deepEqual(notes(structuredClone(q)), notes(q));
 });

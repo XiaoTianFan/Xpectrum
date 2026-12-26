@@ -133,7 +133,7 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
           label="Seed"
           min={0}
           max={4294967295}
-          value={device.seed}
+          {...read.field('seed', device.seed)}
           update={(v) => change({ seed: v }, 'seed', unit === 'melody')}
         />
         {unit === 'sequence' && (
@@ -147,7 +147,11 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
             />
             <button
               className="utility-button"
-              disabled={!track.midiDevices.sequence.origin || track.midiDevices.sequence.origin.seed === device.seed}
+              disabled={
+                read.automated('seed') ||
+                !track.midiDevices.sequence.origin ||
+                track.midiDevices.sequence.origin.seed === device.seed
+              }
               onClick={() => change({ seed: track.midiDevices.sequence.origin.seed })}
             >
               Original
@@ -156,6 +160,8 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
         )}
         <button
           className="utility-button"
+          data-lane-key={read.key('seed')}
+          disabled={read.automated('seed')}
           onClick={() => {
             const p = track.instrument.sampler;
             const seed =

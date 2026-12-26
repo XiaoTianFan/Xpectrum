@@ -231,11 +231,18 @@ export function ProgressionEditor({ track }: { track: Track }) {
         </DeviceControls>
       </div>
       <div className="pattern-seed">
-        <Numeric label="Seed" min={0} max={4294967295} value={p.seed} update={(seed) => change({ seed }, 'seed')} />
+        <Numeric
+          label="Seed"
+          min={0}
+          max={4294967295}
+          {...read.field('seed', p.seed)}
+          update={(seed) => change({ seed }, 'seed')}
+        />
         <button
           onTouchStart={tapAfterDrag}
           className="utility-button"
-          disabled={!canGenerate}
+          data-lane-key={read.key('seed')}
+          disabled={read.automated('seed') || !canGenerate}
           onClick={() => newProgression(track)}
         >
           <Dices size={15} />

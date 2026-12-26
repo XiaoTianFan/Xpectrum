@@ -283,6 +283,8 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
           </DeviceControls>
           <button
             className="pattern-link"
+            data-lane-key={read.key('seed')}
+            disabled={read.automated('seed')}
             onClick={() => editDevice(track, 'melody', { seed: newSeed() }, undefined, true)}
           >
             <Dices size={15} />
@@ -328,7 +330,8 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
           </DeviceControls>
           <button
             className="pattern-link"
-            disabled={ch.progression.locks.length === ch.progression.degrees.length}
+            data-lane-key={progression.key('seed')}
+            disabled={progression.automated('seed') || ch.progression.locks.length === ch.progression.degrees.length}
             onClick={() => newProgression(track)}
           >
             <Dices size={15} />

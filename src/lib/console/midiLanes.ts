@@ -56,7 +56,9 @@ const choose = (label: string, values: Record<string, string>, timing: Timing = 
   codes: Object.keys(values),
 });
 const power: Spec = { ...control('Enabled', 0, 1), toggle: true };
+const seed: Spec = { ...control('Seed', 0, 0xffffffff, '', 'repeat'), discrete: true };
 const common = {
+  seed,
   enabled: power,
   gate: control('Gate', 5, 150, '%'),
   swing: control('Swing', 0, 75, '%'),
@@ -109,6 +111,7 @@ const params: Record<MidiUnit, Record<string, Spec>> = {
     level: control('Voice velocity', 1, 125, '%', 'note'),
   },
   progression: {
+    seed,
     style: choose('Style', traditions, 'repeat'),
     ending: choose('Ending', endings, 'repeat'),
     tension: variation('Tension', 45),

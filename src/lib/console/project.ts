@@ -69,8 +69,10 @@ const strip = z.object({
   gain,
   pan,
   invert: z.boolean(),
-  bypassed: z.record(z.string(), points(real(-100000, 100000))).optional(),
-  curves: z.object({ gain: points(gain), pan: points(pan) }).catchall(points(real(-100000, 100000))),
+  // Unsigned 32-bit pattern seeds are the largest point values. Each
+  // key has a tighter domain, checked in validateSessionHeader.
+  bypassed: z.record(z.string(), points(real(-100000, 0xffffffff))).optional(),
+  curves: z.object({ gain: points(gain), pan: points(pan) }).catchall(points(real(-100000, 0xffffffff))),
   fx: z
     .object({
       enabled: z.boolean(),
