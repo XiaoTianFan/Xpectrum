@@ -600,3 +600,109 @@ test('compact instruments, detail dialogs and the agent agree at sub-frame seek 
   }
   ok();
 });
+
+test('live automation and agent edits reach the running stereo worklet without a gap or instantaneous jump', async (t) => {
+  const { page, call, ok } = await workspace(t);
+  // A flat, low-amplitude stereo probe isolates the control envelopes from
+  // the signal. The additional worklet is silent and observes real mix PCM.
+  const buffer = wav(24, 0);
+  for (let i = 44; i < buffer.length; i += 2) buffer.writeInt16LE(4096, i);
+  await call('open', { files: [{ name: 'Probe.wav', base64: buffer.toString('base64') }] });
+  await call('console_view', { track: '#1', pane: 'mixer', layout: 'mixer' });
+  await page.evaluate(() => {
+    window.transitions = [];
+    window.captured = 0;
+    const probe = URL.createObjectURL(
+      new Blob(
+        [
+          `
+      class TestStereo extends AudioWorkletProcessor {
+        n=0; last=0; l=0; r=0; peak=0; quiet=1; ramp=0
+        process([[a,b]]){
+          if(!a || !b) return true
+          for(let i=0;i<a.length;i++){
+            const l=a[i], r=b[i]
+            if(!this.n && (l<.05 || r<.05))continue
+            if(this.n++>sampleRate/10){
+              this.peak=Math.max(this.peak,Math.abs(l-this.l),Math.abs(r-this.r))
+              this.quiet=Math.min(this.quiet,Math.abs(l)+Math.abs(r))
+              const state = l>.123 && r>.123 ? 3 : l>.123 && Math.abs(r)<.001 ? 1 : r>.123 && Math.abs(l)<.001 ? 2 : 0
+              if (!state) this.ramp++
+              if(state && state!==this.last){
+                this.last=state
+                this.port.postMessage({state, peak:this.peak, quiet:this.quiet, ramp:this.ramp, rate:sampleRate})
+                this.ramp=0
+              }
+            }
+            this.l=l;this.r=r
+          }
+          return true
+        }
+      }
+      registerProcessor('test-stereo', TestStereo)
+    `,
+        ],
+        { type: 'text/javascript' },
+      ),
+    );
+    const add = Worklet.prototype.addModule,
+      Node = window.AudioWorkletNode;
+    const modules = new WeakMap();
+    Worklet.prototype.addModule = function (...args) {
+      if (!modules.has(this)) modules.set(this, add.call(this, probe));
+      return Promise.all([add.apply(this, args), modules.get(this)]);
+    };
+    window.AudioWorkletNode = class extends Node {
+      constructor(...args) {
+        super(...args);
+        if (args[1] !== 'xpectrum-console') return;
+        window.captured++;
+        const tap = new Node(this.context, 'test-stereo');
+        tap.port.onmessage = ({ data }) => window.transitions.push(data);
+        this.connect(tap).connect(this.context.destination);
+      }
+    };
+  });
+  await call('console_transport', { action: 'play' });
+  const checkState = async (state) => {
+    try {
+      await page.waitForFunction((v) => window.transitions.at(-1)?.state === v, state, { timeout: 4000 });
+    } catch (error) {
+      t.diagnostic(JSON.stringify(await page.evaluate(() => window.transitions)));
+      throw error;
+    }
+  };
+  await checkState(3);
+  const pan = page.getByLabel('Pan Probe', { exact: true });
+  await pan.click({ button: 'right' });
+  const menu = page.locator('dialog.lane-menu');
+  await menu.getByRole('button', { name: 'Edit point value' }).click();
+  await menu.getByLabel('Automation point value').fill('100');
+  await menu.getByText('Set point', { exact: true }).click();
+  await checkState(2);
+  await pan.click({ button: 'right' });
+  await menu.getByText('Disable automation', { exact: true }).click();
+  await checkState(3);
+  await pan.click({ button: 'right' });
+  await menu.getByText('Resume automation', { exact: true }).click();
+  await checkState(2);
+  const current = await call('console_parameters', { track: '#1', key: 'pan' });
+  assert.equal(current.points[0].value, 100);
+  assert.ok(current.points[0].time > 0);
+  await call('console_edit', { ...apply(lane('#1', 'pan', [0, -100])), ifConsoleRevision: current.revision });
+  await checkState(1);
+  await call('console_history', { action: 'undo' });
+  await checkState(2);
+  const { captured, transitions } = await page.evaluate(() => ({ captured, transitions }));
+  assert.equal(captured, 1);
+  assert.deepEqual(
+    transitions.map((x) => x.state),
+    [3, 2, 3, 2, 1, 2],
+  );
+  for (const sample of transitions.slice(1)) {
+    assert.ok(sample.peak < 0.003 && sample.quiet > 0.11, JSON.stringify(sample));
+    assert.ok(sample.ramp > sample.rate * 0.002 && sample.ramp < sample.rate * 0.005, JSON.stringify(sample));
+  }
+  await call('console_transport', { action: 'stop' });
+  ok();
+});

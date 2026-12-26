@@ -47,6 +47,7 @@ Right-click a control, hold it still for about half a second on a touchscreen, o
 | --- | --- |
 | **Automate parameter** | Place the first point at the captured playhead time and reveal the lane. The first point keeps the current sound. Gain and pan start at zero trim. |
 | **Point at playhead** | Add a point at the time shown in the menu and keep the device open. An existing point at that time stays put. |
+| **Pencil → Set point** | Enter an exact value or choose a setting at the captured time without leaving the device. Set point can replace an existing point. Each confirmation is one undo step. |
 | **Show automation** | Return to the curve without changing it. |
 | **Disable automation** | Return to manual control. The points stay in the session and the saved project. |
 | **Resume automation** | Restore the saved curve. |

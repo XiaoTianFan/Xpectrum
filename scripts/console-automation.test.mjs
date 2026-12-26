@@ -177,3 +177,52 @@ test('a touch user can automate MIDI devices, sampler switches and individual pa
   for (const k of picked) assert.equal(mix.curves[k]?.length, 1, k);
   assert.equal(mix.curves['sampler.reverse'][0].value, 0);
 });
+
+test('edit a captured point in place, cancel invalid choices, and replace a point with one undo step', async (t) => {
+  const { page, menu, open, activate, press, session } = await start(t, false);
+  await open();
+  const value = menu.getByLabel('Automation point value');
+  const edit = async () => {
+    await page.locator('dialog.synth [data-lane-key="synth.cutoff"] .device-label').click({ button: 'right' });
+    await press('Edit point value');
+  };
+  await edit();
+  await value.fill('90000');
+  await press('Set point');
+  assert.equal(await value.evaluate((el) => el.validity.rangeOverflow), true);
+  await value.fill('451.5');
+  await activate('Set point');
+  const dial = page.locator('dialog.synth [data-lane-key="synth.cutoff"] .device-dial');
+  assert.equal(Number(await dial.getAttribute('aria-valuenow')), 451.5);
+  await edit();
+  await value.fill('810');
+  await menu.getByRole('button', { name: 'Cancel' }).click();
+  await activate('Dismiss automation menu');
+  assert.equal(Number(await dial.getAttribute('aria-valuenow')), 451.5);
+  await edit();
+  await value.fill('952');
+  await value.press('Enter');
+  await menu.waitFor({ state: 'hidden' });
+  assert.equal(Number(await dial.getAttribute('aria-valuenow')), 952);
+  await page.keyboard.press('Escape');
+  assert.deepEqual((await session()).mix.curves['synth.cutoff'], [{ time: 0, value: 952 }]);
+  await page.keyboard.press('Control+z');
+  assert.deepEqual((await session()).mix.curves['synth.cutoff'], [{ time: 0, value: 451.5 }]);
+});
+
+test('hold a choice and save a discrete point on a phone, keeping the device open', async (t) => {
+  const { page, menu, open, press, activate, session } = await start(t, true);
+  const gesture = await hold(page, menu);
+  await open();
+  const oscillator = page.locator('dialog.synth [data-lane-key="synth.a"] select');
+  await gesture(oscillator);
+  await press('Edit point value');
+  const value = menu.getByLabel('Automation point value');
+  const index = (await value.inputValue()) === '0' ? 1 : 0;
+  const choice = await value.locator('option').nth(index).innerText();
+  await value.selectOption(String(index));
+  await activate('Set point');
+  assert.equal(await oscillator.inputValue(), choice);
+  await page.keyboard.press('Escape');
+  assert.deepEqual((await session()).mix.curves['synth.a'], [{ time: 0, value: index }]);
+});

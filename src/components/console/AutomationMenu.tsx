@@ -1,9 +1,17 @@
 import { useLayoutEffect, useState } from 'react';
-import { CirclePlus, Eye, Pause, Play, Spline, Trash2, X } from 'lucide-react';
-import { automationParameters, curveValue, parameterLabel, readingAt, withLane } from '../../lib/console/automation';
+import { Check, CirclePlus, Eye, Pause, Pencil, Play, Spline, Trash2, X } from 'lucide-react';
+import {
+  automationParameters,
+  curveValue,
+  parameterLabel,
+  readingAt,
+  withLane,
+  type AutomationParameter,
+} from '../../lib/console/automation';
 import { clamp, maxTime, stripFor, timecode, withPoint } from '../../lib/console/model';
 import { change, finishChange, session, useConsole } from '../../lib/console/session';
 import { transport } from '../../lib/console/transport';
+import { firstPoint } from '../../lib/console/pointOps';
 import { Popover } from './Controls';
 import { adjust, automate, needsLive, useDesk } from './desk';
 import { writePoints } from './automationEdit';
@@ -41,6 +49,7 @@ function Choices({ target, close }: { target: Request; close(): void }) {
   const { id, owner, keys, at } = target;
   const [key, choose] = useState(keys[0]);
   const [clearing, confirm] = useState(false);
+  const [editing, edit] = useState(false);
   const t = useConsole((s) => s.project.tracks.find((track) => track.id === id));
   const lib = useConsole((s) => s.library);
   const printed = needsLive(id, key);
@@ -65,11 +74,17 @@ function Choices({ target, close }: { target: Request; close(): void }) {
     if (dialog?.open) dialog.dispatchEvent(new Event('cancel', { cancelable: true }));
     automate(id, key);
   };
-  const add = () => {
-    if (!data.some((point) => Math.abs(point.time - at) <= 1e-6))
-      writePoints(id, key, withPoint(data, { time: at, value }));
+  const index = firstPoint(data, at - 1e-6);
+  const existing = data[index]?.time <= at + 1e-6;
+  const canWrite = !disabled && !printed && (existing || count < 50000);
+  const put = (v: number) => {
+    if (!canWrite) return;
+    const time = existing ? data[index].time : at;
+    if (!existing || data[index].value !== v)
+      writePoints(id, key, withPoint(data, { time, value: v }, existing ? index : -1));
     close();
   };
+  const label = (trim ? 'Trim ' : differs ? 'Lane ' : '') + parameterLabel(p, value);
   return (
     <Popover title="Parameter automation" className="lane-menu" anchor={target.anchor} close={close}>
       <div className="lane-heading">
@@ -86,6 +101,7 @@ function Choices({ target, close }: { target: Request; close(): void }) {
               onChange={(e) => {
                 choose(e.target.value);
                 confirm(false);
+                edit(false);
               }}
             >
               {keys.map((k) => (
@@ -101,10 +117,19 @@ function Choices({ target, close }: { target: Request; close(): void }) {
         </button>
       </div>
       <div className="lane-status" data-on={on}>
-        <span>
-          {trim ? 'Trim ' : differs ? 'Lane ' : ''}
-          {parameterLabel(p, value)}
-        </span>
+        {canWrite && !clearing && !editing ? (
+          <button
+            className="lane-value"
+            aria-label="Edit point value"
+            title="Set a value at the captured playhead time"
+            onClick={() => edit(true)}
+          >
+            {label}
+            <Pencil />
+          </button>
+        ) : (
+          <span>{label}</span>
+        )}
         <span>{count ? (disabled ? 'Off · ' : '') + count + (count === 1 ? ' point' : ' points') : 'Manual'}</span>
       </div>
       {trim && (
@@ -125,7 +150,15 @@ function Choices({ target, close }: { target: Request; close(): void }) {
         </small>
       )}
       <hr />
-      {printed ? (
+      {editing && canWrite ? (
+        <PointEntry
+          parameter={p}
+          at={at}
+          initial={existing ? data[index].value : value}
+          save={put}
+          cancel={() => edit(false)}
+        />
+      ) : printed ? (
         <>
           <small className="lane-timing">
             This track plays an Editor render. Switching to live MIDI keeps that edit available.
@@ -177,7 +210,11 @@ function Choices({ target, close }: { target: Request; close(): void }) {
             {disabled ? 'Resume automation' : on ? 'Show automation' : 'Automate parameter'}
           </button>
           {!disabled && (
-            <button aria-label="Point at playhead" disabled={count >= 50000} onClick={add}>
+            <button
+              aria-label="Point at playhead"
+              disabled={!canWrite}
+              onClick={() => (existing ? close() : put(value))}
+            >
               <CirclePlus />
               Point at playhead<kbd>{timecode(at, true)}</kbd>
             </button>
@@ -202,5 +239,80 @@ function Choices({ target, close }: { target: Request; close(): void }) {
         </>
       )}
     </Popover>
+  );
+}
+
+// Write only on confirmation. The transport can keep playing while the
+// user types, but the point belongs to the instant the menu was invoked.
+function PointEntry({
+  parameter: p,
+  at,
+  initial,
+  save,
+  cancel,
+}: {
+  parameter: AutomationParameter;
+  at: number;
+  initial: number;
+  save(value: number): void;
+  cancel(): void;
+}) {
+  const options = p.choices ?? (p.toggle ? ['Off', 'On'] : undefined);
+  const title = p.key === 'gain' || p.key === 'pan' ? 'Trim' : 'Value';
+  return (
+    <form
+      className="lane-entry"
+      onSubmit={(e) => {
+        e.preventDefault();
+        const raw = new FormData(e.currentTarget).get('value');
+        const n = Number(raw);
+        if (
+          raw !== '' &&
+          raw !== null &&
+          Number.isFinite(n) &&
+          n >= p.min &&
+          n <= p.max &&
+          (!(options || p.discrete) || Number.isInteger(n))
+        )
+          save(n);
+      }}
+    >
+      <label>
+        <span>
+          {title} at {timecode(at, true)} {p.unit && ' · ' + p.unit}
+        </span>
+        {options ? (
+          <select name="value" aria-label="Automation point value" defaultValue={initial} autoFocus>
+            {options.map((option, i) => (
+              <option key={i} value={i}>
+                {option}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <input
+            name="value"
+            aria-label="Automation point value"
+            type="number"
+            defaultValue={initial}
+            min={p.min}
+            max={p.max}
+            step={p.discrete ? 1 : 'any'}
+            required
+            autoFocus
+            onFocus={(e) => e.currentTarget.select()}
+          />
+        )}
+      </label>
+      <div>
+        <button type="button" onClick={cancel}>
+          Cancel
+        </button>
+        <button type="submit" className="lane-primary">
+          <Check />
+          Set point
+        </button>
+      </div>
+    </form>
   );
 }

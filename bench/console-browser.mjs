@@ -67,11 +67,11 @@ async function editTrial(page, button, file) {
     y = box.y + box.height / 2;
   await page.mouse.move(x, y);
   await page.mouse.down();
-  await page.locator('.automation-plot output').waitFor();
+  await page.locator('.automation-plot output:not([hidden])').waitFor();
   const readings = await page.evaluate(
     async ({ x, y }) => {
       const times = [];
-      const node = document.querySelector('.automation-plot output');
+      const node = document.querySelector('.automation-plot output:not([hidden])');
       const target = document.querySelector('.arrange-scroll');
       const observer = new MutationObserver(() => times.push(performance.now()));
       observer.observe(node, { childList: true, characterData: true, subtree: true });

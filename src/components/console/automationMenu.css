@@ -48,3 +48,19 @@
 .automation-legend .resume-curve { padding: 4px 8px; }
 
 .lane-timing { display:block; font-size:12px; color:#615c59; padding: 0 10px 4px; }
+
+.lane-menu .lane-status .lane-value {
+  width: auto;
+  min-height: 32px;
+  margin: -6px 0 -6px -6px;
+  padding: 3px 6px;
+  color: var(--color-brand-blue);
+  font-weight: 650;
+  gap: 6px;
+}
+.lane-status .lane-value svg { width: 13px; height: 13px; }
+.lane-entry { padding: 2px 9px 5px; font-size: 13px; }
+.lane-entry > label { display: grid; gap: 5px; }
+.lane-menu .lane-entry input[type="number"] { font-size: 16px; }
+.lane-entry > div { display: flex; gap: 4px; margin-top: 8px; }
+.lane-menu .lane-entry button { justify-content: center; gap: 5px; }
