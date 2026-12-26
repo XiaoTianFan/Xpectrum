@@ -137,8 +137,10 @@ class Delay {
     this.changing = this.transition = transition;
     this.delay.set(frames, 0);
   }
-  between(from: number, to: number, frames: number) {
-    this.changing = 0;
+  between(from: number, to: number, frames: number, transition: number) {
+    // A live edit can jump between distant taps. Crossfade once, letting
+    // the incoming tap follow its curve even across earlier control ticks.
+    if (transition && Math.abs(this.delay.value - from) > 1e-8) this.move(from, transition);
     this.delay.between(from, to, frames);
   }
   reset() {
@@ -363,6 +365,7 @@ class Room {
   private quiet = 0;
   private decay = 0;
   private predelay?: Delay;
+  private width = new Ramp();
   constructor(
     private rate: number,
     fx: ResolvedInsert,
@@ -371,14 +374,18 @@ class Room {
     this.lines = [0.0297, 0.0371, 0.0411, 0.0437].map((s) => new Float32Array(Math.round(s * rate) | 1));
     this.configure(fx, 0, automated);
   }
-  configure(fx: ResolvedInsert, transition: number, automated: boolean) {
+  configure(fx: ResolvedInsert, transition: number, automated: boolean, defer = false) {
     const n = (fx.predelay * this.rate) / 1000;
-    if (!this.predelay && (n || automated)) this.predelay = new Delay(Math.ceil(this.rate * 0.25) + half, n);
+    if (!this.predelay && (n || automated))
+      this.predelay = new Delay(Math.ceil(this.rate * 0.25) + half, transition ? 0 : n);
+    if (defer) return;
     this.predelay?.move(n, transition);
+    this.width.set((fx.roomWidth - 100) * 0.005, transition);
     this.setDecay(fx.decay);
   }
-  between(f: ResolvedInsert, g: ResolvedInsert, n: number) {
-    this.predelay?.between((this.rate * f.predelay) / 1000, (this.rate * g.predelay) / 1000, n);
+  between(f: ResolvedInsert, g: ResolvedInsert, n: number, transition: number, fade: number) {
+    this.predelay?.between((this.rate * f.predelay) / 1000, (this.rate * g.predelay) / 1000, n, transition);
+    this.width.automate((f.roomWidth - 100) * 0.005, (g.roomWidth - 100) * 0.005, n, fade);
     this.setDecay(f.decay);
   }
   private setDecay(decay: number) {
@@ -389,6 +396,7 @@ class Room {
   reset() {
     this.quiet = 0;
     this.predelay?.reset();
+    this.width.set(this.width.target, 0);
     this.positions.fill(0);
     this.lows.fill(0);
     for (let i = 0; i < 4; i++) this.lines[i].fill(0);
@@ -403,7 +411,7 @@ class Room {
       x = this.lows,
       g = this.gains;
     const damping = 1 - Math.exp((-2 * Math.PI * fx.damping) / this.rate);
-    const width = (fx.roomWidth - 100) * 0.005;
+    const width = this.width;
     const pre = this.predelay;
     // Keep the four short, strongly coupled feedback paths in registers.
     // Array stores within this loop otherwise force a reload on each tap.
@@ -455,7 +463,7 @@ class Room {
       const wet = mix.next(),
         u = (b + c) * 0.5,
         v = (a - d) * 0.5,
-        side = (u - v) * width;
+        side = (u - v) * width.next();
       l[i] += (u + side - l[i]) * wet;
       r[i] += (v - side - r[i]) * wet;
     }
@@ -507,6 +515,8 @@ export class Rack {
   private readonly transition: number;
   private motion?: InsertAutomation;
   private movingEQ?: MovingEQ;
+  private priorEQ?: MovingEQ;
+  private handoff?: { fx: ResolvedInsert; moving: boolean; through?: number; fade?: InsertAutomation['fade'] };
   private goal?: ResolvedInsert;
   private next = -Infinity;
   probe?: RackProbe;
@@ -519,6 +529,8 @@ export class Rack {
   }
 
   reset() {
+    this.handoff = undefined;
+    this.priorEQ = undefined;
     this.morph = 0;
     this.next = -Infinity;
     this.reduction = 0;
@@ -537,29 +549,36 @@ export class Rack {
     return this.active;
   }
   private configureEQ(f: ResolvedInsert, duration: number, curves?: Strip['curves']) {
-    if (this.motion?.eq) {
-      this.movingEQ ??= new MovingEQ();
-      this.movingEQ.configure(f, this.rate, curves);
-      this.morph = 0;
-      this.left = this.right = [];
+    const moving = !!this.motion?.eq;
+    if (moving && this.movingEQ && duration) {
+      this.movingEQ.configure(curves);
       return;
     }
-    this.movingEQ = undefined;
-    const filters = applied(f, 'eq') ? coefficients(eqFor(f), this.rate) : [];
+    const filters = !moving && applied(f, 'eq') ? coefficients(eqFor(f), this.rate) : [];
     const changed =
+      moving ||
+      !!this.movingEQ ||
       filters.length !== this.left.length ||
       filters.some((values, i) => values.some((v, j) => v !== this.left[i].values[j]));
-    if (!duration || changed) {
-      if (duration) {
-        this.oldLeft = this.left;
-        this.oldRight = this.right;
-        this.a ??= new Float64Array(duration);
-        this.b ??= new Float64Array(duration);
-      } else this.oldLeft = this.oldRight = [];
-      this.morph = duration;
-      this.left = filters.map((c) => new Filter(c));
-      this.right = filters.map((c) => new Filter(c));
+    if (duration && !changed) return;
+    // Entering or leaving automation changes the filter implementation.
+    // Keep the outgoing bank audible until the incoming bank has warmed.
+    if (duration && this.morph !== duration) {
+      this.priorEQ = this.movingEQ;
+      this.priorEQ?.hold();
+      this.oldLeft = this.left;
+      this.oldRight = this.right;
+      this.a ??= new Float64Array(duration);
+      this.b ??= new Float64Array(duration);
+    } else if (!duration) {
+      this.oldLeft = this.oldRight = [];
+      this.priorEQ = undefined;
     }
+    this.morph = duration;
+    this.left = filters.map((c) => new Filter(c));
+    this.right = filters.map((c) => new Filter(c));
+    this.movingEQ = moving ? new MovingEQ() : undefined;
+    this.movingEQ?.configure(curves);
   }
   private dynamics(f: ResolvedInsert) {
     this.attack = 1 - Math.exp(-1000 / (this.rate * f.attack));
@@ -569,10 +588,18 @@ export class Rack {
     this.engage = this.threshold * Math.exp(-this.knee);
   }
   configure(input: Insert, reset = false, curves?: Strip['curves']) {
-    const f = (this.fx = resolveInsert(input));
     const duration = reset ? 0 : this.transition;
+    // Capture the outgoing controls at the end of the last processed
+    // block. Several edits before the next callback share that origin.
     this.active = hasInsert(input, curves);
     const motion = curves && this.active ? new InsertAutomation(curves, this.rate) : undefined;
+    if (reset || !motion?.active) this.handoff = undefined;
+    else if (this.fx && !this.handoff) {
+      const through = this.motion?.through;
+      if (this.motion && Number.isFinite(this.next)) this.motion.segment(this.next, this.fx, this.goal, true);
+      this.handoff = { fx: this.fx, moving: !!this.movingEQ, through, fade: this.motion?.fade };
+    }
+    const f = (this.fx = resolveInsert(input));
     this.motion = motion?.active ? motion : undefined;
     this.goal = this.motion ? { ...f } : undefined;
     this.next = -Infinity;
@@ -590,12 +617,12 @@ export class Rack {
     if (this.echoMix.target || this.motion?.wetDelay || (this.motion?.echo && f.echo)) {
       const delay = delayTime(f, this.rate);
       if (!this.echo) this.echo = new Echo(this.rate, delay);
-      else this.echo.line.move(delay, duration);
+      else if (!this.motion?.echo || !this.handoff) this.echo.line.move(delay, duration);
     }
     if (this.roomMix.target || this.motion?.wetRoom || (this.motion?.reverb && f.room)) {
       const preDelayMoves = !!curves?.['fx.predelay']?.length;
       if (!this.room) this.room = new Room(this.rate, f, preDelayMoves);
-      else this.room.configure(f, duration, preDelayMoves);
+      else this.room.configure(f, duration, preDelayMoves, !!this.motion?.reverb && !!this.handoff);
     }
   }
 
@@ -620,25 +647,25 @@ export class Rack {
     return false;
   }
   private filter(l: Samples, r: Samples, start: number, end: number) {
-    if (this.movingEQ) {
-      this.movingEQ.apply(l, r, start, end);
-      return;
-    }
     const transitioning = Math.min(end - start, this.morph);
     if (transitioning) {
       for (let j = 0; j < transitioning; j++) {
         this.a[j] = l[start + j];
         this.b[j] = r[start + j];
       }
-      for (let j = 0; j < this.oldLeft.length; j++)
-        this.oldLeft[j].apply(this.oldRight[j], this.a, this.b, transitioning);
+      if (this.priorEQ) this.priorEQ.apply(this.a, this.b, 0, transitioning);
+      else
+        for (let j = 0; j < this.oldLeft.length; j++)
+          this.oldLeft[j].apply(this.oldRight[j], this.a, this.b, transitioning);
     }
-    for (let j = 0; j < this.left.length; j++) this.left[j].apply(this.right[j], l, r, end, start);
+    if (this.movingEQ) this.movingEQ.apply(l, r, start, end);
+    else for (let j = 0; j < this.left.length; j++) this.left[j].apply(this.right[j], l, r, end, start);
     for (let j = 0; j < transitioning; j++) {
       const prior = this.morph-- / this.transition;
       l[start + j] += (this.a[j] - l[start + j]) * prior;
       r[start + j] += (this.b[j] - r[start + j]) * prior;
     }
+    if (transitioning && !this.morph) this.priorEQ = undefined;
   }
 
   // A stereo-linked, feed-forward detector. Use natural log gain in the
@@ -729,20 +756,43 @@ export class Rack {
     const f = this.fx,
       to = this.goal,
       m = this.motion;
-    const n = m.segment(frame, f, to, this.next === frame);
-    this.movingEQ?.segment(f, to, this.rate, n, m.fade.eq - frame, this.next === frame);
+    const live = this.handoff;
+    if (live) {
+      this.handoff = undefined;
+      m.retarget(frame, live.fx, f, to);
+      if (live.fade) for (const id of insertIds) m.fade[id] = Math.max(m.fade[id], live.fade[id]);
+      // A new filter bank already crossfades from the outgoing one.
+      if (!live.moving) m.fade.eq = 0;
+    }
+    const n = m.segment(frame, f, to, !!live || this.next === frame);
+    // A new revision can arrive partway through a 32-frame ramp. When
+    // the next knot is unchanged, finish interpolating the coefficients
+    // from the rendered values instead of redesigning them mid-sweep.
+    const remainder = live?.through === m.through ? n : 0;
+    const eqFade = m.fade.eq > frame ? m.fade.eq - frame : live?.moving ? remainder : 0;
+    this.movingEQ?.segment(f, to, this.rate, n, eqFade, this.next === frame);
     if (m.compressor) {
       this.dynamics(f);
-      this.makeup.between(dbToGain(f.makeup), dbToGain(to.makeup), n);
+      this.makeup.automate(
+        dbToGain(f.makeup),
+        dbToGain(to.makeup),
+        n,
+        m.fade.compressor > frame ? m.fade.compressor - frame : remainder,
+      );
       this.blend.automate(compMix(f), compMix(to), n, m.fade.compressor - frame);
     }
     if (m.echo && this.echo) {
       this.echoMix.automate(echoMix(f), echoMix(to), n, m.fade.echo - frame);
-      this.echo.line.between((f.delayMs * this.rate) / 1000, (to.delayMs * this.rate) / 1000, n);
+      this.echo.line.between(
+        (f.delayMs * this.rate) / 1000,
+        (to.delayMs * this.rate) / 1000,
+        n,
+        live ? this.transition : 0,
+      );
     }
     if (m.reverb && this.room) {
       this.roomMix.automate(roomMix(f), roomMix(to), n, m.fade.reverb - frame);
-      this.room.between(f, to, n);
+      this.room.between(f, to, n, live ? this.transition : 0, m.fade.reverb - frame);
     }
   }
   process(l: Samples, r: Samples, n: number, gap = false, time = 0) {

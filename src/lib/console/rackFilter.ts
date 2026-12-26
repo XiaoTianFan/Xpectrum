@@ -79,6 +79,9 @@ class MovingBand {
   reset() {
     this.l1 = this.l2 = this.r1 = this.r2 = 0;
   }
+  hold() {
+    this.changing = false;
+  }
   get ringing() {
     return this.active && !!(this.l1 || this.l2 || this.r1 || this.r2);
   }
@@ -95,7 +98,7 @@ class MovingBand {
     if (crossfade > 0) frames = crossfade;
     else if (continuous) a.set(b);
     else settings(a, from, this.props, rate);
-    if (from === to) b.set(a);
+    if (!frames && !continuous) b.set(a);
     else settings(b, to, this.props, rate);
     this.active = !!(a[3] !== 1 || a[4] || a[5] || b[3] !== 1 || b[4] || b[5]);
     if (!this.active) {
@@ -162,19 +165,22 @@ class MovingBand {
 export class MovingEQ {
   private bands = bands.map((props) => new MovingBand(props));
   private modulated: MovingBand[] = [];
-  configure(f: ResolvedInsert, rate: number, curves: Strip['curves']) {
+  configure(curves: Strip['curves']) {
     // A frequency sweep in one band should not evaluate seven filter
     // designs at every automation boundary. Static sections keep their
     // position in the chain and their integrators between blocks.
     const lanes = Object.keys(curves).filter((k) => curves[k]?.length);
     const all = lanes.some((k) => k === 'fx.enabled' || k === 'fx.eqOn' || k === 'fx.eqAmount');
-    this.modulated = this.bands.filter((b) => {
-      if (all || lanes.some((k) => k.startsWith('fx.' + b.props.key))) return true;
-      b.segment(f, f, rate, 0, 0);
-      return false;
-    });
+    this.modulated = this.bands.filter((b) => all || lanes.some((k) => k.startsWith('fx.' + b.props.key)));
   }
+  // A prior bank can feed a short transition into the static chain.
+  // Stop its coefficient deltas at the last rendered sample.
+  hold() {
+    for (const b of this.bands) b.hold();
+  }
+  private settling = false;
   reset() {
+    this.settling = false;
     for (const b of this.bands) b.reset();
   }
   get ringing() {
@@ -189,8 +195,11 @@ export class MovingEQ {
     crossfade: number,
     continuous: boolean,
   ) {
-    for (let i = 0; i < this.modulated.length; i++)
-      this.modulated[i].segment(from, to, rate, frames, crossfade, continuous);
+    // A revision can also remove a band lane. Let that section reach
+    // its manual setting before omitting it from future control ticks.
+    const sections = crossfade > 0 || this.settling || !continuous ? this.bands : this.modulated;
+    this.settling = crossfade > 0;
+    for (let i = 0; i < sections.length; i++) sections[i].segment(from, to, rate, frames, crossfade, continuous);
   }
   apply(l: Float64Array, r: Float64Array, start: number, end: number) {
     for (let i = 0; i < this.bands.length; i++) this.bands[i].apply(l, r, start, end);

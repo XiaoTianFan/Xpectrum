@@ -602,6 +602,35 @@ test('compact instruments, detail dialogs and the agent agree at sub-frame seek 
   ok();
 });
 
+// Connect a silent observer to the Console output in the same AudioContext.
+// Measurements come from the worklet samples, independent of the UI clock.
+async function observeMix(page, processor) {
+  await page.evaluate((source) => {
+    window.transitions = [];
+    window.captured = 0;
+    const probe = URL.createObjectURL(
+      new Blob([source, "\nregisterProcessor('test-stereo', TestStereo)"], { type: 'text/javascript' }),
+    );
+    const add = Worklet.prototype.addModule,
+      Node = window.AudioWorkletNode;
+    const modules = new WeakMap();
+    Worklet.prototype.addModule = function (...args) {
+      if (!modules.has(this)) modules.set(this, add.call(this, probe));
+      return Promise.all([add.apply(this, args), modules.get(this)]);
+    };
+    window.AudioWorkletNode = class extends Node {
+      constructor(...args) {
+        super(...args);
+        if (args[1] !== 'xpectrum-console') return;
+        window.captured++;
+        const tap = new Node(this.context, 'test-stereo');
+        tap.port.onmessage = ({ data }) => window.transitions.push(data);
+        this.connect(tap).connect(this.context.destination);
+      }
+    };
+  }, processor);
+}
+
 test('live automation and agent edits reach the running stereo worklet without a gap or instantaneous jump', async (t) => {
   const { page, call, ok } = await workspace(t);
   // A flat, low-amplitude stereo probe isolates the control envelopes from
@@ -610,13 +639,9 @@ test('live automation and agent edits reach the running stereo worklet without a
   for (let i = 44; i < buffer.length; i += 2) buffer.writeInt16LE(4096, i);
   await call('open', { files: [{ name: 'Probe.wav', base64: buffer.toString('base64') }] });
   await call('console_view', { track: '#1', pane: 'mixer', layout: 'mixer' });
-  await page.evaluate(() => {
-    window.transitions = [];
-    window.captured = 0;
-    const probe = URL.createObjectURL(
-      new Blob(
-        [
-          `
+  await observeMix(
+    page,
+    `
       class TestStereo extends AudioWorkletProcessor {
         n=0; last=0; l=0; r=0; peak=0; quiet=1; ramp=0
         process([[a,b]]){
@@ -640,30 +665,8 @@ test('live automation and agent edits reach the running stereo worklet without a
           return true
         }
       }
-      registerProcessor('test-stereo', TestStereo)
     `,
-        ],
-        { type: 'text/javascript' },
-      ),
-    );
-    const add = Worklet.prototype.addModule,
-      Node = window.AudioWorkletNode;
-    const modules = new WeakMap();
-    Worklet.prototype.addModule = function (...args) {
-      if (!modules.has(this)) modules.set(this, add.call(this, probe));
-      return Promise.all([add.apply(this, args), modules.get(this)]);
-    };
-    window.AudioWorkletNode = class extends Node {
-      constructor(...args) {
-        super(...args);
-        if (args[1] !== 'xpectrum-console') return;
-        window.captured++;
-        const tap = new Node(this.context, 'test-stereo');
-        tap.port.onmessage = ({ data }) => window.transitions.push(data);
-        this.connect(tap).connect(this.context.destination);
-      }
-    };
-  });
+  );
   await call('console_transport', { action: 'play' });
   const checkState = async (state) => {
     try {
@@ -705,6 +708,91 @@ test('live automation and agent edits reach the running stereo worklet without a
     assert.ok(sample.ramp > sample.rate * 0.002 && sample.ramp < sample.rate * 0.005, JSON.stringify(sample));
   }
   await call('console_transport', { action: 'stop' });
+  ok();
+});
+
+test('agent controls the held synth voice, EQ gain and bypass in one live mix', async (t) => {
+  const { page, call, ok } = await workspace(t);
+  const track = '#1';
+  // The init patch is a simple sine. A ringing 440 Hz bell makes any lost
+  // filter state visible, including when a new point precedes the playhead.
+  await call(
+    'console_edit',
+    apply(
+      { ...add(), preset: 'init' },
+      { op: 'notes', track: '@s', mode: 'append', notes: [{ pitch: 69, start: 0, duration: 40, velocity: 105 }] },
+      {
+        op: 'parameters',
+        track: '@s',
+        values: [
+          { key: 'synth.sustain', value: 100 },
+          { key: 'fx.enabled', value: true },
+          { key: 'fx.midHz', value: 440 },
+        ],
+      },
+    ),
+  );
+  await call('console_view', { track, pane: 'inserts' });
+  await observeMix(
+    page,
+    `
+    class TestStereo extends AudioWorkletProcessor {
+      n=0; last=0; energy=0; step=0; first=0; end=0; crossings=0; peak=0; started=false
+      process([[a]]) {
+        if (!a) return true
+        for (let i=0;i<a.length;i++){
+          const x=a[i]
+          if(!this.started && x<.00002)continue
+          this.started=true
+          if(this.last<=0 && x>0) {
+            this.end=this.n-this.last/(x-this.last)
+            if(!this.crossings++) this.first=this.end
+          }
+          this.step=Math.max(this.step,Math.abs(x-this.last))
+          this.peak=Math.max(this.peak,Math.abs(x))
+          this.energy+=x*x
+          this.last=x
+          if(++this.n===2048){
+            this.port.postMessage({
+              hz:this.crossings>1 ? (this.crossings-1)*sampleRate/(this.end-this.first) : 0,
+              db:10*Math.log10(this.energy/this.n),peak:this.peak,step:this.step,rate:sampleRate
+            })
+            this.n=this.energy=this.crossings=this.step=this.peak=0
+          }
+        }
+        return true
+      }
+    }`,
+  );
+  await call('console_transport', { action: 'play' });
+  const read = async (key, value) => {
+    if (key) await call('console_edit', apply(lane(track, key, [0, value])));
+    const start = await page.evaluate(() => window.transitions.length);
+    await page.waitForFunction((n) => window.transitions.length >= n + 14, start, { timeout: 7000 });
+    const recent = await page.evaluate(() => window.transitions.slice(-7));
+    return recent.sort((a, b) => a.db - b.db)[3];
+  };
+  const dry = await read();
+  const quiet = await read('synth.volume', -18);
+  const bell = await read('fx.mid', 6);
+  const bypass = await read('fx.eqOn', false);
+  const bent = await read('synth.bendOffset', 1);
+  const { windows, captured } = await page.evaluate(() => ({
+    windows: window.transitions.slice(8),
+    captured: window.captured,
+  }));
+  await call('console_transport', { action: 'stop' });
+  assert.equal(captured, 1);
+  assert.ok(Math.abs(dry.hz - 440) < 0.1);
+  assert.ok(Math.abs(quiet.db - dry.db + 6) < 0.12);
+  assert.ok(Math.abs(bell.db - quiet.db - 6) < 0.15);
+  assert.ok(Math.abs(bypass.db - quiet.db) < 0.12);
+  assert.ok(Math.abs(bent.hz - 440 * 2 ** (1 / 12)) < 0.15);
+  const slope = (2 * Math.PI * 440 * dry.peak) / dry.rate;
+  for (const w of windows) {
+    assert.ok(w.db > quiet.db - 1, 'gap ' + JSON.stringify(w));
+    assert.ok(w.step < slope * 1.8, 'step ' + JSON.stringify(w));
+  }
   ok();
 });
 

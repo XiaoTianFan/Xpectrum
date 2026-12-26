@@ -175,6 +175,10 @@ The sampler follows the sounding pads. Sparks reuses the recorded prompt and rep
 
 The offline agent browser test connects a probe to the running stereo worklet. It moves pan from the device menu, disables and resumes the curve, writes through the agent and undoes the change. The five transitions kept one processor alive. For the constant 0.125 input, the louder channel stayed above 0.11, each sample step stayed below 0.003 and the transitions took 2–5 ms. This checks continuity inside the browser. Measure hardware latency separately with loopback.
 
+A second probe measures the output of a sustained 440 Hz sine. Through the local agent API it lowers synth level by 6 dB, raises a bell at 440 Hz by 6 dB, bypasses EQ and bends the note up a semitone. Each edit adds a point at zero during playback. In Chromium, WebKit and Firefox the processor stayed alive throughout, the level changes were within 0.02 dB of the targets and the final frequency was 466.16 Hz. At 44.1 kHz the largest sample step was at most 0.00913 for a signal peaking at 0.14342. Before preserving active EQ state, an edit to bypass had produced a step of 0.07178 in Chromium. Phase at the edit affects the size of the step.
+
+Run both browser probes with `node --test --test-name-pattern='running stereo worklet|held synth voice' scripts/agent-console.test.mjs` after building. The [insert tests](../src/lib/console/rack.test.ts) also exercise interrupted ramps, future edits during a nonlinear sweep, removal of the last lane, stereo width and delay tap transitions.
+
 ## Reproduce
 
 Use the same machine, browser and power settings for both builds. Install dependencies with `npm ci` and run `npm run build` in each checkout. Set `XPECTRUM_CHROMIUM` if the local Chromium executable is outside the standard locations. From the revised checkout run the following commands with `BASE` pointing to the built previous checkout.

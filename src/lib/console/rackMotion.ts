@@ -5,6 +5,7 @@ import {
   insertGroups,
   insertIds,
   toneShapes,
+  toneKeys,
   type InsertId,
   type ShapeKey,
   type FxKey,
@@ -15,6 +16,15 @@ import {
 // grid or an earlier automation knot. Neither the 128-frame device quantum
 // nor the size of an offline render block changes a segment boundary.
 const stride = 32;
+const groupKeys = insertIds.map(
+  (id) =>
+    [
+      'enabled',
+      ...Object.keys(insertGroups[id]),
+      ...(id === 'eq' ? toneKeys.map((band) => band + 'Shape') : []),
+    ] as (keyof ResolvedInsert)[],
+);
+
 type Lane = {
   key: FxKey | ShapeKey;
   at: number;
@@ -69,6 +79,21 @@ export class InsertAutomation {
   }
   get active() {
     return !!this.lanes.length;
+  }
+  // Revisions arrive between audio callbacks. Compare the actual setting
+  // at the handoff, including points earlier than the playhead. An edit
+  // to a future knot or another insert must not restart an unrelated ramp.
+  retarget(frame: number, old: ResolvedInsert, from: ResolvedInsert, to: ResolvedInsert) {
+    this.segment(frame, from, to, false);
+    for (let i = 0; i < insertIds.length; i++) {
+      const id = insertIds[i];
+      if (!this[id]) continue;
+      for (const key of groupKeys[i]) {
+        if (old[key] === from[key]) continue;
+        this.fade[id] = frame + this.ramp;
+        break;
+      }
+    }
   }
   segment(frame: number, from: ResolvedInsert, target: ResolvedInsert, continuous: boolean) {
     // Look up each lane just once. Keep an index on sequential playback

@@ -273,6 +273,136 @@ test('automated bypass and filter switches start at the knot without a step in o
   }
 });
 
+test('live insert edits crossfade the audible state on a held signal, including the last lane leaving the rack', () => {
+  const constant = (rack: Rack, start: number, n: number) => {
+    const l = new Float64Array(n).fill(0.2),
+      r = l.slice();
+    rack.process(l, r, n, false, start);
+    compare(l, r);
+    return l;
+  };
+  for (const [key, patch, original, entry, target] of [
+    ['fx.enabled', { makeup: 6 }, 1, 0, 0.2],
+    ['fx.compressorOn', { makeup: 6 }, 1, 0, 0.2],
+    ['fx.makeup', { makeup: 6 }, 6, -6, 0.2 * 10 ** (-6 / 20)],
+    ['fx.echoOn', { echo: 100, delayMs: 500 }, 1, 0, 0.2],
+    ['fx.reverbOn', { room: 95, predelay: 150 }, 1, 0, 0.2],
+    ['fx.eqOn', { highpass: 1500 }, 1, 0, 0.2],
+    ['fx.midShape', { midHz: 1250, midShape: 'highpass' }, toneShapes.indexOf('highpass'), 0, 0.2],
+    ['fx.bass', { bass: 6, bassHz: 1200 }, 6, -6, 0.2 * 10 ** (-6 / 20)],
+  ] as const) {
+    const manual = fx(patch);
+    const rack = configure(patch);
+    const initial = constant(rack, 0, 2048).at(-1);
+    const next = (time: number, value: number, curves?: Strip['curves']) => {
+      rack.configure(manual, false, curves);
+      const out = constant(rack, time, 1024);
+      assert.ok(Math.abs(out[0] - last) < 1e-6, key + ' jumped from ' + last + ' to ' + out[0]);
+      for (let i = 1; i < out.length; i++) assert.ok(Math.abs(out[i] - out[i - 1]) < 0.009, key + ' stepped at ' + i);
+      last = out.at(-1);
+      assert.ok(Math.abs(last - value) < 1e-5, key + ' settled at ' + last + ' expected ' + value);
+    };
+    let last = initial;
+    const active = { [key]: [point(0, entry)] };
+    next(2048, target, active);
+    next(3072, initial, { [key]: [point(0, original)] });
+    next(4096, target, active);
+    next(5120, initial);
+  }
+});
+
+test('adding an EQ bypass point during playback preserves the ringing state and has no impact on a fresh render', () => {
+  const boost = { 'fx.mid': [point(0, 6)] },
+    off = { ...boost, 'fx.eqOn': [point(0, 0)] };
+  const f = fx({ midHz: 440 }),
+    rack = configure(f, boost);
+  const tone = (i: number) => 0.1 * Math.sin((i * 440 * 2 * Math.PI) / rate);
+  const block = (t: number, n: number) => {
+    const l = Float64Array.from({ length: n }, (_, i) => tone(i + t));
+    rack.process(l, l.slice(), n, false, t);
+    return l;
+  };
+  const warm = block(0, 3840);
+  rack.configure(f, false, off);
+  const out = block(3840, 512);
+  assert.ok(Math.abs(warm.at(-1) - out[0]) < 0.012, 'audible discontinuity');
+  for (let i = 1; i < out.length; i++) assert.ok(Math.abs(out[i] - out[i - 1]) < 0.015, 'click at ' + i);
+  assert.ok(Math.abs(out.at(-1) - tone(4351)) < 1e-9);
+  rack.configure(f, false, boost);
+  rack.reset();
+  const compareFirst = block(0, 512);
+  compare(compareFirst, warm.subarray(0, 512), 1e-12);
+});
+
+test('automating delay time live keeps old taps across control boundaries and yields to the next sweep', () => {
+  const f = fx({ echo: 100, feedback: 0, delayMs: 5 });
+  const varying = { 'fx.threshold': [point(0, -14), point(7000, -1)] };
+  const rack = configure(f);
+  const tone = (i: number) => Math.fround(0.1 * Math.sin((i * 500 * 2 * Math.PI) / rate));
+  let t = 0;
+  const run = (n: number) => {
+    const l = Float64Array.from({ length: n }, (_, i) => tone(i + t));
+    rack.process(l, l.slice(), n, false, t);
+    t += n;
+    return l;
+  };
+  run(2048);
+  const change = (from: number, to: number, lane: boolean) => {
+    rack.configure(f, false, lane ? { ...varying, 'fx.delayMs': [point(0, to)] } : undefined);
+    const start = t;
+    const out = Float64Array.from([...run(121), ...run(320)]);
+    assert.ok(Math.abs(out[0] - tone(start - from * 48)) < 1e-9, 'jumped to new tap');
+    for (let i = 1; i < out.length; i++)
+      assert.ok(Math.abs(out[i] - out[i - 1]) < 0.008, 'delay switched abruptly at ' + i);
+    assert.ok(Math.abs(out.at(-1) - tone(t - 1 - to * 48)) < 1e-9, 'delay did not settle');
+  };
+  change(5, 6, true);
+  change(6, 7, true);
+  change(7, 6, true);
+  change(6, 5, false);
+});
+
+test('live room width change preserves the current stereo field at the boundary', () => {
+  const f = fx({ room: 100, roomWidth: 145 });
+  const room = configure(f);
+  const control = configure(f);
+  render(room, 6107);
+  render(control, 6107);
+  room.configure(f, false, { 'fx.roomWidth': [point(0, 0)] });
+  const frame = (rack: Rack) => {
+    const l = new Float64Array(900),
+      r = l.slice();
+    rack.process(l, r, l.length, false, 6107);
+    return l.map((x, i) => x - r[i]);
+  };
+  const prior = frame(control),
+    current = frame(room);
+  assert.ok(Math.abs(prior[0]) > 0.0001);
+  assert.ok(Math.abs(prior[0] - current[0]) < 1e-12, 'width jumped on the first sample');
+  assert.ok(
+    current.slice(384).every((v) => Math.abs(v) < 1e-12),
+    'reverb did not reach mono',
+  );
+});
+
+test('editing a future insert point preserves an in-flight sweep across partial callbacks', () => {
+  const f = fx({ midHz: 340 });
+  const run = (change: boolean) => {
+    const curves = {
+      'fx.mid': [point(0, -9), point(103, 12), point(503, 3)],
+      'fx.makeup': [point(0, -5), point(182, 8), point(413, 0)],
+    };
+    const rack = configure(f, curves);
+    const l = Float64Array.from({ length: 260 }, (_, i) => sample(i + 96));
+    const r = l.slice();
+    rack.process(l, r, 45);
+    if (change) rack.configure(f, false, { ...curves, 'fx.mid': [...curves['fx.mid'], point(530, 6)] });
+    rack.process(l.subarray(45), r.subarray(45), l.length - 45, false, 45);
+    return l;
+  };
+  compare(run(true), run(false), 1e-10);
+});
+
 test('meter display uses calibrated stereo power even for opposite phase channels', () => {
   const ring = new Float32Array(fftSize * 2);
   const cursor = 1089;
