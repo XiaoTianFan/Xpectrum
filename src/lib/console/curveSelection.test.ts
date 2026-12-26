@@ -4,7 +4,7 @@ import { automationParameters, fraction } from './automation';
 import { newTrack, withPoint, type Point } from './model';
 import { editCurve, visibleCurve } from './curveEdit';
 import { AudioEditBuffers } from './arrayEdit';
-import { curvePatch, applyCurvePatch } from './pointOps';
+import { curvePatch, applyCurvePatch, mergePoints } from './pointOps';
 import { nudgePoints, pointMotion, removeSelection, selectedSpan } from './curveSelection';
 
 const track = newTrack('audio', 1);
@@ -126,4 +126,25 @@ test('audio-thread double buffering isolates shared originals through successive
     assert.deepEqual(actual, lanes);
   }
   assert.deepEqual(shared, original);
+});
+
+test('agent strokes merge exact timestamps and preserve untouched points, including very close neighbours', () => {
+  const lane = Array.from({ length: 50000 }, (_, i) => ({ time: i * 0.5, value: 1 }));
+  const write = (...times: number[]) => times.map((time) => ({ time, value: 2 }));
+  const edits = write(400, 400.5, 401);
+  const stroke = mergePoints(lane, edits);
+  assert.deepEqual(curvePatch(lane, stroke), { start: 800, tail: lane.length - 803, values: edits });
+  assert.equal(lane[800].value, 1);
+  assert.equal(stroke[803], lane[803]);
+  for (const times of [[], [0], [0, 0.0000001], [4.1, 4.2], [3, 3.25, 4, 7.9, 8], [0, 45, 64, 67], [68, 85]]) {
+    for (const base of [[], lane.slice(0, 129)]) {
+      const changes = write(...times);
+      const byTime = new Map([...base, ...changes].map((pt) => [pt.time, pt]));
+      const expected = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
+      const actual = mergePoints(base, changes);
+      assert.deepEqual(actual, expected);
+      assert.deepEqual(applyCurvePatch(base, curvePatch(base, actual)), expected);
+      assert.deepEqual(applyCurvePatch(actual, curvePatch(actual, base)), base);
+    }
+  }
 });

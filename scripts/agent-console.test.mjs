@@ -117,6 +117,11 @@ test('local Console tools · atomic preview, routing, automation, media, review,
   await reject([stage, lane(track, 'mute', [0, 0.6])]);
   await reject([stage, lane(track, 'fx.enabled', [0, 'bad'])]);
   await reject([stage, lane(track, 'gain', [0, 0], [0, 0])]);
+  // A large time shift can round very close points to one timestamp.
+  await reject([
+    lane(track, 'gain', [0, 0], [1e-14, -1]),
+    { op: 'automation', mode: 'shift', track, key: 'gain', seconds: 3600 },
+  ]);
   await reject([stage, { op: 'parameters', track, values: [{ key: '__proto__', value: true }] }]);
   assert.equal((await call('console_state', preview)).tracks[0].gain, -3);
   const result = await call('console_review', { ...preview, action: 'apply', ...rev });
@@ -136,11 +141,19 @@ test('local Console tools · atomic preview, routing, automation, media, review,
     'console_edit',
     apply(
       mode('resume'),
-      mode('merge', { points: [{ time: 1.2, value: -2 }] }),
+      mode('merge', {
+        points: [
+          { time: 1.2, value: -2 },
+          { time: 0.9, value: -4 },
+        ],
+      }),
       mode('shift', { range: { start: 1, end: 1.1 }, amount: 1, seconds: 0.01 }),
     ),
   );
-  assert.equal((await read()).points[2].value, -5);
+  assert.deepEqual((await read()).points.slice(1, 3), [
+    { time: 0.9, value: -4 },
+    { time: 1.01, value: -5 },
+  ]);
   await call('console_edit', apply(mode('erase', { range: { start: 0.5, end: 1.14 } })));
   assert.deepEqual((await read()).points, [
     { time: 0, value: 0 },

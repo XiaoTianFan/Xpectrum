@@ -10,7 +10,7 @@ import {
   withLane,
   validLane,
 } from '../../lib/console/automation';
-import { firstPoint, splicePoints } from '../../lib/console/pointOps';
+import { firstPoint, mergePoints, splicePoints } from '../../lib/console/pointOps';
 import { toneShapes } from '../../lib/console/rack';
 import { sampleRange } from '../../lib/console/sampler';
 import { windowNames, type Boundary, type SampleWindow } from '../../lib/console/samplerWindow';
@@ -172,6 +172,7 @@ export function automate(c: Context, a: Op<'automation'>) {
   const key = p.key;
   const old = s.bypassed?.[key] ?? s.curves[key] ?? [];
   let points = old;
+  let written: Point[] = [];
   let affected = old; // summarize only the touched span, even in a very long curve
   let lo = 0;
   let hi = old.length;
@@ -185,18 +186,10 @@ export function automate(c: Context, a: Op<'automation'>) {
       points.every((pt, i) => !i || pt.time > points[i - 1].time),
       'Duplicate point times.',
     );
+    written = points;
     affected = points;
     hi = points.length;
-    if (mode === 'merge') {
-      if (points.length === 1) {
-        const index = firstPoint(old, points[0].time);
-        points = splicePoints(old, index, index + Number(old[index]?.time === points[0].time), points);
-      } else {
-        const byTime = new Map(old.map((pt) => [pt.time, pt]));
-        for (const pt of points) byTime.set(pt.time, pt);
-        points = Array.from(byTime.values()).sort((a, b) => a.time - b.time);
-      }
-    }
+    if (mode === 'merge') points = mergePoints(old, points);
     disabled = false;
   } else {
     check(old.length, 'No automation on ' + key + '.');
@@ -218,11 +211,13 @@ export function automate(c: Context, a: Op<'automation'>) {
           .map((pt) => ({ time: pt.time + (a.seconds ?? 0), value: matches(p, pt.value + (a.amount ?? 0)) }));
         check(
           section[0].time >= 0 &&
+            section.every((pt, i) => !i || pt.time > section[i - 1].time) &&
             section.at(-1).time <= maxTime &&
             (!first || section[0].time > old[first - 1].time) &&
             (end === old.length || section.at(-1).time < old[end].time),
           'Shift would cross another point or a timeline boundary.',
         );
+        written = section;
         points = splicePoints(old, first, end, section);
         affected = points;
       }
@@ -232,8 +227,10 @@ export function automate(c: Context, a: Op<'automation'>) {
       else disabled = mode === 'disable';
     }
   }
+  // Existing points are immutable and validated on creation or project
+  // load. Recheck the destination and any values this operation writes.
   check(
-    points.length <= 50000 && validLane(key, points, t),
+    points.length <= 50000 && validLane(key, written, t),
     'Unsupported automation values or more than 50,000 points.',
   );
   setTrack(c, t, changedStrip(c, t, withLane(s, key, points, disabled)));

@@ -16,6 +16,26 @@ export function firstPoint(points: Point[], time: number, after = false) {
   return low;
 }
 
+// Both lists are sorted and unique. An agent stroke overwrites exact
+// timestamps only. Keep the original objects on either side so a two-point
+// change doesn't rebuild the entire lane or send it across the audio port.
+export function mergePoints(points: Point[], edits: Point[]) {
+  if (!edits.length) return points;
+  if (!points.length) return edits;
+  const start = firstPoint(points, edits[0].time);
+  const end = firstPoint(points, edits[edits.length - 1].time, true);
+  if (edits.length === 1 || start === end) return splicePoints(points, start, end, edits);
+
+  const merged: Point[] = [];
+  let i = start;
+  for (const edit of edits) {
+    while (i < end && points[i].time < edit.time) merged.push(points[i++]);
+    if (i < end && points[i].time === edit.time) i++;
+    merged.push(edit);
+  }
+  return splicePoints(points, start, end, merged);
+}
+
 export function setPoint(points: Point[], point: Point, replace = -1) {
   const lower = point.time - 1e-6,
     upper = point.time + 1e-6;
