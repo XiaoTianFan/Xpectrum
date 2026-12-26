@@ -518,6 +518,7 @@
   }
 }
 .automation-lane {
+  contain: layout paint style;
   overflow: hidden;
   isolation: isolate;
 }
@@ -593,8 +594,19 @@
 .automation-plot svg {
   overflow: visible;
 }
+.automation-plot[data-dense='true'] {
+  transform: translateZ(0);
+}
+.automation-plot canvas {
+  position: absolute;
+  top: -2px;
+  left: 0;
+  width: 100%;
+  height: calc(100% + 4px);
+  pointer-events: none;
+}
 .automation-plot[data-dense='true'] button {
-  clip-path: circle(43%);
+  border-radius: 50%;
 }
 .automation-plot button {
   touch-action: none;

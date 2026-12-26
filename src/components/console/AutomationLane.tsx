@@ -17,7 +17,7 @@ import { transport, useTransport } from '../../lib/console/transport';
 import { adjust, inspect } from './desk';
 import { focusPoints, pointAction, writePoints } from './automationEdit';
 import { automationGesture } from './automationGesture';
-import { tapAfterDrag } from './Controls';
+import { tapAfterDrag, useSize } from './Controls';
 import { DrawingTools } from './TimelineTools';
 import type { Viewport } from './timelineGestures';
 
@@ -191,6 +191,107 @@ function Reading({ parameter: p, points }: { parameter: AutomationParameter; poi
   );
 }
 
+const Handle = memo(function Handle({
+  index,
+  point,
+  parameter: p,
+  track,
+  active,
+  scale,
+  offset,
+}: {
+  index: number;
+  point: Point;
+  parameter: AutomationParameter;
+  track: string;
+  active: boolean;
+  scale: number;
+  offset: number;
+}) {
+  const select = () => focusPoints({ track, key: p.key, start: point.time, end: point.time });
+  return (
+    <button
+      data-point={index}
+      aria-label={'Select ' + p.key + ' point ' + (index + 1)}
+      aria-pressed={active}
+      title={timecode(point.time, true) + ' · ' + parameterLabel(p, point.value) + ' · Alt-click to remove'}
+      style={{ left: point.time * scale - offset, top: (1 - fraction(p, point.value)) * 100 + '%' }}
+      onClick={(e) => {
+        if (!e.detail) select();
+      }}
+      onKeyDown={(e) => {
+        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        if (!['Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (!active) select();
+        if (e.key === 'Delete' || e.key === 'Backspace') pointAction('delete');
+        else
+          pointAction(
+            e.key.toLowerCase() as 'arrowup' | 'arrowdown' | 'arrowleft' | 'arrowright',
+            e.shiftKey,
+            1 / scale,
+          );
+      }}
+    />
+  );
+});
+
+// Keep ordinary paths (including dashed background curves) as SVG. A
+// continuously edited overview can have thousands of visible vertices.
+// Send those coordinates straight to a single bounded canvas rather
+// than formatting/parsing a long replacement SVG attribute every frame.
+function ActiveTrace({
+  parameter: p,
+  plot,
+  view,
+  color,
+  fallback,
+}: Pick<BackgroundProps, 'parameter' | 'view' | 'color'> & { plot: Point[]; fallback: (on: boolean) => void }) {
+  const [ref, { width, height }] = useSize<HTMLCanvasElement>();
+  useLayoutEffect(() => {
+    // Mobile browsers can evict canvases under memory pressure. The SVG
+    // renderer uses exactly the same points, including the selection.
+    const node = ref.current;
+    const lost = () => fallback(true);
+    node.addEventListener('contextlost', lost);
+    return () => node.removeEventListener('contextlost', lost);
+  }, [fallback]);
+  useLayoutEffect(() => {
+    if (!width || height <= 4) return;
+    const node = ref.current;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(width * dpr),
+      h = Math.round(height * dpr);
+    if (node.width !== w) node.width = w;
+    if (node.height !== h) node.height = h;
+    const g = node.getContext('2d');
+    if (!g || g.isContextLost?.()) {
+      fallback(true);
+      return;
+    }
+    g.setTransform(w / width, 0, 0, h / height, 0, 0);
+    g.clearRect(0, 0, width, height);
+    const stepped = !!(p.toggle || p.discrete || p.choices);
+    const y = (v: number) => 2 + (height - 4) * (1 - fraction(p, v));
+    let last = y(plot[0].value);
+    g.beginPath();
+    g.moveTo(-16, last);
+    for (const point of plot) {
+      const x = point.time * view.scale - view.offset;
+      if (stepped) g.lineTo(x, last);
+      last = y(point.value);
+      g.lineTo(x, last);
+    }
+    g.lineTo(width + 16, last);
+    g.strokeStyle = color;
+    g.lineWidth = 2.3;
+    g.lineJoin = 'round';
+    g.stroke();
+  }, [p, plot, view, color, width, height, fallback]);
+  return <canvas aria-hidden="true" data-curve={p.key} data-current="true" ref={ref} />;
+}
+
 export const AutomationLane = memo(function AutomationLane({
   track,
   kind,
@@ -215,15 +316,30 @@ export const AutomationLane = memo(function AutomationLane({
   const held = strip.bypassed?.[p.key];
   const points = held ?? strip.curves[p.key] ?? [];
   const { offset, visible, scale } = view;
-  const [dragging, setDragging] = useState<Point>();
+  const bubble = useRef<HTMLOutputElement>(null);
+  const scroll = useRef(offset);
+  useLayoutEffect(() => {
+    scroll.current = offset;
+  }, [offset]);
   const y = (v: number) => 100 - fraction(p, v) * 100;
   const x = (time: number) => time * scale - offset;
   const selected = useConsole((s) =>
     s.pointSelection?.track === track.id && s.pointSelection.key === p.key ? s.pointSelection : undefined,
   );
   const selection = selected && selectedSpan(points, selected);
-  const select = (time: number) => focusPoints({ track: track.id, key: p.key, start: time, end: time });
   const inRange = (i: number) => !!selection && i >= selection.first && i < selection.end;
+  // A draft gesture updates the project for audio once per animation
+  // frame. Re-rendering the whole lane again for its floating readout
+  // doubles reconciliation and makes the handle lag behind the pointer.
+  const setDragging = (point?: Point) => {
+    const node = bubble.current;
+    if (!node) return;
+    node.hidden = !point;
+    if (!point) return;
+    const label = timecode(point.time, true) + ' · ' + parameterLabel(p, point.value);
+    if (node.textContent !== label) node.textContent = label;
+    node.style.left = clamp(point.time * scale - scroll.current, 68, visible - 68) + 'px';
+  };
   const begin = (e: PointerEvent<HTMLElement>) =>
     !held && automationGesture(e, track.id, p, points, handles, view, setDragging);
   const { plot, handles } = visibleCurve(points, (offset - 16) / scale, (offset + visible + 16) / scale, scale);
@@ -237,7 +353,8 @@ export const AutomationLane = memo(function AutomationLane({
       const at = firstPoint(plot, point.time);
       if (plot[at] !== point) plot.splice(at, 0, point);
     }
-  const path = curvePoints(p, plot, view);
+  const [vectorOnly, fallback] = useState(false);
+  const dense = !vectorOnly && !held && plot.length >= 384;
   const left = selected ? x(selected.start) : 0;
   const right = selected ? x(selected.end) : 0;
   const rangeLeft = Math.max(-10, Math.min(left, (left + right) / 2 - 8));
@@ -375,54 +492,34 @@ export const AutomationLane = memo(function AutomationLane({
           {others.map((other) => (
             <BackgroundCurve key={other.parameter.key} {...other} view={view} />
           ))}
-          <path
-            data-curve={p.key}
-            data-current="true"
-            strokeDasharray={held ? '5 4' : undefined}
-            d={path}
-            vectorEffect="non-scaling-stroke"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={2.3}
-          />
+          {!dense && (
+            <path
+              data-curve={p.key}
+              data-current="true"
+              strokeDasharray={held ? '5 4' : undefined}
+              d={curvePoints(p, plot, view)}
+              vectorEffect="non-scaling-stroke"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2.3}
+            />
+          )}
         </svg>
+        {dense && <ActiveTrace parameter={p} plot={plot} view={view} color={ink} fallback={fallback} />}
         {!held &&
-          handles.map((i) => {
-            const point = points[i];
-            return (
-              <button
-                data-point={i}
-                key={i}
-                aria-label={'Select ' + p.key + ' point ' + (i + 1)}
-                aria-pressed={inRange(i)}
-                title={timecode(point.time, true) + ' · ' + parameterLabel(p, point.value) + ' · Alt-click to remove'}
-                style={{ left: x(point.time), top: y(point.value) + '%' }}
-                onClick={(e) => {
-                  if (!e.detail) select(point.time);
-                }}
-                onKeyDown={(e) => {
-                  if (e.altKey || e.ctrlKey || e.metaKey) return;
-                  if (!['Backspace', 'Delete', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key))
-                    return;
-                  e.preventDefault();
-                  e.stopPropagation();
-                  if (!inRange(i)) select(point.time);
-                  if (e.key === 'Delete' || e.key === 'Backspace') pointAction('delete');
-                  else
-                    pointAction(
-                      e.key.toLowerCase() as 'arrowup' | 'arrowdown' | 'arrowleft' | 'arrowright',
-                      e.shiftKey,
-                      1 / view.scale,
-                    );
-                }}
-              />
-            );
-          })}
-        {dragging && (
-          <output style={{ left: clamp(x(dragging.time), 68, visible - 68) }}>
-            {timecode(dragging.time, true)} · {parameterLabel(p, dragging.value)}
-          </output>
-        )}
+          handles.map((i) => (
+            <Handle
+              key={i}
+              index={i}
+              point={points[i]}
+              parameter={p}
+              track={track.id}
+              active={inRange(i)}
+              scale={scale}
+              offset={offset}
+            />
+          ))}
+        <output ref={bubble} hidden />
       </div>
     </div>
   );

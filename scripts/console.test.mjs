@@ -1713,6 +1713,19 @@ test('dense automation targets the nearest handle, selects beyond the viewport a
   const plot = page.locator('[data-track-id]').first().locator('.automation-plot');
   const dots = plot.locator('button[data-point]');
   await dots.nth(24).waitFor();
+  const trace = plot.locator('canvas[data-current]');
+  await trace.waitFor();
+  assert.ok(
+    await trace.evaluate((canvas) => {
+      const g = canvas.getContext('2d');
+      return g.getImageData(0, 0, canvas.width, canvas.height).data.some((v, i) => i % 4 === 3 && v > 180);
+    }),
+    'dense trace must have visible pixels',
+  );
+  await trace.dispatchEvent('contextlost');
+  // A flat curve has a zero-height SVG geometry box even with a visible stroke.
+  const fallback = plot.locator('path[data-current]');
+  assert.ok(await fallback.evaluate((path) => path.getTotalLength() > 300 && getComputedStyle(path).stroke !== 'none'));
   assert.ok((await dots.count()) < 160);
   const index = await dots.nth(21).getAttribute('data-point');
   const bounds = await dots.nth(21).boundingBox();

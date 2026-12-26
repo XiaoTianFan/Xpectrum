@@ -50,8 +50,6 @@ export function automationGesture(
     y = e.clientY;
   const scroll = owner.scrollLeft;
   const at = toTime(e, view);
-  const time = (ev: PointerEvent) =>
-    clamp(at + (ev.clientX - x + owner.scrollLeft - scroll) / view.scale, 0, view.extent);
   const pointer = (t: number, y: number, free: boolean): Point => ({
     time: Math.min(view.extent, snapped(t, before.project, free)),
     value: parameterAt(p, 1 - (y - rect.top) / height),
@@ -114,9 +112,10 @@ export function automationGesture(
     publish();
   }
 
-  const apply = (ev: PointerEvent) => {
-    const t = time(ev);
-    const dx = ev.clientX - x + owner.scrollLeft - scroll;
+  const canScroll = (!moving || !!dot) && !grip && view.visible < view.extent * view.scale - 1;
+  const apply = (ev: PointerEvent, delta: number) => {
+    const dx = ev.clientX - x + delta;
+    const t = clamp(at + dx / view.scale, 0, view.extent);
     const dy = y - ev.clientY;
     if (!moved && Math.hypot(dx, dy) < (e.pointerType === 'touch' ? 4 : 1)) return;
     moved = true;
@@ -140,16 +139,19 @@ export function automationGesture(
   let frame = 0,
     pending: PointerEvent | undefined;
   let edge: PointerEvent | undefined;
-  const canScroll = (!moving || !!dot) && !grip && view.visible < view.extent * view.scale - 1;
+
   const samples: PointerEvent[] = [];
   const flush = () => {
     frame = 0;
     if (!owner.isConnected || editBlocked()) return;
+    // Read geometry before writing any labels or curves and at most once
+    // per frame, even with dozens of coalesced input samples.
+    const delta = canScroll ? owner.scrollLeft - scroll : 0;
     if (samples.length) {
-      for (const sample of samples) apply(sample);
+      for (const sample of samples) apply(sample, delta);
       samples.length = 0;
     }
-    if (pending) apply(pending);
+    if (pending) apply(pending, delta);
     pending = undefined;
     publish();
     // Extend a range or stroke past the screen boundary without dropping
