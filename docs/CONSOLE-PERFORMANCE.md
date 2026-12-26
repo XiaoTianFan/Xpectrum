@@ -177,6 +177,8 @@ The offline agent browser test connects a probe to the running stereo worklet. I
 
 A second probe measures the output of a sustained 440 Hz sine. Through the local agent API it lowers synth level by 6 dB, raises a bell at 440 Hz by 6 dB, bypasses EQ and bends the note up a semitone. Each edit adds a point at zero during playback. In Chromium, WebKit and Firefox the processor stayed alive throughout, the level changes were within 0.02 dB of the targets and the final frequency was 466.16 Hz. At 44.1 kHz the largest sample step was at most 0.00913 for a signal peaking at 0.14342. Before preserving active EQ state, an edit to bypass had produced a step of 0.07178 in Chromium. Phase at the edit affects the size of the step.
 
+When arming or clearing a lane, the EQ maps each matching section's two zero-input output samples between its direct form and integrator representations. A 30 Hz bell at Q 12 with 9 dB boost, driven by a sine at 48 kHz, produced a peak error 200.6 dB below the uninterrupted peak on activation and 191.1 dB below on removal. The test used double-precision samples. This is a numerical continuity check, independent of loudspeaker response.
+
 Run both browser probes with `node --test --test-name-pattern='running stereo worklet|held synth voice' scripts/agent-console.test.mjs` after building. The [insert tests](../src/lib/console/rack.test.ts) also exercise interrupted ramps, future edits during a nonlinear sweep, removal of the last lane, stereo width and delay tap transitions.
 
 ## Reproduce

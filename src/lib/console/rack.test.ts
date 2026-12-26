@@ -105,6 +105,63 @@ test('automated filter topology matches all six Editor EQ responses with constan
       compare(fixed.right, moving.right, 1e-10);
     }
 });
+test('arming a lane at its existing value or clearing it preserves high-Q stereo history in both EQs', () => {
+  for (const shape of toneShapes) {
+    const manual = fx({
+      highpass: 8,
+      bassHz: 33,
+      bass: 7,
+      bassQ: 2.3,
+      midShape: shape,
+      midHz: 230,
+      mid: 9,
+      midQ: 12,
+      lowpass: 11000,
+      eqAmount: 83,
+    });
+    const longer = { 'fx.midHz': [point(0, 230), point(28000, 230), point(32000, 640)] };
+    const input = Float64Array.from(
+      { length: 26000 },
+      (_, i) => 0.09 * Math.sin((i * 2 * Math.PI * 230) / rate) + 0.03 * Math.cos((i * 2 * Math.PI * 33) / rate),
+    );
+    const run = (edit: boolean) => {
+      const rack = configure(manual);
+      const l = input.slice(),
+        r = input.map((v, i) => v * 0.4 - 0.012 * Math.sin(i * 0.008));
+      const block = (t: number, n: number) => rack.process(l.subarray(t), r.subarray(t), n, false, t);
+      block(0, 16027);
+      if (edit) rack.configure(manual, false, longer);
+      block(16027, 118);
+      block(16145, 5019);
+      if (edit) rack.configure(manual, false);
+      block(21164, 4836);
+      return { l, r };
+    };
+    const saved = run(false),
+      updated = run(true);
+    compare(saved.l, updated.l, 1e-8);
+    compare(saved.r, updated.r, 1e-8);
+  }
+});
+
+test('consecutive rack revisions before one callback transfer only the last audible bank', () => {
+  const f = fx({ mid: 13, midHz: 78, midQ: 4 });
+  const next = fx({ highpass: 3200, mid: 0.1, midHz: 35 });
+  const measure = (staged: boolean, moving: boolean) => {
+    const match = { 'fx.mid': [point(0, 13)] };
+    const rack = configure(f, moving ? match : undefined);
+    const l = Float64Array.from({ length: 8000 }, (_, i) => Math.sin((i * 78 * 2 * Math.PI) / rate));
+    const r = l.slice();
+    rack.process(l, r, 4356);
+    if (staged) rack.configure(next, false);
+    if (moving) rack.configure(f, false, match);
+    else rack.configure(next, false, { 'fx.midHz': [point(0, 35)] });
+    rack.process(l.subarray(4356), r.subarray(4356), 3644, false, 4356);
+    return l;
+  };
+  for (const moving of [true, false]) compare(measure(true, moving), measure(false, moving), 1e-10);
+});
+
 test('actual signal follows insert order and per-slot bypass', () => {
   const source = fx({ body: 9, bodyHz: 2000, threshold: -25, ratio: 5 });
   const a = render(configure(source));

@@ -65,6 +65,11 @@ function settings(out: Float64Array, f: ResolvedInsert, props: ReturnType<typeof
   out[5] = m2;
 }
 
+type FixedSection = { x: number; y: number; values: number[] };
+// The worklet processes its strips serially. This space is only used
+// when changing filter implementations, never kept by a band.
+const fixedSettings = new Float64Array(6);
+
 class MovingBand {
   private l1 = 0;
   private l2 = 0;
@@ -81,6 +86,32 @@ class MovingBand {
   }
   hold() {
     this.changing = false;
+  }
+  transfer(left: FixedSection, right: FixedSection, intoMoving: boolean) {
+    const a = this.values;
+    for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - fixedSettings[i]) > 1e-12) return;
+    // Match the first two zero-input output samples of each section.
+    // For integrator state z, y[0] = C z and y[1] = C A z. In the
+    // transposed direct form these are x and y - a1*x. This gives a
+    // two-by-two transform between the states without replaying audio.
+    const c = a[4] * a[0] + a[5] * a[1];
+    const d = a[5] * (1 - a[2]) - a[4] * a[1];
+    const a1 = left.values[3];
+    const e = c * (2 * a[0] - 1 + a1) + d * 2 * a[1];
+    const f = d * (1 - 2 * a[2] + a1) - c * 2 * a[1];
+    if (intoMoving) {
+      const det = c * f - d * e;
+      if (Math.abs(det) < 1e-18) return; // Nearly unity. Keep the bank crossfade.
+      this.l1 = (f * left.x - d * left.y) / det;
+      this.l2 = (c * left.y - e * left.x) / det;
+      this.r1 = (f * right.x - d * right.y) / det;
+      this.r2 = (c * right.y - e * right.x) / det;
+    } else {
+      left.x = c * this.l1 + d * this.l2;
+      left.y = e * this.l1 + f * this.l2;
+      right.x = c * this.r1 + d * this.r2;
+      right.y = e * this.r1 + f * this.r2;
+    }
   }
   get ringing() {
     return this.active && !!(this.l1 || this.l2 || this.r1 || this.r2);
@@ -172,6 +203,17 @@ export class MovingEQ {
     const lanes = Object.keys(curves).filter((k) => curves[k]?.length);
     const all = lanes.some((k) => k === 'fx.enabled' || k === 'fx.eqOn' || k === 'fx.eqAmount');
     this.modulated = this.bands.filter((b) => all || lanes.some((k) => k.startsWith('fx.' + b.props.key)));
+  }
+  transfer(fixed: ResolvedInsert, rate: number, left: FixedSection[], right: FixedSection[], intoMoving: boolean) {
+    let j = 0;
+    for (let i = 0; i < this.bands.length && j < left.length; i++) {
+      const band = this.bands[i];
+      settings(fixedSettings, fixed, band.props, rate);
+      // The direct form omits disabled and unity sections.
+      if (fixedSettings[3] === 1 && !fixedSettings[4] && !fixedSettings[5]) continue;
+      band.transfer(left[j], right[j], intoMoving);
+      j++;
+    }
   }
   // A prior bank can feed a short transition into the static chain.
   // Stop its coefficient deltas at the last rendered sample.

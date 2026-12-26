@@ -133,7 +133,7 @@ class Delay {
   }
   move(frames: number, transition: number) {
     if (frames === this.delay.value) return;
-    this.prior = this.delay.value;
+    if (!this.changing || this.changing < this.transition) this.prior = this.delay.value;
     this.changing = this.transition = transition;
     this.delay.set(frames, 0);
   }
@@ -550,6 +550,13 @@ export class Rack {
   }
   private configureEQ(f: ResolvedInsert, duration: number, curves?: Strip['curves']) {
     const moving = !!this.motion?.eq;
+    if (moving && duration && this.morph === duration && this.priorEQ) {
+      // A removal and undo in one quantum never played the interim bank.
+      this.movingEQ = this.priorEQ;
+      this.priorEQ = undefined;
+      this.left = this.right = [];
+      this.morph = 0;
+    }
     if (moving && this.movingEQ && duration) {
       this.movingEQ.configure(curves);
       return;
@@ -579,6 +586,7 @@ export class Rack {
     this.right = filters.map((c) => new Filter(c));
     this.movingEQ = moving ? new MovingEQ() : undefined;
     this.movingEQ?.configure(curves);
+    if (!moving) this.priorEQ?.transfer(f, this.rate, this.left, this.right, false);
   }
   private dynamics(f: ResolvedInsert) {
     this.attack = 1 - Math.exp(-1000 / (this.rate * f.attack));
@@ -593,17 +601,18 @@ export class Rack {
     // block. Several edits before the next callback share that origin.
     this.active = hasInsert(input, curves);
     const motion = curves && this.active ? new InsertAutomation(curves, this.rate) : undefined;
-    if (reset || !motion?.active) this.handoff = undefined;
+    if (reset) this.handoff = undefined;
     else if (this.fx && !this.handoff) {
       const through = this.motion?.through;
       if (this.motion && Number.isFinite(this.next)) this.motion.segment(this.next, this.fx, this.goal, true);
       this.handoff = { fx: this.fx, moving: !!this.movingEQ, through, fade: this.motion?.fade };
     }
-    const f = (this.fx = resolveInsert(input));
+    const f = resolveInsert(input);
     this.motion = motion?.active ? motion : undefined;
     this.goal = this.motion ? { ...f } : undefined;
     this.next = -Infinity;
     this.configureEQ(f, duration, curves);
+    this.fx = f;
     if (reset) {
       this.reduction = 0;
       this.movingEQ?.reset();
@@ -771,6 +780,8 @@ export class Rack {
     const remainder = live?.through === m.through ? n : 0;
     const eqFade = m.fade.eq > frame ? m.fade.eq - frame : live?.moving ? remainder : 0;
     this.movingEQ?.segment(f, to, this.rate, n, eqFade, this.next === frame);
+    if (live && !live.moving && this.movingEQ && this.morph === this.transition)
+      this.movingEQ.transfer(live.fx, this.rate, this.oldLeft, this.oldRight, true);
     if (m.compressor) {
       this.dynamics(f);
       this.makeup.automate(
@@ -797,6 +808,7 @@ export class Rack {
   }
   process(l: Samples, r: Samples, n: number, gap = false, time = 0) {
     if (!this.motion) {
+      this.handoff = undefined;
       this.run(l, r, 0, n, gap);
       return;
     }
