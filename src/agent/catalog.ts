@@ -1,9 +1,20 @@
 import { consoleCatalog } from './console/schema';
 import { z } from 'zod';
-import { meterIds } from '../lib/metering/catalog';
-import { controls, type Field } from '../lib/metering/settings';
+import { meterOptions } from './meterOptions';
 import { ids } from '../lib/analysis/model';
-import { obj, track, num, int, percent, label, depth, recipe, effectName, stemModel } from './parameters';
+import {
+  alignmentSettings,
+  obj,
+  track,
+  num,
+  int,
+  percent,
+  label,
+  depth,
+  recipe,
+  effectName,
+  stemModel,
+} from './parameters';
 
 const seconds = num(0, 86400 * 7);
 const hz = num(0, 192000);
@@ -28,21 +39,6 @@ const region = z.discriminatedUnion('type', [
 ]);
 const rate = z.literal([8000, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 88200, 96000, 176400, 192000]);
 const hardness = percent.describe('Edge hardness from 0 (soft) to 100 (hard)').optional();
-const settings = obj(
-  Object.fromEntries(
-    meterIds.map((id) => [
-      id,
-      obj(
-        Object.fromEntries(
-          Object.entries<Field>(controls[id]).map(([key, field]) => [
-            key,
-            z.literal(field.choices.map(([v]) => v)).optional(),
-          ]),
-        ),
-      ).optional(),
-    ]),
-  ),
-);
 const read = 'read',
   change = 'edit',
   output = 'media';
@@ -203,16 +199,7 @@ export const catalog = {
       mode: z.enum(['loudness', 'time']),
       reference: track,
       action: z.enum(['inspect', 'playback', 'render', 'off']).default('inspect'),
-      search: obj({
-        center: num(-86400, 86400),
-        radius: num(0, 86400),
-        overlap: num(10, 100),
-        fit: num(20, 100),
-        stretch: num(0, 50),
-        spacing: num(50, 1000),
-      })
-        .partial()
-        .optional(),
+      search: alignmentSettings,
       ...guard,
     }),
   ),
@@ -242,12 +229,7 @@ export const catalog = {
     obj({
       ...target,
       ...range,
-      meters: z
-        .array(z.enum(meterIds))
-        .min(1)
-        .max(meterIds.length)
-        .default(['levels', 'vu', 'loudness', 'pitch', 'correlation', 'balance', 'truePeak', 'dynamics']),
-      settings: settings.optional(),
+      ...meterOptions,
     }),
   ),
   features: cmd(read, 'Describe analysis feature IDs, units and dimensions for the analyze operation.', obj({})),

@@ -148,6 +148,7 @@ const outputs: Record<Name, object> = {
         type: string,
         choices: list(string),
         timing: string,
+        sampledAt: number,
         interpolation: string,
         mode: string,
         current: number,
@@ -190,7 +191,10 @@ const outputs: Record<Name, object> = {
     integratedLufs: nullable,
     correlation: nullable,
     ...level,
-    readings: list(),
+    readings: { anyOf: [list(), object] },
+    spectrumHz: numbers,
+    spreadEdgesHz: numbers,
+    correlationEdgesHz: numbers,
   },
   console_export: {
     ...mix,
@@ -398,7 +402,10 @@ const error = {
     },
   },
 };
-export function describe(name: Name) {
+// Zod conversion walks the entire command tree. Compile it once per
+// runtime, then give each transport a detached copy so a registry or a
+// caller modifying its descriptors cannot change another client's schema.
+function compile(name: Name) {
   const { description, schema, access } = catalog[name];
   const title = 'Xpectrum · ' + name.replaceAll('_', ' ');
   return {
@@ -406,9 +413,18 @@ export function describe(name: Name) {
     title,
     description,
     inputSchema: jsonSchema(schema),
-    outputSchema: { type: 'object', required: [...required[name]], properties: structuredClone(outputs[name]) },
+    outputSchema: { type: 'object', required: [...required[name]], properties: outputs[name] },
     annotations: { readOnlyHint: access !== 'edit', destructiveHint: access === 'edit', openWorldHint: false },
   };
+}
+const templates = new Map<Name, ReturnType<typeof compile>>();
+function descriptor(name: Name) {
+  let result = templates.get(name);
+  if (!result) templates.set(name, (result = compile(name)));
+  return result;
+}
+export function describe(name: Name) {
+  return structuredClone(descriptor(name));
 }
 export function tools() {
   return names.map(describe);
@@ -417,7 +433,7 @@ const json = (schema: object) => ({ 'application/json': { schema } });
 export function openapi() {
   const paths: Record<string, object> = Object.fromEntries(
     names.map((name) => {
-      const tool = describe(name);
+      const tool = descriptor(name);
       return [
         '/v1/' + name,
         {
@@ -448,12 +464,12 @@ export function openapi() {
       },
     },
   };
-  return {
+  return structuredClone({
     openapi: '3.1.0',
     info: { title: 'Xpectrum local audio editor', description: policy, version },
     servers: [{ url: localOrigin, description: policy }],
     'x-local-only': true,
     'x-fetch-adapter': 'window.xpectrum.fetch',
     paths,
-  };
+  });
 }

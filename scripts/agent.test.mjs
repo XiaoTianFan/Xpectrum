@@ -232,6 +232,9 @@ test('published entry, native tool registry, local fetch and workers run with no
       const spec = advertised.find((t) => t.name === 'xpectrum_effects');
       const result = await model.executeTool(spec, { kind: 'phase' });
       native = JSON.parse(result).structuredContent.kind;
+      const consoleState = advertised.find((t) => t.name === 'xpectrum_console_state');
+      const snapshot = JSON.parse(await model.executeTool(consoleState, {})).structuredContent;
+      if (snapshot.clips.length !== 1 || snapshot.tracks.length !== 2) throw Error('Native Console discovery failed');
     }
     return {
       version: doc.openapi,
@@ -334,6 +337,54 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
   }, wav().toString('base64'));
   assert.ok(data.revision && data.same && !data.busy && data.writable && data.read);
   assert.equal(data.error, 'CANCELLED');
+  await page.context().setOffline(true);
+  requests.length = 0;
+  const native = await page.evaluate(async () => {
+    const tools = window.toolManager.tools;
+    const state = tools.get('xpectrum_console_state');
+    const edit = tools.get('xpectrum_console_edit');
+    const direct = await state.execute({});
+    const { previewId } = await edit.execute({
+      ifConsoleRevision: direct.revision,
+      operations: [
+        { op: 'add', alias: 'lane', kind: 'instrument', instrument: 'synth' },
+        {
+          op: 'automation',
+          track: '@lane',
+          key: 'synth.cutoff',
+          points: [
+            { time: 0, value: 500 },
+            { time: 1, value: 1500 },
+          ],
+        },
+      ],
+    });
+    const params = { track: '@lane', key: 'synth.cutoff', previewId, at: 0.25 };
+    const reading = await xpectrum
+      .fetch('/v1/console_parameters', { method: 'POST', body: JSON.stringify(params) })
+      .then((r) => r.json());
+    const proposal = await state.execute({ previewId });
+    await tools.get('xpectrum_console_review').execute({ previewId, action: 'apply' });
+    const committed = await state.execute({});
+    await tools.get('xpectrum_console_history').execute({ action: 'undo' });
+    const reverted = await state.execute({});
+    const spec = await xpectrum.openapi();
+    spec.paths['/v1/console_parameters'].post.requestBody.content['application/json'].schema.properties.track.type =
+      'array';
+    const description = (await xpectrum.tools()).find((t) => t.name === 'xpectrum_console_parameters');
+    description.outputSchema.required.length = 0;
+    const second = (await xpectrum.tools()).find((t) => t.name === description.name);
+    return {
+      read: state.naturalLanguageProperties.annotations.readOnlyHint,
+      write: edit.naturalLanguageProperties.annotations.consequentialHint,
+      value: reading.controls[0].current,
+      sizes: [direct, proposal, committed, reverted].map((s) => s.tracks.length),
+      independent:
+        second.inputSchema.properties.track.type === 'string' && second.outputSchema.required.includes('controls'),
+    };
+  });
+  assert.deepEqual(native, { read: true, write: true, value: 750, sizes: [2, 3, 3, 2], independent: true });
+  assert.deepEqual(requests, []);
 });
 
 test('independent A/B copy, reusable effect defaults, validated editor selections and safeguarded closure', async (t) => {

@@ -208,6 +208,7 @@ test(
     await call('console_print', {}, 'FORBIDDEN');
     await call('console_view', { view: 'console' }, 'FORBIDDEN');
     assert.ok((await call('console_render', { ...ref, kind: 'levels' })).samplePeakDbfs < 0);
+    assert.ok((await call('console_render', { ...ref, kind: 'meters', meters: ['levels'] })).readings.left);
     assert.equal(
       (await call('console_render', { ...ref, kind: 'waveform', inline: false })).resource.mimeType,
       'image/png',
@@ -422,3 +423,64 @@ test('optional HTTPS uses a trusted IP certificate and has a distinct pairing co
   });
   assert.equal(doc.servers[0].url, url);
 });
+
+test(
+  'standalone Console batch separates editor and mix proposals and reopens the staged session and MIDI',
+  { timeout: 180000 },
+  async (t) => {
+    const { cwd, requests, start } = await fixture(t, false);
+    const batch = async (file, steps) => {
+      const client = start('--batch', '--input', file, '--output-dir', '.');
+      client.proc.stdin.end(JSON.stringify(steps));
+      const reply = await client.read();
+      assert.equal(await client.exit, 0, client.error());
+      return reply.map((r) => r.result);
+    };
+    await writeFile(join(cwd, 'tone.wav'), wav());
+    const staged = { previewId: '$preview' };
+    const [base, , proposal, lane, clip, midi, project, current, original] = await batch('tone.wav', [
+      { tool: 'console_state' },
+      { tool: 'gain', args: { scope: 'all', gainDb: -4 } },
+      {
+        tool: 'console_edit',
+        args: {
+          ifConsoleRevision: '$consoleRevision',
+          operations: [
+            { op: 'add', kind: 'instrument', instrument: 'synth', alias: 'keys' },
+            { op: 'notes', track: '@keys', mode: 'append', notes: [{ pitch: 60, start: 0.2, duration: 0.25 }] },
+            {
+              op: 'automation',
+              track: '@keys',
+              key: 'synth.cutoff',
+              points: [
+                { time: 0, value: 300 },
+                { time: 1, value: 1300 },
+              ],
+            },
+          ],
+        },
+      },
+      { tool: 'console_parameters', args: { ...staged, track: '@keys', key: 'synth.cutoff', at: 0.5 } },
+      { tool: 'console_render', args: { ...staged, kind: 'audio', range: { start: 0, end: 0.5 } }, save: 'check.wav' },
+      { tool: 'console_export', args: { ...staged, format: 'mid', track: '@keys' }, save: 'clip.mid' },
+      { tool: 'console_export', args: { ...staged, format: 'xpectrum' }, save: 'test.xpectrum' },
+      { tool: 'console_state' },
+      { tool: 'measure', args: staged },
+    ]);
+    assert.equal(base.revision, proposal.revision);
+    assert.equal(current.tracks.length, 2);
+    assert.equal(lane.controls[0].current, 800);
+    assert.equal(clip.previewId, proposal.previewId);
+    assert.equal(midi.notes, 1);
+    assert.equal((await readFile(join(cwd, 'clip.mid'))).toString('ascii', 0, 4), 'MThd');
+    assert.equal((await readFile(join(cwd, 'test.xpectrum'))).length, project.resource.size);
+    assert.equal(original.version, 'preview');
+    const [restored] = await batch('test.xpectrum', [{ tool: 'console_state' }]);
+    assert.equal(restored.tracks.length, 3);
+    assert.ok(restored.tracks.some((t) => t.instrument === 'synth' && t.activeLanes.includes('synth.cutoff')));
+    const [imported] = await batch('clip.mid', [{ tool: 'console_notes', args: { track: '#1' } }]);
+    assert.equal(imported.notes.length, 1);
+    assert.equal(imported.notes[0].pitch, 60);
+    assert.ok(requests.every((r) => r.startsWith('GET ') && !/\.(wav|mid|xpectrum)$/.test(r)));
+  },
+);

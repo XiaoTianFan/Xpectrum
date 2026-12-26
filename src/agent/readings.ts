@@ -158,15 +158,21 @@ export async function measurePcm(pcm: PcmAudio, args: { start: number; end?: num
 
 export async function meters(args: Args<'meters'>, job: Job) {
   const { audio, info } = resolve(args);
-  const pcm = audio.audioBuffer;
+  return { ...info, ...(await meterPcm(audio.audioBuffer, args, job)) };
+}
+export async function meterPcm(
+  pcm: PcmAudio,
+  args: Pick<Args<'meters'>, 'start' | 'end' | 'settings' | 'meters'>,
+  job: Job,
+) {
   const { first, last, count, start, end } = interval(pcm, args);
   const settings = structuredClone(defaults);
   for (const id of meterIds) Object.assign(settings[id], args.settings?.[id]);
   check(!settings.spectrum.high || settings.spectrum.low < settings.spectrum.high, 'Invalid spectrum bounds.');
-  const meter = new Analyzer(audio.sampleRate, settings);
+  const meter = new Analyzer(pcm.sampleRate, settings);
   const readings: Partial<Readings> = {};
   let next = performance.now() + 10;
-  const block = Math.max(256, Math.round(audio.sampleRate / 30));
+  const block = Math.max(256, Math.round(pcm.sampleRate / 30));
   for (let i = first; i < last; i += block) {
     job.signal.throwIfAborted();
     const n = Math.min(block, last - i);
@@ -182,11 +188,10 @@ export async function meters(args: Args<'meters'>, job: Job) {
       next = performance.now() + 10;
     }
   }
-  const axis = frequencyScale(audio.sampleRate, settings.spectrum);
+  const axis = frequencyScale(pcm.sampleRate, settings.spectrum);
   const bandHz = (n: number) =>
-    Array.from({ length: n + 1 }, (_, i) => MIN_HZ * (maxHz(audio.sampleRate) / MIN_HZ) ** (i / n));
+    Array.from({ length: n + 1 }, (_, i) => MIN_HZ * (maxHz(pcm.sampleRate) / MIN_HZ) ** (i / n));
   return {
-    ...info,
     start,
     end,
     readings,

@@ -207,3 +207,14 @@ export const recipe = z.discriminatedUnion('kind', [
   variant(effectNames[0]),
   ...effectNames.slice(1).map(variant),
 ]) as z.ZodType<Recipe>;
+
+export const alignmentSettings = obj({
+  center: num(-86400, 86400),
+  radius: num(0, 86400),
+  overlap: num(10, 100),
+  fit: num(20, 100),
+  stretch: num(0, 50),
+  spacing: num(50, 1000),
+})
+  .partial()
+  .optional();

@@ -3,7 +3,8 @@ import { consoleCatalog } from './schema';
 import { check, runJob, type Job } from '../jobs';
 import { findTrack, guard, read, validRange, proposal } from './context';
 import { graphPcm } from '../graph';
-import { measurePcm } from '../readings';
+import { meterOptions } from '../meterOptions';
+import { measurePcm, meterPcm } from '../readings';
 import { media, save } from '../resources';
 import { samples } from '../../lib/console/graph';
 import { planMixdown } from '../../lib/console/mixdown';
@@ -126,6 +127,14 @@ export async function audition(a: Read, job: Job) {
   const { kind, inline } = a;
   const next = { signal, update: (f: number) => job.update(0.65 + 0.35 * f, kind) };
   const title = info.previewId ? 'preview' : 'current';
+  if (kind === 'meters') {
+    const readings = await meterPcm(
+      audio,
+      { start: 0, meters: a.meters ?? meterOptions.meters.parse(undefined), settings: a.settings },
+      next,
+    );
+    return { ...readings, ...info, kind };
+  }
   if (kind === 'audio') {
     const blob = new Blob([encodePcmWav(audio, 16)], { type: 'audio/wav' });
     return { ...info, kind, depth: 16, ...(await media(blob, title + '-console.wav', inline, signal)) };

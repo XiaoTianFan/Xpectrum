@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { midiDevicesSchema } from '../../lib/console/midiDevicesSchema';
-import { num, int, obj, label, track as source, depth } from '../parameters';
+import { meterOptions } from '../meterOptions';
+import { alignmentSettings, num, int, obj, label, track as source, depth } from '../parameters';
 
 // Schemas for every local transport. A channel ID and an Editor
 // recording ID are different things, even when they have the same name.
@@ -237,6 +238,19 @@ export const operation = z.discriminatedUnion('op', [
   generator,
   instrument,
   sampler,
+  obj({
+    op: z.literal('match'),
+    mode: z.enum(['time', 'loudness']),
+    reference: ref.describe('Reference clip ID or @alias'),
+    clips: z.array(ref).min(1).max(31).describe('Candidate clip IDs or aliases, excluding the reference'),
+    search: alignmentSettings,
+    choices: z
+      .array(int(0, 9))
+      .min(1)
+      .max(31)
+      .optional()
+      .describe('Zero-based alignment choice for each candidate. Defaults to the best match.'),
+  }),
   obj({ op: z.literal('remove'), track: ref }),
   obj({ op: z.literal('move'), track: ref, near: ref, after: flag.default(false) }),
   obj({ op: z.literal('marker'), name: name.optional(), time: sec.optional(), remove: id.optional() }),
@@ -317,7 +331,7 @@ export const consoleCatalog = {
   ),
   console_edit: cmd(
     'edit',
-    'Prepare one atomic batch of Console operations. Defaults to a reviewable preview. Set mode apply for a single undo step. Chain edits on previewId. Reference new tracks and clips by @alias. Values follow console_parameters. All times are seconds except normalized stretch x/y.',
+    'Prepare one atomic batch of Console operations. Defaults to a reviewable preview. Set mode apply for a single undo step. Chain edits on previewId. Reference new tracks and clips by @alias. Values follow console_parameters. Use match to align clips by reference clip ID or compensate loudness. Times are seconds except normalized stretch x/y and search spacing in ms.',
     obj({
       ...query,
       mode: z.enum(['preview', 'apply']).default('preview'),
@@ -368,10 +382,12 @@ export const consoleCatalog = {
   ),
   console_render: cmd(
     'media',
-    'Listen to a Console output or inspect its waveform, spectrogram or levels. Compare the current mix with a staged previewId without changing the project. Audio defaults to the first 10 seconds. Maximum 30 seconds for audio.',
+    'Listen to a Console output or inspect its waveform, spectrogram, levels or meter readings. Compare the current mix with a staged previewId without changing the project. Audio defaults to the first 10 seconds. Maximum 30 seconds for audio.',
     obj({
       ...bus,
-      kind: z.enum(['audio', 'waveform', 'spectrogram', 'levels']).default('audio'),
+      kind: z.enum(['audio', 'waveform', 'spectrogram', 'levels', 'meters']).default('audio'),
+      meters: meterOptions.meters.optional(),
+      settings: meterOptions.settings,
       rate: z.literal([22050, 32000, 44100, 48000, 88200, 96000]).default(48000),
       inline: flag.default(true),
       width: int(320, 2048).default(960),

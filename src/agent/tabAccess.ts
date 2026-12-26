@@ -78,7 +78,7 @@ export function capabilities(grant: Grant) {
       (grant.media || (name !== 'audio' && name !== 'export' && name !== 'console_export')),
   );
   const restricted = {
-    ...(!grant.media && { console_render: { kind: ['waveform', 'spectrogram', 'levels'] } }),
+    ...(!grant.media && { console_render: { kind: ['waveform', 'spectrogram', 'levels', 'meters'] } }),
     ...(grant.access === 'preview' && { console_edit: { mode: 'preview' }, console_review: { action: 'discard' } }),
     ...(grant.access !== 'edit' ? { match: { action: 'inspect' } } : {}),
     ...(grant.access === 'inspect' ? { fingerprint: { action: 'detect' }, find_similar: { add: false } } : {}),
@@ -164,7 +164,8 @@ export function tabAccess(grant: Grant, signal: AbortSignal) {
       (name === 'audio' ||
         name === 'export' ||
         name === 'console_export' ||
-        (name === 'console_render' && !['levels', 'waveform', 'spectrogram'].includes(args.kind as string))) &&
+        (name === 'console_render' &&
+          !['levels', 'waveform', 'spectrogram', 'meters'].includes(args.kind as string))) &&
       !grant.media
     )
       return reject('The user has not enabled sharing clips or media exports.');

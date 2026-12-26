@@ -434,3 +434,52 @@ test('every published control round-trips through manual and automated writes ac
   assert.ok(v.resource.size > 500);
   ok();
 });
+
+test('clip alignment, clip loudness and channel meters operate on the same staged mix offline', async (t) => {
+  const { call, fail, ok } = await workspace(t);
+  const level = wav(3);
+  // Same recording 120 ms late and 6 dB quieter, with enough pre-roll to require moving the reference.
+  const lag = 0.12;
+  const delayed = wav(3, 0.5);
+  const bytes = 4 * 48000 * lag;
+  delayed.copyWithin(44 + bytes, 44);
+  delayed.fill(0, 44, 44 + bytes);
+  await call('open', {
+    files: [level, delayed].map((v, i) => ({ name: 'take' + i + '.wav', base64: v.toString('base64') })),
+  });
+  const state = await call('console_state');
+  const [ref, other] = state.clips;
+  const ids = { reference: ref.id, clips: [other.id] };
+  const time = { op: 'match', mode: 'time', ...ids, search: { center: lag, radius: 0.2 } };
+  const loud = { op: 'match', mode: 'loudness', ...ids };
+  await fail('console_edit', edit([{ ...time, clips: [ref.id] }]));
+  await fail('console_edit', edit([{ ...loud, choices: [0] }]));
+  const proposal = await call('console_edit', edit([time, loud]));
+  const [alignment, levels] = proposal.results;
+  const [, moved] = alignment.clips;
+  assert.equal(moved.matched, true);
+  assert.ok(moved.score > 0.9 && Math.abs(moved.offsetSeconds - lag) < 0.001, JSON.stringify(moved));
+  assert.ok(moved.choices.length && Math.abs(alignment.clips[0].start - lag) < 0.001);
+  assert.ok(Math.abs(levels.clips[1].gainDb - 6) < 0.4, JSON.stringify(levels));
+  const query = { previewId: proposal.previewId, track: other.track, range: { start: 0.7, end: 1.7 }, kind: 'meters' };
+  const reading = await call('console_render', {
+    ...query,
+    meters: ['spectrum', 'spread', 'correlation', 'pitch', 'levels'],
+    settings: { correlation: { mode: 'bands' } },
+  });
+  assert.equal(reading.start, 0.7);
+  assert.equal(reading.end, 1.7);
+  assert.equal(reading.readings.spectrum.length, reading.spectrumHz.length);
+  assert.equal(reading.readings.bandCorrelation.length + 1, reading.correlationEdgesHz.length);
+  assert.equal(reading.readings.spread.length + 1, reading.spreadEdgesHz.length);
+  assert.ok((await call('console_render', query)).readings.left);
+  await fail('console_render', { ...query, meters: ['bad'] });
+  assert.deepEqual((await call('console_state')).clips, state.clips);
+  await call('console_review', { action: 'apply', previewId: proposal.previewId });
+  const edited = await call('console_state');
+  assert.equal(edited.clips[1].gain, levels.clips[1].gainDb);
+  assert.ok(Math.abs(edited.clips[0].start - lag) < 0.001);
+  await call('console_history', { action: 'undo' });
+  assert.deepEqual((await call('console_state')).clips, state.clips);
+  ok();
+});

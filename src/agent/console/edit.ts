@@ -73,6 +73,8 @@ function perform(c: Context, a: Operation, job: Job) {
     }
     case 'channel':
       return channel(c, a);
+    case 'match':
+      return import('./match').then(({ match }) => match(c, a, job));
     case 'clip':
       return clip(c, a);
     case 'cut':
