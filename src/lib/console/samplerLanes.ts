@@ -1,5 +1,6 @@
 import type { InstrumentCurves } from './instrument';
 import type { Point } from './model';
+import { LaneCursor } from './lanePlayback';
 import { valueAt } from './model';
 import { toggleAt } from './curveEdit';
 import { filters, triggers, loops, sliceLimit, type SamplerPatch, type Slice, type noteRange } from './sampler';
@@ -10,8 +11,12 @@ export const loopKeys = Object.keys(loops) as SamplerPatch['loop'][];
 type Zone = ReturnType<typeof noteRange>;
 
 export const padControl = (i: number, name: string) => 'sampler.pad.' + (i + 1) + '.' + name;
-type Pad = Partial<Record<'tune' | 'correction' | 'reverse' | 'group' | 'length', Point[]>> & { region: Slice };
-type Live = { region: Slice; key: 'gain' | 'pan'; points: Point[] };
+type Pad = Partial<Record<'tune' | 'correction' | 'reverse' | 'group' | 'length', Point[]>> & {
+  region: Slice;
+  gain?: LaneCursor;
+  pan?: LaneCursor;
+  tick?: number;
+};
 
 // The controls which would change playback direction, end points or
 // sample interpretation are read exactly once per note. Seeking across
@@ -24,7 +29,8 @@ export class SamplerLanes {
   private filter?: Point[];
   private voices?: Point[];
   private pads?: Pad[];
-  private live: Live[] = [];
+  private time = NaN;
+  padMotion = false;
   private base: SamplerPatch;
   private scratch = {} as Zone;
   private values: SamplerPatch;
@@ -42,7 +48,8 @@ export class SamplerLanes {
     this.loop = curves['sampler.loop'];
     this.filter = curves['sampler.filter'];
     this.voices = curves['sampler.voices'];
-    this.live.length = 0;
+    this.padMotion = false;
+    this.time = NaN;
     this.pads = undefined;
     if (p.mode !== 'keys')
       for (const key in curves) {
@@ -53,9 +60,10 @@ export class SamplerLanes {
         const pads = (this.pads ??= []);
         const pad = (pads[i] ??= { region: { ...p.slices[i] } } as Pad);
         const field = parts[3];
-        if (field === 'pan' || field === 'gain')
-          this.live.push({ region: pad.region, key: field, points: curves[key] });
-        else if (
+        if (field === 'pan' || field === 'gain') {
+          this.padMotion = true;
+          pad[field] = new LaneCursor(curves[key]);
+        } else if (
           field === 'group' ||
           field === 'tune' ||
           field === 'correction' ||
@@ -71,17 +79,23 @@ export class SamplerLanes {
       this.root?.length ||
       this.reverse?.length
     );
-    this.tick = !!(this.filter?.length || this.voices?.length || this.live.length);
+    this.tick = !!(this.filter?.length || this.voices?.length || this.padMotion);
     // Shared control state for in-progress voices is separate from note-on decisions.
     this.values = this.active ? { ...p } : undefined;
   }
   update(p: SamplerPatch, time: number) {
     if (this.filter) p.filter = filterKeys[toggleAt(this.filter, time, filterKeys.indexOf(this.base.filter))];
     if (this.voices) p.voices = toggleAt(this.voices, time, this.base.voices);
-    for (let j = 0; j < this.live.length; j++) {
-      const { region, key, points } = this.live[j];
-      region[key] = valueAt(points, time, region[key]);
-    }
+    this.time = time;
+  }
+  // Read only pads with an audible voice. Chords and repeated triggers
+  // share the same pair of values at a given control boundary.
+  touch(index: number) {
+    const pad = this.pads[index];
+    if (!pad || pad.tick === this.time) return;
+    pad.tick = this.time;
+    if (pad.gain) pad.region.gain = pad.gain.read(this.time);
+    if (pad.pan) pad.region.pan = pad.pan.read(this.time);
   }
   triggerAt(time: number) {
     return this.trigger?.length ? triggerKeys[toggleAt(this.trigger, time, 0)] : this.base.trigger;

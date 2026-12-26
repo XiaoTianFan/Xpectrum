@@ -77,8 +77,13 @@ export function sampleParameters(p: SamplerPatch, existing?: Set<string>) {
   if (!existing) cache.set(p, list);
   return list;
 }
+const knownKeys = new WeakMap<AutomationParameter[], Set<string>>();
 export function samplerCatalog(p: SamplerPatch, keys: string[]) {
   const list = sampleParameters(p);
-  const extra = keys.filter((k) => k.startsWith('sampler.') && !list.some((s) => s.key === k));
+  // A fully mapped instrument can expose hundreds of controls. Scan the
+  // lane names once when checking for automation on currently hidden pads.
+  let visible = knownKeys.get(list);
+  if (!visible) knownKeys.set(list, (visible = new Set(list.map((x) => x.key))));
+  const extra = keys.filter((k) => k.startsWith('sampler.') && !visible.has(k));
   return extra.length ? sampleParameters(p, new Set(extra)) : list;
 }

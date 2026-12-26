@@ -209,43 +209,80 @@ export function voiceProgression(c: Chords): ProgressionStep[] {
   cached.set(c, result);
   return result;
 }
+// Candidate voicings depend on these values alone. Curves are read on
+// the main thread and repeated chords often share all their candidates.
+// Keep one incoming transition per set, never a chain of prior sessions.
+type Candidates = { id: number; voices: Voicing[]; weight: number; from?: number; costs?: Float64Array };
+const candidates = new Map<string, Candidates>();
+let serial = 0;
+function choices(p: Progression, notes: number[]) {
+  const key = notes.join(',') + '/' + p.centre + '/' + p.spread + '/' + p.leading;
+  let row = candidates.get(key);
+  if (!row) {
+    row = { id: ++serial, voices: voicings(p, notes), weight: p.leading / 100 };
+    if (candidates.size >= 512) candidates.delete(candidates.keys().next().value);
+    candidates.set(key, row);
+  }
+  return row;
+}
+function transition(from: Candidates, to: Candidates) {
+  if (to.from === from.id) return to.costs;
+  const a = from.voices,
+    b = to.voices;
+  const costs = new Float64Array(a.length * b.length);
+  for (let j = 0; j < b.length; j++)
+    for (let i = 0; i < a.length; i++) costs[j * a.length + i] = travel(a[i].pitches, b[j].pitches) * to.weight;
+  to.from = from.id;
+  to.costs = costs;
+  return costs;
+}
 function voicePath(info: ReturnType<typeof chordInfo>[], settings: (i: number) => Progression, wrap: boolean) {
-  const vs = info.map((chord, i) => voicings(settings(i), chord.notes));
-  const links = vs.map((to, i) =>
-    to.map((t) =>
-      vs[(i + vs.length - 1) % vs.length].map((f) => travel(f.pitches, t.pitches) * (settings(i).leading / 100)),
-    ),
-  );
-  let best = Infinity,
-    selected: number[] = [];
-  for (let first = 0; first < (wrap ? vs[0].length : 1); first++) {
-    let costs = vs[0].map((v, j) => (!wrap || j === first ? v.cost : Infinity));
-    const back: number[][] = [[]];
+  const vs = info.map((chord, i) => choices(settings(i), chord.notes));
+  const last = vs.length - 1;
+  const links = vs.map((to, i) => transition(vs[i ? i - 1 : last], to));
+  // Keep a pair of cost rows and one compact path table through the
+  // cyclic search. Three octave candidates per inversion, at most 15.
+  const width = Math.max(...vs.map((x) => x.voices.length));
+  let a = new Float64Array(width),
+    b = new Float64Array(width),
+    best = Infinity;
+  const back = new Uint8Array(width * vs.length),
+    selected = new Uint8Array(vs.length);
+  const initial = vs[0].voices;
+  for (let first = 0; first < (wrap ? initial.length : 1); first++) {
+    for (let i = 0; i < initial.length; i++) a[i] = !wrap || first === i ? initial[i].cost : Infinity;
+    let count = initial.length;
     for (let i = 1; i < vs.length; i++) {
-      back[i] = [];
-      costs = vs[i].map((v, j) => {
+      const voices = vs[i].voices,
+        link = links[i];
+      for (let j = 0; j < voices.length; j++) {
         let k = 0,
           price = Infinity;
-        for (let n = 0; n < costs.length; n++) {
-          const x = costs[n] + links[i][j][n];
+        const row = j * count;
+        for (let n = 0; n < count; n++) {
+          const x = a[n] + link[row + n];
           if (x < price) {
             k = n;
             price = x;
           }
         }
-        back[i][j] = k;
-        return price + v.cost;
-      });
+        back[i * width + j] = k;
+        b[j] = price + voices[j].cost;
+      }
+      const previous = a;
+      a = b;
+      b = previous;
+      count = voices.length;
     }
-    for (let n = 0; n < costs.length; n++) {
-      const cost = costs[n] + (wrap ? links[0][first][n] : 0);
+    for (let n = 0; n < count; n++) {
+      const cost = a[n] + (wrap ? links[0][first * count + n] : 0);
       if (cost >= best) continue;
       best = cost;
-      selected[vs.length - 1] = n;
-      for (let i = vs.length - 1; i > 0; i--) selected[i - 1] = back[i][selected[i]];
+      selected[last] = n;
+      for (let i = last; i > 0; i--) selected[i - 1] = back[i * width + selected[i]];
     }
   }
-  return info.map((chord, i) => ({ ...chord, pitches: vs[i][selected[i]].pitches }));
+  return info.map((chord, i) => ({ ...chord, pitches: vs[i].voices[selected[i]].pitches }));
 }
 export const progressionEnd = (c: Chords | undefined, bpm: number, automated = false) => {
   const p = c?.progression;

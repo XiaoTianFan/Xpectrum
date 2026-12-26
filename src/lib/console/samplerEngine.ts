@@ -234,6 +234,7 @@ export class Sampler {
       : pitch;
     if (!this.maps[index]) return;
     const zone = this.controls.zoneAt(this.maps[index], start);
+    if (this.controls.padMotion) this.controls.touch(zone.index);
     const group = this.controls.groupAt(zone, start);
     let slot = this.voices[0];
     for (let j = 0; j < this.patch.voices; j++) {
@@ -382,6 +383,7 @@ export class Sampler {
         const v = this.voices[j];
         if (!v.active) continue;
         dirty = true;
+        if (this.controls.padMotion) this.controls.touch(v.cut);
         v.write(this.source, this.patch, left, right, at, stop - now);
       }
       now = stop;
