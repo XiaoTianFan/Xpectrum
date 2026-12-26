@@ -5,6 +5,8 @@ import type { Point } from './model';
 // absolute sample frames so playback, seeks and offline blocks agree.
 export class SwitchLane {
   readonly values: Float64Array;
+  private next = 0;
+  private position = -1;
   constructor(
     private readonly points: Point[],
     private readonly rate: number,
@@ -16,7 +18,7 @@ export class SwitchLane {
   read(time: number, count: number) {
     const points = this.points,
       values = this.values;
-    let next = afterFrame(points, time, this.rate);
+    let next = this.position === time ? this.next : afterFrame(points, time, this.rate);
     for (let i = 0; i < count; ) {
       while (next < points.length && samples(points[next].time, this.rate) <= time + i) next++;
       const until = next < points.length ? samples(points[next].time, this.rate) : Infinity;
@@ -38,6 +40,8 @@ export class SwitchLane {
       values.fill(target, i, stop);
       i = stop;
     }
+    this.position = time + count;
+    this.next = next;
     return values;
   }
 }

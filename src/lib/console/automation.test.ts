@@ -231,3 +231,57 @@ test('a suspended curve is inert, round-trips separately, can resume exactly and
   );
   near(curveValue(params[0], points, 150 / rate), (-18 + unit) / 2);
 });
+
+test('dense lane pages retain pixel extrema, neighbours and handles across changes, zoom and undo', () => {
+  const data = Array.from({ length: 25000 }, (_, i) =>
+    at(i * 40 + ((i * 11) % 9), Math.cos(i * 1.47) + 5 * (i % 109 === 0 ? -1 : i % 119 === 0 ? 1 : 0)),
+  );
+  let points = data;
+  const check = (a: Point[], first: number, last: number, scale: number) => {
+    const { plot, handles } = visibleCurve(a, first, last, scale);
+    const bins = new Map<number, Point[]>();
+    let before = 0,
+      after = a.length;
+    for (let i = 0; i < a.length; i++) {
+      if (a[i].time < first) before = i;
+      if (a[i].time >= last) {
+        after = i + 1;
+        break;
+      }
+    }
+    for (const p of a.slice(before, after)) {
+      const col = Math.floor(p.time * scale);
+      if (!bins.has(col)) bins.set(col, []);
+      bins.get(col).push(p);
+    }
+    const expected: Point[] = [];
+    for (const group of bins.values()) {
+      const choices = new Set([
+        group[0],
+        group.at(-1),
+        group.reduce((a, b) => (a.value <= b.value ? a : b)),
+        group.reduce((a, b) => (a.value >= b.value ? a : b)),
+      ]);
+      expected.push(...group.filter((p) => choices.has(p)));
+    }
+    assert.deepEqual(plot, expected);
+    assert.ok(
+      handles.every(
+        (v, i) =>
+          a[v].time >= first && a[v].time <= last && (!i || (a[v].time - a[handles[i - 1]].time) * scale > 8.9999),
+      ),
+    );
+    if (plot.length) plot.pop();
+    assert.deepEqual(visibleCurve(a, first, last, scale, false).plot, expected);
+  };
+  check(points, 0.018, 13, 60);
+  for (let i = 0; i < 10; i++) {
+    const k = 5000 + 400 * i;
+    const p = points[k];
+    points = editCurve(points, [], 'point', k, p, { time: p.time + 0.0001, value: 25 - i }, 0.001);
+    check(points, i * 0.01, 13 + i * 0.05, 60);
+  }
+  check(points, 0.5, 11, 93.73);
+  check(data, 0.1, 11, 60);
+  check(editCurve(data, [], 'erase', -1, data[600], data[4000], 0.0001), 0, 14, 60);
+});

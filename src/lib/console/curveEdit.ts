@@ -1,3 +1,4 @@
+import { denseCurve } from './lanePlot';
 import { clamp, withPoint, type Point } from './model';
 import { firstPoint, splicePoints } from './pointOps';
 export { firstPoint };
@@ -44,6 +45,8 @@ export function editCurve(
 export function visibleCurve(points: Point[], first: number, last: number, scale: number, showHandles = true) {
   const start = Math.max(0, firstPoint(points, first) - 1);
   const stop = Math.min(points.length, firstPoint(points, last) + 1);
+  if (stop - start > 3000 && scale > 0 && (last - first) * scale <= 10000)
+    return denseCurve(points, first, last, scale, showHandles);
   const handles: number[] = [];
   const plot: Point[] = [];
   let prior = -Infinity;

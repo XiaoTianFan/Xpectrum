@@ -91,6 +91,13 @@ function useParameters(track: Track) {
     useShallow((s) => track.sends.map((send) => s.project.tracks.find((t) => t.id === send.to)?.name)),
   );
   const strip = stripFor(track, lib);
+  // Building hundreds of sampler options or reconciling a large select
+  // on each pointer event would stall the gesture. Only lane membership
+  // and base controls affect its contents, never the individual points.
+  const active = Object.keys(strip.curves)
+    .filter((k) => strip.curves[k]?.length)
+    .join('|');
+  const off = strip.bypassed ? Object.keys(strip.bypassed).join('|') : '';
   const params = useMemo(
     () =>
       automationParameters(
@@ -98,7 +105,22 @@ function useParameters(track: Track) {
         strip,
         track.sends.map(({ to }, i) => ({ id: to, name: names[i] })),
       ),
-    [track, strip, names],
+    [
+      track.id,
+      track.mute,
+      track.solo,
+      track.kind,
+      track.sends,
+      track.midiDevices,
+      track.instrument?.patch,
+      track.instrument?.sampler,
+      strip === track.mix,
+      strip.fx,
+      strip.invert,
+      active,
+      off,
+      names,
+    ],
   );
   return { params, strip };
 }
@@ -107,11 +129,23 @@ export function ParameterPicker({ track }: { track: Track }) {
   const lane = useConsole((s) => s.automation[track.id]);
   const { strip, params: list } = useParameters(track);
   const selected = activeParameter(list, lane, strip.curves);
-  const groups = new Map<string, AutomationParameter[]>();
-  for (const p of list) {
-    if (!groups.has(p.group)) groups.set(p.group, []);
-    groups.get(p.group).push(p);
-  }
+  const options = useMemo(() => {
+    const groups = new Map<string, AutomationParameter[]>();
+    for (const p of list) {
+      if (!groups.has(p.group)) groups.set(p.group, []);
+      groups.get(p.group).push(p);
+    }
+    return Array.from(groups, ([group, params]) => (
+      <optgroup key={group} label={group}>
+        {params.map((p) => (
+          <option key={p.key} value={p.key}>
+            {strip.curves[p.key]?.length ? '● ' : strip.bypassed?.[p.key]?.length ? '○ ' : ''}
+            {p.label}
+          </option>
+        ))}
+      </optgroup>
+    ));
+  }, [list]);
   return (
     <div className="lane-parameter" data-lane-track={track.id} onClick={(e) => e.stopPropagation()}>
       <select
@@ -121,16 +155,7 @@ export function ParameterPicker({ track }: { track: Track }) {
         title={selected.group + ' · ' + selected.label}
         onChange={(e) => selectParameter(track.id, e.target.value)}
       >
-        {Array.from(groups, ([group, params]) => (
-          <optgroup key={group} label={group}>
-            {params.map((p) => (
-              <option key={p.key} value={p.key}>
-                {strip.curves[p.key]?.length ? '● ' : strip.bypassed?.[p.key]?.length ? '○ ' : ''}
-                {p.label}
-              </option>
-            ))}
-          </optgroup>
-        ))}
+        {options}
       </select>
       <DrawingTools track={track} automation />
       <button
@@ -177,10 +202,11 @@ export const AutomationLane = memo(function AutomationLane({
   const keys = Object.keys(strip.curves);
   const activeIndex = keys.indexOf(p.key);
   const ink = curveColor(activeIndex < 0 ? keys.length : activeIndex, true);
+  const indices = new Map(keys.map((k, i) => [k, i]));
   const others = params.flatMap((q) => {
     const data = strip.curves[q.key];
     if (q === p || !data?.length) return [];
-    const index = keys.indexOf(q.key);
+    const index = indices.get(q.key);
     return [{ parameter: q, points: data, color: curveColor(index, false), index }];
   });
   const held = strip.bypassed?.[p.key];

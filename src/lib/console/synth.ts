@@ -2,6 +2,7 @@
 // There is no wall clock or random state. Note starts and key releases are
 // expressed on the render grid. Modulation runs on an independent fixed
 // grid, so splitting an audio callback never changes the rendered samples.
+import { LaneCursor } from './lanePlayback';
 import {
   instrumentAutomation,
   instrumentDiscreteAutomation,
@@ -628,8 +629,14 @@ class Voice {
 }
 
 type Scheduled = { note: MidiNote; at: number; hold: number; latestEnd: number };
-type Automation = { key: SynthParameter; points: { time: number; value: number }[]; index: number };
-type SwitchCurve = { key: SynthSwitch; points: { time: number; value: number }[]; min: number; max: number };
+type Automation = { key: SynthParameter; cursor: LaneCursor };
+type SwitchCurve = {
+  index: number;
+  key: SynthSwitch;
+  points: { time: number; value: number }[];
+  min: number;
+  max: number;
+};
 function sameNotes(a?: MidiNote[], b?: MidiNote[]) {
   if (a === b) return true;
   if (!a || !b || a.length !== b.length) return false;
@@ -765,7 +772,7 @@ export class Synth {
       for (const param of instrumentAutomation) {
         const points = curves[param.id];
         if (!points?.length) continue;
-        this.curves.push({ key: param.key, points, index: 0 });
+        this.curves.push({ key: param.key, cursor: new LaneCursor(points) });
         if (param.key === 'release') for (const pt of points) release = Math.max(release, pt.value);
       }
     this.maxRelease = frame(release / 1000, this.rate);
@@ -787,7 +794,7 @@ export class Synth {
           }
         }
         if (param.key === 'kit') for (const v of [true, false]) drumMap(v);
-        this.switches.push({ key: param.key, points: lane, min: param.min, max: param.max });
+        this.switches.push({ index: 0, key: param.key, points: lane, min: param.min, max: param.max });
       }
     // Reserve all oscillators for the active polyphony before the
     // callback, including layers that can be brought in by automation.
@@ -833,9 +840,13 @@ export class Synth {
     this.fade = this.tailL = this.tailR = 0;
     for (const voice of this.voices) voice.stop();
   }
-  play(event: MidiGesture) {
+  play(event: MidiGesture, at = Number.isFinite(this.until) ? this.until : 0) {
     if (!this.tone) return;
     if (event.type === 'on' && event.velocity > 0) {
+      // A queued key can arrive before the first rendered quantum. Its
+      // oscillator and envelope must start with the controls at the cursor.
+      if (this.switches.length && (this.nextSwitch <= at || this.until !== at)) this.switchAt(at);
+      if (this.curves.length) this.automate(Math.floor(at / this.control) * this.control);
       this.trigger(event.id, event.pitch, event.velocity, Infinity, 0, undefined, event);
     } else
       for (const v of this.voices) {
@@ -888,13 +899,21 @@ export class Synth {
     let changed = false;
     for (const lane of this.switches) {
       const points = lane.points;
-      let k = 0,
-        hi = points.length;
-      while (k + 1 < hi) {
-        const mid = (k + hi) >>> 1;
-        if (frame(points[mid].time, this.rate) <= t) k = mid;
-        else hi = mid;
+      let k = lane.index;
+      if (k + 1 < points.length && frame(points[k + 1].time, this.rate) <= t) k++;
+      if (
+        (k && frame(points[k].time, this.rate) > t) ||
+        (k + 1 < points.length && frame(points[k + 1].time, this.rate) <= t)
+      ) {
+        k = 0;
+        let hi = points.length;
+        while (k + 1 < hi) {
+          const mid = (k + hi) >>> 1;
+          if (frame(points[mid].time, this.rate) <= t) k = mid;
+          else hi = mid;
+        }
       }
+      lane.index = k;
       const value = limit(Math.round(points[k].value), lane.min, lane.max);
       if (k + 1 < points.length) this.nextSwitch = Math.min(this.nextSwitch, frame(points[k + 1].time, this.rate));
       const prior = p[lane.key];
@@ -949,24 +968,8 @@ export class Synth {
     const seconds = t / this.rate;
     let retune = false;
     for (let i = 0; i < this.curves.length; i++) {
-      const curve = this.curves[i],
-        points = curve.points;
-      let k = curve.index;
-      if (k >= points.length || points[k].time > seconds) k = 0;
-      if (points[k + 1]?.time <= seconds) {
-        let hi = points.length;
-        while (k + 1 < hi) {
-          const mid = (k + hi) >>> 1;
-          if (points[mid].time <= seconds) k = mid;
-          else hi = mid;
-        }
-      }
-      curve.index = k;
-      const a = points[k],
-        b = points[k + 1];
-      const key = curve.key;
-      this.tone.patch[key] =
-        !b || seconds <= a.time ? a.value : a.value + ((b.value - a.value) * (seconds - a.time)) / (b.time - a.time);
+      const { key, cursor } = this.curves[i];
+      this.tone.patch[key] = cursor.read(seconds);
       retune ||=
         key === 'pitch' ||
         key === 'sweep' ||
