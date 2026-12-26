@@ -131,7 +131,7 @@ export class ConsoleProcessor {
         const synth = channel?.synth;
         if (this.playing && synth) {
           if (cmd.event.type === 'on') channel.cycle?.interrupt(synth);
-          synth.play(cmd.event);
+          synth.play(cmd.event, this.position);
           if (cmd.token !== undefined) this.emit({ type: 'midi', token: cmd.token, frame: this.position });
         }
         break;

@@ -25,7 +25,7 @@ import { slicePattern, phraseDefault, originalPhrase } from './slicePhrase';
 import { inspectTuning, inspectSample, sampleCuts, cutDefaults } from './sampleAnalysis';
 import { buildPlan, mergeChanges, planChanges, revisionOf } from './graph';
 import { Mixer } from './render';
-import { automationParameters } from './automation';
+import { automationParameters, validLane } from './automation';
 const rate = 48000;
 const n = 4800;
 const sine = (freq: number, seconds = 0.1, sr = rate) =>
@@ -42,9 +42,9 @@ const note = (pitch = 60, duration = 0.1): MidiNote => ({
 function instrument(p: Partial<SamplerPatch> = {}, notes = [note()], sample = source): InstrumentState {
   return { ...newInstrument(), sampler: { ...defaults, ...p }, sample, notes };
 }
-function render(s: InstrumentState, length: number, start = 0, block = 128) {
+function render(s: InstrumentState, length: number, start = 0, block = 128, curves = {}) {
   const engine = new Sampler(rate);
-  engine.configure(s);
+  engine.configure(s, curves);
   const a = new Float64Array(length),
     b = new Float64Array(length);
   for (let i = 0; i < length; i += block) {
@@ -604,4 +604,86 @@ test('building a multi-source instrument keeps adjacent cuts isolated, upgrades 
   assert.throws(() =>
     assemble({ kind: 'assemble', name: 'Invalid', pieces: Array(65).fill(pieces[1]), mode: 'slices', roots: 'step' }),
   );
+});
+
+test('per-pad and sampler controls map to playable, bounded and restorable lanes', async () => {
+  const t = newTrack('instrument', 1);
+  t.instrument = instrument({ mode: 'zones', slices: [sliceAt(0), sliceAt(1500)] });
+  const params = automationParameters(t, t.mix).filter((p) => p.key.startsWith('sampler.'));
+  assert.equal(params.length, 44);
+  for (const p of params) {
+    assert.ok(validLane(p.key, [{ time: 0, value: p.value }], t), p.key);
+    const curve = [
+      { time: 0, value: p.min },
+      { time: 0.25, value: p.max },
+    ];
+    assert.ok(validLane(p.key, curve, t), p.key);
+    assert.ok(!validLane(p.key, [{ time: 0, value: p.max + 1 }], t));
+    if (p.discrete || p.toggle) assert.ok(!validLane(p.key, [{ time: 0, value: p.min + 0.25 }], t));
+    t.mix.curves[p.key] = curve;
+  }
+  assert.ok(!validLane('sampler.pad.65.gain', [], t));
+  assert.ok(!validLane('sampler.pad.01.reverse', [], t));
+  const project = newProject();
+  project.tracks.unshift(t);
+  const archive1 = await archive(project, new Map(), 'Pad controls', signal, () => {});
+  const restored = await readArchive(archive1, signal, () => {});
+  assert.deepEqual(restored.project.tracks[0].mix.curves, t.mix.curves);
+  t.instrument.sampler = { ...t.instrument.sampler, mode: 'keys' };
+  assert.ok(automationParameters(t, t.mix).some((p) => p.key === 'sampler.pad.2.length'));
+});
+
+const startAt = (frame: number, value: number) => ({ time: frame / rate, value });
+test('a one-shot holds reverse and length through the note, including when seeking and rendering two simultaneous pads', () => {
+  const p = instrument({ mode: 'slices', slices: [sliceAt(0), sliceAt(2400)], trigger: 'once' }, [
+    note(36, 0.001),
+    note(37, 0.001),
+    { ...note(36, 0.001), start: 3000 / rate },
+  ]);
+  const curves = {
+    'sampler.pad.1.reverse': [startAt(0, 1), startAt(512, 0)],
+    'sampler.pad.1.length': [startAt(0, 50), startAt(2400, 100)],
+    'sampler.pad.1.pan': [startAt(0, -100)],
+    'sampler.pad.2.pan': [startAt(0, 100)],
+  };
+  const [l, r] = render(p, 6000, 0, 117, curves);
+  assert.deepEqual(render(p, 6000, 0, 2048, curves), [l, r]);
+  assert.deepEqual(render(p, 500, 580, 16, curves), [l.slice(580, 1080), r.slice(580, 1080)]);
+  for (let i = 0; i < 2400; i++) {
+    assert.ok(Math.abs(l[i] - (i < 1200 ? source.planes[0][1199 - i] : 0)) < 1e-10);
+    assert.ok(Math.abs(r[i] - source.planes[1][2400 + i]) < 1e-10);
+    assert.ok(Math.abs(l[3000 + i] - source.planes[0][i]) < 1e-10);
+  }
+  assert.equal(instrumentEnd(p, curves), 5400 / rate);
+});
+test('trigger, loop and root are latched at onset. Gates and one-shots survive seeks and have correct tails', () => {
+  const p = instrument({ loopIn: 0, loopOut: n }, [note(60, 0.26), { ...note(60, 0.01), start: 0.27 }]);
+  const curves = {
+    'sampler.loop': [startAt(0, 1), startAt(512, 0)],
+    'sampler.trigger': [startAt(0, 0), startAt(512, 1)],
+    'sampler.root': [startAt(0, 60), startAt(512, 72)],
+  };
+  assert.ok(Math.abs(instrumentEnd(p, curves) - 0.47) < 1e-10);
+  const [l] = render(p, rate / 2, 0, 256, curves);
+  assert.ok(rms(l.slice(8000, 9000)) > 0.6);
+  assert.ok(rms(l.slice(20000, 21000)) > 0.6);
+  assert.equal(rms(l.slice(22600)), 0);
+  for (const pos of [1500, 18800]) assert.deepEqual(render(p, 512, pos, 72, curves)[0], l.slice(pos, pos + 512));
+});
+test('filter switching and pad gain changes are smooth, channel independent and do not mutate sample data', () => {
+  const sample = makeSample('Constant', rate, [new Float32Array(n).fill(0.8)]);
+  const p = instrument({ cutoff: 200, mode: 'slices' }, [note(36)], sample);
+  const curves = {
+    'sampler.filter': [startAt(0, 0), startAt(384, 2), startAt(2400, 0)],
+    'sampler.pad.1.gain': [startAt(0, 0), startAt(2600, 0), startAt(2601, -30)],
+  };
+  const [l, r] = render(p, 4000, 0, 251, curves);
+  assert.deepEqual(l, r);
+  assert.deepEqual(render(p, 4000, 0, 37, curves)[0], l);
+  assert.equal(p.sampler.slices[0].gain, 0);
+  assert.equal(p.sampler.filter, 'off');
+  assert.ok(Math.abs(l[600]) < 0.05);
+  assert.ok(Math.abs(l[2520]) > 0.79);
+  assert.ok(Math.abs(l[3000]) < 0.03);
+  for (let i = 1; i < l.length; i++) assert.ok(Math.abs(l[i] - l[i - 1]) < 0.04, i + ' ' + l[i]);
 });

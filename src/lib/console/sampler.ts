@@ -1,4 +1,3 @@
-import type { InstrumentCurves, InstrumentState } from './instrument';
 import { drumPitches } from './sparksTypes';
 
 // Frames are source frames. All ends are exclusive. Audio is immutable
@@ -306,67 +305,4 @@ export function noteRange(p: SamplerPatch, pitch: number, layer?: number) {
 }
 export function playbackStep(semitones: number) {
   return Math.max(0.0625, Math.min(16, 2 ** (semitones / 12)));
-}
-const oneShotTimes = new WeakMap<
-  SamplerPatch,
-  WeakMap<InstrumentState['notes'], { source: SampleSource; curves: InstrumentCurves; end: number }>
->();
-export function samplerEnd(state: InstrumentState, curves: InstrumentCurves | undefined, last: number) {
-  const { sample: s, sampler: p, notes } = state;
-  if (!s || !p) return last;
-  if (p.trigger === 'gate') {
-    let release = p.release;
-    for (const v of curves?.['sampler.release'] ?? []) release = Math.max(v.value, release);
-    return last + release / 1000;
-  }
-  let memo = oneShotTimes.get(p);
-  const known = memo?.get(notes);
-  if (known?.source === s && known.curves === curves) return known.end;
-  if (!memo) oneShotTimes.set(p, (memo = new WeakMap()));
-  // A one-shot ignores note-off. Include its complete pitched tail in
-  // mixdowns, even if the key was pressed for only a few milliseconds.
-  let end = last;
-  function bound(key: SamplerKey, maximum = false) {
-    let value = p[key];
-    for (const v of curves?.['sampler.' + key] ?? [])
-      value = maximum ? Math.max(value, v.value) : Math.min(value, v.value);
-    return value;
-  }
-  const offset = bound('tune') + bound('fine') * 0.01 - bound('vibrato', true) * 0.01;
-  const slow = bound('tracking', true),
-    fast = bound('tracking');
-  const wheel = bound('wheel', true) * 0.01;
-  const glide = p.mode !== 'slices' && p.voices === 1 ? bound('glide', true) / 1000 : 0;
-  const keys = p.mode === 'zones' && keyTable(p);
-  const takes = keys && p.layers === 'cycle' ? new Uint32Array(128) : undefined;
-  const zones = keys && p.slices.map((_, i) => noteRange(p, 0, i));
-  let prior = 128;
-  const lengths = new Float64Array(128);
-  const chronological =
-    (takes || glide) && notes.some((n, i) => i > 0 && n.start < notes[i - 1].start)
-      ? [...notes].sort((a, b) => a.start - b.start)
-      : notes;
-  for (const n of chronological) {
-    let length = keys ? 0 : lengths[n.pitch];
-    if (!length) {
-      const pad = keys ? zones[keyLayer(keys[n.pitch], n.velocity, takes)] : noteRange(p, n.pitch);
-      if (!pad) continue;
-      const root = keys ? pad.root : p.root;
-      const coarse =
-        pad.adjustment + (p.mode === 'slices' ? 0 : (n.pitch - root) * (n.pitch < root ? slow : fast) * 0.01);
-      length = lengths[n.pitch] = (pad.end - pad.start) / s.rate / playbackStep(coarse + offset);
-    }
-    if (n.expression?.length) {
-      let extra = 0;
-      for (const v of n.expression) extra = Math.max(extra, -v.bend + (v.modulation / 127) * wheel);
-      length *= 2 ** (extra / 12);
-    }
-    // Upward portamento can leave more of the sample at note-off.
-    // Bound the delay by the slowest ratio during the transition.
-    if (glide && n.pitch > prior && n.start < end) length += glide * (1 - 2 ** (((prior - n.pitch) * slow) / 1200));
-    prior = n.pitch;
-    end = Math.max(end, n.start + length);
-  }
-  memo.set(notes, { source: s, curves, end });
-  return end;
 }

@@ -92,6 +92,15 @@ function Choices({ target, close }: { target: Request; close(): void }) {
         </span>
         <span>{count ? (disabled ? 'Off · ' : '') + count + (count === 1 ? ' point' : ' points') : 'Manual'}</span>
       </div>
+      {p.timing && (
+        <small className="lane-timing">
+          {p.timing === 'note'
+            ? 'Read at note onset'
+            : p.timing === 'step'
+              ? 'Read at each step'
+              : 'Read at each chord'}
+        </small>
+      )}
       <hr />
       {clearing ? (
         <>

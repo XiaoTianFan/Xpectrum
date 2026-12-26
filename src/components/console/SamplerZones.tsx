@@ -5,6 +5,8 @@ import { noteName } from '../../lib/console/instrument';
 import { keyGroups, layering, type Slice } from '../../lib/console/sampler';
 import { sampleJob } from '../../lib/console/sampleJobs';
 import { tapAfterDrag } from './Controls';
+import { padControl } from '../../lib/console/samplerLanes';
+import { useLaneReading } from './laneReadout';
 import { Choice, Numeric } from './PatternFields';
 import { editSample } from './samplerEdit';
 
@@ -22,6 +24,8 @@ export function SamplerZones({
   const { sampler: p, sample: s } = track.instrument;
   const { slices, end } = p;
   const current = slices[index];
+  const lane = padControl(index, 'correction');
+  const correction = useLaneReading(track.mix.curves[lane], current.correction ?? 0, false);
   const groups = useMemo(() => keyGroups(p), [slices, p.root]);
   const focus = groups.find((g) => g.cuts.includes(index));
   const position = focus.cuts.indexOf(index),
@@ -125,7 +129,9 @@ export function SamplerZones({
           min={-100}
           max={100}
           step={0.1}
-          value={current.correction ?? 0}
+          value={correction}
+          lane={lane}
+          automated={!!track.mix.curves[lane]?.length}
           update={(correction) => {
             change({ correction }, 'correction');
             report('');

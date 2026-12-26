@@ -1,3 +1,7 @@
+import { useTransport } from '../../lib/console/transport';
+import { valueAt } from '../../lib/console/model';
+import { padControl } from '../../lib/console/samplerLanes';
+import { useLaneReading } from './laneReadout';
 import { tapAfterDrag } from './Controls';
 import { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
@@ -64,6 +68,12 @@ export function SamplerSlices({
 }) {
   const { sample: s, sampler: p } = track.instrument;
   const zone = p.slices[index];
+  const { curves } = track.mix;
+  const lane = (k: string) => padControl(index, k);
+  const group = useLaneReading(curves[lane('group')], zone.group);
+  const reversed = !!useLaneReading(curves[lane('reverse')], +zone.reverse);
+  const moving = ['gain', 'pan', 'tune', 'length'].some((k) => curves[lane(k)]?.length);
+  const time = useTransport((s) => (moving ? Math.floor(s.seconds * 20) / 20 : 0));
   const { o, setup, tab, show, bpm, data, cuts } = tools;
   function change(patch: Partial<Slice>, key?: string) {
     const slices = p.slices.slice();
@@ -79,7 +89,9 @@ export function SamplerSlices({
       <DeviceKnob
         label={label}
         name={'Slice ' + label}
-        value={zone[key]}
+        lane={lane(key)}
+        automated={!!curves[lane(key)]?.length}
+        value={curves[lane(key)]?.length ? valueAt(curves[lane(key)], time, zone[key]) : zone[key]}
         min={min}
         max={max}
         step={key === 'tune' || key === 'gain' ? 0.1 : 1}
@@ -242,9 +254,13 @@ export function SamplerSlices({
                   );
               }}
             />
-            <label>
+            <label data-lane-key={lane('group')}>
               Choke group
-              <select value={zone.group} onChange={(e) => change({ group: +e.target.value })}>
+              <select
+                value={group}
+                disabled={!!curves[lane('group')]?.length}
+                onChange={(e) => change({ group: +e.target.value })}
+              >
                 {Array.from({ length: 9 }, (_, i) => (
                   <option key={i} value={i}>
                     {i || 'Off'}
@@ -255,7 +271,9 @@ export function SamplerSlices({
             <button
               onTouchStart={tapAfterDrag}
               className="utility-button"
-              aria-pressed={zone.reverse}
+              data-lane-key={lane('reverse')}
+              aria-pressed={reversed}
+              disabled={!!curves[lane('reverse')]?.length}
               onClick={() => change({ reverse: !zone.reverse })}
             >
               Reverse pad

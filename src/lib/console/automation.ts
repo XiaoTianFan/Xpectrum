@@ -1,4 +1,4 @@
-import { samplerParameters } from './sampler';
+import { samplerRange, samplerCatalog } from './samplerParameters';
 import { toggleAt } from './curveEdit';
 import { clamp, valueAt, type Point, type Strip, type Track } from './model';
 import { instrumentAutomation, instrumentDiscreteAutomation } from './instrument';
@@ -17,6 +17,7 @@ export type AutomationParameter = {
   toggle?: boolean;
   choices?: readonly string[];
   discrete?: boolean;
+  timing?: 'note' | 'step' | 'chord';
 };
 
 const db = { min: -90, max: 12, step: 0.1, unit: 'dB' };
@@ -50,8 +51,9 @@ export function automationParameters(
   });
   list.push(...insertParameters(strip.fx));
   if (track.instrument?.sampler && strip === track.mix) {
-    for (const p of samplerParameters)
-      list.push({ ...p, key: p.id, group: 'Sampler', value: track.instrument.sampler[p.key] });
+    list.push(
+      ...samplerCatalog(track.instrument.sampler, [...Object.keys(strip.curves), ...Object.keys(strip.bypassed ?? {})]),
+    );
     return list;
   }
   if (track.instrument && strip === track.mix)
@@ -69,12 +71,14 @@ export function activeParameter(list: AutomationParameter[], requested: string, 
   return list.find((p) => p.key === requested) ?? list.find((p) => curves[p.key]?.length) ?? list[0];
 }
 export function validLane(key: string, points: Point[], track: Pick<Track, 'instrument' | 'sends' | 'kind'>) {
-  let range: { min: number; max: number; toggle?: boolean; choices?: readonly string[] } | undefined;
+  let range:
+    | { min: number; max: number; discrete?: boolean; toggle?: boolean; choices?: readonly string[] }
+    | undefined;
   if (key === 'gain') range = db;
   else if (key === 'pan') range = pan;
   else if (switches.has(key) && !(key === 'solo' && track.kind === 'master')) range = switched;
   else if (key.startsWith('fx.')) range = insertRange(key);
-  else if (key.startsWith('sampler.') && track.instrument?.sampler) range = samplerParameters.find((p) => p.id === key);
+  else if (key.startsWith('sampler.') && track.instrument?.sampler) range = samplerRange(key);
   else if (key.startsWith('synth.') && track.instrument && !track.instrument.sampler)
     range = instrumentAutomation.find((p) => p.id === key) ?? instrumentDiscreteAutomation.find((p) => p.id === key);
   else if (key.startsWith('send.')) {
@@ -88,7 +92,7 @@ export function validLane(key: string, points: Point[], track: Pick<Track, 'inst
       (p) =>
         p.value >= range.min &&
         p.value <= range.max &&
-        (!(range.toggle || range.choices || key === 'synth.polyphony') || Number.isInteger(p.value)),
+        (!(range.toggle || range.discrete || range.choices || key === 'synth.polyphony') || Number.isInteger(p.value)),
     )
   );
 }

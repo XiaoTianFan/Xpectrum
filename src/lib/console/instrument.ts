@@ -1,4 +1,6 @@
-import { samplerEnd, type SamplerPatch, type SampleSource } from './sampler';
+import type { SamplerPatch, SampleSource } from './sampler';
+import { extreme } from './lanePlayback';
+import { samplerEnd } from './samplerDuration';
 import { factoryPresets } from './synthPresets';
 
 // Instruments are self-contained. A project stores sound settings,
@@ -364,9 +366,7 @@ export function instrumentEnd(state?: InstrumentState, curves?: InstrumentCurves
   if (!state?.notes.length) return 0;
   const last = noteSummary(state.notes).end;
   if (state.sampler) return samplerEnd(state, curves, last);
-  let release = state.patch.release;
-  for (const p of curves?.['synth.release'] ?? []) release = Math.max(release, p.value);
-  return last + release / 1000;
+  return last + extreme(curves?.['synth.release'], state.patch.release) / 1000;
 }
 
 export const midiFrequency = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12);

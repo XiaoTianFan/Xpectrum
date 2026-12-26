@@ -10,16 +10,20 @@ export function Choice<T extends string>({
   options,
   value,
   update,
+  lane,
+  automated,
 }: {
   label: string;
+  lane?: string;
+  automated?: boolean;
   value: T;
   options: Record<T, string>;
   update: (value: T) => void;
 }) {
   return (
-    <label>
+    <label data-lane-key={lane} data-automated={automated}>
       {label}
-      <select value={value} onChange={(e) => update(e.target.value as T)}>
+      <select disabled={automated} value={value} onChange={(e) => update(e.target.value as T)}>
         {Object.entries(options).map(([k, v]) => (
           <option key={k} value={k}>
             {String(v)}
@@ -36,8 +40,12 @@ export function Numeric({
   max,
   step = 1,
   update,
+  lane,
+  automated,
 }: {
   label: string;
+  lane?: string;
+  automated?: boolean;
   value: number;
   min: number;
   max: number;
@@ -46,10 +54,11 @@ export function Numeric({
 }) {
   const [edit, set] = useState<string>();
   return (
-    <label>
+    <label data-lane-key={lane} data-automated={automated}>
       {label}
       <input
         type="number"
+        disabled={automated}
         min={min}
         max={max}
         step={step}

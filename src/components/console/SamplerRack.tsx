@@ -9,6 +9,8 @@ import {
   type SamplerPatch,
 } from '../../lib/console/sampler';
 import { type Track, clamp, valueAt } from '../../lib/console/model';
+import { filterKeys, triggerKeys, loopKeys } from '../../lib/console/samplerLanes';
+import { useLaneReading } from './laneReadout';
 import { useTransport } from '../../lib/console/transport';
 import { DeviceKnob } from './DeviceControls';
 import { touchRange } from './Controls';
@@ -71,11 +73,15 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
   const p = track.instrument.sampler;
   const neutral = useMemo(() => samplerPreset(p.preset), [p.preset]);
   const curves = track.mix.curves;
+  const voices = useLaneReading(curves['sampler.voices'], p.voices);
+  const filter = filterKeys[useLaneReading(curves['sampler.filter'], filterKeys.indexOf(p.filter))];
+  const loop = loopKeys[useLaneReading(curves['sampler.loop'], loopKeys.indexOf(p.loop))];
+  const trigger = triggerKeys[useLaneReading(curves['sampler.trigger'], triggerKeys.indexOf(p.trigger))];
   const [group, list] = groups[index];
   const pan = index === 0 ? curves['sampler.pan'] : undefined;
   const active = !!pan?.length || list.some((key) => curves['sampler.' + key]?.length);
   const time = useTransport((s) => (active ? Math.floor(s.seconds * 20) / 20 : 0));
-  const shown = active ? { ...p } : p;
+  const shown = active || filter !== p.filter ? { ...p, filter } : p;
   if (active)
     for (const k of list) {
       const points = curves['sampler.' + k];
@@ -87,11 +93,11 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
     const automated = !!curves[item.id]?.length;
     const disabled =
       automated ||
-      (['cutoff', 'resonance', 'envelope', 'sweep'].includes(k) && p.filter === 'off') ||
-      (k === 'release' && p.trigger !== 'gate') ||
-      (k === 'crossfade' && (p.loop !== 'forward' || p.trigger !== 'gate')) ||
+      (['cutoff', 'resonance', 'envelope', 'sweep'].includes(k) && filter === 'off') ||
+      (k === 'release' && trigger !== 'gate') ||
+      (k === 'crossfade' && (loop !== 'forward' || trigger !== 'gate')) ||
       (k === 'tracking' && p.mode === 'slices') ||
-      (k === 'glide' && (p.mode === 'slices' || p.voices !== 1));
+      (k === 'glide' && (p.mode === 'slices' || voices !== 1));
     return (
       <DeviceKnob
         key={key}
@@ -112,12 +118,16 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
   }
   return (
     <section className="sample-bank" aria-label={group}>
-      <div className="bank-title">
+      <div
+        className="bank-title"
+        data-lane-key={index === 2 ? 'sampler.filter' : index === 0 ? 'sampler.voices' : undefined}
+      >
         <strong>{group}</strong>
         {index === 2 && (
           <select
             aria-label="Sampler filter"
-            value={p.filter}
+            disabled={!!curves['sampler.filter']?.length}
+            value={filter}
             onChange={(e) => editSample(track, { filter: e.target.value as SamplerPatch['filter'] })}
           >
             {Object.entries(filters).map(([k, n]) => (
@@ -130,10 +140,11 @@ function RackSection({ track, index, close }: { track: Track; index: number; clo
         {index === 0 && (
           <select
             aria-label="Sampler voices"
-            value={p.voices}
+            disabled={!!curves['sampler.voices']?.length}
+            value={voices}
             onChange={(e) => editSample(track, { voices: +e.target.value })}
           >
-            {[1, 2, 4, 6, 8, 12, 16, 24, 32].map((v) => (
+            {Array.from({ length: 32 }, (_, k) => k + 1).map((v) => (
               <option key={v} value={v}>
                 {v === 1 ? 'Mono · glide' : v + ' voices'}
               </option>

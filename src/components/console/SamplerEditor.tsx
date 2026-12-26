@@ -28,6 +28,8 @@ import {
 import { transport, useTransport, stopConsole, toggleConsole, seek } from '../../lib/console/transport';
 import { type SampleAnalysis } from '../../lib/console/sampleAnalysis';
 import { sampleJob } from '../../lib/console/sampleJobs';
+import { triggerKeys, loopKeys } from '../../lib/console/samplerLanes';
+import { useLaneReading } from './laneReadout';
 import { Choice, Numeric } from './PatternFields';
 import { Dialog } from './Controls';
 import { MidiKeyboard, MidiMessage, useComputerKeys } from './MidiKeyboard';
@@ -116,8 +118,13 @@ function SampleEdit({ track, close }: EditorProps) {
   const tools = useSliceTools(track, info, snap);
   const [selected, choose] = useState(0);
   const preview = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const { curves } = track.mix;
+  const trigger = triggerKeys[useLaneReading(curves['sampler.trigger'], triggerKeys.indexOf(p.trigger))];
+  const looping = loopKeys[useLaneReading(curves['sampler.loop'], loopKeys.indexOf(p.loop))];
+  const reverse = !!useLaneReading(curves['sampler.reverse'], +p.reverse);
+  const root = useLaneReading(curves['sampler.root'], p.root);
   const sliced = p.mode !== 'keys',
-    loop = p.loop !== 'off' && p.trigger === 'gate';
+    loop = looping !== 'off' && trigger === 'gate';
   const index = Math.min(selected, p.slices.length - 1);
   const hit = usePerformance(
     (v) => v.held.find((h) => h.track === track.id && !h.key.startsWith('sampler:audition:'))?.event,
@@ -156,7 +163,7 @@ function SampleEdit({ track, close }: EditorProps) {
     noteOff(id);
     noteOn(
       id,
-      sliced ? padPitch(p, i) : p.root,
+      sliced ? padPitch(p, i) : root,
       performanceState().velocity,
       track.id,
       'local',
@@ -207,14 +214,15 @@ function SampleEdit({ track, close }: EditorProps) {
             </button>
           ))}
         </div>
-        <label>
+        <label data-lane-key="sampler.trigger">
           Trigger
           <select
-            value={p.trigger}
+            value={trigger}
+            disabled={!!curves['sampler.trigger']?.length}
             onChange={(e) => editSample(track, { trigger: e.target.value as SamplerPatch['trigger'] })}
           >
             {Object.entries(triggers)
-              .filter(([k]) => p.mode === 'slices' || k !== 'through')
+              .filter(([k]) => p.mode === 'slices' || trigger === 'through' || k !== 'through')
               .map(([k, label]) => (
                 <option key={k} value={k}>
                   {label}
@@ -222,13 +230,22 @@ function SampleEdit({ track, close }: EditorProps) {
               ))}
           </select>
         </label>
-        {p.trigger === 'gate' && (
-          <Choice label="Loop" value={p.loop} options={loops} update={(loop) => editSample(track, { loop })} />
+        {(trigger === 'gate' || !!curves['sampler.trigger']?.length) && (
+          <Choice
+            lane="sampler.loop"
+            automated={!!curves['sampler.loop']?.length}
+            label="Loop"
+            value={looping}
+            options={loops}
+            update={(loop) => editSample(track, { loop })}
+          />
         )}
         <button
           onTouchStart={tapAfterDrag}
           className="utility-button"
-          aria-pressed={p.reverse}
+          data-lane-key="sampler.reverse"
+          disabled={!!curves['sampler.reverse']?.length}
+          aria-pressed={reverse}
           onClick={() => editSample(track, { reverse: !p.reverse })}
         >
           Reverse
@@ -276,9 +293,13 @@ function SampleEdit({ track, close }: EditorProps) {
           )}
           {!sliced && (
             <>
-              <label>
+              <label data-lane-key="sampler.root">
                 Root key
-                <select value={p.root} onChange={(e) => editSample(track, { root: +e.target.value })}>
+                <select
+                  disabled={!!curves['sampler.root']?.length}
+                  value={root}
+                  onChange={(e) => editSample(track, { root: +e.target.value })}
+                >
                   {Array.from({ length: 128 }, (_, i) => (
                     <option key={i} value={i}>
                       {noteName(i)}
@@ -288,7 +309,9 @@ function SampleEdit({ track, close }: EditorProps) {
               </label>
               <button
                 onTouchStart={tapAfterDrag}
-                disabled={detected === undefined}
+                disabled={
+                  detected === undefined || !!curves['sampler.root']?.length || !!curves['sampler.fine']?.length
+                }
                 className="utility-button"
                 title={info?.hz ? info.hz.toFixed(2) + ' Hz · Tune to the nearest note' : 'No stable pitch'}
                 onClick={() =>

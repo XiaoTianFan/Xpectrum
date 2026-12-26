@@ -176,12 +176,7 @@ export class SampleMotion {
   }
 }
 function semitones(p: SamplerPatch, z: Zone, key: number) {
-  return (
-    z.adjustment +
-    (p.mode === 'slices' ? 0 : (key - (z.region ? z.root : p.root)) * p.tracking * 0.01) +
-    p.tune +
-    p.fine * 0.01
-  );
+  return z.adjustment + (p.mode === 'slices' ? 0 : (key - z.root) * p.tracking * 0.01) + p.tune + p.fine * 0.01;
 }
 function automated(
   motion: SampleMotion,

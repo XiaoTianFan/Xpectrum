@@ -17,6 +17,7 @@ import { insertTail } from './rack';
 import { AudioEditBuffers, changedSpan, spliceItems } from './arrayEdit';
 export { AudioEditBuffers };
 import { patternEnd, performedInstrument } from './midiDevices';
+import { samplerDurationChanged } from './samplerDuration';
 import { instrumentEnd, type MidiNote, type InstrumentState } from './instrument';
 
 const destinations = (t: Track) => [t.output, ...t.sends.map((s) => s.to)].filter(Boolean);
@@ -230,7 +231,7 @@ function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
       (dst.mute && !!from.curves.mute?.length !== !!to.curves.mute?.length) ||
       (dst.instrument &&
         (from.curves['synth.release'] !== to.curves['synth.release'] ||
-          (dst.instrument.sampler && from.curves !== to.curves))) ||
+          (dst.instrument.sampler && samplerDurationChanged(dst.instrument.sampler, from.curves, to.curves)))) ||
       (project.tail === 'auto' && insertTail(from) !== insertTail(to))
     )
       return;

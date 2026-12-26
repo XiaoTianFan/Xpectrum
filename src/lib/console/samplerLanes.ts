@@ -1,0 +1,126 @@
+import type { InstrumentCurves } from './instrument';
+import type { Point } from './model';
+import { valueAt } from './model';
+import { toggleAt } from './curveEdit';
+import { filters, triggers, loops, sliceLimit, type SamplerPatch, type Slice, type noteRange } from './sampler';
+
+export const filterKeys = Object.keys(filters) as SamplerPatch['filter'][];
+export const triggerKeys = Object.keys(triggers) as SamplerPatch['trigger'][];
+export const loopKeys = Object.keys(loops) as SamplerPatch['loop'][];
+type Zone = ReturnType<typeof noteRange>;
+
+export const padControl = (i: number, name: string) => 'sampler.pad.' + (i + 1) + '.' + name;
+type Pad = Partial<Record<'tune' | 'correction' | 'reverse' | 'group' | 'length', Point[]>> & { region: Slice };
+type Live = { region: Slice; key: 'gain' | 'pan'; points: Point[] };
+
+// The controls which would change playback direction, end points or
+// sample interpretation are read exactly once per note. Seeking across
+// them must recover the original hit, not reinterpret it at the cursor.
+export class SamplerLanes {
+  private trigger?: Point[];
+  private reverse?: Point[];
+  private loop?: Point[];
+  private root?: Point[];
+  private filter?: Point[];
+  private voices?: Point[];
+  private pads?: Pad[];
+  private live: Live[] = [];
+  private base: SamplerPatch;
+  private scratch = {} as Zone;
+  private values: SamplerPatch;
+  active = false;
+  tick = false;
+  get triggerLane() {
+    return !!this.trigger?.length;
+  }
+
+  configure(p: SamplerPatch, curves: InstrumentCurves) {
+    this.base = p;
+    this.trigger = curves['sampler.trigger'];
+    this.reverse = curves['sampler.reverse'];
+    this.root = p.mode === 'keys' ? curves['sampler.root'] : undefined;
+    this.loop = curves['sampler.loop'];
+    this.filter = curves['sampler.filter'];
+    this.voices = curves['sampler.voices'];
+    this.live.length = 0;
+    this.pads = undefined;
+    if (p.mode !== 'keys')
+      for (const key in curves) {
+        if (!key.startsWith('sampler.pad.') || !curves[key]?.length) continue;
+        const parts = key.split('.');
+        const i = +parts[2] - 1;
+        if (!p.slices[i] || i >= sliceLimit) continue;
+        const pads = (this.pads ??= []);
+        const pad = (pads[i] ??= { region: { ...p.slices[i] } } as Pad);
+        const field = parts[3];
+        if (field === 'pan' || field === 'gain')
+          this.live.push({ region: pad.region, key: field, points: curves[key] });
+        else if (
+          field === 'group' ||
+          field === 'tune' ||
+          field === 'correction' ||
+          field === 'reverse' ||
+          field === 'length'
+        )
+          pad[field] = curves[key];
+      }
+    this.active = !!(
+      this.pads ||
+      this.trigger?.length ||
+      this.loop?.length ||
+      this.root?.length ||
+      this.reverse?.length
+    );
+    this.tick = !!(this.filter?.length || this.voices?.length || this.live.length);
+    // Shared control state for in-progress voices is separate from note-on decisions.
+    this.values = this.active ? { ...p } : undefined;
+  }
+  update(p: SamplerPatch, time: number) {
+    if (this.filter) p.filter = filterKeys[toggleAt(this.filter, time, filterKeys.indexOf(this.base.filter))];
+    if (this.voices) p.voices = toggleAt(this.voices, time, this.base.voices);
+    for (let j = 0; j < this.live.length; j++) {
+      const { region, key, points } = this.live[j];
+      region[key] = valueAt(points, time, region[key]);
+    }
+  }
+  triggerAt(time: number) {
+    return this.trigger?.length ? triggerKeys[toggleAt(this.trigger, time, 0)] : this.base.trigger;
+  }
+  // These methods return reusable scratch objects. Voices copy just the
+  // latched fields into their own storage before another note starts.
+  patchAt(p: SamplerPatch, time: number) {
+    if (!this.active) return p;
+    const v = Object.assign(this.values, p);
+    v.trigger = this.triggerAt(time);
+    if (this.loop?.length) v.loop = loopKeys[toggleAt(this.loop, time, 0)];
+    return v;
+  }
+  zoneAt(zone: Zone, time: number) {
+    if (!this.active) return zone;
+    const z = Object.assign(this.scratch, zone);
+    const pad = this.pads?.[z.index];
+    const r = z.region;
+    const reverse = this.reverse?.length ? !!toggleAt(this.reverse, time, 0) : this.base.reverse;
+    z.reverse = reverse !== (pad?.reverse ? !!toggleAt(pad.reverse, time, 0) : !!r?.reverse);
+    if (this.root?.length) z.root = toggleAt(this.root, time, z.root);
+    if (r) {
+      if (pad) {
+        z.region = pad.region;
+        if (pad.correction && this.base.mode === 'zones')
+          z.adjustment += (valueAt(pad.correction, time, 0) - (r.correction ?? 0)) * 0.01;
+        if (pad.tune) z.adjustment += valueAt(pad.tune, time, r.tune) - r.tune;
+      }
+      if (this.triggerLane || pad?.length) {
+        const base = this.base;
+        const stop = this.triggerAt(time) === 'through' ? base.end : (base.slices[z.index + 1]?.frame ?? base.end);
+        const percent = pad?.length ? valueAt(pad.length, time, r.length) : r.length;
+        z.end = z.start + Math.max(1, Math.round(((stop - z.start) * percent) / 100));
+      }
+    }
+    return z;
+  }
+  groupAt(zone: Zone, time: number) {
+    const points = this.pads?.[zone.index]?.group;
+    return points ? toggleAt(points, time, 0) : (zone.region?.group ?? 0);
+  }
+}

@@ -1,7 +1,9 @@
 import type { InstrumentCurves, InstrumentState, MidiGesture, MidiNote } from './instrument';
+import { SamplerLanes } from './samplerLanes';
 import { SampleMotion } from './samplerTravel';
 import { changedSpan } from './arrayEdit';
-import { valueAt, type Point } from './model';
+import { LaneCursor } from './lanePlayback';
+import { type Point } from './model';
 import {
   keyLayer,
   keyTable,
@@ -17,7 +19,7 @@ import {
 import { SamplerVoice, type Zone } from './samplerVoice';
 
 type Scheduled = { at: number; hold: number; note: MidiNote; latestEnd: number; layer?: number };
-type Lane = { key: SamplerKey; points: Point[] };
+type Lane = { key: SamplerKey; points: Point[]; cursor: LaneCursor };
 const frames = (t: number, rate: number) => Math.round(t * rate + 1e-5);
 const ramp = 64;
 // Live keys, scheduled MIDI, stopped-transport audition and mixdowns
@@ -40,6 +42,8 @@ export class Sampler {
   }
   private voices: SamplerVoice[];
   private lanes: Lane[] = [];
+  private controls = new SamplerLanes();
+  private ticking = false;
   private motion = new SampleMotion();
   private prior = -1;
   private tailL = 0;
@@ -58,6 +62,7 @@ export class Sampler {
       this.patch.mode !== sampler.mode ||
       this.patch.mapping !== sampler.mapping ||
       this.patch.base !== sampler.base ||
+      this.patch.root !== sampler.root ||
       this.patch.slices !== sampler.slices ||
       this.patch.start !== sampler.start ||
       this.patch.end !== sampler.end ||
@@ -79,8 +84,12 @@ export class Sampler {
     this.patch = { ...sampler };
     this.source = sample;
     this.lanes.length = 0;
-    for (const { id, key } of samplerParameters) if (curves[id]?.length) this.lanes.push({ key, points: curves[id] });
+    for (const { id, key } of samplerParameters)
+      if (curves[id]?.length) this.lanes.push({ key, points: curves[id], cursor: new LaneCursor(curves[id]) });
+    this.controls.configure(sampler, curves);
+    this.ticking = this.controls.tick || !!this.lanes.length;
     this.motion.configure(this.patch, this.lanes);
+    if (!changed && this.ticking && Number.isFinite(this.until)) this.automate(this.until);
     if (positions || remap)
       this.maps = this.keys
         ? sampler.slices.map((_, i) => noteRange(sampler, 0, i))
@@ -91,8 +100,11 @@ export class Sampler {
         const v = this.voices[i];
         if (!v.active) continue;
         const map = this.maps[this.keys ? v.cut : v.pitch];
-        if (i >= sampler.voices || !map) this.steal(v);
-        else v.map(sampler, map);
+        if (i >= this.patch.voices || !map) this.steal(v);
+        else {
+          v.map(this.controls.patchAt(this.patch, v.onset), this.controls.zoneAt(map, v.onset));
+          v.group = this.controls.groupAt(map, v.onset);
+        }
       }
     const reschedule = this.notes !== notes && this.schedule(notes);
     // Recompute the take sequence only if the layout or root order
@@ -184,10 +196,11 @@ export class Sampler {
     }
     if (at < start + 32) out[at] = -1;
   }
-  play(event: MidiGesture) {
+  play(event: MidiGesture, frame = Number.isFinite(this.until) ? this.until : 0) {
     if (!this.source?.planes) return;
     if (event.type === 'on' && event.velocity > 0) {
-      this.trigger(event.id, event.pitch, event.velocity, Infinity, 0, 0, undefined, event);
+      if (this.ticking) this.automate(frame);
+      this.trigger(event.id, event.pitch, event.velocity, Infinity, 0, frame / this.rate, undefined, event);
       return;
     }
     for (const v of this.voices) {
@@ -195,7 +208,7 @@ export class Sampler {
       if (event.type === 'panic') this.steal(v);
       else if (event.type === 'control') {
         if (event.channel === v.channel) v.control(event);
-      } else if (v.id === event.id) v.off(this.patch);
+      } else if (v.id === event.id) v.off();
     }
   }
   private steal(v: SamplerVoice) {
@@ -219,9 +232,9 @@ export class Sampler {
     const index = this.keys
       ? (layer ?? live?.auditionCut ?? keyLayer(this.keys[pitch], velocity, this.liveTurns))
       : pitch;
-    const zone = this.maps[index];
-    if (!zone) return;
-    const group = zone.region?.group;
+    if (!this.maps[index]) return;
+    const zone = this.controls.zoneAt(this.maps[index], start);
+    const group = this.controls.groupAt(zone, start);
     let slot = this.voices[0];
     for (let j = 0; j < this.patch.voices; j++) {
       const v = this.voices[j];
@@ -235,7 +248,7 @@ export class Sampler {
     if (slot.active) this.steal(slot);
     slot.begin(
       this.source,
-      this.patch,
+      this.controls.patchAt(this.patch, start),
       zone,
       id,
       pitch,
@@ -248,20 +261,26 @@ export class Sampler {
       live,
       this.motion,
     );
+    slot.group = group;
     this.prior = pitch;
   }
   private automate(time: number) {
     // Align modulation with the project clock. Neither a loop split nor
     // an extra callback between two ticks can advance the control curve.
     time = Math.floor(time / 32) * 32;
+    if (this.controls.tick) {
+      const size = this.patch.voices;
+      this.controls.update(this.patch, time / this.rate);
+      for (let i = this.patch.voices; i < size; i++) if (this.voices[i].active) this.steal(this.voices[i]);
+    }
     for (let i = 0; i < this.lanes.length; i++) {
-      const { key, points } = this.lanes[i];
-      this.patch[key] = valueAt(points, time / this.rate, this.patch[key]);
+      const { key, cursor } = this.lanes[i];
+      this.patch[key] = cursor.read(time / this.rate);
     }
   }
   private position(time: number) {
     for (const v of this.voices) if (v.active && !v.live) v.stop();
-    if (this.lanes.length) {
+    if (this.ticking) {
       this.automate(time);
       this.motion.anchor(this.patch);
     }
@@ -281,19 +300,22 @@ export class Sampler {
     for (let i = low - 1; i >= 0 && n < p.voices; i--) {
       const e = this.events[i],
         age = time - e.at;
-      if (p.trigger === 'gate' ? e.latestEnd + p.release * 0.001 * this.rate <= time : age > maxTail) break;
-      const pad = this.maps[this.keys ? e.layer : e.note.pitch];
-      if (!pad) continue;
-      const group = pad.region?.group ?? 0;
+      const gatesDone = e.latestEnd + p.release * 0.001 * this.rate <= time;
+      if (this.controls.triggerLane ? gatesDone && age > maxTail : p.trigger === 'gate' ? gatesDone : age > maxTail)
+        break;
+      const zone = this.maps[this.keys ? e.layer : e.note.pitch];
+      if (!zone) continue;
+      const pad = this.controls.zoneAt(zone, e.note.start);
+      const group = this.controls.groupAt(pad, e.note.start);
       if (group) {
         if (occupied & (1 << group)) continue;
         occupied |= 1 << group;
       }
-      if (p.trigger === 'gate') {
+      if (this.controls.triggerAt(e.note.start) === 'gate') {
         if (age >= e.hold + p.release * 0.001 * this.rate) continue;
       } else {
         const length = ((pad.end - pad.start) * this.rate) / this.source.rate;
-        const root = this.keys ? pad.root : p.root;
+        const root = pad.root;
         const shift = p.mode === 'slices' ? 0 : (e.note.pitch - root) * p.tracking * 0.01;
         const speed = playbackStep(pad.adjustment + shift + p.tune + p.fine * 0.01);
         // A slower bend, glide or an earlier negative LFO excursion
@@ -313,7 +335,10 @@ export class Sampler {
       let previous = -1;
       if (p.voices === 1 && i && (p.glide || this.motion.active)) {
         const prev = this.events[i - 1];
-        if (p.trigger !== 'gate' || prev.at + prev.hold + p.release * 0.001 * this.rate > e.at)
+        if (
+          this.controls.triggerAt(prev.note.start) !== 'gate' ||
+          prev.at + prev.hold + p.release * 0.001 * this.rate > e.at
+        )
           previous = prev.note.pitch;
       }
       this.trigger(
@@ -336,14 +361,14 @@ export class Sampler {
     this.until = time + n;
     let dirty = false;
     for (let now = time; now < this.until; ) {
-      if (this.lanes.length) this.automate(now);
+      if (this.ticking) this.automate(now);
       while (this.next < this.events.length && this.events[this.next].at <= now) {
         const e = this.events[this.next++],
           note = e.note;
         this.trigger(note.id, note.pitch, note.velocity, e.hold, now - e.at, note.start, note, undefined, e.layer);
       }
       let stop = Math.min(this.until, this.events[this.next]?.at ?? Infinity);
-      if (this.lanes.length) stop = Math.min(stop, now + 32 - (now % 32));
+      if (this.ticking) stop = Math.min(stop, now + 32 - (now % 32));
       const at = now - time;
       if (this.fade) {
         dirty = true;
