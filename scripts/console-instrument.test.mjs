@@ -276,6 +276,20 @@ test('two-finger glide retracts provisional notes, works under sustain and keeps
   const start = await page.locator('[data-midi-key="72"]').boundingBox();
   await touch('Start', [x, y], [x + 82, y]);
   await page.waitForFunction(() => window.events.length >= 2);
+  // Both notes have reached the worklet. Delay delivery of the move so
+  // handler wall time can no longer distinguish the gesture from a chord.
+  await page.evaluate(() => {
+    window.addEventListener(
+      'pointermove',
+      () => {
+        const until = performance.now() + 600;
+        while (performance.now() < until) {
+          /* simulate a stalled UI */
+        }
+      },
+      { once: true, capture: true },
+    );
+  });
   await touch('Move', [x - 46, y], [x + 36, y]);
   await touch('Move', [x - 94, y], [x - 12, y]);
   await touch('End');

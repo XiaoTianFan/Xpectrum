@@ -9,8 +9,16 @@ import {
   releaseKeys,
 } from '../../lib/console/midiPerformance';
 
-type Contact = { pitch: number; x: number; y: number; x0: number; y0: number; touch: boolean; started: number };
-type Slide = { origin: number; width: number; panning: boolean };
+type Contact = {
+  pitch: number;
+  x: number;
+  y: number;
+  x0: number;
+  y0: number;
+  touch: boolean;
+  provisionalUntil: number;
+};
+type Slide = { origin: number; width: number; panning: boolean; movedAt?: number };
 type KeyPointer = PointerEvent<HTMLDivElement>;
 
 export function usePlayableKeys(track: string, drums: boolean, prefix: string) {
@@ -43,6 +51,11 @@ export function usePlayableKeys(track: string, drums: boolean, prefix: string) {
     const active = sounding.get(id);
     if (pitch === active) return;
     if (active !== undefined) noteOff(prefix + id);
+    // Count from the actual key-on. The short gesture timer can fire
+    // late, especially while a device is starting. A key already held
+    // before another finger lands keeps its own, shorter grace period.
+    const contact = fingers.get(id);
+    if (contact) contact.provisionalUntil = performance.now() + (slide.current ? 540 : 250);
     sounding.set(id, pitch);
     noteOn(prefix + id, pitch, performanceState().velocity, track);
   }
@@ -62,7 +75,7 @@ export function usePlayableKeys(track: string, drums: boolean, prefix: string) {
     const { pointerId: id, clientX: x, clientY: y } = e;
     const touch = e.pointerType === 'touch';
     e.currentTarget.setPointerCapture(id);
-    fingers.set(id, { pitch: Number(key.dataset.midiKey), x, y, x0: x, y0: y, touch, started: performance.now() });
+    fingers.set(id, { pitch: Number(key.dataset.midiKey), x, y, x0: x, y0: y, touch, provisionalUntil: 0 });
     if (slide.current?.panning) return;
     if (right || (!drums && fingers.size === 2 && [...fingers.values()].every((f) => f.touch))) {
       for (const f of fingers.values()) {
@@ -92,6 +105,10 @@ export function usePlayableKeys(track: string, drums: boolean, prefix: string) {
       if (points.length !== (points[0].touch ? 2 : 1)) return;
       const dx = points.reduce((sum, k) => sum + k.x - k.x0, 0) / points.length;
       if (!s.panning) {
+        // A single touch move may be delivered as two pointer events
+        // separated by a long render. Time the first horizontal contact
+        // at the source, before waiting for the other finger to agree.
+        if (Math.abs(f.x - f.x0) > 2 && Math.abs(f.x - f.x0) > Math.abs(f.y - f.y0)) s.movedAt ??= e.timeStamp;
         const dy = points.reduce((sum, k) => sum + k.y - k.y0, 0) / points.length;
         if (Math.abs(dx) < Math.max(5, Math.abs(dy)) || !points.every((k) => (k.x - k.x0) * Math.sign(dx) > 2)) return;
         s.panning = true;
@@ -99,7 +116,7 @@ export function usePlayableKeys(track: string, drums: boolean, prefix: string) {
         for (const [id, contact] of fingers) {
           if (!sounding.delete(id)) continue;
           // Keep deliberately held notes made before the gesture.
-          if (performance.now() - contact.started < 250) cancelKeyTouch(prefix + id);
+          if ((s.movedAt ?? e.timeStamp) < contact.provisionalUntil) cancelKeyTouch(prefix + id);
           else noteOff(prefix + id);
         }
       }
