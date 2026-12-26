@@ -145,7 +145,16 @@ The first two comparisons use the previous release [33f3296](https://github.com/
 | Change a two-point gain lane over 50,000 one-shot sampler notes | 0.496 | 0.0066 |
 | Pan a 490-second view of a 50,000-point lane at 2.4 pixels per second | 0.565 | 0.075 |
 
-An edit to a fader reuses the unchanged sampler schedule and its duration. When panning, the display retains the extrema in each column. Dense active lanes repaint only the changed tiles plus adjacent joins. In Chromium 156 at 1536 × 1024, the four-track playback probe above recorded a median **33.98 → 24.10 ms** between drag readouts and **80.35 → 68.24 ms** at the 95th percentile. Each figure is the median of three pairs of two-trial runs. These timings vary with browser load. The browser tests also compare the pixels after a local edit, reopening the lane and undoing the edit, then simulate losing the canvas.
+An edit to a fader reuses the unchanged sampler schedule and its duration. When panning, the display retains the extrema in each column. Dense active lanes repaint only the changed tiles plus adjacent joins. The rest of the desk only subscribes to state it draws.
+
+The browser probe compares that same previous release with [d9f56c2](https://github.com/XiaoTianFan/Xpectrum/commit/d9f56c2) in Chromium 156 at 1536 × 1024. It plays four 20-second mono tracks, converting from 44.1 to 48 kHz. A drag moves a point in a 50,000-point gain curve once per animation frame. It measures the interval between changes to the visible readout after warmup. Lower values mean more frequent updates.
+
+| Interval between drag updates | Previous (ms) | Updated (ms) |
+| --- | ---: | ---: |
+| Median | 35.16 | 25.76 |
+| 95th percentile | 85.55 | 54.31 |
+
+Each figure is the median of three paired runs with two trials per run. Browser load affects these timings. The three updated median intervals were 20.92, 27.39 and 25.76 ms. The browser tests also compare the pixels after a local edit, reopening the lane and undoing the edit, then simulate losing the canvas.
 
 ### Instrument automation
 
