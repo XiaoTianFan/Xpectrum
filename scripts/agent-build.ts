@@ -23,6 +23,12 @@ export function agentBuild(): Plugin {
     banner: { js: '#!/usr/bin/env node\n// Xpectrum local companion · MIT · https://github.com/XiaoTianFan/Xpectrum' },
   }).outputFiles[0].text;
   const checksum = createHash('sha256').update(helper).digest('hex');
+  // New references belong under the existing /assets/ route. Extending
+  // the worker's fixed list forces a takeover, which can leave an update
+  // waiting on an older open tab. Keep a stable, public link for people.
+  const consoleGuide = readFileSync(new URL('../docs/CONSOLE-AGENT.md', import.meta.url), 'utf8');
+  const guideAsset =
+    'assets/console-guide-' + createHash('sha256').update(consoleGuide).digest('hex').slice(0, 16) + '.txt';
   const manifest = JSON.stringify({
     name: 'Xpectrum',
     version,
@@ -33,7 +39,7 @@ export function agentBuild(): Plugin {
     openapi: '/openapi.json',
     documentation: '/llms.txt',
     console: {
-      guide: '/agent/console.txt',
+      guide: '/' + guideAsset,
       state: 'console_state',
       discovery: ['console_parameters', 'console_presets', 'console_notes'],
       workflow: ['console_edit', 'console_render', 'console_review'],
@@ -67,26 +73,26 @@ export function agentBuild(): Plugin {
   const documents = {
     'openapi.json': JSON.stringify(schema),
     '.well-known/xpectrum.json': manifest,
-    'agent/console.txt': readFileSync(new URL('../docs/CONSOLE-AGENT.md', import.meta.url), 'utf8'),
     'agent/connect.txt': readFileSync(new URL('../docs/CONNECT.md', import.meta.url), 'utf8'),
     'agent/xpectrum.mjs': helper,
     'agent/xpectrum.mjs.sha256': checksum + '  xpectrum.mjs\n',
   };
+  const published = { ...documents, 'agent/console.txt': consoleGuide, [guideAsset]: consoleGuide };
   return {
     name: 'xpectrum-agent-workspace',
     enforce: 'post',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
         const path = req.url?.slice(1);
-        if (!Object.hasOwn(documents, path)) return next();
+        if (!Object.hasOwn(published, path)) return next();
         res.setHeader('Content-Type', path.endsWith('.json') ? 'application/json' : 'text/plain');
-        res.end(documents[path]);
+        res.end(published[path]);
       });
     },
     generateBundle: {
       order: 'post',
       handler(_, bundle) {
-        for (const [fileName, source] of Object.entries(documents)) this.emitFile({ type: 'asset', fileName, source });
+        for (const [fileName, source] of Object.entries(published)) this.emitFile({ type: 'asset', fileName, source });
         const index = bundle['index.html'];
         if (index?.type !== 'asset') this.error('Missing editor entry point');
         const script = readFileSync(new URL('./offline-worker.js', import.meta.url), 'utf8');

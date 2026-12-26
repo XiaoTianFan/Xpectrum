@@ -212,8 +212,11 @@ test('published entry, native tool registry, local fetch and workers run with no
     const manifest = await fetch('/.well-known/xpectrum.json').then((r) => r.json());
     const text = await fetch(manifest.console.guide).then((r) => r.text());
     const steps = [manifest.console.state, ...manifest.console.discovery, ...manifest.console.workflow];
-    return { steps, missing: steps.filter((step) => !text.includes(step)) };
+    return { steps, missing: steps.filter((step) => !text.includes(step)), path: manifest.console.guide, text };
   });
+  assert.match(guide.path, /^\/assets\/console-guide-[a-f0-9]{16}\.txt$/);
+  assert.equal(guide.text, await readFile(new URL('../dist/agent/console.txt', import.meta.url), 'utf8'));
+  assert.equal(guide.text, await readFile(new URL('../docs/CONSOLE-AGENT.md', import.meta.url), 'utf8'));
   assert.ok(guide.steps.includes('console_parameters'));
   assert.deepEqual(guide.missing, []);
   const media = wav().toString('base64');

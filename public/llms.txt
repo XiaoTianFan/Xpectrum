@@ -31,7 +31,7 @@ WebMCP hosts can discover xpectrum_state and the other xpectrum_ tools automatic
 
 ## Console workflow
 
-- [Console reference with examples](/agent/console.txt). Use console_state for channels, routing, clips and the current revision. Editor media IDs are numeric. Console track IDs are strings. Use master for the main bus.
+- [Console reference with examples](/agent/console.txt). For the local copy after setup, read the URL in console.guide in [the manifest](/.well-known/xpectrum.json). Use console_state for channels, routing, clips and the current revision. Editor media IDs are numeric. Console track IDs are strings. Use master for the main bus.
 - Inspect console_presets, console_notes and console_parameters for a track. Query a key at a time in seconds for its base, lane and current values. Page through the points before modifying an existing lane.
 - Send console_edit with ifConsoleRevision and operations to stage a proposal. Use automation mode merge to keep existing points at other times. Pass the returned previewId to inspect or extend the proposal and use the new ID after extension.
 - Compare console_render with and without previewId over identical bounds. Use levels, meters, waveform, spectrogram or audio. With Preview permission leave the proposal for the human. Only commit authorized changes using console_review. Read the new revision before further edits.

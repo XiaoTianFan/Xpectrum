@@ -11,7 +11,7 @@ Choose **This tab** to work on recordings that are already open. Choose **New se
 | Agent with authorized JavaScript access to a browser page | Open [the agent workspace](https://xpectrum.xiaotianfanx.com/agent/) or use the editor's in-page API directly. |
 | Chat with only URL browsing | A URL opens a separate editor. It cannot transfer your tab, recordings or local file permissions. Use a client with one of the capabilities above. |
 
-The [Console guide](https://xpectrum.xiaotianfanx.com/agent/console.txt) covers automation, instruments, arrangement and mixdown. If your helper predates Console tools, download it again and restart the MCP client. Save any unsaved work before refreshing an older browser tab.
+The [Console guide](https://xpectrum.xiaotianfanx.com/agent/console.txt) covers automation, instruments, arrangement and mixdown. After setup the page can fetch the offline copy at the path in `console.guide` in [the manifest](https://xpectrum.xiaotianfanx.com/.well-known/xpectrum.json). If your helper predates Console tools, download it again and restart the MCP client. Save any unsaved work before refreshing an older browser tab.
 
 ## Start by copying a prompt
 
