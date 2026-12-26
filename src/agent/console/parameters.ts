@@ -12,6 +12,8 @@ import {
 } from '../../lib/console/automation';
 import { firstPoint, splicePoints } from '../../lib/console/pointOps';
 import { toneShapes } from '../../lib/console/rack';
+import { sampleRange } from '../../lib/console/sampler';
+import { movesWindow, windowAt, windowNames, type Boundary, type SampleWindow } from '../../lib/console/samplerWindow';
 import { filterKeys, loopKeys, triggerKeys } from '../../lib/console/samplerLanes';
 import { midiLatch } from '../../lib/console/midiLanes';
 import { transport } from '../../lib/console/transport';
@@ -57,6 +59,10 @@ export function parameters(a: Args<'console_parameters'>) {
   );
   const one = a.key ? findParameter(c, t, a.key) : undefined;
   const points = one && (s.bypassed?.[one.key] ?? s.curves[one.key] ?? []);
+  const sample = t.instrument?.sample;
+  const sampler = t.instrument?.sampler;
+  const span =
+    sample && sampler && movesWindow(sampler, s.curves) && windowAt(sampler, sample, s.curves, at, {} as SampleWindow);
   const controls = (one ? [one] : list.slice(a.offset, a.offset + a.limit)).map((p) => {
     const { key, label, group, min, max, step, unit, toggle, choices, log, timing } = p;
     const ps = s.curves[key] ?? [];
@@ -70,7 +76,9 @@ export function parameters(a: Args<'console_parameters'>) {
           ? base <= -90 || lane <= -90
             ? -90
             : base + lane
-          : (latched?.value ?? lane);
+          : span && key.startsWith('sampler.') && Object.hasOwn(windowNames, key.slice(8))
+            ? span[key.slice(8) as Boundary] / sample.rate
+            : (latched?.value ?? lane);
     return {
       key,
       label,
@@ -114,6 +122,7 @@ export function manual(c: Context, a: Op<'parameters'>) {
   const list = new Map(automationParameters(t, s, c.project.tracks).map((p) => [p.key, p]));
   const next: Partial<Track> = {};
   let instr = t.instrument;
+  const boundaries: Partial<SampleWindow> = {};
   const midi = new Map<string, number>();
   const changed: string[] = [];
   for (const { key: input, value } of a.values) {
@@ -135,7 +144,10 @@ export function manual(c: Context, a: Op<'parameters'>) {
     else if (unit === 'midi') midi.set(key, n);
     else if (unit === 'sampler') {
       const patch = instr.sampler;
-      if (name === 'pad') {
+      if (Object.hasOwn(windowNames, name)) {
+        check(patch.mode === 'keys', 'Sample window controls require Chromatic mode.');
+        boundaries[name as Boundary] = Math.round(n * instr.sample.rate);
+      } else if (name === 'pad') {
         check(!!patch.slices[+pad - 1], 'Choose a mapped pad.');
         instr = {
           ...instr,
@@ -148,6 +160,17 @@ export function manual(c: Context, a: Op<'parameters'>) {
       }
     } else s = { ...s, [key]: v };
     changed.push(p.label + ' ' + parameterLabel(p, n));
+  }
+  if (Object.keys(boundaries).length) {
+    const p = instr.sampler,
+      start = boundaries.start ?? p.start,
+      end = boundaries.end ?? p.end;
+    check(end > start, 'Sample end must be after its start.');
+    const v = sampleRange(p, start, end);
+    const loopIn = boundaries.loopIn ?? v.loopIn,
+      loopOut = boundaries.loopOut ?? v.loopOut;
+    check(loopIn >= start && loopOut <= end && loopOut > loopIn, 'Set the loop inside the sample window.');
+    instr = { ...instr, sampler: { ...v, loopIn, loopOut } };
   }
   if (instr !== t.instrument) next.instrument = instr;
   if (midi.size) next.midiDevices = deviceValues(c, { ...t, ...next }, midi);

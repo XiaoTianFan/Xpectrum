@@ -86,7 +86,7 @@ export class Sampler {
     this.lanes.length = 0;
     for (const { id, key } of samplerParameters)
       if (curves[id]?.length) this.lanes.push({ key, points: curves[id], cursor: new LaneCursor(curves[id]) });
-    this.controls.configure(sampler, curves);
+    this.controls.configure(sampler, curves, sample);
     this.ticking = this.controls.tick || !!this.lanes.length;
     this.motion.configure(this.patch, this.lanes);
     if (!changed && this.ticking && Number.isFinite(this.until)) this.automate(this.until);

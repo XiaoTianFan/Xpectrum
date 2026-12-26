@@ -17,6 +17,7 @@ import {
   padPitch,
   type SamplerPatch,
 } from './sampler';
+import { windowAt, type SampleWindow } from './samplerWindow';
 import { Sampler } from './samplerEngine';
 import { makeSample } from './sampleData';
 import { spliceItems } from './arrayEdit';
@@ -686,4 +687,46 @@ test('filter switching and pad gain changes are smooth, channel independent and 
   assert.ok(Math.abs(l[2520]) > 0.79);
   assert.ok(Math.abs(l[3000]) < 0.03);
   for (let i = 1; i < l.length; i++) assert.ok(Math.abs(l[i] - l[i - 1]) < 0.04, i + ' ' + l[i]);
+});
+
+test('sample start, end and loop markers hold at note-on with sample accurate jumps, velocity and reverse', () => {
+  const p = instrument({ trigger: 'once' }, [note(60, 0.001), { ...note(60, 0.001), start: 0.1 }]);
+  const curves = {
+    'sampler.start': [startAt(0, 0.01), startAt(5, 0.06)],
+    'sampler.end': [startAt(0, 0.02), startAt(5, 0.09)],
+    'sampler.reverse': [startAt(0, 0), startAt(5, 1)],
+  };
+  const [l, r] = render(p, 7200, 0, 111, curves);
+  assert.deepEqual(Float32Array.from(l.slice(0, 480)), source.planes[0].slice(480, 960));
+  assert.equal(rms(l.slice(480, n)), 0);
+  assert.deepEqual(Float32Array.from(r.slice(n, n + 1440)), source.planes[1].slice(2880, 4320).reverse());
+  assert.deepEqual(render(p, 450, 4937, 33, curves)[0], l.slice(4937, 5387));
+  assert.ok(Math.abs(instrumentEnd(p, curves) - 0.13) < 1e-9);
+  const loop = instrument({ trigger: 'gate', loop: 'forward', crossfade: 0 });
+  const cycle = {
+    'sampler.loopIn': [startAt(0, 0.025), startAt(100, 0.03)],
+    'sampler.loopOut': [startAt(0, 0.05), startAt(100, 0.095)],
+  };
+  const [out] = render(loop, 4600, 0, 107, cycle);
+  assert.deepEqual(out.slice(1200, 2400), out.slice(2400, 3600));
+  assert.deepEqual(render(loop, 300, 3187, 87, cycle)[0], out.slice(3187, 3487));
+});
+test('sample automation uses source rate and bounds crossed or out-of-source markers', () => {
+  const sr = 44100;
+  const s = makeSample('A', sr, [sine(510, 0.1, sr)]);
+  const p = instrument({ ...samplerPreset('clean', s), trigger: 'once' }, [note(60, 0.001)], s);
+  const read = (start: number, end: number, loopIn: number, loopOut: number) => ({
+    'sampler.start': [startAt(0, start)],
+    'sampler.end': [startAt(0, end)],
+    'sampler.loopIn': [startAt(0, loopIn)],
+    'sampler.loopOut': [startAt(0, loopOut)],
+  });
+  const v = read(0.02, 0.05, 0.03, 0.04);
+  const actual = windowAt(p.sampler, s, v, 0, {} as SampleWindow);
+  assert.deepEqual(actual, { start: 882, end: 2205, loopIn: 1323, loopOut: 1764 });
+  assert.deepEqual(render(p, 3600, 0, 128, v), render({ ...p, sampler: { ...p.sampler, ...actual } }, 3600));
+  const crossed = read(1, 0.05, 2, 0.01);
+  const cut = windowAt(p.sampler, s, crossed, 0, {} as SampleWindow);
+  assert.deepEqual(cut, { start: 4409, end: 4410, loopIn: 4409, loopOut: 4410 });
+  assert.ok(render(p, 32, 0, 12, crossed)[0].every(Number.isFinite));
 });

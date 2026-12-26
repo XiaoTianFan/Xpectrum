@@ -29,6 +29,8 @@ import { transport, useTransport, stopConsole, toggleConsole, seek } from '../..
 import { type SampleAnalysis } from '../../lib/console/sampleAnalysis';
 import { sampleJob } from '../../lib/console/sampleJobs';
 import { triggerKeys, loopKeys } from '../../lib/console/samplerLanes';
+import { useShallow } from 'zustand/react/shallow';
+import { movesWindow, windowAt, type SampleWindow } from '../../lib/console/samplerWindow';
 import { useLaneReading } from './laneReadout';
 import { Choice, Numeric } from './PatternFields';
 import { Dialog } from './Controls';
@@ -119,6 +121,10 @@ function SampleEdit({ track, close }: EditorProps) {
   const [selected, choose] = useState(0);
   const preview = useRef<ReturnType<typeof setTimeout>>(undefined);
   const { curves } = track.mix;
+  const motion = movesWindow(p, curves);
+  const span = useTransport(
+    useShallow((t) => (motion ? windowAt(p, s, curves, t.seconds, {} as SampleWindow) : p)),
+  );
   const trigger = triggerKeys[useLaneReading(curves['sampler.trigger'], triggerKeys.indexOf(p.trigger))];
   const looping = loopKeys[useLaneReading(curves['sampler.loop'], loopKeys.indexOf(p.loop))];
   const reverse = !!useLaneReading(curves['sampler.reverse'], +p.reverse);
@@ -178,7 +184,9 @@ function SampleEdit({ track, close }: EditorProps) {
     return (
       <Numeric
         label={label + ' (s)'}
-        value={p[k] / s.rate}
+        lane={sliced ? undefined : 'sampler.' + k}
+        automated={!sliced && !!curves['sampler.' + k]?.length}
+        value={span[k] / s.rate}
         step={1 / s.rate}
         min={lower / s.rate}
         max={upper / s.rate}
@@ -280,6 +288,9 @@ function SampleEdit({ track, close }: EditorProps) {
           snap={snap}
           setSnap={setSnap}
           proposed={tools.preview}
+          span={span}
+          looping={!sliced && loop}
+          reverse={reverse}
         />
         {error && <p role="alert">{error}</p>}
         <div className="sample-fields sample-range">

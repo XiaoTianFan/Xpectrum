@@ -1,3 +1,5 @@
+import { movesWindow, windowAt, type SampleWindow } from './samplerWindow';
+import type { SampleSource } from './sampler';
 import type { InstrumentCurves } from './instrument';
 import type { Point } from './model';
 import { LaneCursor } from './lanePlayback';
@@ -23,6 +25,17 @@ type Pad = Partial<Record<'tune' | 'correction' | 'reverse' | 'group' | 'length'
 // them must recover the original hit, not reinterpret it at the cursor.
 export class SamplerLanes {
   private trigger?: Point[];
+  private window?: InstrumentCurves;
+  private sample?: SampleSource;
+  private span = {} as SampleWindow;
+  private position = NaN;
+  private boundaries(time: number) {
+    if (time !== this.position) {
+      this.position = time;
+      windowAt(this.base, this.sample, this.window, time, this.span);
+    }
+    return this.span;
+  }
   private reverse?: Point[];
   private loop?: Point[];
   private root?: Point[];
@@ -40,7 +53,10 @@ export class SamplerLanes {
     return !!this.trigger?.length;
   }
 
-  configure(p: SamplerPatch, curves: InstrumentCurves) {
+  configure(p: SamplerPatch, curves: InstrumentCurves, source: SampleSource) {
+    this.sample = source;
+    this.window = movesWindow(p, curves) ? curves : undefined;
+    this.position = NaN;
     this.base = p;
     this.trigger = curves['sampler.trigger'];
     this.reverse = curves['sampler.reverse'];
@@ -73,6 +89,7 @@ export class SamplerLanes {
           pad[field] = curves[key];
       }
     this.active = !!(
+      this.window ||
       this.pads ||
       this.trigger?.length ||
       this.loop?.length ||
@@ -105,6 +122,7 @@ export class SamplerLanes {
   patchAt(p: SamplerPatch, time: number) {
     if (!this.active) return p;
     const v = Object.assign(this.values, p);
+    if (this.window) Object.assign(v, this.boundaries(time));
     v.trigger = this.triggerAt(time);
     if (this.loop?.length) v.loop = loopKeys[toggleAt(this.loop, time, 0)];
     return v;
@@ -112,6 +130,11 @@ export class SamplerLanes {
   zoneAt(zone: Zone, time: number) {
     if (!this.active) return zone;
     const z = Object.assign(this.scratch, zone);
+    if (this.window) {
+      const w = this.boundaries(time);
+      z.start = w.start;
+      z.end = w.end;
+    }
     const pad = this.pads?.[z.index];
     const r = z.region;
     const reverse = this.reverse?.length ? !!toggleAt(this.reverse, time, 0) : this.base.reverse;

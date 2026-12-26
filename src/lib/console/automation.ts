@@ -54,7 +54,11 @@ export function automationParameters(
   if (track.instrument && strip === track.mix) list.push(...midiParameters(track.midiDevices, strip));
   if (track.instrument?.sampler && strip === track.mix) {
     list.push(
-      ...samplerCatalog(track.instrument.sampler, [...Object.keys(strip.curves), ...Object.keys(strip.bypassed ?? {})]),
+      ...samplerCatalog(
+        track.instrument.sampler,
+        [...Object.keys(strip.curves), ...Object.keys(strip.bypassed ?? {})],
+        track.instrument.sample,
+      ),
     );
     return list;
   }
@@ -114,6 +118,7 @@ export function parameterAt(p: AutomationParameter, fraction: number) {
   return clamp(Number((Math.round(value / p.step) * p.step).toFixed(6)), p.min, p.max);
 }
 export function parameterLabel(p: AutomationParameter, value: number) {
+  if (p.unit === 's') return Number(value.toFixed(5)) + ' s';
   if (p.choices) return p.choices[Math.round(value)] ?? String(value);
   if (p.toggle) return value >= 0.5 ? 'On' : 'Off';
   if (p.unit === 'dB' && value <= -90) return '−∞ dB';

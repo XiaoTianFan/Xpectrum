@@ -80,7 +80,9 @@ const BackgroundCurve = memo(
     a.view === b.view &&
     a.color === b.color &&
     a.index === b.index &&
-    a.parameter.key === b.parameter.key,
+    a.parameter.key === b.parameter.key &&
+    a.parameter.min === b.parameter.min &&
+    a.parameter.max === b.parameter.max,
 );
 
 // Only a send destination's name affects another track's list. Moving a
@@ -114,6 +116,7 @@ function useParameters(track: Track) {
       track.midiDevices,
       track.instrument?.patch,
       track.instrument?.sampler,
+      track.instrument?.sample,
       strip === track.mix,
       strip.fx,
       strip.invert,

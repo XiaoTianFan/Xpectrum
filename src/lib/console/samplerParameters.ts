@@ -1,3 +1,5 @@
+import { boundaries, windowNames } from './samplerWindow';
+import { maxSampleSeconds, type SampleSource } from './sampler';
 import type { AutomationParameter } from './automation';
 import { noteName } from './instrument';
 import { samplerParameters, filters, loops, triggers, sliceAt, sliceLimit, type SamplerPatch } from './sampler';
@@ -27,6 +29,7 @@ const pad = {
 const settings = Object.keys(extra) as (keyof typeof extra)[];
 const padSettings = Object.keys(pad) as (keyof typeof pad)[];
 const ranges = new Map<string, Pick<AutomationParameter, 'min' | 'max' | 'discrete' | 'toggle' | 'choices'>>();
+for (const b of boundaries) ranges.set('sampler.' + b, { min: 0, max: maxSampleSeconds });
 for (const p of samplerParameters) ranges.set(p.id, p);
 for (const k of settings) ranges.set('sampler.' + k, extra[k]);
 for (let i = 0; i < sliceLimit; i++) for (const k of padSettings) ranges.set(padControl(i, k), pad[k]);
@@ -78,12 +81,31 @@ export function sampleParameters(p: SamplerPatch, existing?: Set<string>) {
   return list;
 }
 const knownKeys = new WeakMap<AutomationParameter[], Set<string>>();
-export function samplerCatalog(p: SamplerPatch, keys: string[]) {
+export function samplerCatalog(p: SamplerPatch, keys: string[], source: SampleSource) {
   const list = sampleParameters(p);
   // A fully mapped instrument can expose hundreds of controls. Scan the
   // lane names once when checking for automation on currently hidden pads.
   let visible = knownKeys.get(list);
   if (!visible) knownKeys.set(list, (visible = new Set(list.map((x) => x.key))));
   const extra = keys.filter((k) => k.startsWith('sampler.') && !visible.has(k));
-  return extra.length ? sampleParameters(p, new Set(extra)) : list;
+  const hidden = extra.filter((k) => !Object.hasOwn(windowNames, k.slice(8)));
+  const base = hidden.length ? sampleParameters(p, new Set(hidden)) : list;
+  if (!source) return base;
+  const window: AutomationParameter[] = [];
+  for (const k of boundaries) {
+    const key = 'sampler.' + k;
+    if (p.mode !== 'keys' && !extra.includes(key)) continue;
+    window.push({
+      key,
+      label: windowNames[k],
+      group: 'Sample window' + (p.mode === 'keys' ? '' : ' (inactive)'),
+      timing: 'note',
+      unit: 's',
+      min: 0,
+      max: source.frames / source.rate,
+      step: 1 / source.rate,
+      value: p[k] / source.rate,
+    });
+  }
+  return window.length ? base.concat(window) : base;
 }

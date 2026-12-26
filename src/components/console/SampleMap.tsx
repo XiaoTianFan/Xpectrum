@@ -1,3 +1,4 @@
+import type { SampleWindow } from '../../lib/console/samplerWindow';
 import { tapAfterDrag } from './Controls';
 import { useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import { Maximize, Minus, Plus, Scissors, Trash2, ZoomIn, Hand } from 'lucide-react';
@@ -31,6 +32,9 @@ export function SampleMap({
   snap,
   setSnap,
   proposed,
+  looping,
+  reverse,
+  span,
 }: {
   track: Track;
   index: number;
@@ -39,12 +43,16 @@ export function SampleMap({
   snap: boolean;
   setSnap: (snap: boolean) => void;
   proposed: number[];
+  looping: boolean;
+  reverse: boolean;
+  span: SampleWindow;
   key?: string;
 }) {
   const { sampler: p, sample: s } = track.instrument;
   const pcm = useMemo(() => PcmAudio.fromChannels(s.planes, s.rate), [s]);
-  const sliced = p.mode !== 'keys',
-    looping = p.loop !== 'off' && p.trigger === 'gate' && !sliced;
+  const sliced = p.mode !== 'keys';
+  const automated = (key: Marker) => !sliced && typeof key === 'string' && !!track.mix.curves['sampler.' + key]?.length;
+  const trimMotion = automated('start') || automated('end');
   const [tool, pick] = useState<'edit' | 'pan' | 'cut'>('edit');
   const [view, setView] = useState<View>({ left: 0, length: s.frames });
   const { left, length } = view,
@@ -93,8 +101,8 @@ export function SampleMap({
     place(left + at * length, at, length / factor);
   }
   function focus() {
-    const start = sliced ? chosen : p.start,
-      stop = sliced ? after : p.end;
+    const start = sliced ? chosen : span.start,
+      stop = sliced ? after : span.end;
     place((start + stop) / 2, 0.5, (stop - start) * 1.14);
   }
   useEffect(() => {
@@ -120,6 +128,7 @@ export function SampleMap({
     select(i + 1);
   }
   function moveMarker(key: Marker, at: number) {
+    if (automated(key)) return;
     if (typeof key === 'number') {
       const lower = p.slices[key - 1].frame + 1;
       const slices = p.slices.slice();
@@ -194,7 +203,7 @@ export function SampleMap({
     d.moved = true;
     if (d.pan) place(d.view.left - delta, 0, d.view.length);
     else if (d.marker !== undefined) moveMarker(d.marker, Math.round(d.at + delta));
-    else if (!sliced) {
+    else if (!sliced && !trimMotion) {
       const a = frame(d.at, 0, s.frames - 1),
         b = frame(d.at + delta, 0, s.frames);
       if (a !== b) editSample(track, sampleRange(d.origin, Math.min(a, b), Math.max(a, b)), 'sample trim');
@@ -207,7 +216,7 @@ export function SampleMap({
     finishChange();
     if (!d || d.moved || d.pinch || d.pan || d.marker !== undefined || e.type !== 'pointerup') return;
     const at = d.at;
-    if (at < p.start || at >= p.end) return;
+    if (at < span.start || at >= span.end) return;
     if (sliced && (tool === 'cut' || e.ctrlKey || e.metaKey)) cut(at);
     else {
       const i = sliced ? p.slices.reduce((k, c, j) => (c.frame <= at ? j : k), 0) : 0;
@@ -237,6 +246,8 @@ export function SampleMap({
           onBlur={finishChange}
           className={'sample-flag ' + kind + (pos(f) > 0.94 ? ' flip' : '')}
           data-marker={key}
+          data-lane-key={typeof key === 'string' && !sliced ? 'sampler.' + key : undefined}
+          aria-disabled={automated(key)}
           style={{ left: x(f) }}
         >
           <span>{label}</span>
@@ -339,14 +350,14 @@ export function SampleMap({
           <svg className="sample-heads" viewBox="0 0 4096 100" aria-hidden preserveAspectRatio="none">
             <path ref={markers} vectorEffect="non-scaling-stroke" />
           </svg>
-          <div className="sample-span" style={{ left: 0, right: 100 - 100 * pos(p.start) + '%' }} />
-          <div className="sample-span" style={{ left: x(Math.min(end, Math.max(left, p.end))), right: 0 }} />
+          <div className="sample-span" style={{ left: 0, right: 100 - 100 * pos(span.start) + '%' }} />
+          <div className="sample-span" style={{ left: x(Math.min(end, Math.max(left, span.end))), right: 0 }} />
           {(sliced || looping) && (
             <div
               className={sliced ? 'sample-pad-highlight' : 'sample-loop-highlight'}
               style={{
-                left: pos(sliced ? chosen : p.loopIn) * 100 + '%',
-                right: 100 - 100 * pos(sliced ? after : p.loopOut) + '%',
+                left: pos(sliced ? chosen : span.loopIn) * 100 + '%',
+                right: 100 - 100 * pos(sliced ? after : span.loopOut) + '%',
               }}
             />
           )}
@@ -362,22 +373,23 @@ export function SampleMap({
             fadeIn={0}
             fadeOut={0}
           />
-          {flag('start', p.start, 'In', 'in')}
-          {flag('end', p.end, 'Out', 'out')}
+          {flag('start', span.start, 'In', 'in')}
+          {flag('end', span.end, 'Out', 'out')}
           {looping && (
             <>
-              {flag('loopIn', p.loopIn, 'Loop', 'loop')}
-              {flag('loopOut', p.loopOut, 'End', 'loop')}
+              {flag('loopIn', span.loopIn, 'Loop', 'loop')}
+              {flag('loopOut', span.loopOut, 'End', 'loop')}
               {!!p.crossfade && (
                 <div
                   className="sample-cross"
                   style={{
                     left: x(
-                      p.reverse
-                        ? p.loopIn
-                        : p.loopOut - Math.min(s.rate * p.crossfade * 0.001, (p.loopOut - p.loopIn) / 2),
+                      reverse
+                        ? span.loopIn
+                        : span.loopOut - Math.min(s.rate * p.crossfade * 0.001, (span.loopOut - span.loopIn) / 2),
                     ),
-                    width: (100 * Math.min(s.rate * p.crossfade * 0.001, (p.loopOut - p.loopIn) / 2)) / length + '%',
+                    width:
+                      (100 * Math.min(s.rate * p.crossfade * 0.001, (span.loopOut - span.loopIn) / 2)) / length + '%',
                   }}
                 />
               )}
@@ -415,11 +427,13 @@ export function SampleMap({
             : proposed.length
               ? 'Dashed lines preview new cuts. Choose Create to map them to pads.'
               : 'Tap a region to hear it. Drag the numbered markers or use Split to add one.'
-          : 'Drag to trim. Tap to audition. Pinch or scroll to zoom.'}
+          : trimMotion
+            ? 'Automated trim follows the next note. Hold a marker to edit its lane.'
+            : 'Drag to trim. Tap to audition. Pinch or scroll to zoom.'}
         <button
           onTouchStart={tapAfterDrag}
           onClick={() => editSample(track, sampleRange(p, 0, s.frames), undefined, 'Restore sample range')}
-          disabled={!p.start && p.end === s.frames}
+          disabled={trimMotion || (!p.start && p.end === s.frames)}
         >
           Reset trim
         </button>

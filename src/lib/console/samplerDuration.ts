@@ -29,6 +29,8 @@ export function samplerDurationChanged(p: SamplerPatch, a: InstrumentCurves = {}
   if (a === b) return false;
   if (p.trigger === 'gate' && !a['sampler.trigger']?.length && !b['sampler.trigger']?.length)
     return a['sampler.release'] !== b['sampler.release'];
+  if (p.mode === 'keys' && (a['sampler.start'] !== b['sampler.start'] || a['sampler.end'] !== b['sampler.end']))
+    return true;
   for (const key of durationKeys) if (a[key] !== b[key]) return true;
   if (p.mode === 'keys') return false;
   for (const k in a)
@@ -82,7 +84,7 @@ export function samplerEnd(state: InstrumentState, curves: InstrumentCurves | un
   if (known?.source === s && sameLayout(known.patch, p) && !samplerDurationChanged(p, known.curves, curves))
     return known.end;
   const lanes = new SamplerLanes();
-  lanes.configure(p, curves ?? {});
+  lanes.configure(p, curves ?? {}, s);
   const perNote = lanes.active;
   let end = last;
   const bound = (key: SamplerKey, maximum = false) => extreme(curves?.['sampler.' + key], p[key], maximum);
