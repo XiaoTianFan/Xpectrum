@@ -428,6 +428,7 @@ test('every published control round-trips through manual and automated writes ac
       assert.equal(x?.automation, 'active', c.key);
     }
   }
+  assert.ok(checked.has('midi.sequence.transpose'), 'Sparks percussion leaves sequencer transposition available');
   t.diagnostic('Unique parameter keys checked ' + checked.size);
   assert.ok(checked.size > 130);
   const v = await call('console_export', { format: 'xpectrum', previewId });
@@ -790,7 +791,7 @@ test('native device review follows its track and survives orientation changes wi
       add('keys'),
       add('kit', 'sampler'),
       { op: 'device', track: '@keys', device: 'sequence', preset: 'kit' },
-      { op: 'device', track: '@keys', device: 'sparks', sparks: { seed: 123 } },
+      { op: 'device', track: '@keys', device: 'sparks', sparks: { seed: 123, part: 'percussion' } },
       { op: 'device', track: '@keys', device: 'progression', count: 4 },
     ),
   );
@@ -805,6 +806,21 @@ test('native device review follows its track and survives orientation changes wi
       await w.waitFor({ timeout: 5000 });
       assert.equal(await w.getAttribute('data-lane-track'), track);
       assert.equal(await page.locator('dialog.studio-dialog[open]').count(), 1);
+      // A visible control should never open a missing or unrelated lane,
+      // including when percussion and a pitched sequencer share a track.
+      const tagged = await w
+        .locator('[data-lane-key]')
+        .evaluateAll((nodes) =>
+          nodes.flatMap((el) => [el.dataset.laneKey, ...(el.dataset.otherKeys?.split(' ') ?? [])]).filter(Boolean),
+        );
+      const data = await call('console_parameters', { track, limit: 2048 });
+      const keys = new Set(data.controls.map((p) => p.key));
+      assert.deepEqual(
+        tagged.filter((k) => !keys.has(k)),
+        [],
+        panel,
+      );
+      if (panel === 'sequence') assert.ok(tagged.includes('midi.sequence.transpose'));
     } else await page.locator('dialog.studio-dialog[open]').waitFor({ state: 'hidden' });
   }
   await call('console_view', { track: first, pane: 'inserts', layout: 'both' });

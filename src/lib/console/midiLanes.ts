@@ -87,12 +87,16 @@ const melodySpecs: Record<string, Spec> = {
   fill: variation('Fill', 30),
   feel: { ...control('Timing feel', 0, 100, '%'), initial: 70 },
 };
-for (const name of ['contour', 'span', 'motif', 'pull']) melodySpecs[name].parts = ['melody'];
-for (const name of ['root', 'scale', 'transpose']) melodySpecs[name].parts = ['melody', 'bass'];
-for (const name of ['bassStyle', 'passing', 'leaps']) melodySpecs[name].parts = ['bass'];
-for (const name of ['anchor', 'cymbal', 'ghosts', 'fill', 'feel', 'drumStyle'])
-  melodySpecs[name].parts = ['percussion'];
-melodySpecs.syncopation.parts = ['bass', 'percussion'];
+// Some clock controls are shared with the step sequencer. Role filters
+// belong to Sparks alone, even when both generators are on one track.
+function forRoles(names: string[], ...parts: Spec['parts']) {
+  for (const name of names) melodySpecs[name] = { ...melodySpecs[name], parts };
+}
+forRoles(['contour', 'span', 'motif', 'pull'], 'melody');
+forRoles(['root', 'scale', 'transpose'], 'melody', 'bass');
+forRoles(['bassStyle', 'passing', 'leaps'], 'bass');
+forRoles(['anchor', 'cymbal', 'ghosts', 'fill', 'feel', 'drumStyle'], 'percussion');
+forRoles(['syncopation'], 'bass', 'percussion');
 const params: Record<MidiUnit, Record<string, Spec>> = {
   input: { recorded: { ...power, label: 'Play recorded MIDI', timing: 'note' } },
   sequence: { ...common, mode: choose('Order', orderTitles), variation: variation('Variation', 60) },

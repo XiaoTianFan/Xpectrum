@@ -207,6 +207,22 @@ test('automating recorded MIDI alone retains stable arrays across subscriptions,
   assert.equal(notes(lane(gated, 'midi.recorded', [0, 0], [1, 1])).length, 2900);
 });
 
+test('a percussion role in Sparks never disables or retunes an independent step sequencer', () => {
+  const key = 'midi.sequence.transpose';
+  const p = project({ recorded: false, sequence, melody: { ...melodyDefault, part: 'percussion' } });
+  const t = p.tracks[0];
+  const controls = automationParameters(t, t.mix);
+  assert.equal(controls.find((c) => c.key === key)?.group, 'Step sequencer');
+  assert.ok(!controls.some((c) => c.key === 'midi.melody.transpose'));
+  const q = lane(p, key, [0, 0], [0.125, 2]);
+  assert.equal(automationParameters(q.tracks[0], q.tracks[0].mix).find((c) => c.key === key)?.group, 'Step sequencer');
+  assert.deepEqual(
+    notes(q).map((n) => n.pitch),
+    [51, 55, 58, 60],
+  );
+  assert.equal(midiLatch(q.tracks[0], key, 120, 0.125).value, 2);
+});
+
 test('readouts and agents see the last swung step, while values are sampled before swing', () => {
   let p = project({ recorded: false, sequence: { ...sequence, swing: 75 } });
   const key = 'midi.sequence.transpose';
