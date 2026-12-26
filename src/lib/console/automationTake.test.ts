@@ -476,3 +476,84 @@ test('the live overview preserves every column extreme, even after zoom, retraci
   assert.ok(s.limited);
   assert.deepEqual(trace.plot(0, 240, 5), original);
 });
+
+test('shared clock, pending snapshots, linked ownership, loop carry and one history entry', () => {
+  const { master, bus, project, library } = setup();
+  const state: AutomationSession & { project: Project; library: Library } = {
+    project,
+    library,
+    rolling: false,
+    writing: {},
+    modes: {},
+  };
+  let edits = 0,
+    reads = 0,
+    updates = 0;
+  let position = at(1, 0, 1, 5);
+  const rec = new AutomationRecorder(
+    () => state,
+    (next) => {
+      updates++;
+      Object.assign(state, next);
+    },
+    (next, result) => {
+      if (result !== state.project) edits++;
+      Object.assign(state, next, { project: result });
+    },
+  );
+  rec.setModes(
+    new Map([
+      [bus.id, 'touch'],
+      [master.id, 'touch'],
+    ]),
+  );
+  rec.begin(() => {
+    reads++;
+    return position;
+  });
+  const before = { reads, updates };
+  const held = Symbol();
+  position = at(2, 0, 1, 5);
+  const moves = new Map([
+    [bus.id, { gain: -6 }],
+    [master.id, { gain: -12 }],
+  ]);
+  const start = rec.perform(moves, held);
+  assert.equal(start.time, 2);
+  assert.equal(reads, before.reads + 1);
+  assert.equal(updates, before.updates + 1);
+  const monitor = state.monitor;
+  position = at(3, 0, 1, 5);
+  const justBus = rec.snapshot(bus.id);
+  assert.equal(justBus.project.tracks.at(-1), master);
+  const points = justBus.project.tracks[0].mix.curves.gain;
+  assert.equal(read(points, 2.4), -6);
+  assert.equal(read(points, 3.2), 0);
+  assert.equal(rec.snapshot().project.tracks.at(-1).mix.curves.gain[1].time, 2);
+  assert.equal(state.monitor, monitor);
+  assert.equal(state.project, project);
+  assert.equal(rec.owner(bus.id, 'gain'), held);
+  position = at(1.5, 1, 1, 5);
+  const loop = rec.snapshot();
+  assert.equal(loop.position.playbackId, start.playbackId);
+  assert.equal(read(loop.project.tracks[0].mix.curves.gain, 1.4), -6);
+  assert.equal(read(loop.project.tracks[0].mix.curves.gain, 3.2), -6);
+  const local = Symbol();
+  rec.input(bus.id, { gain: -16 }, local);
+  assert.equal(rec.owner(master.id, 'gain'), undefined);
+  assert.equal(rec.owner(bus.id, 'gain'), local);
+  rec.release(held);
+  assert.deepEqual(state.writing, { [bus.id]: ['gain'] });
+  position = at(1.9, 1, 1, 5);
+  rec.release(local);
+  rec.perform(moves, held);
+  position = at(2.2, 1, 1, 5);
+  rec.mode(master.id, 'read');
+  assert.deepEqual(state.writing, {});
+  assert.equal(edits, 0);
+  rec.finish();
+  assert.equal(edits, 1);
+  assert.equal(read(points, 3.2), 0);
+  assert.equal(rec.position(), undefined);
+  assert.ok(!state.monitor);
+});

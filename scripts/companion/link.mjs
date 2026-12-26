@@ -162,6 +162,8 @@ export function makeLink({ origin, notify }) {
         return;
       }
       if (action === 'ready') {
+        if (typeof body.apiVersion === 'string' && /^\d+\.\d+\.\d+$/.test(body.apiVersion))
+          session.info.apiVersion = body.apiVersion;
         session.info.available = body.available;
         session.info.restricted = body.restricted;
         session.ready = true;

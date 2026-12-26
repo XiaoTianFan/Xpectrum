@@ -22,7 +22,8 @@ import { yieldToBrowser } from '../../lib/dsp/yield';
 import { add, channel, clip, cut, region, stretch, video } from './arrangement';
 import { patch, replaceInstrument, configureSample } from './instruments';
 import { manual, automate } from './parameters';
-import { device } from './devices';
+import { device, phrase } from './devices';
+import { ride } from './ride';
 import { notes } from './notes';
 import type { Operation } from './schema';
 
@@ -47,9 +48,23 @@ function perform(c: Context, a: Operation, job: Job) {
       const markers = c.project.markers;
       if (a.remove) {
         const m = markers.find((m) => m.id === a.remove);
-        check(m && !a.name && a.time === undefined, 'Specify the existing marker to remove.');
+        check(m && !a.id && !a.name && a.time === undefined, 'Specify the existing marker to remove.');
         c.project = { ...c.project, markers: markers.filter((x) => x !== m) };
         return { summary: 'Remove marker · ' + m.name };
+      }
+      if (a.id) {
+        const prior = markers.find((m) => m.id === a.id);
+        check(prior && (a.name || a.time !== undefined), 'Specify an existing marker and a new name or time.');
+        const marker = { ...prior, name: a.name ?? prior.name, time: a.time ?? prior.time };
+        c.project = {
+          ...c.project,
+          markers: markers.map((m) => (m === prior ? marker : m)).sort((a, b) => a.time - b.time),
+        };
+        return {
+          id: marker.id,
+          cueAt: marker.time,
+          summary: 'Update marker · ' + marker.name + ' · ' + marker.time + ' s',
+        };
       }
       check(a.time !== undefined && markers.length < 10000, 'Specify a time. Maximum 10,000 markers.');
       const marker = { id: crypto.randomUUID(), time: a.time, name: a.name ?? 'Marker ' + (markers.length + 1) };
@@ -66,9 +81,17 @@ function perform(c: Context, a: Operation, job: Job) {
       return { track: t.id, summary: 'Remove ' + t.kind + ' · ' + t.name };
     }
     case 'move': {
-      const t = findTrack(c, a.track),
-        near = findTrack(c, a.near);
-      check(t !== near, 'Choose a different neighboring track.');
+      const lane = (ref: number | string) => {
+        if (typeof ref === 'string') return findTrack(c, ref);
+        check(
+          c.project.videos?.some((v) => v.source === ref),
+          'Missing video lane.',
+        );
+        return { id: ref, name: 'Picture ' + ref };
+      };
+      const t = lane(a.track),
+        near = lane(a.near);
+      check(t.id !== near.id, 'Choose a different neighboring track.');
       c.project = moveLane(c.project, t.id, near.id, a.after);
       return { track: t.id, summary: 'Move ' + t.name + (a.after ? ' after ' : ' before ') + near.name };
     }
@@ -94,6 +117,10 @@ function perform(c: Context, a: Operation, job: Job) {
       return manual(c, a);
     case 'automation':
       return automate(c, a);
+    case 'ride':
+      return ride(c, a);
+    case 'phrase':
+      return phrase(c, a);
     case 'device':
       return device(c, a);
     case 'notes':

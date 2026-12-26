@@ -1,38 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { distribution, wav } from './agent-fixtures.mjs';
+import { workspace, wav } from './agent-fixtures.mjs';
 
-async function workspace(t) {
-  const { browser, requests, url } = await distribution(t);
-  const page = await browser.newPage({ viewport: { width: 1160, height: 860 } });
-  const errors = [];
-  page.on('pageerror', (e) => errors.push(e.message));
-  await page.goto(url + '/agent/');
-  assert.equal((await page.evaluate(() => xpectrum.ready)).offline, true);
-  await page.context().setOffline(true);
-  requests.length = 0;
-  const call = (name, params = {}) => page.evaluate(([name, args]) => xpectrum.call(name, args), [name, params]);
-  const fail = async (name, args, code = 'INVALID_ARGUMENT') => {
-    const error = await page.evaluate(
-      async ([name, args]) => {
-        try {
-          await xpectrum.call(name, args);
-          return null;
-        } catch (e) {
-          return { code: e.code, message: e.message };
-        }
-      },
-      [name, args],
-    );
-    assert.equal(error?.code, code, JSON.stringify(error));
-  };
-  const file = async () => call('open', { files: [{ name: 'test.wav', base64: wav().toString('base64') }] });
-  const ok = () => {
-    assert.deepEqual(errors, []);
-    assert.deepEqual(requests, []);
-  };
-  return { page, call, fail, file, ok };
-}
 const edit = (operations, extra = {}) => ({ operations, ...extra });
 const apply = (...ops) => edit(ops, { mode: 'apply' });
 const add = (alias = 's', instrument = 'synth') => ({ op: 'add', kind: 'instrument', instrument, alias });
@@ -1122,3 +1091,155 @@ test('local Console tools · mode selection, live adjustment, protection of an u
   assert.equal((await call('console_parameters', { track: '#1', key: 'pan' })).total, 2);
   ok();
 });
+
+test('timed rides cover all device families and the full 64-pad map through archive and reopen', async (t) => {
+  const { call, page, ok } = await workspace(t);
+  const rig = await call(
+    'console_edit',
+    edit([
+      ...deviceRig(),
+      { op: 'sample', track: '@pads', mode: 'slices', slice: { method: 'equal', count: 64, snap: false } },
+    ]),
+  );
+  const checked = new Set();
+  const expected = new Map();
+  const operations = [];
+  for (const alias of ['synth', 'bass', 'kit', 'pads', 'room']) {
+    const track = rig.aliases[alias];
+    const { controls, total } = await call('console_parameters', { track, previewId: rig.previewId, limit: 2048 });
+    assert.equal(controls.length, total);
+    const lanes = [];
+    for (const c of controls) {
+      if (checked.has(c.key) || c.min === c.max) continue;
+      checked.add(c.key);
+      const amount = c.type === 'number' ? c.step : 1;
+      const n = c.base + amount <= c.max ? c.base + amount : Math.max(c.min, c.base - amount);
+      assert.ok(Number.isFinite(n) && n !== c.base, JSON.stringify(c));
+      const value = c.type === 'boolean' ? !!n : (c.choices?.[n] ?? n);
+      lanes.push({ key: c.key, points: [{ time: 0.2, value }] });
+    }
+    if (!lanes.length) continue;
+    expected.set(
+      track,
+      lanes.map((l) => l.key),
+    );
+    for (let n = 0; n < lanes.length; n += 128)
+      operations.push({
+        op: 'ride',
+        mode: 'latch',
+        track,
+        range: { start: 0, end: 0.8 },
+        lanes: lanes.slice(n, n + 128),
+      });
+  }
+  const result = await call('console_edit', edit(operations, { previewId: rig.previewId }));
+  assert.equal(
+    result.results.reduce((n, r) => n + r.keys.length, 0),
+    checked.size,
+  );
+  const { resource } = await call('console_export', { format: 'xpectrum', previewId: result.previewId });
+  const { done, base64 } = await call('read', { id: resource.id, length: 3 * 1024 * 1024 });
+  assert.ok(done);
+  await page.reload();
+  await page.evaluate(() => xpectrum.ready);
+  await call('open', { files: [{ name: 'rides.xpectrum', base64 }] });
+  const mix = await call('console_state');
+  for (const [track, keys] of expected) {
+    const channel = mix.tracks.find((t) => t.id === track);
+    assert.equal(channel.automationMode, 'read');
+    assert.deepEqual(channel.activeLanes.sort(), keys.sort());
+    const { controls } = await call('console_parameters', { track, automatedOnly: true, at: 0.4, limit: 2048 });
+    for (const c of controls) {
+      assert.equal(c.automation, 'active', c.key);
+      assert.ok(c.count >= 2, c.key);
+    }
+  }
+  t.diagnostic(
+    checked.size +
+      ' distinct controls, including ' +
+      [...checked].filter((k) => k.startsWith('sampler.pad.')).length +
+      ' pad controls',
+  );
+  assert.ok(checked.has('sampler.pad.64.pan'));
+  assert.equal([...checked].filter((k) => k.startsWith('sampler.pad.')).length, 64 * 6);
+  assert.ok(checked.size >= 239 + 60 * 6); // baseline with four pads plus the remaining sixty
+  ok();
+});
+
+// Route otherwise identical test signals into opposite ears. A linked
+// move that lands even one sample late on either track breaks the null.
+for (const fallback of [false, true])
+  test(
+    'linked agent faders stay sample-aligned through Touch and return · ' + (fallback ? 'MessagePort' : 'shared queue'),
+    async (t) => {
+      const { page, call, ok } = await workspace(t);
+      if (fallback) {
+        await page.addInitScript(() => Object.defineProperty(window, 'crossOriginIsolated', { value: false }));
+        await page.reload();
+        await page.evaluate(() => xpectrum.ready);
+      }
+      assert.equal(await page.evaluate(() => window.crossOriginIsolated), !fallback);
+      const files = ['Left', 'Right'].map((label, j) => {
+        const data = wav(15, 0, 24000);
+        for (let i = 44 + 2 * j; i < data.length; i += 4) data.writeInt16LE(4096, i);
+        return { name: label + '.wav', base64: data.toString('base64') };
+      });
+      await call('open', { files });
+      await call('console_view', { pane: 'mixer', layout: 'mixer' });
+      await observeMix(
+        page,
+        `
+    class TestStereo extends AudioWorkletProcessor {
+      n=0; error=0; last=-1; stable=0; level=-1; low=1; high=0
+      process([[l,r]]){
+        if(!l||!r)return true
+        for(let i=0;i<l.length;i++){
+          if(!this.n && l[i]<0.1)continue
+          if(this.n++<sampleRate/20)continue
+          this.error=Math.max(this.error,Math.abs(l[i]-r[i]))
+          this.low=Math.min(this.low,l[i],r[i])
+          this.high=Math.max(this.high,l[i],r[i])
+          const v=l[i]*8
+          const level=Math.abs(v-1)<0.001 ? 0 : Math.abs(v-0.25118864)<0.001 ? -12 : Math.abs(v-0.501187)<0.001 ? -6 : 42
+          if(this.level!==level){this.stable=0;this.level=level}
+          if(++this.stable>sampleRate/100 && level!==42 && level!==this.last){
+            this.last=level
+            this.port.postMessage({level,n:this.n,error:this.error,low:this.low,high:this.high})
+          }
+        }
+        return true
+      }
+    }
+  `,
+      );
+      const act = (action, args = {}) => call('console_transport', { action, ...args });
+      const tracks = ['#1', '#2'];
+      await act('mode', { modes: tracks.map((track) => ({ track, automationMode: 'touch' })) });
+      await act('play');
+      const check = async (level) => {
+        try {
+          await page.waitForFunction((goal) => window.transitions.at(-1)?.level === goal, level, { timeout: 5500 });
+        } catch (e) {
+          t.diagnostic(JSON.stringify(await page.evaluate(() => window.transitions)));
+          throw e;
+        }
+      };
+      const moves = (value) => tracks.map((track) => ({ track, values: [{ key: 'gain', value }] }));
+      await check(0);
+      const { gestureId } = await act('begin', { moves: moves(-12) });
+      await check(-12);
+      await act('move', { gestureId, moves: moves(-6) });
+      await check(-6);
+      await act('release', { gestureId });
+      await check(0);
+      const last = await page.evaluate(() => window.transitions.at(-1));
+      await act('pause');
+      assert.ok(last.error < 1e-7 && last.low > 0.029 && last.high < 0.126, JSON.stringify(last));
+      const left = await call('console_parameters', { track: '#1', key: 'gain' });
+      const right = await call('console_parameters', { track: '#2', key: 'gain' });
+      assert.ok(left.points.length >= 4);
+      assert.deepEqual(left.points, right.points);
+      t.diagnostic('Peak absolute stereo difference ' + last.error + ' over ' + last.n + ' rendered frames');
+      ok();
+    },
+  );

@@ -1,4 +1,5 @@
 import { toolResult } from './protocol';
+import { version } from './spec';
 import { isName, type Name } from './catalog';
 import { useAppStore } from '../store';
 import { resources, getBlob, base64, inlineLimit, release } from './resources';
@@ -10,6 +11,7 @@ import { record, update, type Grant } from './linkState';
 // arbitrary JSON-RPC. Additions to the tool catalog must be classified here.
 const levels = {
   console_state: 'inspect',
+  console_monitor: 'inspect',
   console_presets: 'inspect',
   console_parameters: 'inspect',
   console_notes: 'inspect',
@@ -72,20 +74,27 @@ function minimum(name: Name, args: Obj) {
 // Have clients discover the exact subset granted by the user before planning.
 // Some tools are usable with narrower arguments at a lower access level.
 export function capabilities(grant: Grant) {
-  const available = (Object.keys(levels) as Name[]).filter(
-    (name) =>
-      rank[levels[name]] <= rank[grant.access] &&
-      (grant.media || (name !== 'audio' && name !== 'export' && name !== 'console_export')),
-  );
-  const restricted = {
+  const restricted: Partial<Record<Name, Obj>> = {
     ...(!grant.media && { console_render: { kind: ['waveform', 'spectrogram', 'levels', 'meters'] } }),
     ...(grant.access === 'preview' && { console_edit: { mode: 'preview' }, console_review: { action: 'discard' } }),
     ...(grant.access !== 'edit' ? { match: { action: 'inspect' } } : {}),
     ...(grant.access === 'inspect' ? { fingerprint: { action: 'detect' }, find_similar: { add: false } } : {}),
   };
-  return { available, restricted };
+  // Publish a restricted read path even when the same tool's editing
+  // actions need a higher grant. Use the same permission check as RPC.
+  const available = (Object.keys(levels) as Name[]).filter(
+    (name) =>
+      rank[minimum(name, restricted[name] ?? {})] <= rank[grant.access] &&
+      (grant.media || (name !== 'audio' && name !== 'export' && name !== 'console_export')),
+  );
+  return { apiVersion: version, available, restricted };
 }
 function title(name: Name, args: Obj) {
+  if (name === 'console_transport' && typeof args.action === 'string') {
+    const mode =
+      args.action === 'mode' && typeof args.automationMode === 'string' ? ' · ' + args.automationMode.slice(0, 8) : '';
+    return 'Console · ' + args.action.slice(0, 12) + mode;
+  }
   if (name === 'preview') {
     const kind = (args.effect as Obj)?.kind;
     if (typeof kind === 'string') return 'Preview · ' + kind.slice(0, 35);
@@ -95,6 +104,7 @@ function title(name: Name, args: Obj) {
 }
 export function tabAccess(grant: Grant, signal: AbortSignal) {
   const issued = new Set<string>();
+  let lastMove = -Infinity;
   const running = new Map<Id, AbortController>();
   let ownedJob: string | undefined;
   let generation = 0,
@@ -194,17 +204,23 @@ export function tabAccess(grant: Grant, signal: AbortSignal) {
     const token = params._meta?.progressToken;
     let task: string | undefined;
     try {
-      const result = await toolResult(name, input, controller.signal, (p) => {
-        if (signal.aborted) return;
-        task = ownedJob = p.jobId;
-        update({ task: { name: label, progress: p.progress, phase: p.phase } });
-        if ((typeof token === 'string' || typeof token === 'number') && p.progress > 0 && p.progress < 1)
-          notify({
-            jsonrpc: '2.0',
-            method: 'notifications/progress',
-            params: { progressToken: token, progress: p.progress, total: 1, message: p.phase },
-          });
-      });
+      const result = await toolResult(
+        name,
+        input,
+        controller.signal,
+        (p) => {
+          if (signal.aborted) return;
+          task = ownedJob = p.jobId;
+          update({ task: { name: label, progress: p.progress, phase: p.phase } });
+          if ((typeof token === 'string' || typeof token === 'number') && p.progress > 0 && p.progress < 1)
+            notify({
+              jsonrpc: '2.0',
+              method: 'notifications/progress',
+              params: { progressToken: token, progress: p.progress, total: 1, message: p.phase },
+            });
+        },
+        signal,
+      );
       if (signal.aborted) return;
       const failed = 'isError' in result && !!result.isError;
       if (!failed) {
@@ -239,6 +255,7 @@ export function tabAccess(grant: Grant, signal: AbortSignal) {
         ![
           'state',
           'console_state',
+          'console_monitor',
           'console_presets',
           'console_parameters',
           'console_notes',
@@ -248,8 +265,15 @@ export function tabAccess(grant: Grant, signal: AbortSignal) {
           'features',
           'effects',
         ].includes(name)
-      )
-        record(label, failed);
+      ) {
+        // Continuous movement is part of the same visible gesture. A
+        // bounded activity update keeps the shared tab responsive.
+        const moving = name === 'console_transport' && (args.action === 'move' || args.action === 'expression');
+        if (!moving || failed || performance.now() - lastMove >= 500) {
+          if (moving) lastMove = performance.now();
+          record(label, failed);
+        }
+      }
       return response(result);
     } finally {
       running.delete(id);

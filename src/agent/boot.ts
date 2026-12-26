@@ -53,8 +53,8 @@ function install() {
     /* Optional browser hint. */
   }
   const ready = async () => {
-    const [, status, registration] = await Promise.all([load(), prepare(), webMCP]);
-    return { ...status, webMCP: registration };
+    const [runtime, status, registration] = await Promise.all([load(), prepare(), webMCP]);
+    return { ...status, apiVersion: runtime.version, webMCP: registration };
   };
   const api = Object.freeze({
     get status() {

@@ -57,7 +57,7 @@ async function batch(client) {
   for await (const data of process.stdin) input.push(data);
   const steps = JSON.parse(Buffer.concat(input).toString());
   check(Array.isArray(steps) && steps.length, 'Expected a JSON array of steps.');
-  let last, mix, revision;
+  let last, mix, revision, gesture, playback, audition;
   const results = [];
   for (const { tool, args = {}, save } of steps) {
     const consoleTool = tool.startsWith('console_');
@@ -65,6 +65,18 @@ async function batch(client) {
       const id = consoleTool ? mix : last;
       check(id, 'No preview to reference.');
       args.previewId = id;
+    }
+    if (tool === 'console_transport' && args.auditionId === '$audition') {
+      check(audition, 'Play keys first.');
+      args.auditionId = audition;
+    }
+    if (tool === 'console_transport' && args.gestureId === '$gesture') {
+      check(gesture, 'Begin a gesture first.');
+      args.gestureId = gesture;
+    }
+    if ((tool === 'console_transport' || tool === 'console_monitor') && args.ifPlaybackId === '$playback') {
+      check(playback, 'Read console_state during playback or play first.');
+      args.ifPlaybackId = playback;
     }
     if (args.ifConsoleRevision === '$consoleRevision') {
       check(revision, 'Read console_state first.');
@@ -74,6 +86,12 @@ async function batch(client) {
     const result = await client.call(tool, args);
     if (consoleTool) {
       revision = result.revision ?? revision;
+      if (result.transport) {
+        if (playback !== result.transport.playbackId) gesture = undefined;
+        playback = result.transport.playbackId;
+      }
+      if (tool === 'console_transport' && args.action === 'keys') audition = result.auditionId;
+      if (result.gestureId) gesture = result.holding ? result.gestureId : undefined;
       if (tool === 'console_edit') mix = result.previewId;
       if (tool === 'console_review' || tool === 'console_history') mix = undefined;
     } else if (result.previewId) last = result.previewId;

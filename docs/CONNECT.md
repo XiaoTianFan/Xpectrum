@@ -13,6 +13,8 @@ Choose **This tab** to work on recordings that are already open. Choose **New se
 
 The [Console guide](https://xpectrum.xiaotianfanx.com/agent/console.txt) covers automation, instruments, arrangement and mixdown. After setup the page can fetch the offline copy at the path in `console.guide` in [the manifest](https://xpectrum.xiaotianfanx.com/.well-known/xpectrum.json). If your helper predates Console tools, download it again and restart the MCP client. Save any unsaved work before refreshing an older browser tab.
 
+Check `apiVersion` in `console_state` for the active page. Version 1.2.0 adds linked live automation, precise timed rides and `console_monitor`. The updated helper reports `helperVersion` and `sameVersion` on a connected `xpectrum_pair` status or local HTTP `/connection`. If the page is older, keep the tab open until the person using it has saved the session. Download the current helper and reconnect to the updated tab. The pairing code is single-use.
+
 ## Start by copying a prompt
 
 Select **Agent** in the desktop header. Click **This tab → Copy instructions for a local agent** to work together. For an independent job, choose **New session → Copy instructions for an autonomous agent**. Paste the instructions into an agent that can use a shell or MCP and describe your task. No filenames, pairing codes, keys or recording data are included in that prompt. You can also set up the client manually.
@@ -95,6 +97,14 @@ The first editor operation opens the live site in a fresh headless Chrome profil
 
 ### Run JSON steps without MCP
 
+For a ready-to-run Console example, download [automation.json](https://xpectrum.xiaotianfanx.com/agent/automation.json) beside the helper. Use any audio file of at least two seconds. In a fresh directory run the following with the local file path in place of `take.wav`.
+
+```sh
+node xpectrum.mjs --batch --input take.wav --output-dir . < automation.json
+```
+
+The example stages a 6 dB reduction on the master from 0.3 s, reaches −6 dB at 1 s, and releases at 1.6 s. Compare `before.wav` and `after.wav`, both two-second excerpts. Open `touch.xpectrum` in an empty tab to continue with the full project. The input file stays untouched.
+
 This example uses the original and preview as separate sources and exports the preview as a new WAV. Run it in a shell with the helper and a file named `take.wav`.
 
 ```sh
@@ -110,14 +120,16 @@ node xpectrum.mjs --batch --input "take.wav" --output-dir results <<'JSON'
 JSON
 ```
 
-To save a separate project with master automation and a mixdown of the same proposal, start a fresh session with a local audio file of at least two seconds. This example uses new files in the current directory.
+To save a separate project with master automation and a mixdown of the same proposal, start a fresh session with a local audio file of at least two seconds. The example records an exact Touch pass in the proposal. It uses new files in the current directory.
 
 ```sh
 node xpectrum.mjs --batch --input take.wav --output-dir . <<'JSON'
 [
   {"tool":"console_state"},
   {"tool":"console_edit","args":{"ifConsoleRevision":"$consoleRevision","operations":[
-    {"op":"automation","track":"master","key":"gain","mode":"merge","points":[{"time":0,"value":0},{"time":2,"value":-3}]}
+    {"op":"ride","track":"master","mode":"touch","range":{"start":0,"end":2},"lanes":[
+      {"key":"gain","points":[{"time":0.3,"value":0},{"time":1,"value":-3}],"releaseAt":1.6}
+    ]}
   ]}},
   {"tool":"console_render","args":{"previewId":"$preview","kind":"levels"}},
   {"tool":"console_export","args":{"previewId":"$preview","format":"xpectrum"},"save":"mix.xpectrum"},
@@ -126,7 +138,7 @@ node xpectrum.mjs --batch --input take.wav --output-dir . <<'JSON'
 JSON
 ```
 
-Each step uses the short tool name and optional `args`. `$preview` substitutes the last staged preview ID for the corresponding workspace. `$consoleRevision` supplies the most recent Console revision. The result array goes to stdout. Failures stop the batch and report an error on stderr. Earlier saved outputs are retained. Batch runs an independent editor.
+Each step uses the short tool name and optional `args`. `$preview` substitutes the last staged preview ID for the corresponding workspace. `$consoleRevision` supplies the most recent Console revision. In `console_transport` use `"$playback"` for `ifPlaybackId` after play and `"$gesture"` for `gestureId` after begin. Use `"$audition"` for `auditionId` when bending or releasing the most recent keys. `console_monitor` also accepts the playback reference. For a file with known timing prefer a staged ride, since live calls depend on elapsed audio time. The headless process runs a muted audio clock. Use `console_render` to retrieve a listening excerpt or plot. The result array goes to stdout. Failures stop the batch and report an error on stderr. Earlier saved outputs are retained. Batch runs an independent editor.
 
 The optional `--output-dir` grants writes to an existing directory. Use a plain, new filename with the correct extension. With MCP this adds `xpectrum_save` accepting `{"id":"<resource UUID>","name":"after.wav"}`. A filename cannot overwrite a local file. Without this option the agent can still read allowed results through the protocol.
 

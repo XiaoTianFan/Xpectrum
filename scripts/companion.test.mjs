@@ -115,13 +115,13 @@ function tool(rpc) {
     return r.structuredContent;
   };
 }
-async function loaded(browser, url) {
+async function loaded(browser, url, duration = 2) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
   await page.goto(url + '/', { waitUntil: 'domcontentloaded' });
   await page
     .locator('input[type=file]')
     .first()
-    .setInputFiles({ name: 'live.wav', mimeType: 'audio/wav', buffer: wav() });
+    .setInputFiles({ name: 'live.wav', mimeType: 'audio/wav', buffer: wav(duration) });
   await page.locator('button[aria-label=Play]:enabled').waitFor();
   const press = (name) => page.getByRole('button', { name, exact: true }).click();
   const approve = async (code, access, media = false) => {
@@ -156,8 +156,15 @@ test(
     const status = await call('pair', { action: 'status' });
     assert.equal(status.connected, true);
     assert.equal(status.access, 'preview');
+    assert.ok(status.sameVersion);
+    assert.equal(status.apiVersion, init.result.serverInfo.version);
+    assert.ok(!status.available.includes('console_transport'));
+    await call('console_transport', { action: 'mode', track: 'master', automationMode: 'write' }, 'FORBIDDEN');
+    await call('console_transport', { action: 'keys', track: '#1', keys: [] }, 'FORBIDDEN');
     assert.equal(status.media, false);
     assert.ok(status.available.includes('preview'));
+    assert.ok(status.available.includes('match'));
+    assert.ok(status.available.includes('console_monitor'));
     assert.ok(!status.available.includes('apply') && !status.available.includes('audio'));
     assert.deepEqual(status.restricted.match, { action: 'inspect' });
     assert.equal(status.pairingCode, undefined);
@@ -197,6 +204,34 @@ test(
       ],
     };
     await call('console_edit', { ...proposal, mode: 'apply' }, 'FORBIDDEN');
+    const timed = await call('console_edit', {
+      operations: [
+        {
+          op: 'ride',
+          mode: 'touch',
+          track: 'master',
+          range: { start: 0.55, end: 1.1 },
+          lanes: [
+            {
+              key: 'gain',
+              points: [
+                { time: 0.55, value: -4 },
+                { time: 0.95, value: -8 },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+    const levels = await call('console_parameters', {
+      track: 'master',
+      previewId: timed.previewId,
+      key: 'gain',
+      at: 0.75,
+    });
+    assert.ok(Math.abs(levels.controls[0].current + 6) < 1e-6);
+    await call('console_review', { action: 'apply', previewId: timed.previewId }, 'FORBIDDEN');
+    await call('console_review', { action: 'discard', previewId: timed.previewId });
     const proposed = await call('console_edit', proposal);
     const ref = { previewId: proposed.previewId };
     assert.ok(ref.previewId);
@@ -300,7 +335,17 @@ test(
     const { page, approve, press } = await loaded(browser, url);
     await approve(pairingCode, 'Inspect');
     assert.equal((await attemptPair(url)).status, 403);
-    assert.equal((await status()).access, 'inspect');
+    const access = await status();
+    assert.equal(access.access, 'inspect');
+    for (const tool of ['match', 'find_similar', 'fingerprint', 'console_monitor', 'console_render'])
+      assert.ok(access.available.includes(tool), tool);
+    for (const tool of ['console_edit', 'console_transport', 'console_export', 'audio'])
+      assert.ok(!access.available.includes(tool), tool);
+    assert.deepEqual(access.restricted.find_similar, { add: false });
+    assert.deepEqual(access.restricted.fingerprint, { action: 'detect' });
+    assert.deepEqual(access.restricted.console_render.kind, ['waveform', 'spectrogram', 'levels', 'meters']);
+    assert.equal((await post('console_monitor')).transport.rolling, false);
+    await post('console_transport', { action: 'play' }, 403);
     assert.equal((await post('state')).tracks.length, 1);
     await post('select', { regions: [] }, 403);
     await post('gain', { gainDb: -4, scope: 'all' }, 403);
@@ -428,7 +473,7 @@ test(
   'standalone Console batch separates editor and mix proposals and reopens the staged session and MIDI',
   { timeout: 180000 },
   async (t) => {
-    const { cwd, requests, start } = await fixture(t, false);
+    const { cwd, requests, start, url } = await fixture(t, false);
     const batch = async (file, steps) => {
       const client = start('--batch', '--input', file, '--output-dir', '.');
       client.proc.stdin.end(JSON.stringify(steps));
@@ -449,12 +494,18 @@ test(
             { op: 'add', kind: 'instrument', instrument: 'synth', alias: 'keys' },
             { op: 'notes', track: '@keys', mode: 'append', notes: [{ pitch: 60, start: 0.2, duration: 0.25 }] },
             {
-              op: 'automation',
+              op: 'ride',
               track: '@keys',
-              key: 'synth.cutoff',
-              points: [
-                { time: 0, value: 300 },
-                { time: 1, value: 1300 },
+              mode: 'latch',
+              range: { start: 0, end: 1.5 },
+              lanes: [
+                {
+                  key: 'synth.cutoff',
+                  points: [
+                    { time: 0, value: 300 },
+                    { time: 1, value: 1300 },
+                  ],
+                },
               ],
             },
           ],
@@ -475,12 +526,145 @@ test(
     assert.equal((await readFile(join(cwd, 'clip.mid'))).toString('ascii', 0, 4), 'MThd');
     assert.equal((await readFile(join(cwd, 'test.xpectrum'))).length, project.resource.size);
     assert.equal(original.version, 'preview');
-    const [restored] = await batch('test.xpectrum', [{ tool: 'console_state' }]);
+    const act = (action, params = {}) => ({
+      tool: 'console_transport',
+      args: { action, ifConsoleRevision: '$consoleRevision', ...params },
+    });
+    const guard = { ifPlaybackId: '$playback' };
+    const control = { track: 'master', values: [{ key: 'gain', value: -5 }] };
+    const liveKeys = { track: proposal.aliases.keys };
+    const [restored, check, , play, firstMove, change, end, pause, audition, bent, released] = await batch(
+      'test.xpectrum',
+      [
+        { tool: 'console_state' },
+        { tool: 'console_parameters', args: { track: proposal.aliases.keys, key: 'synth.cutoff', at: 0.5 } },
+        act('mode', { track: 'master', automationMode: 'touch' }),
+        act('play', { at: 0 }),
+        act('begin', { ...guard, ...control }),
+        act('move', { ...guard, ...control, gestureId: '$gesture', values: [{ key: 'gain', value: -10 }] }),
+        act('release', { ...guard, gestureId: '$gesture' }),
+        act('pause', guard),
+        act('keys', { ...liveKeys, keys: [{ pitch: 60 }], duration: 4 }),
+        act('expression', { ...liveKeys, auditionId: '$audition', bend: 0.75 }),
+        act('keys', { ...liveKeys, auditionId: '$audition', keys: [] }),
+      ],
+    );
+    assert.equal(audition.auditionId, bent.auditionId);
+    assert.equal(bent.bend, 0.75);
+    assert.deepEqual(released.keys, []);
+    assert.equal(check.controls[0].current, 800);
+    assert.ok(play.transport.playbackId);
+    assert.equal(firstMove.recordedAt.playbackId, play.transport.playbackId);
+    assert.equal(change.gestureId, firstMove.gestureId);
+    assert.equal(end.holding, false);
+    assert.equal(pause.transport.automationPending, false);
+    assert.notEqual(pause.revision, restored.revision);
     assert.equal(restored.tracks.length, 3);
     assert.ok(restored.tracks.some((t) => t.instrument === 'synth' && t.activeLanes.includes('synth.cutoff')));
     const [imported] = await batch('clip.mid', [{ tool: 'console_notes', args: { track: '#1' } }]);
     assert.equal(imported.notes.length, 1);
     assert.equal(imported.notes[0].pitch, 60);
+    const manifest = await (await fetch(url + '/.well-known/xpectrum.json')).json();
+    const example = await (await fetch(url + manifest.console.automation.example)).json();
+    const [, examplePass, reading] = await batch('tone.wav', example);
+    assert.equal(examplePass.applied, false);
+    assert.equal(reading.controls[0].current, -6);
+    const bytes = async (file) => readFile(join(cwd, file));
+    assert.ok((await bytes('touch.xpectrum')).length > 500);
+    const before = await bytes('before.wav'),
+      after = await bytes('after.wav');
+    assert.equal(before.length, after.length);
+    assert.ok(before.length > 44);
+    assert.notDeepEqual(before, after);
+    assert.deepEqual(await bytes('tone.wav'), wav());
     assert.ok(requests.every((r) => r.startsWith('GET ') && !/\.(wav|mid|xpectrum)$/.test(r)));
+  },
+);
+
+test(
+  'paired agent holds linked controls, respects local ownership, releases on disconnect and never receives audio without permission',
+  { timeout: 90000 },
+  async (t) => {
+    const { browser, url, start, requests } = await fixture(t);
+    const { page, approve, press } = await loaded(browser, url, 30);
+    const { proc, read, exit } = start('--pair');
+    const rpc = mcp(proc, read);
+    const call = tool(rpc);
+    const { pairingCode } = await call('pair');
+    await approve(pairingCode, 'Edit');
+    const status = await call('pair', { action: 'status' });
+    assert.equal(status.access, 'edit');
+    assert.equal(status.media, false);
+    assert.ok(status.available.includes('console_transport'));
+    assert.equal(status.sameVersion, true);
+    await press('Close agent panel');
+    requests.length = 0;
+    const local = (name, args = {}) => page.evaluate(([key, input]) => window.xpectrum.call(key, input), [name, args]);
+    const act = (action, more = {}) => call('console_transport', { action, ...more });
+    const mode = (track, automationMode) => ({ track, automationMode });
+    const move = (track, key, value) => ({ track, values: [{ key, value }] });
+    const initial = await call('console_state');
+    await local('console_transport', { action: 'mode', ...mode('master', 'touch') });
+    await act('mode', mode('#1', 'latch'));
+    const play = await act('play', { at: 0.5 });
+    const ifPlaybackId = play.transport.playbackId;
+    const moves = [move('master', 'gain', -11), move('#1', 'pan', 30)];
+    const { gestureId } = await act('begin', { moves, ifPlaybackId });
+    await act('move', { gestureId, ...move('master', 'gain', -8) });
+    const current = await call('console_monitor', { ifPlaybackId, channels: [{ track: 'master', keys: ['gain'] }] });
+    assert.equal(current.gestures[0].gestureId, gestureId);
+    assert.equal(current.channels[0].controls[0].heldBy, 'self');
+    const other = await local('console_monitor', { channels: [{ track: 'master', keys: ['gain'] }] });
+    assert.equal(other.channels[0].controls[0].heldBy, 'other');
+    assert.deepEqual(other.gestures, []);
+    assert.ok(!JSON.stringify(other).includes(gestureId));
+    const response = await page.evaluate(async (id) => {
+      const r = await window.xpectrum.fetch('/v1/console_transport', {
+        method: 'POST',
+        body: JSON.stringify({ action: 'release', gestureId: id }),
+      });
+      return { status: r.status, data: await r.json() };
+    }, gestureId);
+    assert.equal(response.status, 409);
+    assert.equal(response.data.error.code, 'STALE_GESTURE');
+    const pending = await call('console_state');
+    assert.equal(pending.revision, initial.revision);
+    assert.deepEqual(
+      pending.tracks.map((t) => t.writing),
+      [['pan'], ['gain']],
+    );
+    assert.equal((await call('console_parameters', { track: 'master', key: 'gain' })).controls[0].liveValue, -8);
+    await call('console_render', { kind: 'audio', includePending: true }, 'FORBIDDEN');
+    await call('console_export', { format: 'xpectrum' }, 'FORBIDDEN');
+    const render = await call('console_render', {
+      kind: 'levels',
+      range: { start: 0.52, end: 0.61 },
+      includePending: true,
+    });
+    assert.equal(render.capturedAt.playbackId, ifPlaybackId);
+    assert.ok(Number.isFinite(render.samplePeakDbfs));
+    await press('Manage agent connection');
+    await Promise.all([page.waitForResponse((r) => r.url().endsWith('/bridge/end')), press('Disconnect')]);
+    const after = await local('console_state');
+    // The agent's latch disarms, the player's independently armed Touch
+    // mode survives, and no lane keeps writing after revocation.
+    assert.deepEqual(
+      after.tracks.map((t) => t.automationMode),
+      ['read', 'touch'],
+    );
+    assert.deepEqual(
+      after.tracks.map((t) => t.writing),
+      [[], []],
+    );
+    assert.equal(after.transport.playbackId, ifPlaybackId);
+    await local('console_transport', { action: 'pause' });
+    assert.equal((await local('console_state')).history.undo, 'Record automation');
+    assert.equal(
+      (await local('console_parameters', { track: 'master', key: 'gain' })).points.some((p) => p.value === -8),
+      true,
+    );
+    assert.deepEqual(requests, []);
+    proc.stdin.end();
+    assert.equal(await exit, 0);
   },
 );

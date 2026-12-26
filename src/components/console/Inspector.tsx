@@ -584,6 +584,7 @@ function ClipSettings({ clip: c }: { clip: Clip }) {
   const step = 0.001;
   return (
     <Dialog
+      className="timeline-detail"
       title="Clip settings"
       icon={<AudioLines />}
       close={close}
@@ -702,6 +703,7 @@ export function Inspector() {
   if (marker)
     return (
       <Dialog
+        className="timeline-detail"
         title="Marker"
         icon={<Bookmark />}
         close={close}
@@ -760,6 +762,7 @@ export function Inspector() {
   if (loopDialog && project.range)
     return (
       <Dialog
+        className="timeline-detail"
         title="Time range"
         icon={<GripVertical />}
         close={close}

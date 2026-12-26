@@ -121,11 +121,35 @@ const automate = obj({
   op: z.literal('automation'),
   track: ref,
   key,
-  mode: z.enum(['replace', 'merge', 'erase', 'shift', 'clear', 'disable', 'resume']).default('replace'),
-  points: pts.optional(),
+  mode: z.enum(['replace', 'merge', 'draw', 'erase', 'shift', 'clear', 'disable', 'resume']).default('replace'),
+  points: pts
+    .optional()
+    .describe('Stored lane values. Gain and pan are offsets. Draw replaces only the span between supplied points.'),
+  time: sec.optional().describe('Target one exact point for erase or shift instead of a range.'),
   range: range.optional(),
   seconds: num(-86400, 86400).optional(),
   amount: z.number().optional(),
+});
+// A ride is a deterministic pass on the project clock. Keep the
+// ordinary point editor (including additive trim lanes) distinct.
+const ride = obj({
+  op: z.literal('ride'),
+  track: ref,
+  mode: z.enum(['touch', 'latch', 'write']),
+  range: range.describe('Punch in and out in project seconds. A Touch release may return over the next 120 ms.'),
+  lanes: z
+    .array(
+      obj({
+        key,
+        points: pts.describe('Absolute control values at strictly increasing project times inside range.'),
+        shape: z.enum(['linear', 'hold']).default('linear'),
+        releaseAt: sec.optional().describe('Touch only. Let go earlier than range.end.'),
+      }),
+    )
+    .max(128),
+  allowWrite: flag
+    .optional()
+    .describe('Required for Write. It overwrites every enabled lane, including untouched ones.'),
 });
 const motion = obj({
   op: z.literal('stretch'),
@@ -227,12 +251,29 @@ const sampler = obj({
     .max(64)
     .optional(),
 });
+const phrase = obj({
+  op: z.literal('phrase'),
+  track: ref,
+  target: z
+    .enum(['sequence', 'original'])
+    .describe('Replace the step pattern or append the original slice timing to recorded notes.'),
+  start: sec.default(0),
+  order: z.enum(['straight', 'reverse', 'bounce', 'shuffle', 'scatter', 'pulse']).optional(),
+  count: int(1, 64).optional(),
+  fill: int(1, 64).optional(),
+  division: z.literal([1, 2, 3, 4, 6, 8]).optional(),
+  repeats: int(1, 32).optional(),
+  swing: int(0, 75).optional(),
+  seed: int(0, 4294967295).optional(),
+});
 export const operation = z.discriminatedUnion('op', [
   project,
   add,
   channel,
   parameters,
   automate,
+  ride,
+  phrase,
   motion,
   midi,
   generator,
@@ -252,8 +293,19 @@ export const operation = z.discriminatedUnion('op', [
       .describe('Zero-based alignment choice for each candidate. Defaults to the best match.'),
   }),
   obj({ op: z.literal('remove'), track: ref }),
-  obj({ op: z.literal('move'), track: ref, near: ref, after: flag.default(false) }),
-  obj({ op: z.literal('marker'), name: name.optional(), time: sec.optional(), remove: id.optional() }),
+  obj({
+    op: z.literal('move'),
+    track: z.union([ref, source]),
+    near: z.union([ref, source]),
+    after: flag.default(false),
+  }).describe('Move a track or picture lane. Use numeric source IDs only for picture lanes.'),
+  obj({
+    op: z.literal('marker'),
+    id: id.optional().describe('Existing marker to rename or move in place.'),
+    name: name.optional(),
+    time: sec.optional(),
+    remove: id.optional(),
+  }),
   obj({
     op: z.literal('clip'),
     id: ref.optional(),
@@ -275,6 +327,7 @@ export const operation = z.discriminatedUnion('op', [
     op: z.literal('video'),
     source,
     enabled: flag.optional(),
+    heightScale: num(0.1, 8).optional(),
     edge: z.enum(['left', 'right', 'move']).optional(),
     time: sec.optional(),
   }),
@@ -286,6 +339,16 @@ const query = {
   ...guard,
   previewId: id.optional().describe('Staged Console proposal to inspect instead of the current project'),
 };
+const includePending = flag
+  .optional()
+  .describe(
+    'Inspect a snapshot of the current automation pass including held controls up to the audio clock. Cannot combine with previewId.',
+  );
+const controlValues = z.array(obj({ key, value })).min(1).max(64);
+const playbackGuard = id
+  .optional()
+  .describe('Current transport.playbackId. Reject late commands after playback restarts.');
+const automationMode = z.enum(['read', 'touch', 'latch', 'write']);
 const paged = { offset: int(0, 1000000).default(0), limit: int(1, 2048).default(256) };
 const bus = {
   ...query,
@@ -303,22 +366,49 @@ const cmd = <T extends z.ZodObject>(access: 'read' | 'edit' | 'media', descripti
 export const consoleCatalog = {
   console_state: cmd(
     'read',
-    'Read the Console, revision, transport, channels, routing, devices, editor source IDs, markers and clips. Specify track for full settings. Pagination applies to clips.',
+    'Read the Console revision, audio clock, channel modes, writing and pending lanes, routing, devices, editor source IDs, markers and clips. Specify track for full settings. Pagination applies to clips.',
     obj({ ...query, ...paged, track: ref.optional() }),
+  ),
+  console_monitor: cmd(
+    'read',
+    'Read effective controls on the same live audio clock, recent channel peaks, writing lanes and this client’s held gestures. Defaults to the focused channel, tracks being written and master. Use channels to poll only specific controls. Works during rendering.',
+    obj({
+      ...guard,
+      ifPlaybackId: playbackGuard,
+      channels: z
+        .array(
+          obj({
+            track: ref,
+            keys: z
+              .array(key)
+              .max(128)
+              .optional()
+              .describe(
+                'Defaults to gain, pan and controls being written. An empty list returns just status and levels.',
+              ),
+          }),
+        )
+        .min(1)
+        .max(128)
+        .optional(),
+    }),
   ),
   console_presets: cmd(
     'read',
-    'Discover Console synth patches, sampler sounds, step presets, Sparks, chord options and insert names.',
+    'Discover automation timing, sampler phrases, synth patches, sampler sounds, step presets, Sparks, chord options and insert names.',
     obj({}),
   ),
   console_parameters: cmd(
     'read',
-    'Inspect parameter keys, units, base and current values, interpolation, choices and automation status. Specify a key for paged points.',
+    'Inspect controls, base, current, live values and automation. Specify key for paged points, optionally range-filtered, or keys for multiple readings. includePending reads the actual pass in progress.',
     obj({
       ...query,
       ...paged,
       track: ref,
       key: key.optional(),
+      keys: z.array(key).min(1).max(128).optional(),
+      range: range.optional(),
+      includePending,
       at: sec.optional(),
       group: label.optional(),
       automatedOnly: flag.default(false),
@@ -327,11 +417,11 @@ export const consoleCatalog = {
   console_notes: cmd(
     'read',
     'Read recorded piano roll notes or the performed output after MIDI devices and automation, in seconds. No microphone or MIDI hardware access.',
-    obj({ ...query, ...paged, track: ref, performed: flag.default(false), range: range.optional() }),
+    obj({ ...query, ...paged, track: ref, includePending, performed: flag.default(false), range: range.optional() }),
   ),
   console_edit: cmd(
     'edit',
-    'Prepare one atomic batch of Console operations. Defaults to a reviewable preview. Set mode apply for a single undo step. Chain edits on previewId. Reference new tracks and clips by @alias. Values follow console_parameters. Use match to align clips by reference clip ID or compensate loudness. Times are seconds except normalized stretch x/y and search spacing in ms.',
+    'Prepare one atomic batch of Console operations. Defaults to a reviewable preview. Set mode apply for a single undo step. Chain edits on previewId. Reference new tracks and clips by @alias. Use ride for timed Touch, Latch or Write with absolute values. Use automation for lane points and phrase for sampler patterns. Values follow console_parameters. Use match to align clips by reference clip ID or compensate loudness. Times are seconds except normalized stretch x/y and search spacing in ms.',
     obj({
       ...query,
       mode: z.enum(['preview', 'apply']).default('preview'),
@@ -362,6 +452,9 @@ export const consoleCatalog = {
           'channel',
           'sends',
           'points',
+          'clip',
+          'marker',
+          'range',
           'instrument',
           'sequence',
           'sparks',
@@ -374,16 +467,40 @@ export const consoleCatalog = {
         ])
         .optional()
         .describe(
-          'Open a detail panel for the user. instrument opens the selected synth or sampler. sparks opens the installed Sparks device. echo is Delay. close dismisses the current detail panel.',
+          'Open a detail panel for the user. clip needs a clip ID. range needs a playback range. instrument opens the selected synth or sampler. sparks opens the installed Sparks device. echo is Delay. close dismisses the current detail panel.',
         ),
+      marker: id.optional().describe('Pass with panel marker to open a timeline marker.'),
+      multiple: flag.optional().describe('Keep multi-clip selection enabled for the next local gesture.'),
       keys: flag.optional(),
+      keyboard: obj({
+        velocity: int(1, 127).optional(),
+        typing: flag.optional(),
+        bend: num(-2, 2).optional().describe('On-screen pitch wheel, in semitones. Zero centers the wheel.'),
+        modulation: int(0, 127).optional(),
+        sustain: flag.optional(),
+        keyPosition: num(0, 60).optional().describe('Horizontal scroll in white keys. Middle C is 35.'),
+        drumBase: int(24, 72).optional(),
+        padPage: int(0, 3).optional(),
+      }).optional(),
+      rowHeight: int(54, 400).nullable().optional().describe('Track height in px. Null restores automatic sizing.'),
+      railWidth: int(148, 480).nullable().optional(),
+      keysHeight: int(48, 1000).nullable().optional(),
+      timelineRatio: num(0.12, 0.78).optional(),
+      showOutputs: flag.optional(),
+      regionTool: flag.optional(),
+      monitorTrack: ref.optional().describe('Choose the Console channel to inspect in Meters.'),
+      clips: z.array(id).min(1).max(512).optional(),
+      clearSelection: flag.optional(),
+      stretchTool: z.enum(['point', 'pencil', 'line', 'erase']).optional(),
       layout: z.enum(['timeline', 'both', 'mixer']).optional(),
       follow: flag.optional(),
       grid: z.enum(['time', 'bars']).optional(),
       zoom: num(1, 65536).optional(),
       lane: key.optional(),
       laneTool: z.enum(['point', 'select', 'pencil', 'line', 'erase']).optional(),
-      points: range.optional().describe('Highlight these seconds in the chosen automation lane'),
+      points: obj({ start: sec, end: sec })
+        .optional()
+        .describe('Highlight this interval in the chosen automation lane. Equal start and end select an exact point.'),
       trackMode: z.enum(['arrange', 'automation', 'stretch']).optional(),
       clip: id.optional(),
       region: obj({ ...range.shape, tracks: z.array(ref).min(1).max(512) }).optional(),
@@ -391,26 +508,60 @@ export const consoleCatalog = {
   ),
   console_transport: cmd(
     'edit',
-    'Play, pause, seek, stop or set monitor volume. Set per-track automation with mode and automationMode. Use adjust with track and values to record live at the audio clock. Pause or stop commits one automation pass. Starting playback with Write armed requires allowWrite. Never requests device access.',
+    'Play, pause, seek, stop, set volume or pauseMode, audition keys, control their expression and record automation. Use mode to arm tracks. Send adjust for an instant move or begin, move, release with gestureId to hold controls. Pause or stop commits the pass. Write requires allowWrite on play or activation during playback. No recording device access.',
     obj({
       ...guard,
-      action: z.enum(['play', 'pause', 'stop', 'seek', 'volume', 'mode', 'adjust']),
-      track: ref.optional().describe('Target track for mode or adjust'),
-      automationMode: z
-        .enum(['read', 'touch', 'latch', 'write'])
+      action: z.enum([
+        'play',
+        'pause',
+        'stop',
+        'seek',
+        'volume',
+        'pauseMode',
+        'mode',
+        'adjust',
+        'begin',
+        'move',
+        'release',
+        'keys',
+        'expression',
+      ]),
+      ifPlaybackId: playbackGuard,
+      track: ref.optional().describe('Target for mode, keys or a single-track move.'),
+      automationMode: automationMode.optional().describe('Write overwrites enabled lanes and returns to Read on stop.'),
+      modes: z
+        .array(obj({ track: ref, automationMode }))
+        .min(1)
+        .max(512)
         .optional()
-        .describe('Write overwrites enabled lanes as playback passes them and returns to Read on stop.'),
+        .describe('Arm multiple tracks together instead of track + automationMode.'),
       allowWrite: flag
         .optional()
-        .describe('Explicitly allow play to overwrite existing automation when Write is armed.'),
-      values: z
-        .array(obj({ key, value }))
+        .describe('Allow overwriting existing automation on play or entering Write during playback.'),
+      values: controlValues
+        .optional()
+        .describe('Absolute values, including fader dB and pan. Touch releases immediately with adjust.'),
+      moves: z
+        .array(obj({ track: ref, values: controlValues }))
         .min(1)
-        .max(64)
+        .max(128)
+        .optional()
+        .describe('Move multiple tracks at the same audio instant instead of track + values.'),
+      gestureId: id
+        .optional()
+        .describe('Returned by begin. Use with move or release. Release may include final values.'),
+      pauseMode: z.enum(['stay', 'return']).optional().describe('Shared Editor and Console pause preference.'),
+      auditionId: id.optional().describe('Returned by keys. Required for expression. Can also guard a release.'),
+      bend: num(-2, 2).optional().describe('Bend the client’s own audition in semitones.'),
+      modulation: int(0, 127).optional(),
+      keys: z
+        .array(obj({ pitch: int(0, 127).optional(), velocity: int(1, 127).optional(), pad: int(1, 64).optional() }))
+        .max(16)
         .optional()
         .describe(
-          'One simultaneous move during playback. Use absolute control values including fader dB and pan. Touch releases immediately. Latch and Write hold.',
+          'Play up to 16 MIDI pitches or one-based sampler pads. Pad overrides pitch. Velocity defaults to the on-screen setting. Send keys: [] to release this client’s keys.',
         ),
+      duration: num(0.02, 15).optional().describe('Keys audition duration in seconds. Defaults to 0.5.'),
       at: sec.optional(),
       volumeDb: num(-90, 12).optional(),
     }),
@@ -420,6 +571,15 @@ export const consoleCatalog = {
     'Listen to a Console output or inspect its waveform, spectrogram, levels or meter readings. Compare the current mix with a staged previewId without changing the project. Audio defaults to the first 10 seconds. Maximum 30 seconds for audio.',
     obj({
       ...bus,
+      includePending,
+      probe: z
+        .array(note)
+        .min(1)
+        .max(128)
+        .optional()
+        .describe(
+          'Audition these notes on an instrument track instead of its recorded and generated part, without editing the session.',
+        ),
       kind: z.enum(['audio', 'waveform', 'spectrogram', 'levels', 'meters']).default('audio'),
       meters: meterOptions.meters.optional(),
       settings: meterOptions.settings,

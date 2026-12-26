@@ -71,6 +71,9 @@ function data(reply) {
       DISCONNECTED: 409,
       STALE_PREVIEW: 409,
       STALE_REVISION: 409,
+      STALE_GESTURE: 409,
+      STALE_PLAYBACK: 409,
+      STALE_AUDITION: 409,
       BUSY: 409,
       NO_AUDIO: 409,
       CANCELLED: 409,
@@ -86,6 +89,11 @@ export function createClient({ editor, contract, link, dir }) {
   const tools = [...contract.tools, ...(link ? [pairing] : []), ...(dir ? [saving] : [])];
   const names = new Set(tools.map((t) => t.name));
   const pending = new Map();
+  const connection = (action) => {
+    const info = link ? link.pair(action) : { connected: true, ...editor.ready };
+    if (!info.connected) return info;
+    return { ...info, helperVersion: contract.version, sameVersion: info.apiVersion === contract.version };
+  };
   function acceptsProgress(token) {
     for (const item of pending.values()) {
       if (item.token === token && !item.controller.signal.aborted) return true;
@@ -149,7 +157,7 @@ export function createClient({ editor, contract, link, dir }) {
           if (!args || typeof args !== 'object' || Array.isArray(args))
             return error(id, -32602, 'Expected a tool arguments object.');
           if (!names.has(name)) return error(id, -32602, 'Unknown Xpectrum tool');
-          if (name === pairing.name) return response(id, structured(link.pair(args.action)));
+          if (name === pairing.name) return response(id, structured(connection(args.action)));
           if (name === saving.name) return response(id, structured(await save(args.id, args.name, controller.signal)));
           return forward();
         }
@@ -206,7 +214,8 @@ export function createClient({ editor, contract, link, dir }) {
   async function save(id, name, signal) {
     check(dir, 'Grant an output directory with --output-dir.');
     const item = await resource(id);
-    const ext = typeof name === 'string' && name.match(/\.(wav|aiff?|mp3|mp4|mov|webm|png|csv|json|mid|xpectrum)$/i)?.[0];
+    const ext =
+      typeof name === 'string' && name.match(/\.(wav|aiff?|mp3|mp4|mov|webm|png|csv|json|mid|xpectrum)$/i)?.[0];
     check(
       ext &&
         name.length <= 180 &&
@@ -241,8 +250,7 @@ export function createClient({ editor, contract, link, dir }) {
     }
     if (link && path === '/pair' && req.method === 'POST')
       return json(res, link.pair((await readJson(req, 2048)).action));
-    if (req.method === 'GET' && path === '/connection')
-      return json(res, link ? link.pair('status') : { connected: true, ...editor.ready });
+    if (req.method === 'GET' && path === '/connection') return json(res, connection('status'));
     const file = path.match(/^\/v1\/resources\/([a-f0-9-]+)$/);
     if (req.method === 'GET' && file) {
       const { mimeType, size } = await resource(file[1]);

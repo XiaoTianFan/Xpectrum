@@ -2,7 +2,7 @@
 
 Use the [connection guide](CONNECT.md) to set up a desktop or cloud agent without a checkout. The [standalone helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) supports both a fresh browser and an existing editor tab. All transports run Xpectrum's importers, processors, analysis, undo stack and encoders. Changes stay in memory until someone saves the output. The public site only serves static files.
 
-For Console, use the [Console command guide](CONSOLE-AGENT.md) for arrangement, MIDI and instruments, sends, automation, metering, playback, previews and mixdown. This reference covers shared transports and the Editor.
+For Console, use the [Console command guide](CONSOLE-AGENT.md) for arrangement, MIDI and instruments, sends, automation, metering, playback, previews and mixdown. Use `console_monitor` for live linked readings, `console_edit` with `op: 'ride'` to preview a timed pass, and `console_transport` to perform an authorized live move. The page reports `apiVersion` on readiness and in `console_state`. This reference covers shared transports and the Editor.
 
 ## In a browser
 

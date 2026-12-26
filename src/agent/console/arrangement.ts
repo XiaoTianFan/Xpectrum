@@ -223,6 +223,8 @@ export function video(c: Context, a: Op<'video'>) {
   const v = c.project.videos?.find((v) => v.source === a.source);
   check(v, 'Missing video lane.');
   check((a.time !== undefined) === !!a.edge, 'Use edge and time together.');
+  check(a.enabled !== undefined || a.edge || a.heightScale !== undefined, 'Supply a video setting.');
+  if (a.heightScale !== undefined) c.project = resizeLane(c.project, a.source, a.heightScale);
   if (a.enabled || (a.enabled === false && v.enabled))
     c.project = enableVideo(c.project, a.enabled ? a.source : undefined);
   if (a.edge)

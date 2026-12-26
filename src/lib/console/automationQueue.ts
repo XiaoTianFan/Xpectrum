@@ -13,7 +13,8 @@ import type { Point } from './model';
 // slots first. Later slots wait for that command, even across a seek or a
 // re-order. A full ring falls back to the port without losing an edit.
 const slots = 32;
-const header = 5;
+const header = 2; // epoch and number of linked channels
+const channelHeader = 4; // index, gain, pan and end offset
 const curveHeader = 5;
 const maxKey = 64;
 // A 24 KiB payload across 32 slots. One slot fits a four-axis
@@ -58,7 +59,7 @@ export class AutomationQueue {
 
   send(previous: Plan, change: Revision) {
     if (
-      change.channels.length !== 1 ||
+      !change.channels.length ||
       change.order ||
       previous.frames !== change.frames ||
       previous.start !== change.start ||
@@ -70,13 +71,6 @@ export class AutomationQueue {
       previous.beats !== change.beats
     )
       return false;
-    const edit = change.channels[0];
-    const strip = edit.strip;
-    if (!strip?.curves) return false;
-    for (const k in edit) if (k !== 'id' && k !== 'strip' && k !== 'patches') return false;
-    for (const k in strip) if (k !== 'curves' && k !== 'gain' && k !== 'pan') return false;
-    const i = previous.channels.findIndex((c) => c.id === edit.id);
-    if (i < 0) return false;
     const write = Atomics.load(this.cursors, 0);
     const next = (write + 1) % slots;
     if (next === Atomics.load(this.cursors, 1)) return false;
@@ -84,21 +78,35 @@ export class AutomationQueue {
     const base = write * stride;
     const limit = base + stride;
     let offset = base + header;
-    for (const key in strip.curves) {
-      offset = this.pack(offset, limit, key, strip.curves[key]);
-      if (!offset) return false;
+    // A linked agent gesture or a mode change on several tracks is one
+    // transaction. If even the final control cannot fit, publish nothing
+    // and let the ordered MessagePort deliver the complete edit.
+    for (const edit of change.channels) {
+      const strip = edit.strip;
+      if (!strip?.curves || offset + channelHeader >= limit) return false;
+      for (const k in edit) if (k !== 'id' && k !== 'strip' && k !== 'patches') return false;
+      for (const k in strip) if (k !== 'curves' && k !== 'gain' && k !== 'pan') return false;
+      const i = previous.channels.findIndex((c) => c.id === edit.id);
+      if (i < 0) return false;
+      const channel = offset;
+      offset += channelHeader;
+      for (const key in strip.curves) {
+        offset = this.pack(offset, limit, key, strip.curves[key]);
+        if (!offset) return false;
+      }
+      for (const key in edit.patches) {
+        const patch = edit.patches[key];
+        offset = this.pack(offset, limit, key, patch.values, patch);
+        if (!offset) return false;
+      }
+      if (offset === channel + channelHeader) return false;
+      dst[channel] = i;
+      dst[channel + 1] = strip.gain ?? NaN;
+      dst[channel + 2] = strip.pan ?? NaN;
+      dst[channel + 3] = offset;
     }
-    for (const key in edit.patches) {
-      const patch = edit.patches[key];
-      offset = this.pack(offset, limit, key, patch.values, patch);
-      if (!offset) return false;
-    }
-    if (offset === base + header) return false;
     dst[base] = this.epoch;
-    dst[base + 1] = i;
-    dst[base + 2] = strip.gain ?? NaN;
-    dst[base + 3] = strip.pan ?? NaN;
-    dst[base + 4] = offset;
+    dst[base + 1] = change.channels.length;
     Atomics.store(this.cursors, 0, next);
     return true;
   }
@@ -112,42 +120,45 @@ export class AutomationQueue {
     while (read !== stop) {
       let offset = read * stride;
       if (src[offset++] !== this.epoch) break;
-      const index = src[offset++];
-      const gain = src[offset++],
-        pan = src[offset++];
-      const limit = src[offset++];
       const plan = mixer.plan,
         channels = plan.channels.slice();
-      const channel = channels[index],
-        old = channel.strip;
-      const strip = { ...old, curves: { ...old.curves } };
-      while (offset < limit) {
-        const start = src[offset++],
-          tail = src[offset++],
-          held = src[offset++];
-        const count = src[offset++],
-          length = src[offset++];
-        const key = String.fromCharCode(...this.text.subarray(4 * offset, 4 * offset + length));
-        offset += Math.ceil(length / 4);
-        const values: Point[] = new Array(count);
-        for (let j = 0; j < count; j++) values[j] = { time: src[offset++], value: src[offset++] };
-        strip.curves[key] =
-          start < 0
-            ? values
-            : applyCurvePatch(
-                old.curves[key] ?? [],
-                {
-                  start,
-                  tail,
-                  values,
-                  held: Number.isNaN(held) ? undefined : held,
-                },
-                buffers,
-              );
+      const count = src[offset++];
+      for (let n = 0; n < count; n++) {
+        const index = src[offset++];
+        const gain = src[offset++],
+          pan = src[offset++];
+        const limit = src[offset++];
+        const channel = channels[index],
+          old = channel.strip;
+        const strip = { ...old, curves: { ...old.curves } };
+        while (offset < limit) {
+          const start = src[offset++],
+            tail = src[offset++],
+            held = src[offset++];
+          const count = src[offset++],
+            length = src[offset++];
+          const key = String.fromCharCode(...this.text.subarray(4 * offset, 4 * offset + length));
+          offset += Math.ceil(length / 4);
+          const values: Point[] = new Array(count);
+          for (let j = 0; j < count; j++) values[j] = { time: src[offset++], value: src[offset++] };
+          strip.curves[key] =
+            start < 0
+              ? values
+              : applyCurvePatch(
+                  old.curves[key] ?? [],
+                  {
+                    start,
+                    tail,
+                    values,
+                    held: Number.isNaN(held) ? undefined : held,
+                  },
+                  buffers,
+                );
+        }
+        if (!Number.isNaN(gain)) strip.gain = gain;
+        if (!Number.isNaN(pan)) strip.pan = pan;
+        channels[index] = { ...channel, strip };
       }
-      if (!Number.isNaN(gain)) strip.gain = gain;
-      if (!Number.isNaN(pan)) strip.pan = pan;
-      channels[index] = { ...channel, strip };
       mixer.update({ ...plan, channels });
       read = (read + 1) % slots;
       Atomics.store(this.cursors, 1, read);

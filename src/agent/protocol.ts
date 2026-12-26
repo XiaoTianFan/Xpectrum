@@ -17,9 +17,10 @@ export async function toolResult(
   input: unknown,
   signal?: AbortSignal,
   onProgress?: JobOptions['onProgress'],
+  connection?: AbortSignal,
 ) {
   try {
-    const result = await call(name, input, { signal, onProgress });
+    const result = await call(name, input, { signal, onProgress, connection });
     let structuredContent: object = result;
     const content: object[] = [];
     if (

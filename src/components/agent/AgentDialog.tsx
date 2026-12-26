@@ -7,9 +7,9 @@ import './agent.css';
 const Review = lazy(() => import('./Review'));
 const help = 'https://github.com/XiaoTianFan/Xpectrum/blob/master/docs/CONNECT.md';
 const accessNotes = {
-  inspect: 'Read tracks, MIDI notes, routing, parameters, analysis and graphs.',
+  inspect: 'Read tracks, MIDI notes, routing, automation, live values, analysis and graphs.',
   preview: 'Inspect, select regions and propose Editor or Console changes. You decide what to apply.',
-  edit: 'Edit tracks and the Console, control playback and undo changes. Recording stays manual.',
+  edit: 'Edit tracks, play keys and record automation. Only you can start a microphone or MIDI take.',
 };
 const guide = 'https://xpectrum.xiaotianfanx.com/agent/connect.txt';
 const download = 'https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs';
@@ -24,6 +24,7 @@ const briefs = {
       ' and run node xpectrum.mjs --pair --serve with Node 22+.',
     'Keep the process running. Keep the loopback URL and bearer token private. Give me only the XPT pairing code.',
     'Wait for me to approve in Agent → This tab. Check the connection and granted permissions, then read state and console_state.',
+    'Check console_parameters for each control and console_monitor for live readings. Stage timed changes with console_edit and ride. Use live controls only when I ask.',
     'Use structured Xpectrum tools. Leave edits as previews unless I ask you to apply them. Do not share my files.',
   ].join(' '),
   separate: [
@@ -34,6 +35,7 @@ const briefs = {
       ' to download and verify ' +
       download +
       ' and run the standalone helper with Node 22+, Chrome or Chromium, and --input for each authorized file.',
+    'Use console_presets and console_parameters to discover instruments and controls. Prefer console_edit with ride for timed automation.',
     'Use MCP or --batch for JSON operations. Inspect state and console_state, then measure before and after. Preserve my originals and save only to new files. Do not upload recordings.',
   ].join(' '),
 };

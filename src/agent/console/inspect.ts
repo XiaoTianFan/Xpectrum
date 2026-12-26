@@ -1,11 +1,20 @@
 import type { Args } from '../catalog';
+import { version } from '../spec';
 import { read, instrument, findTrack, reviewInfo, validRange } from './context';
-import { session, trackView } from '../../lib/console/session';
+import { session, trackView, recorder } from '../../lib/console/session';
 import { useStudio } from '../../lib/console/actions';
-import { modeFor } from '../../lib/console/automationRecorder';
-import { transport } from '../../lib/console/transport';
+import { modeFor, monitorTrack } from '../../lib/console/automationRecorder';
+import { transport, levels } from '../../lib/console/transport';
+import { usePauseMode } from '../../lib/pauseMode';
+import { performanceState } from '../../lib/console/midiPerformance';
+import { phraseDefault, phraseOrders } from '../../lib/console/slicePhrase';
+import { automationInfo, heldGestures } from './performance';
+import { auditions } from './keys';
+import { check, type Job } from '../jobs';
+import { liveCatalog, resolveKey } from './parameters';
+import { readingAt, parameterLabel } from '../../lib/console/automation';
 import { desk } from '../../components/console/desk';
-import { displayedTracks } from '../../lib/console/trackLayout';
+import { displayedTracks, displayedLanes } from '../../lib/console/trackLayout';
 import { editedSource, printFor, stripFor, clipLength } from '../../lib/console/model';
 import { insertIds, insertNames, resolveInsert } from '../../lib/console/rack';
 import { performedNotes, starterNames, grids } from '../../lib/console/midiDevices';
@@ -18,6 +27,8 @@ import { traditions, endings, colours, patterns } from '../../lib/console/progre
 
 export function presets() {
   return {
+    automation: automationInfo,
+    phrase: { defaults: phraseDefault, orders: phraseOrders, divisions: grids, targets: ['sequence', 'original'] },
     synth: instrumentPresets.map(({ id, name, group }) => ({ id, name, group })),
     sampler: { sounds: sampleNames, presets: samplerPresets, modes, loops, triggers, layering, mappings },
     sequence: { presets: starterNames, divisions: grids },
@@ -30,7 +41,12 @@ export function presets() {
 }
 export function playback() {
   const t = transport();
+  const position = recorder.position();
   return {
+    pauseMode: usePauseMode.getState(),
+    playbackId: position?.playbackId,
+    clock: position,
+    rolling: !!position,
     phase: t.phase,
     seconds: t.seconds,
     volumeDb: t.volume,
@@ -39,28 +55,145 @@ export function playback() {
     automationPending: !!session().monitor,
   };
 }
+function meter(id: string) {
+  const peak = levels.get(id);
+  if (!peak) return;
+  const db = (v: number) => (v > 0 ? 20 * Math.log10(v) : null);
+  return { ...peak, leftDbfs: db(peak.left), rightDbfs: db(peak.right) };
+}
+
+// A control-surface read should never unpack a session, materialize a
+// pending envelope, or copy clips, sample maps or piano-roll events.
+export function monitor(a: Args<'console_monitor'>, job: Job) {
+  const c = read(a);
+  const s = session();
+  const position = playback();
+  check(
+    !a.ifPlaybackId || a.ifPlaybackId === position.playbackId,
+    'Playback changed. Read console_state before continuing.',
+    'STALE_PLAYBACK',
+  );
+  const at = position.clock?.time ?? position.seconds;
+  const held = heldGestures(job.connection);
+  const query: typeof a.channels =
+    a.channels ??
+    Array.from(new Set([s.track, ...Object.keys(s.writing), 'master'].filter(Boolean)), (track) => ({ track }));
+  const checked = new Set<string>();
+  const channels = query.map(({ track, keys }) => {
+    const source = findTrack(c, track);
+    const id = source.id;
+    check(!checked.has(id), 'Choose each channel once.');
+    checked.add(id);
+    const t = monitorTrack(s, id) ?? source;
+    const base = stripFor(source, c.library);
+    const strip = stripFor(t, c.library);
+    const writing = s.writing[id] ?? [];
+    const seen = new Set<string>();
+    const selected = keys ?? [...new Set(['gain', 'pan', ...writing])];
+    const catalog = selected.length ? liveCatalog(source, base) : undefined;
+    const controls = selected.map((input) => {
+      const key = resolveKey(c, input);
+      const p = catalog.get(key);
+      check(p && !seen.has(key), 'Unknown or duplicate control ' + key + '. Use console_parameters.');
+      seen.add(key);
+      const owner = recorder.owner(id, key);
+      const { current, sampledAt } = readingAt(t, strip, p, c.project.bpm, at);
+      return {
+        key,
+        current,
+        display: parameterLabel(p, current),
+        sampledAt,
+        pending: strip.curves[key] !== base.curves[key],
+        heldBy: owner ? (held.has(owner) ? 'self' : 'other') : undefined,
+      };
+    });
+    return { track: id, automationMode: modeFor(s, id), writing, peak: s.rolling ? meter(id) : undefined, controls };
+  });
+  return {
+    revision: c.revision,
+    transport: position,
+    at,
+    channels,
+    gestures: Array.from(held.values()),
+    auditions: auditions(job.connection),
+  };
+}
 export function focus() {
   const s = session();
   const { view, consoleMeters } = useStudio.getState();
-  const { bottom, pane, keys, grid, follow, zoom, device, inspector } = desk();
-  const panel = device
-    ? device.unit === 'melody'
-      ? 'sparks'
-      : device.unit
-    : inspector
-      ? inspector.section === 'Inserts'
-        ? (inspector.insert ?? 'eq')
-        : inspector.section === 'Automation'
-          ? 'points'
-          : inspector.section.toLowerCase()
-      : undefined;
-  const panelTrack = device?.id ?? inspector?.id;
+  const {
+    bottom,
+    pane,
+    keys,
+    grid,
+    follow,
+    zoom,
+    device,
+    inspector,
+    rowHeight,
+    railWidth,
+    keysHeight,
+    ratio,
+    showOutputs,
+    regionTool,
+    multiple,
+    detail,
+    selectedMarker,
+    loopDialog,
+  } = desk();
+  const keyboard = performanceState();
+  const clip = detail && s.project.clips.find((c) => c.id === detail);
+  const marker = selectedMarker && s.project.markers.find((m) => m.id === selectedMarker);
+  const panel = clip
+    ? 'clip'
+    : marker
+      ? 'marker'
+      : loopDialog && s.project.range
+        ? 'range'
+        : device
+          ? device.unit === 'melody'
+            ? 'sparks'
+            : device.unit
+          : inspector
+            ? inspector.section === 'Inserts'
+              ? (inspector.insert ?? 'eq')
+              : inspector.section === 'Automation'
+                ? 'points'
+                : inspector.section.toLowerCase()
+            : undefined;
+  const panelTrack = clip?.track ?? device?.id ?? inspector?.id;
   const track = s.project.tracks.find((t) => t.id === s.track);
   return {
     view: view === 'spectrogram' ? 'editor' : view === 'metering' ? 'meters' : view,
     consoleMeters,
+    monitorTrack: s.listen,
+    rowHeight: rowHeight ?? null,
+    railWidth: railWidth ?? null,
+    keysHeight: keysHeight ?? null,
+    timelineRatio: ratio,
+    showOutputs,
+    regionTool,
+    multiple,
+    keyboard: {
+      ...keyboard.wheels,
+      velocity: keyboard.velocity,
+      typing: keyboard.keyboard,
+      sustain: keyboard.sustain,
+      keyPosition: keyboard.keyPosition,
+      drumBase: keyboard.drumBase,
+      padPage: keyboard.padPage,
+    },
+    stretchTool: s.laneTools[s.track]?.drawing ?? 'point',
+    stretchClip: s.laneTools[s.track]?.stretchClip,
     track: s.track,
-    ...(view === 'console' && panel && s.project.tracks.some((t) => t.id === panelTrack) && { panel, panelTrack }),
+    ...(view === 'console' &&
+      panel &&
+      (marker || panel === 'range' || s.project.tracks.some((t) => t.id === panelTrack)) && {
+        panel,
+        panelTrack,
+        marker: marker?.id,
+        clip: clip?.id,
+      }),
     clipIds: s.selected,
     region: s.region,
     automationMode: modeFor(s, s.track),
@@ -96,6 +229,9 @@ export function state(a: Args<'console_state'>) {
       instr = t.instrument,
       d = t.midiDevices;
     const sample = instr?.sample;
+    const monitor = !c.previewId && monitorTrack(s, t.id);
+    const live = monitor && stripFor(monitor, library);
+    const peak = !c.previewId && s.rolling && meter(t.id);
     return {
       id: t.id,
       index: i + 1,
@@ -118,6 +254,11 @@ export function state(a: Args<'console_state'>) {
       print: printFor(t, library)?.id,
       usingPrint: !!editedSource(t, library),
       automationMode: modeFor(s, t.id),
+      ...(peak && { peak }),
+      pendingLanes:
+        live && live !== strip ? Object.keys(live.curves).filter((k) => live.curves[k] !== strip.curves[k]) : [],
+      trackMode: trackView(t, s.laneTools),
+      lane: s.automation[t.id],
       writing: s.writing[t.id] ?? [],
       activeLanes: Object.keys(strip.curves).filter((k) => strip.curves[k]?.length),
       disabledLanes: Object.keys(strip.bypassed ?? {}),
@@ -154,6 +295,7 @@ export function state(a: Args<'console_state'>) {
     revision: c.revision,
     previewId: c.previewId,
     review: reviewInfo(),
+    apiVersion: version,
     title: s.title,
     duration: c.duration,
     media,
@@ -167,6 +309,7 @@ export function state(a: Args<'console_state'>) {
     offset: a.offset,
     aliases: Object.fromEntries(c.aliases),
     timeline: {
+      order: displayedLanes(p).map((row) => ('kind' in row ? row.id : row.source)),
       bpm: p.bpm,
       beats: p.beats,
       snap: p.snap,
@@ -176,7 +319,8 @@ export function state(a: Args<'console_state'>) {
       tail: p.tail,
       markers: p.markers,
       videos:
-        p.videos?.map(({ source, start, offset, length, enabled, duration }) => ({
+        p.videos?.map(({ source, start, offset, length, enabled, duration, heightScale }) => ({
+          heightScale: heightScale ?? 1,
           source,
           start,
           offset,
@@ -202,6 +346,7 @@ export function notes(a: Args<'console_notes'>) {
     previewId: c.previewId,
     track: t.id,
     performed: a.performed,
+    capturedAt: c.capturedAt,
     notes: notes.slice(a.offset, a.offset + a.limit),
     offset: a.offset,
     total: notes.length,

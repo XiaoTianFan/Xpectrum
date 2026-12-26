@@ -16,7 +16,8 @@ import { composeDegrees, progressionDefault } from '../../lib/console/progressio
 import { patternFor, varySequence, nextSequenceSeed } from '../../lib/console/variation';
 import { compose, guideFor } from '../../lib/console/midiEditing';
 import { asPart } from '../../lib/console/sparks';
-import { slicePattern, phraseDefault } from '../../lib/console/slicePhrase';
+import { slicePattern, phraseDefault, originalPhrase } from '../../lib/console/slicePhrase';
+import { notes } from './notes';
 
 const randomSeed = () => crypto.getRandomValues(new Uint32Array(1))[0];
 function checked(d: MidiDevices) {
@@ -28,6 +29,48 @@ function checked(d: MidiDevices) {
   return d;
 }
 type Device = Op<'device'>;
+export function phrase(c: Context, a: Op<'phrase'>) {
+  const t = instrument(c, a.track);
+  const { sampler: p, sample } = t.instrument;
+  check(p && sample && p.mode !== 'keys' && p.slices.length, 'Select a mapped sampler with slices or key zones.');
+  const { op, track, target, ...patch } = a;
+  if (target === 'original') {
+    only(patch, 'start');
+    const incoming = originalPhrase(p, sample, a.start);
+    const result = notes(c, { op: 'notes', track, mode: 'append', notes: incoming });
+    const updated = instrument(c, t.id);
+    if (updated.midiDevices && !updated.midiDevices.recorded)
+      setTrack(c, updated, { midiDevices: { ...updated.midiDevices, recorded: true } });
+    return {
+      ...result,
+      cueAt: a.start,
+      summary: t.name + ' · Append original slice timing · ' + incoming.length + ' notes',
+    };
+  }
+  const count = a.count ?? p.slices.length;
+  check(
+    a.fill === undefined || (a.order === 'pulse' && a.fill <= count),
+    'Use fill with pulse, up to the number of steps.',
+  );
+  const setup = { ...phraseDefault, ...patch, count, fill: a.fill ?? Math.min(count, phraseDefault.fill) };
+  const sequence = slicePattern(p, setup);
+  setTrack(c, t, { midiDevices: checked({ ...(t.midiDevices ?? midiDefault), sequence }) });
+  return {
+    track: t.id,
+    cueAt: a.start,
+    count,
+    seed: setup.seed,
+    summary:
+      t.name +
+      ' · ' +
+      (t.midiDevices?.sequence ? 'Replace' : 'Create') +
+      ' step pattern · ' +
+      setup.order +
+      ' · ' +
+      count +
+      ' steps',
+  };
+}
 function sequencer(t: Track, a: Device) {
   const old = t.midiDevices?.sequence;
   const p = t.instrument.sampler;

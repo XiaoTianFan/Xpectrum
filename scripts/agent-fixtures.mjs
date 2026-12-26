@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { chromium } from 'playwright-core';
 import { executable, isolation, staticFiles } from './agent-host.mjs';
@@ -73,4 +74,36 @@ export async function distribution(t, launch = true) {
     rollout = { from, to };
   };
   return { browser, requests, deploy, url: 'http://127.0.0.1:' + server.address().port };
+}
+
+export async function workspace(t) {
+  const { browser, requests, url } = await distribution(t);
+  const page = await browser.newPage({ viewport: { width: 1160, height: 860 } });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  await page.goto(url + '/agent/');
+  assert.equal((await page.evaluate(() => xpectrum.ready)).offline, true);
+  await page.context().setOffline(true);
+  requests.length = 0;
+  const call = (name, params = {}) => page.evaluate(([name, args]) => xpectrum.call(name, args), [name, params]);
+  const fail = async (name, args, code = 'INVALID_ARGUMENT') => {
+    const error = await page.evaluate(
+      async ([name, args]) => {
+        try {
+          await xpectrum.call(name, args);
+          return null;
+        } catch (e) {
+          return { code: e.code, message: e.message };
+        }
+      },
+      [name, args],
+    );
+    assert.equal(error?.code, code, JSON.stringify(error));
+  };
+  const file = async () => call('open', { files: [{ name: 'test.wav', base64: wav().toString('base64') }] });
+  const ok = () => {
+    assert.deepEqual(errors, []);
+    assert.deepEqual(requests, []);
+  };
+  return { page, call, fail, file, ok };
 }

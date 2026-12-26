@@ -1,6 +1,7 @@
-import { session, useConsole, commit } from '../../lib/console/session';
+import { recorder, session, useConsole, commit } from '../../lib/console/session';
 import { useStudio } from '../../lib/console/actions';
 import { transport } from '../../lib/console/transport';
+import { trackPosition } from '../../lib/console/automationTake';
 import { displayedTracks } from '../../lib/console/trackLayout';
 import { sessionPlan } from '../../lib/console/graph';
 import { type Project, type Library, type Track, type Strip, editedSource, changeTrack } from '../../lib/console/model';
@@ -72,13 +73,19 @@ export function reviewInfo() {
     ? { previewId: staged.id, label: staged.label, operations: staged.changes.length, duration: staged.duration }
     : undefined;
 }
-export function read(query: { ifConsoleRevision?: string; previewId?: string }) {
+export function read(
+  query: { ifConsoleRevision?: string; previewId?: string; includePending?: boolean },
+  onlyTrack?: string,
+) {
   guard(query.ifConsoleRevision);
   const { project, library, duration } = session();
   const preview = query.previewId ? proposal(query.previewId) : undefined;
+  check(!query.includePending || !preview, 'Choose a staged preview or the pending pass, not both.');
+  const snapshot = query.includePending ? recorder.snapshot(onlyTrack) : undefined;
   return {
     revision,
-    project: preview?.project ?? project,
+    project: preview?.project ?? snapshot?.project ?? project,
+    capturedAt: snapshot?.position,
     library,
     duration: preview?.duration ?? duration,
     aliases: new Map(preview?.aliases),
@@ -118,7 +125,7 @@ export function bind(c: Context, alias: string | undefined, id: string) {
 export function findTrack(c: Context, ref: string) {
   const track = /^#[1-9]\d*$/.test(ref)
     ? displayedTracks(c.project)[Number(ref.slice(1)) - 1]
-    : c.project.tracks.find((t) => t.id === (ref?.startsWith('@') ? c.aliases.get(ref.slice(1)) : ref));
+    : c.project.tracks[trackPosition(c.project, ref?.startsWith('@') ? c.aliases.get(ref.slice(1)) : ref)];
   check(track, 'Unknown Console track ' + ref + '. Use console_state.', 'NOT_FOUND');
   return track;
 }

@@ -262,7 +262,7 @@ test('published entry, native tool registry, local fetch and workers run with no
     };
   }, media);
   assert.equal(report.version, '3.1.0');
-  assert.equal(report.count, 41);
+  assert.equal(report.count, 42);
   assert.equal(report.initial.tracks.length, 0);
   assert.equal(report.result.tracks.length, 1);
   assert.ok(report.bad >= 400 && report.invalid >= 400);
@@ -322,7 +322,7 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
     await window.registered;
     return window.toolManager.tools.size;
   });
-  assert.equal(n, 41);
+  assert.equal(n, 42);
   assert.ok(!requests.some((x) => x.endsWith('.bin') || x.includes('xpectrum-offline-')));
   const data = await page.evaluate(async (base64) => {
     const tools = window.toolManager.tools;
@@ -360,12 +360,18 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
       operations: [
         { op: 'add', alias: 'lane', kind: 'instrument', instrument: 'synth' },
         {
-          op: 'automation',
+          op: 'ride',
           track: '@lane',
-          key: 'synth.cutoff',
-          points: [
-            { time: 0, value: 500 },
-            { time: 1, value: 1500 },
+          mode: 'touch',
+          range: { start: 0, end: 1.25 },
+          lanes: [
+            {
+              key: 'synth.cutoff',
+              points: [
+                { time: 0, value: 500 },
+                { time: 1, value: 1500 },
+              ],
+            },
           ],
         },
       ],
@@ -379,6 +385,15 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
     const committed = await state.execute({});
     await tools.get('xpectrum_console_history').execute({ action: 'undo' });
     const reverted = await state.execute({});
+    const abilities = await tools.get('xpectrum_console_presets').execute({});
+    const control = tools.get('xpectrum_console_transport');
+    const armed = await control.execute({
+      action: 'mode',
+      modes: [
+        { track: '#1', automationMode: 'touch' },
+        { track: 'master', automationMode: 'latch' },
+      ],
+    });
     const spec = await xpectrum.openapi();
     spec.paths['/v1/console_parameters'].post.requestBody.content['application/json'].schema.properties.track.type =
       'array';
@@ -387,6 +402,12 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
     const second = (await xpectrum.tools()).find((t) => t.name === description.name);
     return {
       read: state.naturalLanguageProperties.annotations.readOnlyHint,
+      armed: armed.modes.map((m) => m.automationMode),
+      live:
+        abilities.automation.actions.includes('begin') &&
+        spec.paths['/v1/console_transport'].post.requestBody.content[
+          'application/json'
+        ].schema.properties.action.enum.includes('release'),
       write: edit.naturalLanguageProperties.annotations.consequentialHint,
       value: reading.controls[0].current,
       sizes: [direct, proposal, committed, reverted].map((s) => s.tracks.length),
@@ -394,7 +415,15 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
         second.inputSchema.properties.track.type === 'string' && second.outputSchema.required.includes('controls'),
     };
   });
-  assert.deepEqual(native, { read: true, write: true, value: 750, sizes: [2, 3, 3, 2], independent: true });
+  assert.deepEqual(native, {
+    read: true,
+    write: true,
+    value: 750,
+    sizes: [2, 3, 3, 2],
+    independent: true,
+    armed: ['touch', 'latch'],
+    live: true,
+  });
   assert.deepEqual(requests, []);
 });
 

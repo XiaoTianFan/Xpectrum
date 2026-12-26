@@ -39,6 +39,23 @@ const centered = { bend: 0, modulation: 0 };
 // Synth reserves -1 for local live voices. The 16 hardware channels keep
 // independent controllers, even when a take uses both kinds of keys.
 const localChannel = -1;
+// The virtual keyboard used by a collaborator must not bend the notes
+// currently held by the local keyboard or an external MIDI controller.
+export const auditionChannel = -2;
+export function auditionWheels(track: string, pedal: string, bend: number, modulation: number) {
+  for (const h of held.values())
+    if (h.track === track && h.pedal === pedal)
+      return sound(track, {
+        type: 'control',
+        id: '',
+        pitch: 0,
+        velocity: 0,
+        channel: auditionChannel,
+        bend,
+        modulation,
+      });
+  return false;
+}
 type PerformanceState = {
   held: Held[];
   revision: number;
@@ -157,6 +174,7 @@ export function noteOn(
   pedal = 'local',
   channel = localChannel,
   auditionCut?: number,
+  wheels?: typeof centered,
 ) {
   if (!Number.isFinite(pitch) || !Number.isFinite(velocity) || velocity < 1 || pitch < 0 || pitch > 127) return;
   if (!onConsole(useStudio.getState()) || document.hidden) return;
@@ -189,7 +207,8 @@ export function noteOn(
     pitch: Math.round(pitch),
     velocity: Math.min(127, Math.round(velocity)),
   };
-  const controls = channel === localChannel ? performanceState().wheels : channels[channel];
+  const controls =
+    channel === auditionChannel ? wheels : channel === localChannel ? performanceState().wheels : channels[channel];
   const initial = controls && (controls.bend || controls.modulation) ? { at: event.start, ...controls } : undefined;
   if (draft && initial && draft.points >= expressionLimit) {
     stopConsole();

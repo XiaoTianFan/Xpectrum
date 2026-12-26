@@ -46,6 +46,21 @@ export function canRecord(s: Pick<State, 'modes' | 'rolling'>, id: string) {
 export class AutomationRecorder {
   private clock?: () => Punch;
   private take?: AutomationTake;
+  private playbackId?: string;
+  position() {
+    return this.clock && { ...this.clock(), playbackId: this.playbackId };
+  }
+  owner(id: string, key: string) {
+    return this.take?.owner(id, key);
+  }
+  // Inspect the mix as if stopped at this instant. Materialize the
+  // historical curve only on demand, never in the real-time monitor.
+  snapshot(track?: string) {
+    const position = this.position();
+    if (!this.take || !position) return { project: this.read().project, position };
+    if (this.take.advance(position)) this.publish();
+    return { project: this.take.snapshot(position, track), position };
+  }
   constructor(
     private read: () => State,
     private update: (next: Update) => void,
@@ -66,6 +81,7 @@ export class AutomationRecorder {
   reset() {
     this.take = undefined;
     this.clock = undefined;
+    this.playbackId = undefined;
   }
 
   // Normal edits such as moving a clip or adjusting a track in Read remain
@@ -78,31 +94,53 @@ export class AutomationRecorder {
   }
   begin(clock: () => Punch) {
     this.clock = clock;
+    this.playbackId = crypto.randomUUID();
+    const at = clock();
     const { modes } = this.read();
     for (const id in modes) {
-      if (modes[id] === 'write') this.prepare().write(id, clock());
+      if (modes[id] === 'write') this.prepare().write(id, at);
       else if (modes[id] !== 'read') this.prepare().arm(id);
     }
     this.publish({ rolling: true });
   }
   mode(id: string, mode: AutomationMode) {
+    this.setModes(new Map([[id, mode]]));
+  }
+  // Switching several channels together must not briefly disarm the
+  // transport and split a single pass into two undo entries.
+  setModes(changes: ReadonlyMap<string, AutomationMode>) {
     const s = this.read();
-    if (modeFor(s, id) === mode || !s.project.tracks.some((t) => t.id === id)) return;
     const modes = { ...s.modes };
-    if (mode === 'read') delete modes[id];
-    else modes[id] = mode;
-
-    if (this.clock) {
-      const at = this.clock();
-      this.take?.punchOut(at, id);
-      if (mode === 'write') this.prepare().write(id, at);
-      else if (mode !== 'read') this.prepare().arm(id);
-      if (!Object.keys(modes).length && this.take) {
-        this.flush({ modes });
-        return;
+    const at = this.clock?.();
+    let changed = false;
+    for (const [id, mode] of changes) {
+      if (modeFor(s, id) === mode || trackPosition(s.project, id) === undefined) continue;
+      changed = true;
+      if (mode === 'read') delete modes[id];
+      else modes[id] = mode;
+      if (at) {
+        this.take?.punchOut(at, id);
+        if (mode === 'write') this.prepare().write(id, at);
+        else if (mode !== 'read') this.prepare().arm(id);
       }
     }
-    this.publish({ modes });
+    if (!changed) return;
+    if (at && !Object.keys(modes).length && this.take) this.flush({ modes });
+    else this.publish({ modes });
+    return at;
+  }
+
+  // The caller has validated every track, control, ownership and value.
+  // Publish all changes together with one worklet clock read.
+  perform(moves: ReadonlyMap<string, AutomationInput>, token?: Touch, release = false) {
+    const position = this.position();
+    if (!position) return;
+    const s = this.read();
+    const take = this.prepare();
+    for (const [id, values] of moves) take.input(id, modeFor(s, id), position, values, token);
+    if (release && token) take.release(position, token);
+    this.publish();
+    return position;
   }
   input(id: string, values: AutomationInput, token?: Touch) {
     if (!this.clock) return false;
@@ -139,7 +177,10 @@ export class AutomationRecorder {
   finish(keepRolling = false) {
     if (!this.clock) return;
     this.take?.punchOut(this.clock());
-    if (!keepRolling) this.clock = undefined;
+    if (!keepRolling) {
+      this.clock = undefined;
+      this.playbackId = undefined;
+    }
     const modes = { ...this.read().modes };
     // Write overwrites every enabled envelope and is deliberately one-shot.
     for (const id in modes) if (modes[id] === 'write') delete modes[id];

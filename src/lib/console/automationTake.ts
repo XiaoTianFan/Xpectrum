@@ -37,6 +37,7 @@ type Lane = {
   old: Point[];
   stroke?: AutomationStroke;
   touch?: Touch;
+  owner?: Touch;
   center: boolean;
   keepTrim?: boolean;
 };
@@ -129,19 +130,26 @@ class Channel {
     this.dirty = true;
   }
 
-  view() {
-    if (!this.dirty) return this.cached;
-    this.dirty = false;
+  view(snapshot?: Punch) {
+    if (!this.dirty && !snapshot) return this.cached;
     const { source, strip } = this;
     let next: Strip;
     for (const [key, lane] of this.lanes) {
-      const points = lane.stroke?.listen() ?? lane.old;
+      // Holding a fader gives DSP an O(1) override across the whole lane.
+      // An agent inspecting a pending pass needs its actual punched span.
+      const points =
+        snapshot && lane.stroke
+          ? lane.stroke.finish(snapshot.time, lane.touch ? 'release' : 'stop', snapshot.end, true)
+          : (lane.stroke?.listen() ?? lane.old);
       if (!points.length || points === strip.curves[key]) continue;
       next ??= { ...strip, curves: { ...strip.curves } };
       next.curves[key] = points;
       if (lane.center) next[key] = 0;
     }
-    return (this.cached = next ? { ...source, [this.printed ? 'edited' : 'mix']: next } : source);
+    const result = next ? { ...source, [this.printed ? 'edited' : 'mix']: next } : source;
+    if (snapshot) return result;
+    this.dirty = false;
+    return (this.cached = result);
   }
 }
 
@@ -199,7 +207,7 @@ export class AutomationTake {
     lane.old = stroke.finish(at, how, ceiling);
     this.limited ||= stroke.limited;
     lane.stroke = undefined;
-    lane.touch = undefined;
+    lane.touch = lane.owner = undefined;
     this.changed(channel);
   }
   // Long background stalls can span many laps. The first end plus one
@@ -213,11 +221,12 @@ export class AutomationTake {
       for (const lane of channel.lanes.values()) {
         if (!lane.stroke) continue;
         const { value } = lane.stroke;
-        const token = lane.touch;
+        const { touch, owner } = lane;
         for (let k = 0; k < Math.min(laps, 2); k++) {
           this.close(channel, lane, at.end, 'wrap', at.end);
           lane.stroke = new AutomationStroke(lane.parameter, lane.old, at.start, value, at.start);
-          lane.touch = token;
+          lane.touch = touch;
+          lane.owner = owner;
         }
         changed = true;
       }
@@ -234,10 +243,11 @@ export class AutomationTake {
       for (const lane of channel.lanes.values()) {
         if (!lane.stroke) continue;
         const { value } = lane.stroke;
-        const token = lane.touch;
+        const { touch, owner } = lane;
         this.close(channel, lane, from.time, 'stop', from.end);
         lane.stroke = new AutomationStroke(lane.parameter, lane.old, to.time, value, to.start);
-        lane.touch = token;
+        lane.touch = touch;
+        lane.owner = owner;
       }
     }
   }
@@ -257,12 +267,23 @@ export class AutomationTake {
       this.changed(channel);
     }
   }
-  input(id: string, mode: AutomationMode, at: Punch, values: AutomationInput, touch?: Touch) {
+  owner(id: string, key: string) {
+    return this.channels.get(id)?.lanes.get(key)?.owner;
+  }
+  input(
+    id: string,
+    mode: AutomationMode,
+    at: Punch,
+    values: AutomationInput,
+    touch?: Touch,
+    shape?: 'linear' | 'hold',
+  ) {
     if (mode === 'read') return false;
     this.advance(at);
     const channel = this.channel(id);
     if (!channel) return false;
     let handled = false;
+    let displaced: Set<Touch>;
     for (const key in values) {
       if (!Number.isFinite(values[key])) continue;
       const lane = channel.enter(key);
@@ -272,19 +293,26 @@ export class AutomationTake {
       if (!lane.stroke) {
         lane.stroke = new AutomationStroke(lane.parameter, lane.old, at.time, value, at.start);
         this.changed(channel);
-      } else if (lane.stroke.move(at.time, value)) this.changed(channel, false);
+      } else if (lane.stroke.move(at.time, value, shape)) this.changed(channel, false);
+      if (lane.owner && lane.owner !== touch) (displaced ??= new Set()).add(lane.owner);
+      lane.owner = touch;
       if (mode === 'touch') {
         lane.touch = touch;
         // A select, switch or typed value has no sustained pointer.
         if (!touch) this.close(channel, lane, at.time, 'release', at.end);
       }
     }
+    // A local player taking a control from a linked gesture ends its
+    // remaining touches at exactly this clock position. Finish all the
+    // incoming axes first to preserve their continuous movement.
+    if (displaced) for (const previous of displaced) this.release(at, previous);
     return handled;
   }
   release(at: Punch, token: Touch) {
     let changed = this.advance(at);
     for (const channel of this.channels.values()) {
       for (const lane of channel.lanes.values()) {
+        if (lane.owner === token) lane.owner = undefined;
         if (lane.touch !== token) continue;
         this.close(channel, lane, at.time, 'release', at.end);
         changed = true;
@@ -294,11 +322,15 @@ export class AutomationTake {
   }
   punchOut(at: Punch, id?: string) {
     this.advance(at);
+    let linked: Set<Touch>;
     for (const [track, channel] of this.channels) {
       if (id && track !== id) continue;
-      for (const lane of channel.lanes.values())
+      for (const lane of channel.lanes.values()) {
+        if (id && lane.owner) (linked ??= new Set()).add(lane.owner);
         this.close(channel, lane, at.time, lane.touch ? 'release' : 'stop', at.end);
+      }
     }
+    if (linked) for (const token of linked) this.release(at, token);
   }
   trace(id: string, key: string) {
     return this.channels.get(id)?.lanes.get(key)?.stroke?.trace();
@@ -312,15 +344,18 @@ export class AutomationTake {
     return (this.active = result);
   }
   get view() {
-    if (this.cached) return this.cached;
+    return (this.cached ??= this.snapshot());
+  }
+  snapshot(at?: Punch, track?: string) {
     const { project } = this;
     let tracks: Track[];
     for (const channel of this.channels.values()) {
-      const next = channel.view();
+      if (track && channel.source.id !== track) continue;
+      const next = channel.view(at);
       if (next === channel.source) continue;
       tracks ??= project.tracks.slice();
       tracks[trackPosition(project, channel.source.id)] = next;
     }
-    return (this.cached = tracks ? { ...project, tracks } : project);
+    return tracks ? { ...project, tracks } : project;
   }
 }

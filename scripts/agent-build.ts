@@ -43,6 +43,15 @@ export function agentBuild(): Plugin {
       state: 'console_state',
       discovery: ['console_parameters', 'console_presets', 'console_notes'],
       workflow: ['console_edit', 'console_render', 'console_review'],
+      live: ['console_state', 'console_monitor', 'console_view', 'console_transport', 'console_parameters'],
+      automation: {
+        example: '/agent/automation.json',
+        modes: ['read', 'touch', 'latch', 'write'],
+        gesture: ['begin', 'move', 'release'],
+        pending: 'includePending on console_parameters, console_notes or console_render',
+        timed: 'Stage a ride operation with console_edit before applying. Use absolute values.',
+        guard: 'Use transport.playbackId as ifPlaybackId. Set allowWrite to confirm overwrite.',
+      },
       guard: 'Pass revision from console_state as ifConsoleRevision. Use previewId for staged reads.',
     },
     companion: {
@@ -74,6 +83,7 @@ export function agentBuild(): Plugin {
     'openapi.json': JSON.stringify(schema),
     '.well-known/xpectrum.json': manifest,
     'agent/connect.txt': readFileSync(new URL('../docs/CONNECT.md', import.meta.url), 'utf8'),
+    'agent/automation.json': readFileSync(new URL('../docs/automation.json', import.meta.url), 'utf8'),
     'agent/xpectrum.mjs': helper,
     'agent/xpectrum.mjs.sha256': checksum + '  xpectrum.mjs\n',
   };

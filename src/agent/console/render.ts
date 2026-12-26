@@ -16,6 +16,9 @@ import { isKit } from '../../lib/console/instrument';
 import { writeMidi } from '../../lib/console/midiFile';
 import { archive } from '../../lib/console/project';
 import { session } from '../../lib/console/session';
+import { notes } from './notes';
+import { omitLanes } from '../../lib/console/midiLanes';
+import { setTrack, instrument } from './context';
 import { performedNotes } from '../../lib/console/midiDevices';
 import { sliceMidiNote } from '../../lib/console/instrument';
 import type { PcmAudio } from '../../lib/dsp/pcm';
@@ -34,7 +37,19 @@ function asserted(c: ReturnType<typeof read>, job: Job) {
   if (c.previewId) proposal(c.previewId);
 }
 async function render(a: Read | Save, job: Job, review?: { start: number; span: number }) {
+  check(!('includePending' in a && a.includePending && !a.automation), 'Turn automation on to hear the pending pass.');
   const c = read(a);
+  if ('probe' in a && a.probe) {
+    check(
+      a.probe.every((n) => n.start + n.duration <= 30),
+      'Keep probe notes inside the first 30 seconds.',
+    );
+    // Use a temporary piano roll, bypassing MIDI generators while retaining
+    // the patch, sampler, channel processing and their automation.
+    notes(c, { op: 'notes', track: a.track, mode: 'replace', notes: a.probe });
+    const t = instrument(c, a.track);
+    setTrack(c, t, { midiDevices: undefined, mix: omitLanes(t.mix, 'midi.') });
+  }
   const { project, library } = c;
   const track = findTrack(c, a.track);
   const { rate, automation, ignoreMuteSolo } = a;
@@ -100,6 +115,8 @@ async function render(a: Read | Save, job: Job, review?: { start: number; span: 
     info: {
       revision: c.revision,
       previewId: c.previewId,
+      capturedAt: c.capturedAt,
+      ...('probe' in a && a.probe && { probe: true }),
       track: track.id,
       rate,
       start,
@@ -126,7 +143,7 @@ export async function audition(a: Read, job: Job) {
   const { signal } = job;
   const { kind, inline } = a;
   const next = { signal, update: (f: number) => job.update(0.65 + 0.35 * f, kind) };
-  const title = info.previewId ? 'preview' : 'current';
+  const title = info.probe ? 'probe' : info.previewId ? 'preview' : info.capturedAt ? 'pending' : 'current';
   if (kind === 'meters') {
     const readings = await meterPcm(
       audio,
@@ -153,6 +170,11 @@ export async function audition(a: Read, job: Job) {
 
 export async function output(a: Save, job: Job) {
   const c = read(a);
+  check(
+    c.previewId || !session().monitor,
+    'Finish the current automation pass before exporting. Use console_render with includePending for an audition.',
+    'BUSY',
+  );
   const { format, rate, depth = 24, bitrate = 256, channel, dither, level } = a;
   const { signal } = job;
   const { project: p, library, previewId, revision } = c;

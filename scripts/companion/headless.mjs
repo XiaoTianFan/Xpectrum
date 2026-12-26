@@ -105,7 +105,10 @@ export async function startBrowser({ origin, files, notify, signal }) {
       '--disable-dev-shm-usage',
       '--disable-extensions',
       '--disable-sync',
+      // Allow the audio clock to run in this fresh, muted process.
+      // No user browser preferences or input permissions are changed.
       '--mute-audio',
+      '--autoplay-policy=no-user-gesture-required',
       '--remote-debugging-pipe',
       '--user-data-dir=' + profile,
       'about:blank',
@@ -170,7 +173,7 @@ export async function startBrowser({ origin, files, notify, signal }) {
     const ready = await evaluate(async () => {
       if (!window.xpectrum) throw Error('The Xpectrum workspace did not load. Check connectivity and retry.');
       const r = await window.xpectrum.ready;
-      return { offline: r.offline, build: r.build };
+      return { offline: r.offline, build: r.build, apiVersion: r.apiVersion };
     });
     if (!ready.offline) throw Error('The website did not finish preparing offline assets.');
     clearTimeout(timeout);

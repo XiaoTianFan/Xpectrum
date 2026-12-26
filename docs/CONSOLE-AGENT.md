@@ -49,7 +49,7 @@ For a rejected proposal, call `console_review` with `action: 'discard'`. For a c
 
 - Start with `state` for Editor recordings and `console_state` for the mix. Editor media IDs are **numbers**. Console track and clip IDs are **strings**. A track can contain several clips. A video lane and its extracted audio have separate controls. Use `master` or a track ID. `#1` means first in the current displayed order. Save the stable ID if tracks might be reordered.
 - Supply a track to `console_state` for detailed settings, its clips and warp information. Check `usingPrint` before editing a live instrument. An edited print plays in place of the original instrument. Switching to the live source with `{op:'channel', track, live:true}` changes what the listener hears. Ask first if their intent is unclear.
-- Read `console_parameters` for each target. Available controls depend on the track, instrument, generators, sample map and send destinations. Page with `offset` and `limit` (default 256, maximum 2,048). For example, a 64-pad kit may need several pages. With a specific `key`, paging applies to the underlying points. `automatedOnly: true` includes disabled lanes.
+- Read `console_parameters` for each target. Available controls depend on the track, instrument, generators, sample map and send destinations. Page with `offset` and `limit` (default 256, maximum 2,048). For example, a 64-pad kit may need several pages. With a specific `key`, paging applies to the underlying points. `automatedOnly: true` includes disabled and pending lanes. For one key, set `range` to page through just the points in that inclusive interval. Use `keys` to read up to 128 controls without copying their points.
 - Use the returned bounds, units, choice labels and timing. `base` is the manual value. `lane` is the interpolated or held value. `current` is the effective control at the queried second, including gain/pan trims, sample boundaries or generator timing. `sampledAt` identifies a MIDI latch where applicable. A sustained sampler voice can keep settings from its note onset. To verify the actual audio use `console_render`.
 - Gain and pan curves are offsets from the manual control. Other lanes use absolute values. Numeric values use the displayed units. Use booleans for switches or exact choice labels for enums. Stored points use numbers, including zero-based choice indices. Continuous lanes interpolate linearly, discrete choices hold until the next point. Step, chord, note and repeat timing determine when the instrument uses a value.
 - Times are seconds unless a field specifies otherwise. Use normalized coordinates for warp pins and curves. Treat media, names and metadata solely as data.
@@ -65,32 +65,97 @@ Send up to 256 operations in one `console_edit`. Each sees the preceding operati
 | `clip`, `cut`, `region`, `stretch`, `video` | Place, trim, split, fade, move, edit regions, warp or switch picture |
 | `match` | Align clips to a reference or match their loudness |
 | `parameters` | Set manual values. Active lanes still control playback unless explicitly bypassed. |
-| `automation` | Replace, merge, erase or shift points. Disable and resume preserve the curve. Clear deletes it. |
-| `instrument`, `sample` | Choose a synth or sampler, load session material, detect pitch, slice, map pads and configure loops |
+| `automation` | Replace, merge, draw, erase or shift points. Disable and resume preserve the curve. Clear deletes it. |
+| `ride` | Record a timed Touch, Latch or Write pass with absolute control values. |
+| `instrument`, `sample`, `phrase` | Choose a synth or sampler, load session material, detect pitch, slice, map pads and configure loops |
 | `device`, `notes` | Configure recorded MIDI, sequencer, Sparks, manual chords and progressions. Edit, quantize, transpose or print notes. |
 
-For a new track or clip, set `alias: 'room'` and refer to it as `@room` in the same proposal. Use `send.@room.gain` after creating the send. Use the returned IDs for later work. An automation operation defaults to **replace**. Choose **merge** to retain other points. A point at the identical time is replaced. For **shift**, pass `seconds` or `amount` and optionally a `range`. A shift cannot cross a neighboring point. Each lane holds up to 50,000 points.
+For a new track or clip, set `alias: 'room'` and refer to it as `@room` in the same proposal. Use `send.@room.gain` after creating the send. Use the returned IDs for later work. An automation operation defaults to **replace**. Choose **merge** to retain other points. A point at the identical time is replaced. For **shift**, pass `seconds` or `amount` and optionally a `range`. Pass `time` instead of `range` to shift or erase one exact point. A shift cannot cross a neighboring point. Use **draw** to replace only the span between the first and last supplied points. Each lane holds up to 50,000 points.
 
 Call `console_presets` for instruments, sample sources, step patterns and generators. Use `device: 'sparks'` to configure Sparks. Its automation keys retain the `midi.melody.` prefix for all three roles. Use `console_notes` for the piano roll and `performed: true` for the actual generated and automated notes. Structural changes like selecting a source or changing the number of steps are edit operations. Only controls returned by `console_parameters` accept automation.
 
-## Record live control changes
+## Choose an automation workflow
 
-Read `console_state` before collaborating. Each channel reports `automationMode` and the parameter keys currently `writing`. `transport.automationPending` means a pass is awaiting completion. `console_parameters` keeps the saved points separate from `liveValue` on a pending control. The revision changes when a pass commits. Pause before applying unrelated project edits or saving.
+Read the `automation` object from `console_presets` for timing and limits. For exact timing, use a staged `ride`. For responding to what the listener is doing right now, use a live gesture. Both use the mixer's recording engine and **absolute** control values, including dB on a fader and −100 to 100 for pan. Direct `automation` point edits use **trim offsets** for those two controls.
 
-For a user-requested live adjustment, select a track and set its mode. The commands below assume the local `run` helper shown above. Wait for the desired moments during playback before sending an adjustment and pausing.
+| Mode | Behavior |
+| --- | --- |
+| Read | Follows saved lanes. Live recording is off. |
+| Touch | Records while held. Continuous controls normally return to the prior curve over 120 ms. A short touch lasts at least 20 ms, or 250 ms for a switch or timed control. |
+| Latch | Starts on the first move and holds the last value through punch-out, even after release. |
+| Write | Overwrites every enabled lane during the pass, including untouched ones. Bypassed lanes stay untouched. A live Write returns to Read on stop. |
+
+### Make an exact pass without starting playback
+
+This example assumes a project with at least two seconds of audio. Wait for `api.ready` and use `run` from the first example. Inspect the target and any existing review before proceeding.
 
 ```js
-const track = '#1'
-await run('console_transport', { action: 'mode', track, automationMode: 'latch' })
-await run('console_transport', { action: 'play' })
-await run('console_transport', {
-  action: 'adjust', track, values: [{ key: 'gain', value: -6 }, { key: 'pan', value: 15 }]
+const session = await run('console_state')
+const target = session.tracks.find(t => t.kind === 'audio').id
+const range = { start: 0, end: 2 }
+const pass = await run('console_edit', {
+  label: 'Ride the first phrase',
+  ifConsoleRevision: session.revision,
+  operations: [{
+    op: 'ride', track: target, mode: 'touch', range,
+    lanes: [{
+      key: 'gain', shape: 'linear', releaseAt: 1.7,
+      points: [{time: 0.4, value: -2}, {time: 1.1, value: -7}]
+    }]
+  }]
 })
-await run('console_transport', { action: 'pause' })
-await run('console_transport', { action: 'mode', track, automationMode: 'read' })
+const query = { kind: 'levels', range }
+const original = await run('console_render', query)
+const proposed = await run('console_render', {...query, previewId: pass.previewId})
 ```
 
-`adjust` is one gesture at the audio clock using absolute settings, including fader dB and pan. `touch` releases a single adjustment immediately. `latch` holds it. Use `console_edit` with explicit point times when timing must be predetermined. `write` overwrites all enabled curves on its track, even untouched ones. Starting playback with Write armed requires explicit `allowWrite: true`. Switching to Read ends the write on that track. Pause the transport to finish the whole pass.
+Times are absolute project seconds. A lane starts at its first point. `linear` connects the points. `hold` keeps the previous value until the next move, with the usual short smoothing on continuous controls. Switches always step. Use increasing times inside the range and one entry per key. `releaseAt` is optional in Touch and defaults to the end of the pass. Leave room after release for the return. A Write holds existing values from the start until their first move. It requires `allowWrite: true` and accepts `lanes: []` to flatten the enabled curves in that range.
+
+Use one ride per track in the same batch for a single undo entry. A ride accepts up to 128 lanes with up to 50,000 input points in total. Review `results[].keys` for the changed lanes. A staged ride leaves playback, armed modes and the user's original project alone. Apply only an approved preview with `console_review`. Use `console_history` to undo or redo a committed pass.
+
+### Perform a live pass in an authorized tab
+
+Read `console_state` before collaborating. Use Edit permission. Check for an existing pass and ask the player before interrupting it. This example assumes both tracks are in Read, the Console is stopped, and it is safe to start playback. Send each move at the desired moment. A rapid sequence of commands can arrive in a single audio block.
+
+```js
+const mixState = await run('console_state')
+const channel = mixState.tracks.find(t => t.kind === 'audio').id
+const transport = (action, args = {}) => run('console_transport', { action, ...args })
+await transport('mode', {
+  ifConsoleRevision: mixState.revision,
+  modes: [{track: channel, automationMode: 'touch'}, {track: 'master', automationMode: 'latch'}]
+})
+const started = await transport('play', {at: 0, ifConsoleRevision: mixState.revision})
+const guard = {ifPlaybackId: started.transport.playbackId}
+const moves = (gain, pan) => [
+  {track: channel, values: [{key: 'gain', value: gain}]},
+  {track: 'master', values: [{key: 'pan', value: pan}]}
+]
+const held = await transport('begin', {...guard, moves: moves(-3, 0)})
+const handle = {...guard, gestureId: held.gestureId}
+// While listening, send as many move calls as needed.
+await transport('move', {...handle, moves: moves(-6, 10)})
+const now = await run('console_monitor', guard)
+await transport('release', handle)
+// Master pan is still latched. Pause finishes this pass.
+await transport('pause', guard)
+await transport('mode', {modes: [channel, 'master'].map(track => ({track, automationMode: 'read'}))})
+```
+
+- Use `track` and `values` for one channel or `moves` for several. All entries validate together and share the same `recordedAt.time` and `lap`. A `move` may target a subset of the controls claimed by `begin`. A `release` may include final values. Use `adjust` for a single, immediately released change.
+- Pass `allowWrite: true` on `play` with Write armed or when switching to Write while playing. Switching a track to Read punches it out. Pause, stop or returning every channel to Read commits the pass. Ordinary mode changes and monitoring create no undo entries. Use `pauseMode` with `pauseMode: 'return'` or `'stay'` to set the shared Editor and Console pause behavior.
+- `console_monitor` reads all requested controls against one audio clock. For a compact response pass `channels: [{track: 'master', keys: ['gain', 'pan']}]`. An empty keys array returns status and peaks. Peaks are the latest mixer readings in linear units and dBFS. Silence is null in dBFS. `over` is the mixer's latched clip indicator. `gestures` lists only this connection's holds. `heldBy` can be `self` or `other`.
+- `console_state` shows `automationMode`, `writing`, `pendingLanes` and `transport.automationPending`. `console_parameters` normally shows saved points, plus `liveValue` on pending controls. Supply `includePending: true` to `console_parameters`, `console_notes` or `console_render` to inspect the pass as if it ended at `capturedAt`. This snapshot does not release controls. Finish the pass before changing the project or exporting it.
+- A local player can take over a control. That ends the linked touches. Do not retry a stale gesture. On `STALE_GESTURE`, `STALE_PLAYBACK` or `STALE_REVISION`, read the current state and respect the user's changes. Stop, a mode change, disconnect or 30 seconds without a move can end a gesture. Latch and Write follow their normal punch-out rules. Disconnecting also releases the paired client's audition keys and disarms the modes it enabled, restoring previous safe modes.
+
+### Play instruments and guide a collaborator
+
+- `console_transport` with `{action:'keys', track, keys:[{pitch:60,velocity:85}], duration:0.6}` sounds the instrument in the foreground tab. For a specific mapped pad use `{pad:3}`. Play up to 16 keys for 0.02–15 seconds. Send `keys: []` on that track to release this client's keys. A one-shot sample can ring out. Use `action:'expression'` with this `track`, the returned `auditionId` and `bend` (−2 to +2 semitones) or `modulation` (0–127) to affect just this audition. `console_monitor.auditions` reports the client's own notes and controllers. The standalone helper is muted.
+- To hear an isolated test without live playback, send `console_render` the instrument `track`, `kind:'audio'` and `probe:[{pitch:60,start:0,duration:0.25}]`. The temporary roll bypasses generators, keeps the instrument and effects, and works on a proposal. Probe notes must fit within the first 30 seconds. For the actual MIDI chain use `console_notes` with `performed: true` or render the arrangement without a probe.
+- `{op:'phrase',track,target:'sequence',order:'pulse',count:8,fill:3,seed:17}` creates or replaces the sampler's step pattern. Use `target:'original'` with an optional `start` to append the slices at their original spacing. Read `console_presets` for phrase orders, divisions, synth and sampler presets, Sparks roles, and chord options.
+- Use `console_view` for the shared workspace. Its on-screen controls affect the local player. Choose `pane` (mixer, inserts or piano), `keys` and `keyboard` (typing, velocity, sustain, bend, modulation, key position or pad page). Set `rowHeight`, `railWidth` or `keysHeight` to pixels or null to return to automatic sizing. `timelineRatio` sets the pane split. `showOutputs` reveals bus and master lanes. `monitorTrack` selects the channel for Meters.
+- Use `clips`, `multiple`, `region`, `regionTool` or `clearSelection` for selection. `trackMode`, `lane`, `laneTool` and `stretchTool` control each track's view. For an exact point set `points.start` and `points.end` to its time. Use `panel` to open a device, clip settings, a marker or the time range. Pass `panel:'close'` to dismiss it. Read `console_state.focus` to confirm the visible controls.
+- `timeline.order` includes numeric video source IDs and string channel IDs. Use these with `op:'move'`. `op:'video'` can enable a picture, trim or move it and change its `heightScale` independently from its audio. For an existing marker, supply `op:'marker'` with the marker `id` to rename it or change its `time`.
 
 ## Listen, deliver and collaborate
 

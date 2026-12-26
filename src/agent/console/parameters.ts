@@ -1,7 +1,7 @@
 import type { Args } from '../catalog';
 import { check } from '../jobs';
 import { type Context, read, findTrack, validRange, setTrack, changedStrip, only } from './context';
-import { type Track, type Point, stripFor, maxTime } from '../../lib/console/model';
+import { type Track, type Strip, type Point, stripFor, maxTime } from '../../lib/console/model';
 import {
   type AutomationParameter,
   automationParameters,
@@ -15,14 +15,14 @@ import { toneShapes } from '../../lib/console/rack';
 import { sampleRange } from '../../lib/console/sampler';
 import { windowNames, type Boundary, type SampleWindow } from '../../lib/console/samplerWindow';
 import { filterKeys, loopKeys, triggerKeys } from '../../lib/console/samplerLanes';
-import { session } from '../../lib/console/session';
+import { session, recorder } from '../../lib/console/session';
 import { monitorTrack, pendingLane } from '../../lib/console/automationRecorder';
 import { transport } from '../../lib/console/transport';
 import { deviceValues } from './devices';
 import type { Op } from './schema';
 
 const trim = (k: string) => k === 'gain' || k === 'pan';
-function matches(p: AutomationParameter, raw: number | string | boolean) {
+export function matches(p: AutomationParameter, raw: number | string | boolean) {
   const n =
     typeof raw === 'number' ? raw : typeof raw === 'boolean' ? (p.toggle ? +raw : NaN) : p.choices?.indexOf(raw);
   check(
@@ -38,7 +38,7 @@ function matches(p: AutomationParameter, raw: number | string | boolean) {
   );
   return n;
 }
-function resolveKey(c: Context, key: string) {
+export function resolveKey(c: Context, key: string) {
   const send = /^send\.([@#][^.]+)\.(gain|pre)$/.exec(key);
   return send ? 'send.' + findTrack(c, send[1]).id + '.' + send[2] : key;
 }
@@ -50,19 +50,42 @@ export function findParameter(c: Context, t: Track, input: string) {
 }
 
 export function parameters(a: Args<'console_parameters'>) {
-  const c = read(a);
-  const t = findTrack(c, a.track),
-    s = stripFor(t, c.library);
-  const at = a.at ?? transport().seconds;
+  const base = read({ ifConsoleRevision: a.ifConsoleRevision, previewId: a.previewId });
+  const original = findTrack(base, a.track);
+  const c = a.includePending ? read(a, original.id) : base;
+  const t = a.includePending ? findTrack(c, original.id) : original;
+  const s = stripFor(t, c.library);
+  const now = c.capturedAt?.time ?? recorder.position()?.time ?? transport().seconds;
+  const at = a.at ?? now;
   const state = session();
   const monitor = !c.previewId && monitorTrack(state, t.id);
   const live = monitor && stripFor(monitor, c.library);
-  const list = automationParameters(t, s, c.project.tracks).filter(
-    (p) =>
-      (!a.group || a.group === p.group) && (!a.automatedOnly || s.curves[p.key]?.length || s.bypassed?.[p.key]?.length),
-  );
-  const one = a.key ? findParameter(c, t, a.key) : undefined;
+  check(!a.range || a.key, 'Use range with one parameter key.');
+  check(!(a.key && a.keys), 'Choose key or keys.');
+  if (a.range) validRange(a.range);
+  const all = automationParameters(t, s, c.project.tracks);
+  let list = all;
+  if (a.key || a.keys) {
+    const byKey = new Map(all.map((p) => [p.key, p]));
+    list = (a.keys ?? [a.key]).map((input) => {
+      const key = resolveKey(c, input);
+      const p = byKey.get(key);
+      check(p, 'Unknown control ' + key + ' for ' + t.name + '. Use console_parameters.', 'NOT_FOUND');
+      byKey.delete(key);
+      return p;
+    });
+  }
+  const pending = (key: string) => live && pendingLane(state, t.id, key);
+  if (!a.key)
+    list = list.filter(
+      (p) =>
+        (!a.group || a.group === p.group) &&
+        (!a.automatedOnly || s.curves[p.key]?.length || s.bypassed?.[p.key]?.length || pending(p.key)),
+    );
+  const one = a.key ? list[0] : undefined;
   const points = one && (s.bypassed?.[one.key] ?? s.curves[one.key] ?? []);
+  const first = a.range ? firstPoint(points, a.range.start) : 0;
+  const last = a.range ? firstPoint(points, a.range.end, true) : points?.length;
   const controls = (one ? [one] : list.slice(a.offset, a.offset + a.limit)).map((p) => {
     const { key, label, group, min, max, step, unit, toggle, choices, log, timing } = p;
     const ps = s.curves[key] ?? [];
@@ -80,11 +103,11 @@ export function parameters(a: Args<'console_parameters'>) {
       base,
       current,
       display: parameterLabel(p, current),
-      ...(live &&
-        pendingLane(state, t.id, key) && {
-          liveValue: readingAt(monitor, live, p, c.project.bpm, transport().seconds).current,
-          writing: !!state.writing[t.id]?.includes(key),
-        }),
+      ...(pending(key) && {
+        pending: true,
+        liveValue: readingAt(monitor, live, p, c.project.bpm, now).current,
+        writing: !!state.writing[t.id]?.includes(key),
+      }),
       type: toggle ? 'boolean' : choices ? 'choice' : p.discrete || key.startsWith('midi.') ? 'integer' : 'number',
       interpolation: toggle || p.discrete || choices ? 'step' : 'linear',
       timing: timing ?? 'continuous',
@@ -101,17 +124,29 @@ export function parameters(a: Args<'console_parameters'>) {
     track: t.id,
     at,
     controls,
-    points: points?.slice(a.offset, a.offset + a.limit),
-    total: points?.length ?? list.length,
+    capturedAt: c.capturedAt,
+    points: points?.slice(first + a.offset, Math.min(last, first + a.offset + a.limit)),
+    total: points ? last - first : list.length,
     offset: a.offset,
   };
 }
 
+// Saved tracks are immutable during playback. Do not allocate hundreds of
+// pad descriptions on every pointer-sized move. A changed strip (including
+// switching to an edited print) must resolve the parameter set again.
+const catalogs = new WeakMap<Track, { strip: Strip; controls: Map<string, AutomationParameter> }>();
+export function liveCatalog(t: Track, strip: Strip) {
+  const item = catalogs.get(t);
+  if (item?.strip === strip) return item.controls;
+  const controls = new Map(automationParameters(t, strip).map((p) => [p.key, p]));
+  catalogs.set(t, { strip, controls });
+  return controls;
+}
 // Validate the whole simultaneous gesture before any lane can punch in.
 export function liveValues(c: Context, track: Track, values: Args<'console_transport'>['values']) {
   check(values?.length, 'Supply one or more controls to adjust.');
   const strip = stripFor(track, c.library);
-  const list = new Map(automationParameters(track, strip).map((p) => [p.key, p]));
+  const list = liveCatalog(track, strip);
   const move: Record<string, number> = {};
   for (const item of values) {
     const key = resolveKey(c, item.key);
@@ -204,7 +239,7 @@ export function automate(c: Context, a: Op<'automation'>) {
   let hi = old.length;
   let disabled = !!s.bypassed?.[key];
   const required = ['op', 'track'];
-  if (mode === 'replace' || mode === 'merge') {
+  if (mode === 'replace' || mode === 'merge' || mode === 'draw') {
     only(args, ...required, 'points');
     check(a.points?.length, 'Supply points for ' + mode + '.');
     points = a.points.map((pt) => ({ time: pt.time, value: matches(p, pt.value) })).sort((a, b) => a.time - b.time);
@@ -216,19 +251,27 @@ export function automate(c: Context, a: Op<'automation'>) {
     affected = points;
     hi = points.length;
     if (mode === 'merge') points = mergePoints(old, points);
+    if (mode === 'draw')
+      points = splicePoints(old, firstPoint(old, points[0].time), firstPoint(old, points.at(-1).time, true), points);
     disabled = false;
   } else {
     check(old.length, 'No automation on ' + key + '.');
     if (mode === 'erase' || mode === 'shift') {
-      only(args, ...required, 'range', ...(mode === 'shift' ? ['seconds', 'amount'] : []));
+      only(args, ...required, 'time', 'range', ...(mode === 'shift' ? ['seconds', 'amount'] : []));
+      check(!a.range || a.time === undefined, 'Choose an exact time or an interval.');
       if (a.range) validRange(a.range);
-      const first = a.range ? firstPoint(old, a.range.start) : 0;
-      const end = a.range ? firstPoint(old, a.range.end, true) : old.length;
+      const first = a.time !== undefined ? firstPoint(old, a.time) : a.range ? firstPoint(old, a.range.start) : 0;
+      const end =
+        a.time !== undefined
+          ? firstPoint(old, a.time, true)
+          : a.range
+            ? firstPoint(old, a.range.end, true)
+            : old.length;
       check(end > first, 'No points in that interval.');
       lo = first;
       hi = end;
       if (mode === 'erase') {
-        check(a.range, 'Supply a range or use clear.');
+        check(a.range || a.time !== undefined, 'Supply a point time or range, or use clear.');
         points = splicePoints(old, first, end, []);
       } else {
         check(a.seconds || a.amount, 'Specify a time or value change.');
@@ -269,7 +312,7 @@ export function automate(c: Context, a: Op<'automation'>) {
     if (a.seconds) details.push('move ' + unit(a.seconds));
     if (a.amount) details.push('change ' + (a.amount > 0 ? '+' : '') + a.amount + ' ' + (p.unit ?? ''));
   }
-  if (mode === 'replace' || mode === 'merge' || mode === 'shift') {
+  if (mode === 'replace' || mode === 'merge' || mode === 'draw' || mode === 'shift') {
     if (hi - lo <= 3) {
       details.push(
         affected

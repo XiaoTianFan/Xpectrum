@@ -114,8 +114,10 @@ export class AutomationStroke {
     return this.points[this.points.length - 1].value;
   }
 
-  move(time: number, value: number) {
-    if (value === this.value) return false;
+  // A scripted pass can request a continuous ramp or a held value. Live
+  // hardware and pointer streams infer holds from the gap between events.
+  move(time: number, value: number, shape: 'auto' | 'linear' | 'hold' = 'auto') {
+    if (value === this.value && (shape !== 'linear' || this.stepped)) return false;
     this.moved = true;
     const n = this.points.length;
     const last = this.points[n - 1];
@@ -126,7 +128,11 @@ export class AutomationStroke {
     } else {
       // Silence between events is a hold. A fader grabbed again 10 seconds
       // later must never become a 10-second ramp.
-      if (!this.stepped && time - this.lastMove > 0.05) {
+      if (
+        !this.stepped &&
+        (shape === 'hold' || (shape === 'auto' && time - this.lastMove > 0.05)) &&
+        time - last.time > bridge
+      ) {
         const hold = { time: time - bridge, value: last.value };
         this.points.push(hold);
         this.line.reset(hold);
@@ -195,7 +201,7 @@ export class AutomationStroke {
     return this.cached;
   }
 
-  finish(time: number, end: StrokeEnd, ceiling = maxTime) {
+  finish(time: number, end: StrokeEnd, ceiling = maxTime, preview = false) {
     const { parameter: p, original: old, points, start } = this;
     const last = points.at(-1);
     // Only the material actually played belongs to a write pass. At loop
@@ -217,13 +223,23 @@ export class AutomationStroke {
     const rejoin = curveValue(p, old, resume);
     const out = resume > stop ? stop : Math.max(start, stop - (this.stepped ? epsilon : bridge));
     if (!this.stepped && out > last.time + epsilon) exit.push({ time: out, value: last.value });
-    if (resume > last.time && (right < old.length || rejoin !== last.value)) exit.push({ time: resume, value: rejoin });
+    // A final switch exactly on punch-out has no duration. Do not
+    // let that zero-length step replace the rest of the recording.
+    // The same applies at the exact end of a continuous loop.
+    const replaceTip = resume === last.time && rejoin !== last.value;
+    if (replaceTip && !this.stepped && points.length > 1) {
+      const edge = resume - epsilon;
+      if (edge > points[points.length - 2].time) exit.push({ time: edge, value: last.value });
+    }
+    if (replaceTip || (resume > last.time && (right < old.length || rejoin !== last.value)))
+      exit.push({ time: resume, value: rejoin });
+    const written = replaceTip ? points.slice(0, -1) : points;
 
     // Do not spend an overflow budget on unrelated points outside the
     // punch. Preserve those objects even if the original was at capacity.
     const room = limit - (old.length - right + this.first + this.entry.length + exit.length);
-    if (room < points.length) this.limited = true;
-    if (room < Math.min(2, points.length)) return old;
-    return splicePoints(old, this.first, right, [...this.entry, ...thin(points, room), ...exit]);
+    if (!preview && room < written.length) this.limited = true;
+    if (room < Math.min(2, written.length)) return old;
+    return splicePoints(old, this.first, right, [...this.entry, ...thin(written, room), ...exit]);
   }
 }

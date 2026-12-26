@@ -1,5 +1,5 @@
 import { catalog, isName, type Args, type Name } from './catalog';
-import { AgentError, check, failure, runJob, cancel, type Job, type JobOptions } from './jobs';
+import { AgentError, check, failure, runJob, status, cancel, type Job, type JobOptions } from './jobs';
 import {
   active,
   apply,
@@ -34,6 +34,7 @@ const consoleTools = () =>
   }));
 const commands: { [N in Name]: (args: Args<N>, job: Job) => object | Promise<object> } = {
   console_state: async (a) => (await consoleTools()).state(a),
+  console_monitor: async (a, j) => (await consoleTools()).monitor(a, j),
   console_presets: async () => (await consoleTools()).presets(),
   console_parameters: async (a) => (await consoleTools()).parameters(a),
   console_notes: async (a) => (await consoleTools()).notes(a),
@@ -81,6 +82,7 @@ const commands: { [N in Name]: (args: Args<N>, job: Job) => object | Promise<obj
 const lightweight = new Set<Name>([
   'state',
   'console_state',
+  'console_monitor',
   'console_parameters',
   'console_presets',
   'console_notes',
@@ -116,7 +118,15 @@ async function dispatch<N extends Name>(name: N, raw: unknown, options: JobOptio
       'STALE_REVISION',
     );
   const run = async (job: Job) => commands[name](args, job);
-  if (lightweight.has(name)) return run({ signal: signal ?? new AbortController().signal, update: () => {} });
+  // A fader stream has its own synchronous recorder. Keep it responsive
+  // while rendering a frozen A/B snapshot. Never interleave with edits.
+  const action = name === 'console_transport' && (args as Args<'console_transport'>).action;
+  const realtime =
+    action &&
+    ['adjust', 'begin', 'move', 'release', 'keys', 'expression'].includes(action) &&
+    (!status() || status().name === 'console_render');
+  if (lightweight.has(name) || realtime)
+    return run({ connection: options.connection, signal: signal ?? new AbortController().signal, update: () => {} });
   return runJob(name, options, run);
 }
 export async function call(name: Name, args: unknown = {}, options: JobOptions = {}) {

@@ -49,6 +49,7 @@ export async function staticFiles() {
     'agent/index.html',
     'agent/xpectrum.mjs',
     'agent/connect.txt',
+    'agent/automation.json',
     'agent/console.txt',
     'agent/xpectrum.mjs.sha256',
     'xpectrum-audio-worklet.js',

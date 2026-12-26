@@ -1,0 +1,47 @@
+[
+  {
+    "tool": "console_state"
+  },
+  {
+    "tool": "console_edit",
+    "args": {
+      "ifConsoleRevision": "$consoleRevision",
+      "label": "First phrase · Touch",
+      "operations": [
+        {
+          "op": "ride",
+          "track": "master",
+          "mode": "touch",
+          "range": { "start": 0, "end": 2 },
+          "lanes": [
+            {
+              "key": "gain",
+              "shape": "linear",
+              "points": [{ "time": 0.3, "value": 0 }, { "time": 1, "value": -6 }],
+              "releaseAt": 1.6
+            }
+          ]
+        }
+      ]
+    }
+  },
+  {
+    "tool": "console_parameters",
+    "args": { "previewId": "$preview", "track": "master", "key": "gain", "at": 1.3 }
+  },
+  {
+    "tool": "console_render",
+    "args": { "kind": "audio", "range": { "start": 0, "end": 2 } },
+    "save": "before.wav"
+  },
+  {
+    "tool": "console_render",
+    "args": { "previewId": "$preview", "kind": "audio", "range": { "start": 0, "end": 2 } },
+    "save": "after.wav"
+  },
+  {
+    "tool": "console_export",
+    "args": { "previewId": "$preview", "format": "xpectrum" },
+    "save": "touch.xpectrum"
+  }
+]

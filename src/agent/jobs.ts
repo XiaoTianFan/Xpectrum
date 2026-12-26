@@ -25,9 +25,11 @@ export function failure(error: unknown) {
   };
 }
 
-export type Job = { signal: AbortSignal; update: (fraction: number, phase?: string) => void };
+// The pairing lifetime outlasts a single RPC. Use it to release only
+// this collaborator's held controls when the user disconnects.
+export type Job = { connection?: AbortSignal; signal: AbortSignal; update: (fraction: number, phase?: string) => void };
 export type Progress = { jobId: string; name: Name; progress: number; phase: string };
-export type JobOptions = { signal?: AbortSignal; onProgress?: (progress: Progress) => void };
+export type JobOptions = { connection?: AbortSignal; signal?: AbortSignal; onProgress?: (progress: Progress) => void };
 type Running = { controller: AbortController; id: string; name: Name; progress: number; phase: string };
 let running: Running | null = null;
 export function status() {
@@ -43,7 +45,11 @@ export function cancel(jobId: string) {
 
 // One writer and one memory-intensive render at a time. State, discovery,
 // resource reads and cancellation stay responsive throughout a render.
-export async function runJob<T>(name: Name, { signal, onProgress }: JobOptions, work: (job: Job) => Promise<T>) {
+export async function runJob<T>(
+  name: Name,
+  { signal, onProgress, connection }: JobOptions,
+  work: (job: Job) => Promise<T>,
+) {
   check(
     !running && !get().isProcessing && !get().editorHistory.gesture,
     'Editor is busy. Read state and retry.',
@@ -74,7 +80,7 @@ export async function runJob<T>(name: Name, { signal, onProgress }: JobOptions, 
   };
   try {
     update(0);
-    const result = await work({ signal: controller.signal, update });
+    const result = await work({ signal: controller.signal, connection, update });
     update(1);
     return result;
   } catch (error) {

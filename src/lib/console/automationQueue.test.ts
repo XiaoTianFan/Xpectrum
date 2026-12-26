@@ -149,3 +149,33 @@ test('a full queue never overwrites an unread control, and wraps without losing 
   assert.deepEqual(mixer.plan, prior);
   assert.ok(!sendTo.send(prior, { ...planChanges(plan, prior), click: true }));
 });
+
+test('linked channels publish in a single shared update or fall back together when the last channel cannot fit', () => {
+  const { t, send, take, at, make, plan, mixer, sendTo, read } = fixture();
+  const touch = Symbol();
+  for (const channel of [t, send]) take.input(channel.id, 'touch', at(0.3), { gain: -9, pan: 20 }, touch);
+  const next = make();
+  const delta = planChanges(next, plan);
+  assert.equal(delta.channels.length, 2);
+  const updates = [];
+  const update = mixer.update.bind(mixer);
+  mixer.update = (value) => {
+    updates.push(value);
+    update(value);
+  };
+  const oversize = structuredClone(delta);
+  oversize.channels[1].strip.curves.gain = Array.from({ length: 50 }, (_, i) => ({ time: i / 10, value: -6 }));
+  assert.equal(sendTo.send(plan, oversize), false);
+  read();
+  assert.equal(updates.length, 0);
+  assert.ok(sendTo.send(plan, delta));
+  read();
+  assert.equal(updates.length, 1);
+  assert.deepEqual(mixer.plan, next);
+  take.release(at(0.6), touch);
+  const end = make();
+  assert.ok(sendTo.send(next, planChanges(end, next)));
+  read();
+  assert.equal(updates.length, 2);
+  assert.deepEqual(mixer.plan, end);
+});
