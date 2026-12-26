@@ -47,6 +47,17 @@ For percussion, choose a kit or a sliced sampler. The order is kick, snare, clos
 
 Both networks run locally. See the [models, training method and credits](../dsp/pattern/README.md). Existing melody projects open in Sparks.
 
+## Automate a device
+
+Right-click or hold a setting and choose **Automate parameter**. Try a **Swing** ramp on the sequencer, a different **Density** for the second repeat in Sparks or **Strum** changes in a progression. Each track remembers its own lanes. The menu explains when each setting takes effect.
+
+- Recorded MIDI and manual chord controls follow note onsets. Disabling the recorded input keeps the original notes.
+- Steps read their controls on the grid. The display waits for a swung hit to sound before it advances. Progression controls can also update at chord boundaries.
+- Seeds and controls that generate a phrase take effect at repeat boundaries. Add a second repeat to hear a change during the first pass. A fixed seed gives repeatable playback, seeking, printing and export.
+- The lane stores values over time. The device can hold the last value it sampled until the next boundary. The menu shows both values when they differ. Automation also feeds the performed MIDI export.
+
+Preset choice, source, grid, start, length, repeats, drawing notes and device order are arrangement decisions. Edit them directly. **Disable automation** temporarily returns a parameter to its manual setting. **Clear curve…** deletes that lane's points.
+
 ## Save, print and export
 
 - The piano roll shows the processed notes in purple over the editable input. Printing creates an editable instrument with the current patch, channel settings and routing. The original is muted to avoid doubling. Active mute and solo curves transfer to the printed track. Undo returns both tracks to their previous state.

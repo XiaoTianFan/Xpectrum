@@ -35,6 +35,10 @@ In **Zones**, **Learn roots** estimates pitch and cent correction for each cut. 
 
 **Make pattern** can traverse, reverse, bounce, shuffle or scatter the cuts. Euclidean spacing distributes the chosen number of attacks over a repeating cycle. Use the seed and swing for variations. **Send to step sequencer** writes a grid for the [MIDI devices](CONSOLE-MIDI.md). **Place original timing in piano roll** adds one pass of MIDI notes at the source offsets. The instrument settings still shape their sound.
 
+Right-click a parameter or hold it still on a touchscreen and choose **Automate parameter**. For example, select a pad and automate only its gain, pan, tuning, correction, group, length or direction. Pad numbers are one-based and refer to positions on the map. Changing the pad layout can change the sound a lane addresses.
+
+In Keys mode, hold a sample start, end or loop marker, or its numerical field, to automate it in seconds of source audio. Moving boundaries stay inside the source and the loop stays inside the playable range. Start, end, loop, direction and other note-specific settings are captured when each note starts. A held note keeps its window. The display shows the setting for the next note. The underlying sample and slice boundaries remain intact. See [automation controls](CONSOLE-MIXER.md#automate-a-mix) to disable or resume a lane.
+
 The four sound sections control pitch and level, amplitude envelope, resonant filter, and motion. Start offset and scatter change where each note begins. Try a small envelope sweep on a low-pass filter. Choose one voice to use glide. Use the automation controls beside the dials to draw changes on the timeline. The sampler changes pitch by varying playback speed, so higher notes consume the same material faster. Use a loop for a sustained tone, or stretch the source clip first for a specific duration.
 
 **Save session** embeds the original sample once per shared source and keeps the cut map and edits. A mixer template carries settings without the media or map. MIDI export holds notes and controllers. Choose [Mixdown](CONSOLE-MIXDOWN.md) to render the instrument and effects into audio.

@@ -483,3 +483,35 @@ test('clip alignment, clip loudness and channel meters operate on the same stage
   assert.deepEqual((await call('console_state')).clips, state.clips);
   ok();
 });
+
+test('automating an edited instrument asks before switching to live MIDI and undo restores the print', async (t) => {
+  const { call, page, ok } = await workspace(t);
+  const result = await call(
+    'console_edit',
+    apply(
+      { ...add(), name: 'Printed keys' },
+      { op: 'notes', track: '@s', mode: 'append', notes: [{ pitch: 65, start: 0, duration: 0.5 }] },
+    ),
+  );
+  const track = result.aliases.s;
+  const print = await call('console_print', { track });
+  const editGain = await call('gain', { scope: 'all', gainDb: -6 });
+  await call('apply', { previewId: editGain.previewId });
+  await call('console_view', { track, layout: 'both', pane: 'mixer', keys: false });
+  const channel = async () => (await call('console_state')).tracks.find((t) => t.id === track);
+  assert.equal((await channel()).usingPrint, true);
+  await page.getByRole('button', { name: 'Edit instrument · Printed keys' }).click();
+  const dial = page.locator('dialog.synth [data-lane-key="synth.cutoff"] .device-dial');
+  await dial.click({ button: 'right' });
+  await page.getByRole('button', { name: 'Keep Editor audio' }).click();
+  assert.equal((await channel()).usingPrint, true);
+  await dial.click({ button: 'right' });
+  await page.getByRole('button', { name: 'Use live MIDI and automate' }).click();
+  const live = await channel();
+  assert.equal(live.usingPrint, false);
+  assert.ok(live.activeLanes.includes('synth.cutoff'));
+  await call('console_history', { action: 'undo' });
+  assert.equal((await channel()).usingPrint, true);
+  assert.ok((await call('state')).tracks.some((t) => t.id === print.source));
+  ok();
+});

@@ -1,11 +1,11 @@
 import type { Args } from '../catalog';
 import { check } from '../jobs';
 import { type Context, read, findTrack, validRange, setTrack, changedStrip, only } from './context';
-import { type Track, type Point, stripFor, clamp, maxTime } from '../../lib/console/model';
+import { type Track, type Point, stripFor, maxTime } from '../../lib/console/model';
 import {
   type AutomationParameter,
   automationParameters,
-  curveValue,
+  readingAt,
   parameterLabel,
   withLane,
   validLane,
@@ -13,9 +13,8 @@ import {
 import { firstPoint, splicePoints } from '../../lib/console/pointOps';
 import { toneShapes } from '../../lib/console/rack';
 import { sampleRange } from '../../lib/console/sampler';
-import { movesWindow, windowAt, windowNames, type Boundary, type SampleWindow } from '../../lib/console/samplerWindow';
+import { windowNames, type Boundary, type SampleWindow } from '../../lib/console/samplerWindow';
 import { filterKeys, loopKeys, triggerKeys } from '../../lib/console/samplerLanes';
-import { midiLatch } from '../../lib/console/midiLanes';
 import { transport } from '../../lib/console/transport';
 import { deviceValues } from './devices';
 import type { Op } from './schema';
@@ -59,26 +58,10 @@ export function parameters(a: Args<'console_parameters'>) {
   );
   const one = a.key ? findParameter(c, t, a.key) : undefined;
   const points = one && (s.bypassed?.[one.key] ?? s.curves[one.key] ?? []);
-  const sample = t.instrument?.sample;
-  const sampler = t.instrument?.sampler;
-  const span =
-    sample && sampler && movesWindow(sampler, s.curves) && windowAt(sampler, sample, s.curves, at, {} as SampleWindow);
   const controls = (one ? [one] : list.slice(a.offset, a.offset + a.limit)).map((p) => {
     const { key, label, group, min, max, step, unit, toggle, choices, log, timing } = p;
     const ps = s.curves[key] ?? [];
-    const lane = curveValue(p, ps, at);
-    const latched = midiLatch(t, key, c.project.bpm, at);
-    const base = trim(key) ? s[key] : p.value;
-    const current =
-      key === 'pan'
-        ? clamp(base + lane, min, max)
-        : key === 'gain'
-          ? base <= -90 || lane <= -90
-            ? -90
-            : base + lane
-          : span && key.startsWith('sampler.') && Object.hasOwn(windowNames, key.slice(8))
-            ? span[key.slice(8) as Boundary] / sample.rate
-            : (latched?.value ?? lane);
+    const { base, lane, current, sampledAt } = readingAt(t, s, p, c.project.bpm, at);
     return {
       key,
       label,
@@ -97,7 +80,7 @@ export function parameters(a: Args<'console_parameters'>) {
       timing: timing ?? 'continuous',
       mode: trim(key) ? 'trim' : 'absolute',
       lane,
-      sampledAt: latched?.at,
+      sampledAt,
       automation: ps.length ? 'active' : s.bypassed?.[key]?.length ? 'disabled' : 'none',
       count: ps.length || s.bypassed?.[key]?.length || 0,
     };

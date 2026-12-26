@@ -4,7 +4,16 @@ import { splitRegion, pasteRegion, type TrackRegion } from '../../lib/console/re
 import type { InsertId } from '../../lib/console/rack';
 import { create } from 'zustand';
 import { useAppStore } from '../../store';
-import { clamp, clipLength, maxTime, newClip, snapped, splitClip, type Clip } from '../../lib/console/model';
+import {
+  clamp,
+  clipLength,
+  editedSource,
+  maxTime,
+  newClip,
+  snapped,
+  splitClip,
+  type Clip,
+} from '../../lib/console/model';
 import {
   commit,
   history,
@@ -34,6 +43,7 @@ type Desk = {
   regionTool: boolean;
   reveal?: string;
   matching?: boolean;
+  sourceLane?: { id: string; key: string };
   ratio: number;
   zoom: number;
   offset: number;
@@ -77,7 +87,19 @@ export function chooseTrackView(id: string, mode: TrackView) {
   setSession({ track: id, pointSelection: undefined });
   adjust({ regionTool: false });
 }
+export function needsLive(id: string, key: string) {
+  if (!/^(synth|sampler|midi)\./.test(key)) return false;
+  const { project, library } = session();
+  const t = project.tracks.find((t) => t.id === id);
+  return !!t?.instrument && !!editedSource(t, library);
+}
 export function automate(id: string, parameter = 'gain') {
+  // Dedicated lane shortcuts and the contextual action must both let the
+  // user decide before switching away from an edited instrument return.
+  if (needsLive(id, parameter)) {
+    adjust({ sourceLane: { id, key: parameter } });
+    return;
+  }
   setSession((s) => ({
     track: id,
     selected: [],

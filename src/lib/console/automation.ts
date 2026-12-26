@@ -1,5 +1,6 @@
 import { samplerRange, samplerCatalog } from './samplerParameters';
-import { midiParameters, midiRange } from './midiLanes';
+import { movesWindow, windowAt, windowNames, type Boundary, type SampleWindow } from './samplerWindow';
+import { midiParameters, midiRange, midiLatch } from './midiLanes';
 import { toggleAt } from './curveEdit';
 import { clamp, valueAt, type Point, type Strip, type Track } from './model';
 import { instrumentAutomation, instrumentDiscreteAutomation } from './instrument';
@@ -127,6 +128,27 @@ export function parameterLabel(p: AutomationParameter, value: number) {
 
 export function curveValue(p: AutomationParameter, points: Point[], time: number) {
   return (p.toggle || p.discrete || p.choices ? toggleAt : valueAt)(points, time, p.value);
+}
+
+// A point's stored value is not always the setting the user hears.
+// Share trim, swing, repeat timing and bounded sample windows between
+// contextual controls and the page-local agent interface.
+export function readingAt(track: Track, strip: Strip, p: AutomationParameter, bpm: number, at: number) {
+  const { key } = p;
+  const lane = curveValue(p, strip.curves[key] ?? [], at);
+  const latched = midiLatch(track, key, bpm, at);
+  const base = key === 'pan' || key === 'gain' ? strip[key] : p.value;
+  let current = latched?.value ?? lane;
+  if (key === 'pan') current = clamp(base + lane, p.min, p.max);
+  else if (key === 'gain') current = base <= -90 || lane <= -90 ? -90 : base + lane;
+  else if (key.startsWith('sampler.') && Object.hasOwn(windowNames, key.slice(8))) {
+    const { sample, sampler } = track.instrument;
+    if (sample && movesWindow(sampler, strip.curves)) {
+      const span = windowAt(sampler, sample, strip.curves, at, {} as SampleWindow);
+      current = span[key.slice(8) as Boundary] / sample.rate;
+    }
+  }
+  return { base, lane, current, sampledAt: latched?.at };
 }
 
 // At most one copy of a lane is present. Required trim slots stay in the

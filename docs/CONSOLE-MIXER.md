@@ -41,7 +41,18 @@ The delay and reverb windows both show the last three seconds of measured input 
 
 ## Automate a mix
 
-Choose **Automation** in a track header, use a curve icon beside a parameter, or use the strip's automation button. Insert controls, including individual band enable and shape, and each send's level and position have separate lanes. **Draw** opens that lane on the timeline. Its active curve is solid. Other curves on the same track stay visible in distinct colors. Tap a color label to switch curves. The point editor allows exact times and values, seeking, insertion at the playhead and removal. Clear the lane to restore manual control.
+Right-click a control, hold it still for about half a second on a touchscreen, or focus it and press Shift+F10 or the context menu key. This works on the mixer strip, the Inserts cards and inside device windows. A drag still adjusts the control. Hold an EQ point to choose frequency, gain or another parameter for that band.
+
+| Action | Result |
+| --- | --- |
+| **Automate parameter** | Place the first point at the captured playhead time and reveal the lane. The first point keeps the current sound. Gain and pan start at zero trim. |
+| **Point at playhead** | Add a point at the time shown in the menu and keep the device open. An existing point at that time stays put. |
+| **Show automation** | Return to the curve without changing it. |
+| **Disable automation** | Return to manual control. The points stay in the session and the saved project. |
+| **Resume automation** | Restore the saved curve. |
+| **Clear curve…** | Confirm deletion of this parameter's points. Undo restores them. |
+
+You can also choose **Automation** in a track header or use a curve icon. Filled and hollow dots in the selector mark active and disabled lanes. A disabled lane appears as a gray dashed trace with a **Resume automation** button. The active curve is solid. Other curves on the same track stay visible in distinct colors. Tap a color label to switch curves. The point editor allows exact times and values, seeking, insertion at the playhead and removal. Clear the lane to restore manual control.
 
 | To edit the active curve | Gesture |
 | --- | --- |
@@ -55,7 +66,7 @@ Choose **Automation** in a track header, use a curve icon beside a parameter, or
 
 The small counter includes points hidden at low zoom. Zoom in to expose individual handles. Each completed stroke or group drag creates one undo step.
 
-Gain and pan automation offset the channel controls. Insert and send lanes set absolute values. Automated fields follow the playhead and are protected from manual changes, including preset changes. Switches and shapes hold the most recent value. Changing a send's destination removes the old destination's lanes. Routing and insert order are structural edits.
+Gain and pan automation offset the channel controls. The menu shows the trim and the combined setting. Insert and send lanes set absolute values. Each send has its own level and pre/post switch. Activate the associated effect to hear its controls. Routing, insert order and device placement stay fixed until you change them manually. Automated fields follow the playhead and are protected from manual changes, including preset changes. Switches and shapes hold the most recent value. Changing a send's destination removes the old destination's lanes. Routing and insert order are structural edits.
 
 ## Processing and verification
 

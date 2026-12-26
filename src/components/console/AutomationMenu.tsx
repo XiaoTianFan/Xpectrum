@@ -1,12 +1,11 @@
 import { useLayoutEffect, useState } from 'react';
 import { CirclePlus, Eye, Pause, Play, Spline, Trash2, X } from 'lucide-react';
-import { midiLatch } from '../../lib/console/midiLanes';
-import { automationParameters, curveValue, parameterLabel } from '../../lib/console/automation';
+import { automationParameters, curveValue, parameterLabel, readingAt, withLane } from '../../lib/console/automation';
 import { clamp, maxTime, stripFor, timecode, withPoint } from '../../lib/console/model';
-import { finishChange, session, useConsole } from '../../lib/console/session';
+import { change, finishChange, session, useConsole } from '../../lib/console/session';
 import { transport } from '../../lib/console/transport';
 import { Popover } from './Controls';
-import { automate } from './desk';
+import { adjust, automate, needsLive, useDesk } from './desk';
 import { writePoints } from './automationEdit';
 import { laneGestures, type Target } from './laneGesture';
 import './automationMenu.css';
@@ -15,6 +14,18 @@ type Request = Target & { at: number };
 
 export function AutomationMenu() {
   const [target, open] = useState<Request>();
+  const switchTo = useDesk((s) => s.sourceLane);
+  useLayoutEffect(() => {
+    if (!switchTo) return;
+    adjust({ sourceLane: undefined });
+    open({
+      id: switchTo.id,
+      keys: [switchTo.key],
+      owner: document.body,
+      anchor: new DOMRect(innerWidth / 2 - 132, Math.max(10, innerHeight / 2 - 125), 0, 0),
+      at: clamp(transport().seconds, 0, maxTime),
+    });
+  }, [switchTo]);
   useLayoutEffect(
     () =>
       laneGestures((t) => {
@@ -32,7 +43,8 @@ function Choices({ target, close }: { target: Request; close(): void }) {
   const [clearing, confirm] = useState(false);
   const t = useConsole((s) => s.project.tracks.find((track) => track.id === id));
   const lib = useConsole((s) => s.library);
-  const strip = t && stripFor(t, lib);
+  const printed = needsLive(id, key);
+  const strip = t && (printed ? t.mix : stripFor(t, lib));
   const params = strip ? automationParameters(t, strip, session().project.tracks) : [];
   const p = params.find((item) => item.key === key);
   useLayoutEffect(() => {
@@ -43,8 +55,9 @@ function Choices({ target, close }: { target: Request; close(): void }) {
   const data = disabled ?? strip.curves[key] ?? [];
   const count = data.length;
   const on = !disabled && count > 0;
-  const value = curveValue(p, data, at);
-  const latched = on && midiLatch(t, key, session().project.bpm, at);
+  const { current, lane } = readingAt(t, strip, p, session().project.bpm, at);
+  const value = disabled ? curveValue(p, data, at) : lane;
+  const differs = on && parameterLabel(p, value) !== parameterLabel(p, current);
   const trim = key === 'gain' || key === 'pan';
   const reveal = () => {
     close();
@@ -89,16 +102,19 @@ function Choices({ target, close }: { target: Request; close(): void }) {
       </div>
       <div className="lane-status" data-on={on}>
         <span>
-          {trim ? 'Trim ' : latched && value !== latched.value ? 'Lane ' : ''}
+          {trim ? 'Trim ' : differs ? 'Lane ' : ''}
           {parameterLabel(p, value)}
         </span>
         <span>{count ? (disabled ? 'Off · ' : '') + count + (count === 1 ? ' point' : ' points') : 'Manual'}</span>
       </div>
+      {trim && (
+        <small className="lane-timing">
+          With {key === 'gain' ? 'fader' : 'pan'} · {parameterLabel(p, current)}
+        </small>
+      )}
       {p.timing && (
         <small className="lane-timing">
-          {latched &&
-            parameterLabel(p, value) !== parameterLabel(p, latched.value) &&
-            'Playing ' + parameterLabel(p, latched.value) + ' · '}
+          {differs && 'Current ' + parameterLabel(p, current) + ' · '}
           {p.timing === 'note'
             ? 'Read at note onset'
             : p.timing === 'step'
@@ -109,7 +125,28 @@ function Choices({ target, close }: { target: Request; close(): void }) {
         </small>
       )}
       <hr />
-      {clearing ? (
+      {printed ? (
+        <>
+          <small className="lane-timing">
+            This track plays an Editor render. Switching to live MIDI keeps that edit available.
+          </small>
+          <button
+            className="lane-primary"
+            onClick={() => {
+              const points = count ? data : [{ time: at, value: p.value }];
+              change(t.id, { live: true, mix: withLane(t.mix, key, points) }, 'Use live MIDI · ' + p.label);
+              reveal();
+            }}
+          >
+            <Spline />
+            Use live MIDI and {on ? 'show lane' : disabled ? 'resume' : 'automate'}
+          </button>
+          <button onClick={close}>
+            <X />
+            Keep Editor audio
+          </button>
+        </>
+      ) : clearing ? (
         <>
           <button
             className="danger"
