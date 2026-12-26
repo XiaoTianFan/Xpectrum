@@ -53,7 +53,16 @@ const MiniEQ = memo(function MiniEQ({ id, name, fx }: { id: string; name: string
   );
 });
 
-export function InsertSlots({ t, strip }: { t: Track; strip: Strip }) {
+// Rebuilding an EQ response and its controls on an unrelated automation
+// drag can dominate the render. Compare both directions for deleted lanes
+// as well as added ones. Lane arrays are immutable between revisions.
+function sameLanes(a: Strip, b: Strip, prefix: string) {
+  if (a.curves === b.curves) return true;
+  for (const key in a.curves) if (key.startsWith(prefix) && a.curves[key] !== b.curves[key]) return false;
+  for (const key in b.curves) if (key.startsWith(prefix) && a.curves[key] !== b.curves[key]) return false;
+  return true;
+}
+function InsertSlotsContent({ t, strip }: { t: Pick<Track, 'id' | 'name'>; strip: Strip }) {
   const ref = useRef<HTMLDivElement>(null);
   const fx = useInsertValues(strip, ref);
   const [arrange, setArrange] = useState<{ from: InsertId; to: number }>();
@@ -140,6 +149,11 @@ export function InsertSlots({ t, strip }: { t: Track; strip: Strip }) {
     </>
   );
 }
+export const InsertSlots = memo(
+  InsertSlotsContent,
+  (a, b) =>
+    a.t.id === b.t.id && a.t.name === b.t.name && a.strip.fx === b.strip.fx && sameLanes(a.strip, b.strip, 'fx.'),
+);
 
 export function AddSend({ t, tracks, named = false }: { t: Track; tracks: Track[]; named?: boolean }) {
   const choices = useMemo(() => sendTargets(tracks, t.id), [tracks, t.id]);
@@ -167,7 +181,7 @@ export function AddSend({ t, tracks, named = false }: { t: Track; tracks: Track[
   );
 }
 
-export function SendStack({
+function SendStackContent({
   t,
   tracks,
   strip,
@@ -280,3 +294,14 @@ export function SendStack({
     </div>
   );
 }
+export const SendStack = memo(
+  SendStackContent,
+  (a, b) =>
+    a.rowsOnly === b.rowsOnly &&
+    a.tracks === b.tracks &&
+    a.t.id === b.t.id &&
+    a.t.kind === b.t.kind &&
+    a.t.name === b.t.name &&
+    a.t.sends === b.t.sends &&
+    sameLanes(a.strip, b.strip, 'send.'),
+);

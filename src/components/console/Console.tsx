@@ -1,3 +1,4 @@
+import { useShallow } from 'zustand/react/shallow';
 import { lazy, Suspense, useEffect, useLayoutEffect, useState } from 'react';
 import { AddTracks } from './AddTracks';
 import { stageConsole, stageInstruments, useTransport } from '../../lib/console/transport';
@@ -35,23 +36,33 @@ export default function Console() {
   const pane = useDesk((s) => s.pane),
     ratio = useDesk((s) => s.ratio);
   const [ref, { height }] = useSize<HTMLDivElement>();
-  const track = useConsole((s) => s.project.tracks.find((t) => t.id === s.track) ?? s.project.tracks[0]);
   const bottom = useDesk((s) => s.bottom);
   const reveal = useDesk((s) => s.reveal);
+  // Track envelopes change on every pointer frame. Only panes that
+  // display the instrument need its full state. Keep the shell, toolbar
+  // and auxiliary dialogs independent of these high-rate changes.
+  const { track, instrument } = useConsole(
+    useShallow((s) => {
+      const t = s.project.tracks.find((t) => t.id === s.track) ?? s.project.tracks[0];
+      return { track: t?.id, instrument: t?.instrument ? t.id : undefined };
+    }),
+  );
   // An audio lane has no MIDI. Keep the last keyboard available while
   // arranging other tracks, without replacing the focused audio or its rack.
   const [lastKeys, setLastKeys] = useState<string>();
   useEffect(() => {
-    if (track?.instrument) setLastKeys(track.id);
-  }, [track?.id, !!track?.instrument]);
+    if (instrument) setLastKeys(instrument);
+  }, [instrument]);
   const showKeys = useDesk((s) => s.keys);
-  const keys = useConsole((s) =>
-    track?.instrument
-      ? track
-      : bottom !== 'piano'
-        ? undefined
-        : (s.project.tracks.find((t) => t.id === lastKeys && t.instrument) ??
-          s.project.tracks.find((t) => t.instrument)),
+  const keys = useConsole(
+    (s) =>
+      instrument ??
+      (bottom === 'piano'
+        ? (
+            s.project.tracks.find((t) => t.id === lastKeys && t.instrument) ??
+            s.project.tracks.find((t) => t.instrument)
+          )?.id
+        : undefined),
   );
   const small = height > 0 && height < 345;
   const layout = small && pane === 'both' ? 'timeline' : pane;
@@ -120,38 +131,49 @@ export default function Console() {
             }}
           />
         )}
-        <MixerHeader short={small} track={bottom === 'piano' ? keys : track} />
-        {layout !== 'timeline' && (
-          <div className="desk-lower" data-keys={withKeys} data-view={bottom}>
-            {bottom === 'piano' ? (
-              keys ? (
-                <PianoRoll track={keys} />
-              ) : (
-                <div className="piano-empty">
-                  <p>Choose an instrument to play and edit MIDI notes.</p>
-                  <AddTracks instrument />
-                </div>
-              )
-            ) : bottom === 'inserts' && track ? (
-              <Suspense
-                fallback={
-                  <div className="midi-loading" role="status">
-                    Opening inserts…
-                  </div>
-                }
-              >
-                <Inserts track={track} />
-              </Suspense>
-            ) : (
-              <Mixer />
-            )}
-            {keys && (withKeys || bottom === 'piano') && <KeyDock key={keys.id} track={keys} visible={withKeys} />}
-          </div>
-        )}
+        <MixerHeader short={small} selected={bottom === 'piano' ? keys : track} instrument={!!keys} />
+        {layout !== 'timeline' && <LowerPane selected={track} keyboard={keys} withKeys={withKeys} />}
       </div>
       <Loading />
       <Inspector />
       <AutomationMenu />
     </main>
+  );
+}
+
+function LowerPane({ selected, keyboard, withKeys }: { selected?: string; keyboard?: string; withKeys: boolean }) {
+  const bottom = useDesk((s) => s.bottom);
+  const track = useConsole((s) => (bottom === 'inserts' ? s.project.tracks.find((t) => t.id === selected) : undefined));
+  const keys = useConsole((s) =>
+    keyboard && (withKeys || bottom === 'piano')
+      ? s.project.tracks.find((t) => t.id === keyboard && t.instrument)
+      : undefined,
+  );
+  return (
+    <div className="desk-lower" data-keys={withKeys} data-view={bottom}>
+      {bottom === 'piano' ? (
+        keys ? (
+          <PianoRoll track={keys} />
+        ) : (
+          <div className="piano-empty">
+            <p>Choose an instrument to play and edit MIDI notes.</p>
+            <AddTracks instrument />
+          </div>
+        )
+      ) : bottom === 'inserts' && track ? (
+        <Suspense
+          fallback={
+            <div className="midi-loading" role="status">
+              Opening inserts…
+            </div>
+          }
+        >
+          <Inserts track={track} />
+        </Suspense>
+      ) : (
+        <Mixer />
+      )}
+      {keys && (withKeys || bottom === 'piano') && <KeyDock key={keys.id} track={keys} visible={withKeys} />}
+    </div>
   );
 }

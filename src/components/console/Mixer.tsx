@@ -57,7 +57,7 @@ function decibel(h: number) {
   return Math.round(10 * (scale[i] + (h * 0.1 - i) * (scale[i + 1] - scale[i]))) / 10;
 }
 
-function Meters({ id, name }: { id: string; name: string }) {
+const Meters = memo(function Meters({ id, name }: { id: string; name: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   const recording = useTransport((s) => !!s.recording?.targets.some((t) => t.lane === id));
   useEffect(() => {
@@ -132,16 +132,17 @@ function Meters({ id, name }: { id: string; name: string }) {
       </span>
     </button>
   );
-}
+});
 
 const position = (pan: number) => (pan === 0 ? 'Center' : (pan < 0 ? 'L ' : 'R ') + Math.abs(pan));
-function Pan({ t, strip }: { t: Track; strip: Strip }) {
+type StripControl = { id: string; name: string; base: number; points: Strip['curves']['gain'] };
+const Pan = memo(function Pan({ id, name, base, points }: StripControl) {
   const [active, set] = useState(false);
   const ref = useRef<HTMLButtonElement>(null);
-  const moving = !!strip.curves.pan.length;
-  const time = useMixerTime(strip.curves.pan.length > 1, ref);
-  const effective = clamp(strip.pan + valueAt(strip.curves.pan, time, 0), -100, 100);
-  const update = (pan: number) => mix(t.id, { pan: clamp(Math.round(pan), -100, 100) }, 'pan' + t.id);
+  const moving = !!points.length;
+  const time = useMixerTime(points.length > 1, ref);
+  const effective = clamp(base + valueAt(points, time, 0), -100, 100);
+  const update = (pan: number) => mix(id, { pan: clamp(Math.round(pan), -100, 100) }, 'pan' + id);
   return (
     <div className="pan-control" data-lane-key="pan">
       <span>L</span>
@@ -149,12 +150,12 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
         className="pan-dial"
         ref={ref}
         role="slider"
-        aria-label={'Pan ' + t.name}
+        aria-label={'Pan ' + name}
         aria-valuemin={-100}
         aria-valuemax={100}
-        aria-valuenow={strip.pan}
-        aria-valuetext={position(strip.pan)}
-        title={position(strip.pan) + (moving ? ' · Automated ' + position(Math.round(effective)) : ' · Drag to pan')}
+        aria-valuenow={base}
+        aria-valuetext={position(base)}
+        title={position(base) + (moving ? ' · Automated ' + position(Math.round(effective)) : ' · Drag to pan')}
         {...parameterReset(() => {
           update(0);
           finishChange();
@@ -167,7 +168,7 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
               ? -100
               : e.key === 'End'
                 ? 100
-                : strip.pan + (e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1),
+                : base + (e.key === 'ArrowUp' || e.key === 'ArrowRight' ? 1 : -1) * (e.shiftKey ? 10 : 1),
           );
         }}
         onKeyUp={finishChange}
@@ -178,12 +179,12 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
           set(true);
           drag(
             e,
-            (event) => update(strip.pan + (event.clientX - x + y - event.clientY) * (event.shiftKey ? 0.2 : 1.4)),
+            (event) => update(base + (event.clientX - x + y - event.clientY) * (event.shiftKey ? 0.2 : 1.4)),
             () => set(false),
           );
         }}
       >
-        <i style={{ transform: 'rotate(' + strip.pan * 1.38 + 'deg)' }} />
+        <i style={{ transform: 'rotate(' + base * 1.38 + 'deg)' }} />
         {moving && (
           <span
             className="moving-pan"
@@ -193,21 +194,21 @@ function Pan({ t, strip }: { t: Track; strip: Strip }) {
         )}
       </button>
       <span>R</span>
-      {(active || strip.pan !== 0) && <output>{position(strip.pan)}</output>}
+      {(active || base !== 0) && <output>{position(base)}</output>}
     </div>
   );
-}
+});
 
-function Fader({ t, strip }: { t: Track; strip: Strip }) {
+const Fader = memo(function Fader({ id, name, base, points }: StripControl) {
   const [edit, setEdit] = useState(false);
-  const label = faderLabel(strip.gain) + ' dB';
+  const label = faderLabel(base) + ' dB';
   const ref = useRef<HTMLDivElement>(null);
-  const moving = !!strip.curves.gain.length;
-  const time = useMixerTime(strip.curves.gain.length > 1, ref);
-  const trim = valueAt(strip.curves.gain, time, 0);
-  const effective = strip.gain <= mutedDb || trim <= mutedDb ? mutedDb : strip.gain + trim;
+  const moving = !!points.length;
+  const time = useMixerTime(points.length > 1, ref);
+  const trim = valueAt(points, time, 0);
+  const effective = base <= mutedDb || trim <= mutedDb ? mutedDb : base + trim;
   function change(db: number) {
-    mix(t.id, { gain: db }, 'gain' + t.id);
+    mix(id, { gain: db }, 'gain' + id);
   }
   return (
     <>
@@ -225,11 +226,11 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
             type="range"
             aria-orientation="vertical"
             onPointerDown={(e) => touchRange(e, (v) => change(decibel(v)), true)}
-            aria-label={'Fader ' + t.name}
+            aria-label={'Fader ' + name}
             min={0}
             max={100}
             step={0.1}
-            value={height(strip.gain)}
+            value={height(base)}
             title={moving ? label + ' · Automated ' + faderLabel(effective) + ' dB' : label}
             aria-valuetext={label}
             {...parameterReset(() => {
@@ -243,7 +244,7 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
             onBlur={finishChange}
           />
         </div>
-        <Meters id={t.id} name={t.name} />
+        <Meters id={id} name={name} />
       </div>
       <div className="gain-readout" data-lane-key="gain">
         {edit ? (
@@ -252,9 +253,9 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
             step={0.1}
             min={mutedDb}
             max={12}
-            aria-label={'Set fader dB · ' + t.name}
+            aria-label={'Set fader dB · ' + name}
             autoFocus
-            defaultValue={strip.gain}
+            defaultValue={base}
             onFocus={(e) => e.target.select()}
             onBlur={(e) => {
               if (e.target.value) {
@@ -279,7 +280,7 @@ function Fader({ t, strip }: { t: Track; strip: Strip }) {
       </div>
     </>
   );
-}
+});
 
 // Options depend on the routing graph. Keep their input stable across
 // slider gestures so they don't invalidate every other channel's controls.
@@ -441,8 +442,8 @@ const ChannelStrip = memo(function ChannelStrip({
             </button>
             <EditButton t={t} source={source} print={!!print} empty={empty} />
           </div>
-          <Pan t={t} strip={strip} />
-          <Fader t={t} strip={strip} />
+          <Pan id={t.id} name={t.name} base={strip.pan} points={strip.curves.pan} />
+          <Fader id={t.id} name={t.name} base={strip.gain} points={strip.curves.gain} />
         </>
       )}
     </section>
@@ -455,10 +456,37 @@ const panelViews = [
   ['inserts', 'Inserts', PanelsTopLeft],
 ] as const;
 
-export function MixerHeader({ short, track }: { short: boolean; track?: Track }) {
+// The picker lists channel labels in display order. A new automation
+// point, note or fader value cannot change its options.
+function channelLabels() {
+  let items: Pick<Track, 'id' | 'name' | 'color' | 'kind'>[] = [];
+  return (s: ReturnType<typeof useConsole.getState>) => {
+    const tracks = displayedTracks(s.project);
+    if (
+      tracks.length !== items.length ||
+      tracks.some(({ id, name, color, kind }, i) => {
+        const t = items[i];
+        return id !== t.id || name !== t.name || color !== t.color || kind !== t.kind;
+      })
+    )
+      items = tracks.map(({ id, name, color, kind }) => ({ id, name, color, kind }));
+    return items;
+  };
+}
+export function MixerHeader({
+  short,
+  selected,
+  instrument,
+}: {
+  short: boolean;
+  selected?: string;
+  instrument: boolean;
+}) {
   const pane = useDesk((s) => s.pane);
   const bottom = useDesk((s) => s.bottom);
-  const tracks = useConsole((s) => displayedTracks(s.project));
+  const [labels] = useState(channelLabels);
+  const tracks = useConsole((s) => (bottom === 'mixer' ? undefined : labels(s)));
+  const track = tracks?.find((t) => t.id === selected);
   const { show, toTop, jump } = useMixerJump();
   const destination = toTop ? 'Inserts' : 'Faders';
   const visible = short ? pane === 'mixer' : pane !== 'timeline';
@@ -489,7 +517,7 @@ export function MixerHeader({ short, track }: { short: boolean; track?: Track })
           </button>
         );
       })}
-      {track?.instrument && (
+      {instrument && (
         <button
           type="button"
           className="desk-button panel-switch panel-keys"
@@ -520,7 +548,7 @@ export function MixerHeader({ short, track }: { short: boolean; track?: Track })
         >
           {tracks.map(
             (t) =>
-              (bottom === 'inserts' || t.instrument) && (
+              (bottom === 'inserts' || t.kind === 'instrument') && (
                 <option key={t.id} value={t.id}>
                   {t.name}
                 </option>

@@ -411,7 +411,7 @@ export function punchLane(
   if (take) clips.push({ ...take, fadeIn, fadeOut });
   return { ...project, clips };
 }
-export function snapped(t: number, p: Project, disable = false) {
+export function snapped(t: number, p: Pick<Project, 'bpm' | 'snap'>, disable = false) {
   const unit = p.snap ? 240 / (p.bpm * p.snap) : 0;
   return clamp(!unit || disable ? t : Math.round(t / unit) * unit, 0, maxTime);
 }

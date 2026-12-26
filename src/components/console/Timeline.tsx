@@ -68,7 +68,10 @@ function tickSpacing(scale: number, grid: string, bpm: number, beats: number) {
   return seconds.find((d) => d * scale >= (d < 1 ? 72 : 46)) ?? 86400;
 }
 
-function TimeRuler({ view, step, p }: { view: Viewport; step: number; p: Project }) {
+const TimeRuler = memo(function TimeRuler({ view, step }: { view: Viewport; step: number }) {
+  const p = useConsole(
+    useShallow(({ project: { bpm, beats, snap, range, markers } }) => ({ bpm, beats, snap, range, markers })),
+  );
   const grid = useDesk((s) => s.grid);
   const range = p.range;
   const [dragging, setDrag] = useState(false);
@@ -183,9 +186,9 @@ function TimeRuler({ view, step, p }: { view: Viewport; step: number; p: Project
       ))}
     </div>
   );
-}
+});
 
-function Playhead({ view }: { view: Viewport }) {
+const Playhead = memo(function Playhead({ view }: { view: Viewport }) {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const draw = () => {
@@ -206,7 +209,7 @@ function Playhead({ view }: { view: Viewport }) {
     return useTransport.subscribe(draw);
   }, [view.scale, view.rail, view.visible, view.scroller]);
   return <div ref={ref} className="console-playhead" style={{ left: view.rail }} />;
-}
+});
 
 // Present overlapping takes on their own rows. A short crossfade can
 // still share one row. The inspector can reach every clip even when a
@@ -989,7 +992,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
                 run={() => adjust({ pane: pane === 'timeline' ? 'both' : 'timeline' })}
               />
             </div>
-            <TimeRuler view={view} step={step} p={project} />
+            <TimeRuler view={view} step={step} />
           </div>
           <div className="lane-backdrop" style={gridSize} />
           {drop && (

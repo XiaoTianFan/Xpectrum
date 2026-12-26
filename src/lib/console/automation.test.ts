@@ -271,10 +271,36 @@ test('dense lane pages retain pixel extrema, neighbours and handles across chang
           a[v].time >= first && a[v].time <= last && (!i || (a[v].time - a[handles[i - 1]].time) * scale > 8.9999),
       ),
     );
+    const buttons: number[] = [];
+    let next = first;
+    for (let i = 0; i < a.length && a[i].time <= last; i++) {
+      if (a[i].time >= next) {
+        buttons.push(i);
+        next = a[i].time + 9 / scale;
+      }
+    }
+    assert.deepEqual(handles, buttons);
+    handles.push(-1);
+    assert.deepEqual(visibleCurve(a, first, last, scale).handles, buttons);
     if (plot.length) plot.pop();
     assert.deepEqual(visibleCurve(a, first, last, scale, false).plot, expected);
   };
   check(points, 0.018, 13, 60);
+  const index = visibleCurve(points, 0.018, 13, 60).handles[5];
+  const handle = points[index];
+  const changed = editCurve(points, [], 'point', index, handle, { ...handle, value: 12 }, 0.001);
+  check(changed, 0.018, 13, 60);
+  // The start of a following group of handles changes with its time.
+  const moved = editCurve(
+    changed,
+    [],
+    'point',
+    index,
+    changed[index],
+    { ...handle, time: handle.time + 0.0007 },
+    0.001,
+  );
+  check(moved, 0.018, 13, 60);
   for (let i = 0; i < 10; i++) {
     const k = 5000 + 400 * i;
     const p = points[k];

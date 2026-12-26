@@ -5,7 +5,14 @@ import { firstPoint } from './pointOps';
 // Anchor bins in project time so a small pan doesn't drop a brief peak
 // into a different column. Store only the visible page plus overscan,
 // not a second copy of an entire recording at every zoom.
-type Page = { source: Point[]; scale: number; lo: number; hi: number; path: Point[] };
+type Page = {
+  source: Point[];
+  scale: number;
+  lo: number;
+  hi: number;
+  path: Point[];
+  handles?: { first: number; last: number; indices: number[] };
+};
 const pages = new WeakMap<Point[], Page>();
 // Gesture revisions normally share at least one endpoint. The endpoint
 // is only a hint. Verify shared spans before reusing a single bin.
@@ -72,6 +79,19 @@ function pageFor(source: Point[], scale: number, left: number, right: number) {
       for (let i = binStart(data, hi, scale); i < data.length; i++) path.push(data[i]);
       next = { ...before, source, path };
     }
+    // Vertical drags only change values. Avoid a binary search for every
+    // button every frame. Recheck times in the changed span and drop the
+    // hint on larger edits or whenever any handle could have moved.
+    if (next?.handles) {
+      const end = source.length - tail;
+      if (source.length !== prev.length || end - start > 256) next.handles = undefined;
+      else
+        for (let i = start; i < end; i++)
+          if (source[i].time !== prev[i].time) {
+            next.handles = undefined;
+            break;
+          }
+    }
   }
   if (!next) {
     const margin = Math.min(1000, Math.max(32, Math.ceil((right - left) * 0.35)));
@@ -93,18 +113,25 @@ export function denseCurve(points: Point[], first: number, last: number, scale: 
   const right = Math.floor(last * scale);
   const start = Math.max(0, firstPoint(points, first) - 1);
   const stop = Math.min(points.length, firstPoint(points, last) + 1);
+  const page = left < right ? pageFor(points, scale, left, right) : undefined;
   const handles: number[] = [];
   if (showHandles) {
-    for (let i = firstPoint(points, first); i < stop && points[i].time <= last; ) {
-      handles.push(i);
-      const threshold = points[i].time + 9 / scale;
-      i = Math.max(i + 1, firstPoint(points, threshold));
+    const cached = page?.handles;
+    if (cached && cached.first === first && cached.last === last) handles.push(...cached.indices);
+    else {
+      for (let i = firstPoint(points, first); i < stop && points[i].time <= last; ) {
+        handles.push(i);
+        const threshold = points[i].time + 9 / scale;
+        i = Math.max(i + 1, firstPoint(points, threshold));
+      }
+      // The UI may add a selection endpoint to its returned array.
+      if (page) page.handles = { first, last, indices: handles.slice() };
     }
   }
   let plot: Point[] = [];
-  if (left >= right) project(points, scale, start, stop, plot);
+  if (!page) project(points, scale, start, stop, plot);
   else {
-    const { path } = pageFor(points, scale, left, right);
+    const { path } = page;
     project(points, scale, start, Math.min(stop, binStart(points, left, scale)), plot);
     const inner = path.slice(binStart(path, left, scale), binStart(path, right, scale));
     plot = plot.length ? plot.concat(inner) : inner;
