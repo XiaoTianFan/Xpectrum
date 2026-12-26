@@ -32,6 +32,13 @@ export function agentBuild(): Plugin {
     ready: 'await window.xpectrum.ready',
     openapi: '/openapi.json',
     documentation: '/llms.txt',
+    console: {
+      guide: '/agent/console.txt',
+      state: 'console_state',
+      discovery: ['console_parameters', 'console_presets', 'console_notes'],
+      workflow: ['console_edit', 'console_render', 'console_review'],
+      guard: 'Pass revision from console_state as ifConsoleRevision. Use previewId for staged reads.',
+    },
     companion: {
       url: '/agent/xpectrum.mjs',
       sha256: checksum,
@@ -60,6 +67,7 @@ export function agentBuild(): Plugin {
   const documents = {
     'openapi.json': JSON.stringify(schema),
     '.well-known/xpectrum.json': manifest,
+    'agent/console.txt': readFileSync(new URL('../docs/CONSOLE-AGENT.md', import.meta.url), 'utf8'),
     'agent/connect.txt': readFileSync(new URL('../docs/CONNECT.md', import.meta.url), 'utf8'),
     'agent/xpectrum.mjs': helper,
     'agent/xpectrum.mjs.sha256': checksum + '  xpectrum.mjs\n',

@@ -6,6 +6,8 @@ Choose **Open → Open files** for local audio or video, **Record audio** for a 
 
 [Recording and Console](docs/CONSOLE.md) covers input monitoring, overdubs, video tracks, region editing, clip alignment, stretching and mixdown. Start with **Console → Add tracks** to record audio or [play and sequence MIDI](docs/CONSOLE-INSTRUMENTS.md). The [mixer](docs/CONSOLE-MIXER.md) has reorderable inserts, sends and per-track automation. Open **Inserts** for any channel. On an instrument you can [sequence steps, generate a chord progression and use Sparks for melody, bass or drums](docs/CONSOLE-MIDI.md). Play a synthesizer or [build a sampler from files and clips](docs/SAMPLER.md). Keep **Keys** open while switching between the mixer, piano roll and inserts. Choose [Mixdown](docs/CONSOLE-MIXDOWN.md) in the header to audition or render a mix, a stem or a movie. Use **Save session** to download the arrangement, mixer and current audio as a local `.xpectrum` project before leaving the page.
 
+Right-click an automatable control, hold it on a touchscreen or focus it and press **Shift+F10**. Choose **Automate** to open its lane. Disable a lane to keep its points for later. This works on mixer controls, inserts, instruments, sampler pads and MIDI devices.
+
 ## Local agent access
 
 [Connect an agent](docs/CONNECT.md) using the [standalone helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) and Node 22+. No checkout or package installation is required.
@@ -13,6 +15,8 @@ Choose **Open → Open files** for local audio or video, **Record audio** for a 
 - **Shared tab** — launch `node xpectrum.mjs --pair` through a local MCP client. Ask it for `xpectrum_pair` and approve the code under **Agent → This tab** in the desktop editor. Choose Inspect, Preview or Edit. Listen to proposed edits before applying them or keeping a separate copy.
 - **Autonomous** — launch `node xpectrum.mjs --input take.wav` through MCP, or add `--batch` for JSON steps. A fresh Chrome or Chromium profile loads the deployed [agent workspace](https://xpectrum.xiaotianfanx.com/agent/) and takes the editor offline before opening your files.
 - **Other clients** — use `--serve` for a local bearer-authenticated HTTP adapter or use the page's JavaScript API, WebMCP registration and [OpenAPI contract](https://xpectrum.xiaotianfanx.com/openapi.json). The [tool reference](docs/AGENT.md) includes before/after media inspection and the offline host for developers.
+
+[Console commands](docs/CONSOLE-AGENT.md) let the agent inspect an arrangement, edit instruments and automation, listen to a staged mix and save audio, video, MIDI or a session. In **Preview** mode the user reviews the proposal before it becomes one undo step. Download the current helper if your agent cannot find `xpectrum_console_state`.
 
 ## Features
 

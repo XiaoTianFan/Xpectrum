@@ -11,6 +11,8 @@ Choose **This tab** to work on recordings that are already open. Choose **New se
 | Agent with authorized JavaScript access to a browser page | Open [the agent workspace](https://xpectrum.xiaotianfanx.com/agent/) or use the editor's in-page API directly. |
 | Chat with only URL browsing | A URL opens a separate editor. It cannot transfer your tab, recordings or local file permissions. Use a client with one of the capabilities above. |
 
+The [Console guide](https://xpectrum.xiaotianfanx.com/agent/console.txt) covers automation, instruments, arrangement and mixdown. If your helper predates Console tools, download it again and restart the MCP client. Save any unsaved work before refreshing an older browser tab.
+
 ## Start by copying a prompt
 
 Select **Agent** in the desktop header. Click **This tab → Copy instructions for a local agent** to work together. For an independent job, choose **New session → Copy instructions for an autonomous agent**. Paste the instructions into an agent that can use a shell or MCP and describe your task. No filenames, pairing codes, keys or recording data are included in that prompt. You can also set up the client manually.
@@ -21,7 +23,7 @@ Select **Agent** in the desktop header. Click **This tab → Copy instructions f
 2. Add a **local stdio** MCP server to your agent. Set the command to `node`. Supply the full path to `xpectrum.mjs` and `--pair` as two separate arguments. Configure this once. The client starts the helper.
 3. Ask the agent to call `xpectrum_pair` with no arguments and show the code. In Xpectrum, click **Agent → This tab** beside the wordmark. Paste the **XPT-…** code, check permissions and click **Connect to this tab**. Allow local network access if the browser asks. Use a desktop window at least 768 pixels wide to start pairing.
 4. Wait for **Connected**. The agent can check `xpectrum_pair` with `{"action":"status"}` and then read `xpectrum_state`. Close the panel to keep working. Your playhead, selections, undo history and open tracks stay in the same tab.
-5. When a preview is ready, click **Review**. Switch between **Original** and **Preview** at the same point. Drag the excerpt slider on longer takes. Choose **Discard**, **Keep copy** or **Apply**. Keep copy makes an independent take in the editor.
+5. When a preview is ready, click **Review**. Switch between **Original** and **Preview** at the same point. Drag the excerpt slider on longer takes. Choose **Discard** or **Apply**. Console applies the listed operations as one undo step. Editor proposals also offer **Keep copy** to make an independent take.
 6. Click **Paired** or **Review** and then **Disconnect** to revoke access. Closing or reloading this tab ends the session and clears unsaved audio. If your tab predates this feature, export any unsaved work before opening the updated editor.
 
 An example request for the agent is
@@ -30,10 +32,10 @@ An example request for the agent is
 
 Access covers **all open tracks in this tab**, including tracks you open later. Choose the least access that fits the task.
 
-- **Inspect** lets the agent see track names, selections, waveform data, analysis, meters and graphs.
-- **Preview** adds track switching, selections and proposing or discarding edits. Only you can commit a proposal in this mode. There is one pending preview. Another preview replaces it. A change to the source or selection invalidates it.
+- **Inspect** lets the agent see track names, selections, waveform data, analysis, meters, graphs, MIDI notes, device settings, clips and automation points.
+- **Preview** adds track switching, selections and proposing or discarding edits. Only you can commit a proposal in this mode. Editor and Console can each have one pending preview. A new preview replaces the one in that workspace. A change to the source or selection invalidates an Editor preview. A change to the arrangement or audio library invalidates a Console proposal.
 - **Edit** adds direct changes to the session, including applying edits, history, playback, rendering matches, opening and closing tracks.
-- **Share WAV clips** is off by default. Enable it for agents that can listen. **Edit** with sharing enabled also allows media exports. Measurements and plots reveal information about the audio in every mode.
+- **Share WAV clips** is off by default. Enable it for agents that can listen. **Edit** with sharing enabled also allows audio, video, MIDI and project exports. Measurements and plots reveal information about the audio in every mode.
 
 A pairing code expires in five minutes and works once. The helper accepts a single tab. After 30 minutes of inactivity or loss of the connection, request another code. A second agent needs its own helper and approval. A cloud process on another machine cannot pair with your desktop by using your URL. Use a local MCP client as the connection to the tab. Never expose the helper, ports or credentials on the internet.
 
@@ -108,7 +110,23 @@ node xpectrum.mjs --batch --input "take.wav" --output-dir results <<'JSON'
 JSON
 ```
 
-Each step uses the short tool name and optional `args`. `$preview` substitutes the last staged preview ID. The result array goes to stdout. Failures stop the batch and report an error on stderr. Earlier saved outputs are retained. Batch runs an independent editor.
+To save a separate project with master automation and a mixdown of the same proposal, start a fresh session with a local audio file of at least two seconds. This example uses new files in the current directory.
+
+```sh
+node xpectrum.mjs --batch --input take.wav --output-dir . <<'JSON'
+[
+  {"tool":"console_state"},
+  {"tool":"console_edit","args":{"ifConsoleRevision":"$consoleRevision","operations":[
+    {"op":"automation","track":"master","key":"gain","mode":"merge","points":[{"time":0,"value":0},{"time":2,"value":-3}]}
+  ]}},
+  {"tool":"console_render","args":{"previewId":"$preview","kind":"levels"}},
+  {"tool":"console_export","args":{"previewId":"$preview","format":"xpectrum"},"save":"mix.xpectrum"},
+  {"tool":"console_export","args":{"previewId":"$preview","format":"wav","depth":24},"save":"mix.wav"}
+]
+JSON
+```
+
+Each step uses the short tool name and optional `args`. `$preview` substitutes the last staged preview ID for the corresponding workspace. `$consoleRevision` supplies the most recent Console revision. The result array goes to stdout. Failures stop the batch and report an error on stderr. Earlier saved outputs are retained. Batch runs an independent editor.
 
 The optional `--output-dir` grants writes to an existing directory. Use a plain, new filename with the correct extension. With MCP this adds `xpectrum_save` accepting `{"id":"<resource UUID>","name":"after.wav"}`. A filename cannot overwrite a local file. Without this option the agent can still read allowed results through the protocol.
 

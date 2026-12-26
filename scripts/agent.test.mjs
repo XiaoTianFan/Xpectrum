@@ -208,6 +208,14 @@ test('published entry, native tool registry, local fetch and workers run with no
   assert.equal(setup.bytes, status.bytes);
   assert.ok(requests.every((row) => row.startsWith('GET ')));
   requests.length = 0;
+  const guide = await page.evaluate(async () => {
+    const manifest = await fetch('/.well-known/xpectrum.json').then((r) => r.json());
+    const text = await fetch(manifest.console.guide).then((r) => r.text());
+    const steps = [manifest.console.state, ...manifest.console.discovery, ...manifest.console.workflow];
+    return { steps, missing: steps.filter((step) => !text.includes(step)) };
+  });
+  assert.ok(guide.steps.includes('console_parameters'));
+  assert.deepEqual(guide.missing, []);
   const media = wav().toString('base64');
   const report = await page.evaluate(async (base64) => {
     const api = window.xpectrum;

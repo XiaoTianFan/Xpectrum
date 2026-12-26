@@ -1,6 +1,6 @@
 # Xpectrum
 
-> Local audio editor, music analysis and metering. Use the top-level page in the browser. All commands run in its memory. The site accepts no HTTP editing requests.
+> Local audio editor, multitrack Console, MIDI instruments, music analysis and metering. Use the top-level page in the browser. All commands run in its memory. The site accepts no HTTP editing requests.
 
 ## Choose a session
 
@@ -29,7 +29,15 @@ const tools = await api.tools()
 
 WebMCP hosts can discover xpectrum_state and the other xpectrum_ tools automatically where supported. A local MCP client can pass JSON-RPC objects to api.rpc(message). Use tools/list, tools/call, resources/list and resources/read. The repository also provides an isolated stdio host.
 
-## Workflow
+## Console workflow
+
+- [Console reference with examples](/agent/console.txt). Use console_state for channels, routing, clips and the current revision. Editor media IDs are numeric. Console track IDs are strings. Use master for the main bus.
+- Inspect console_presets, console_notes and console_parameters for a track. Query a key at a time in seconds for its base, lane and current values. Page through the points before modifying an existing lane.
+- Send console_edit with ifConsoleRevision and operations to stage a proposal. Use automation mode merge to keep existing points at other times. Pass the returned previewId to inspect or extend the proposal and use the new ID after extension.
+- Compare console_render with and without previewId over identical bounds. Use levels, meters, waveform, spectrogram or audio. With Preview permission leave the proposal for the human. Only commit authorized changes using console_review. Read the new revision before further edits.
+- Use console_view or console_transport only when authorized to change the live workspace. console_export supports mixdown, MIDI and .xpectrum sessions. console_print links a Console render to the Editor. Never activate recording devices.
+
+## Editor workflow
 
 1. Inspect state. If empty, let the user open local files, pass authorized File objects to api.open(files), or use the open tool with files containing name and base64. No paths or remote URLs.
 2. Call effects to list processors, then effects with kind to get valid settings and defaults. Use profiles for systems, microphone or streaming. Use features for meter and analysis identifiers.

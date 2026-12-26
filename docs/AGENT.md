@@ -2,6 +2,8 @@
 
 Use the [connection guide](CONNECT.md) to set up a desktop or cloud agent without a checkout. The [standalone helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) supports both a fresh browser and an existing editor tab. All transports run Xpectrum's importers, processors, analysis, undo stack and encoders. Changes stay in memory until someone saves the output. The public site only serves static files.
 
+For Console, use the [Console command guide](CONSOLE-AGENT.md) for arrangement, MIDI and instruments, sends, automation, metering, playback, previews and mixdown. This reference covers shared transports and the Editor.
+
 ## In a browser
 
 Start a new session at [the agent workspace](https://xpectrum.xiaotianfanx.com/agent/). If the user already opened recordings, **stay in that tab** and run the same calls in its top-level page context. Navigating or reloading clears the session.
@@ -31,6 +33,8 @@ Use plain base64 without a data URL prefix. The structured input limit is 16 fil
 ```js
 await api.call('open', {files: [{fromTrack: activeTrack, audioTrack: 1}]}) // second soundtrack
 ```
+
+The same file entry point accepts MIDI. For a saved `.xpectrum` project, supply one project file and start in an empty session. Read `console_state` to find its tracks and clips.
 
 ### Review an edit
 
@@ -76,7 +80,7 @@ await api.call('apply', {previewId, copyName: 'Band reduced', ifRevision: revisi
 await api.call('discard', {previewId})
 ```
 
-Only one staged render is held at a time. A replacement preview, track switch, selection change or source edit can invalidate it. A stale preview never applies to another source. Read the new state before retrying. The revision guard identifies the audio. Editor gestures such as changing the selection have their own undo history. `history` with `action: 'undo'` after committing a gain edit restores the preceding audio with its selection.
+The Editor holds one staged render at a time, independent of any Console proposal. A replacement preview, track switch, selection change or source edit can invalidate it. A stale preview never applies to another source. Read the new state before retrying. The revision guard identifies the audio. Editor gestures such as changing the selection have their own undo history. `history` with `action: 'undo'` after committing a gain edit restores the preceding audio with its selection.
 
 ### Whole-track tools and evidence
 
