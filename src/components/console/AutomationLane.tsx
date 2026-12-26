@@ -1,3 +1,4 @@
+import { paintTrace, type Trace } from './laneTrace';
 import { memo, useLayoutEffect, useRef, useState, useMemo, type PointerEvent } from 'react';
 import { clamp, stripFor, timecode, type Point, type Track } from '../../lib/console/model';
 import {
@@ -249,6 +250,7 @@ function ActiveTrace({
   fallback,
 }: Pick<BackgroundProps, 'parameter' | 'view' | 'color'> & { plot: Point[]; fallback: (on: boolean) => void }) {
   const [ref, { width, height }] = useSize<HTMLCanvasElement>();
+  const prior = useRef<Trace>(undefined);
   useLayoutEffect(() => {
     // Mobile browsers can evict canvases under memory pressure. The SVG
     // renderer uses exactly the same points, including the selection.
@@ -270,24 +272,9 @@ function ActiveTrace({
       fallback(true);
       return;
     }
-    g.setTransform(w / width, 0, 0, h / height, 0, 0);
-    g.clearRect(0, 0, width, height);
-    const stepped = !!(p.toggle || p.discrete || p.choices);
-    const y = (v: number) => 2 + (height - 4) * (1 - fraction(p, v));
-    let last = y(plot[0].value);
-    g.beginPath();
-    g.moveTo(-16, last);
-    for (const point of plot) {
-      const x = point.time * view.scale - view.offset;
-      if (stepped) g.lineTo(x, last);
-      last = y(point.value);
-      g.lineTo(x, last);
-    }
-    g.lineTo(width + 16, last);
-    g.strokeStyle = color;
-    g.lineWidth = 2.3;
-    g.lineJoin = 'round';
-    g.stroke();
+    const trace = { plot, parameter: p, scale: view.scale, offset: view.offset, width, height, color, dpr };
+    paintTrace(g, trace, prior.current);
+    prior.current = trace;
   }, [p, plot, view, color, width, height, fallback]);
   return <canvas aria-hidden="true" data-curve={p.key} data-current="true" ref={ref} />;
 }

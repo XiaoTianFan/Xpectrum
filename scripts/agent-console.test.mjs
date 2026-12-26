@@ -706,3 +706,78 @@ test('live automation and agent edits reach the running stereo worklet without a
   await call('console_transport', { action: 'stop' });
   ok();
 });
+
+test('dense lanes · partial pencil repaint matches a full trace, undo and context loss keep the lane', async (t) => {
+  const { call, file, page, ok } = await workspace(t);
+  await file();
+  const track = '#1';
+  const points = Array.from({ length: 20000 }, (_, i) => ({ time: i / 10000, value: -18 + 8 * Math.sin(i * 0.01) }));
+  await call('console_edit', apply({ op: 'automation', track, key: 'gain', points }));
+  const focus = (lane) => call('console_view', { track, lane, layout: 'both', zoom: 1 });
+  await focus('gain');
+  const selector = '.automation-plot canvas[data-current=true][data-curve=gain]';
+  const trace = page.locator(selector);
+  const painted = () =>
+    page.waitForFunction(
+      (s) => {
+        const node = document.querySelector(s);
+        return (
+          node &&
+          node.width > 320 &&
+          node
+            .getContext('2d')
+            .getImageData(0, 0, node.width, node.height)
+            .data.some((v, i) => i % 4 === 3 && v)
+        );
+      },
+      selector,
+      { timeout: 5000 },
+    );
+  await painted();
+  await trace.evaluate((node) => {
+    const g = node.getContext('2d');
+    window.tracePixels = (canvas) => {
+      const data = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height).data;
+      return data.filter((_, i) => i % 4 === 3);
+    };
+    window.initialPixels = window.tracePixels(node);
+    window.cleared = 0;
+    const clear = g.clearRect.bind(g);
+    g.clearRect = (x, y, w, h) => {
+      window.cleared += w;
+      clear(x, y, w, h);
+    };
+  });
+  await call('console_edit', apply({ ...lane(track, 'gain', [0.72, -70]), mode: 'merge' }));
+  await page.waitForFunction(() => window.cleared > 0, null, { timeout: 5000 });
+  const ratio = await trace.evaluate((node) => {
+    window.edited = window.tracePixels(node);
+    return window.cleared / node.width;
+  });
+  assert.ok(ratio < 0.5, 'one point repainted ' + Math.round(ratio * 100) + '% of the lane');
+  const same = (name) =>
+    trace.evaluate((node, field) => {
+      const data = window.tracePixels(node);
+      return data.length === window[field].length && data.every((v, i) => v === window[field][i]);
+    }, name);
+  assert.equal(await same('initialPixels'), false);
+  await focus('pan');
+  await trace.waitFor({ state: 'detached' });
+  await focus('gain');
+  await painted();
+  assert.equal(await same('edited'), true);
+  await call('console_history', { action: 'undo' });
+  await page.waitForFunction(
+    (s) => {
+      const data = window.tracePixels(document.querySelector(s));
+      return data.length === window.initialPixels.length && data.every((v, i) => v === window.initialPixels[i]);
+    },
+    selector,
+    { timeout: 5000 },
+  );
+  await trace.dispatchEvent('contextlost');
+  await trace.waitFor({ state: 'detached' });
+  const path = page.locator('.automation-plot:has(button[data-point]) path[data-current=true][data-curve=gain]');
+  assert.ok((await path.getAttribute('d')).length > 1000);
+  ok();
+});
