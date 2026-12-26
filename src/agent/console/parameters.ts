@@ -35,7 +35,12 @@ function matches(p: AutomationParameter, raw: number | string | boolean) {
   );
   return n;
 }
-export function findParameter(c: Context, t: Track, key: string) {
+function resolveKey(c: Context, key: string) {
+  const send = /^send\.([@#][^.]+)\.(gain|pre)$/.exec(key);
+  return send ? 'send.' + findTrack(c, send[1]).id + '.' + send[2] : key;
+}
+export function findParameter(c: Context, t: Track, input: string) {
+  const key = resolveKey(c, input);
   const p = automationParameters(t, stripFor(t, c.library), c.project.tracks).find((p) => p.key === key);
   check(p, 'Unknown control ' + key + ' for ' + t.name + '. Use console_parameters.', 'NOT_FOUND');
   return p;
@@ -79,7 +84,7 @@ export function parameters(a: Args<'console_parameters'>) {
       base,
       current,
       display: parameterLabel(p, current),
-      type: toggle ? 'boolean' : choices ? 'choice' : p.discrete ? 'integer' : 'number',
+      type: toggle ? 'boolean' : choices ? 'choice' : p.discrete || key.startsWith('midi.') ? 'integer' : 'number',
       interpolation: toggle || p.discrete || choices ? 'step' : 'linear',
       timing: timing ?? 'continuous',
       mode: trim(key) ? 'trim' : 'absolute',
@@ -111,7 +116,8 @@ export function manual(c: Context, a: Op<'parameters'>) {
   let instr = t.instrument;
   const midi = new Map<string, number>();
   const changed: string[] = [];
-  for (const { key, value } of a.values) {
+  for (const { key: input, value } of a.values) {
+    const key = resolveKey(c, input);
     const p = list.get(key);
     check(p, 'Unknown or duplicate control ' + key + ' on ' + t.name + '. Use console_parameters.');
     list.delete(key);
@@ -149,10 +155,11 @@ export function manual(c: Context, a: Op<'parameters'>) {
   return { track: t.id, summary: t.name + ' · ' + changed.join(', ') };
 }
 export function automate(c: Context, a: Op<'automation'>) {
-  const { key, mode, ...args } = a;
+  const { key: input, mode, ...args } = a;
   const t = findTrack(c, a.track);
   const s = stripFor(t, c.library);
-  const p = findParameter(c, t, key);
+  const p = findParameter(c, t, input);
+  const key = p.key;
   const old = s.bypassed?.[key] ?? s.curves[key] ?? [];
   let points = old;
   let disabled = !!s.bypassed?.[key];

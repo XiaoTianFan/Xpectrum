@@ -30,7 +30,9 @@ const name = z
   .max(120)
   .regex(/^[^/\\\x00-\x1f]+$/);
 const choice = z.enum(['audio', 'instrument', 'bus', 'aux']);
-const key = label.describe('A parameter key returned by console_parameters');
+const key = label.describe(
+  'Control from console_parameters. Send destinations also accept send.@alias.gain or send.#2.pre.',
+);
 const insert = z.enum(['eq', 'compressor', 'echo', 'reverb']);
 const sequence = midiDevicesSchema.shape.sequence.unwrap();
 const melody = midiDevicesSchema.shape.melody.unwrap();
@@ -89,6 +91,7 @@ const channel = obj({
   track: ref,
   name: name.optional(),
   channels: channels.optional(),
+  heightScale: num(0.1, 8).optional(),
   color: z
     .string()
     .regex(/^#[a-fA-F0-9]{6}$/)
@@ -269,7 +272,7 @@ const query = {
   ...guard,
   previewId: id.optional().describe('Staged Console proposal to inspect instead of the current project'),
 };
-const paged = { offset: int(0, 50000).default(0), limit: int(1, 2048).default(128) };
+const paged = { offset: int(0, 1000000).default(0), limit: int(1, 2048).default(256) };
 const bus = {
   ...query,
   track: ref.default('master'),
@@ -341,7 +344,13 @@ export const consoleCatalog = {
       track: ref.optional(),
       pane: z.enum(['mixer', 'inserts', 'piano']).optional(),
       keys: flag.optional(),
+      layout: z.enum(['timeline', 'both', 'mixer']).optional(),
+      follow: flag.optional(),
+      grid: z.enum(['time', 'bars']).optional(),
+      zoom: num(1, 65536).optional(),
       lane: key.optional(),
+      laneTool: z.enum(['point', 'select', 'pencil', 'line', 'erase']).optional(),
+      points: range.optional().describe('Highlight these seconds in the chosen automation lane'),
       trackMode: z.enum(['arrange', 'automation', 'stretch']).optional(),
       clip: id.optional(),
       region: obj({ ...range.shape, tracks: z.array(ref).min(1).max(512) }).optional(),

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { distribution } from './agent-fixtures.mjs';
 
-async function start(t, mobile) {
+async function start(t, mobile, sampler = false) {
   const { browser, url, requests } = await distribution(t);
   const viewport = mobile ? { width: 390, height: 844 } : { width: 1512, height: 982 };
   const page = await browser.newPage({ viewport, hasTouch: mobile, isMobile: mobile });
@@ -27,7 +27,8 @@ async function start(t, mobile) {
     await menu.waitFor({ state: 'hidden' });
   };
   await page.goto(url, { waitUntil: 'domcontentloaded' });
-  for (const name of ['Console', 'Add tracks', 'Instrument', 'Add 1 track', 'Inserts']) await press(name);
+  for (const name of ['Console', 'Add tracks', 'Instrument', ...(sampler ? ['Sampler'] : []), 'Add 1 track', 'Inserts'])
+    await press(name);
   const open = () => press('Edit instrument · Instrument 1');
   const select = page.getByRole('combobox', { name: 'Automation parameter · Instrument 1' });
   const session = async () => {
@@ -88,25 +89,7 @@ test('right-click, keyboard and disabled controls address the correct lane acros
 
 test('holding a slider, selector or button does not apply changes, dragging and double-tap still work', async (t) => {
   const { page: p, open, select, press, menu, activate, session } = await start(t, true);
-  const touch = await p.context().newCDPSession(p);
-  const gesture = async (target, drag = 0) => {
-    await target.scrollIntoViewIfNeeded();
-    const rect = await target.boundingBox();
-    const x = rect.x + rect.width * 0.58,
-      y = rect.y + rect.height / 2;
-    const send = (type, dx = 0) =>
-      touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx, y }] });
-    await send('touchStart');
-    await send('touchMove', 1);
-    if (drag) await send('touchMove', drag);
-    else await menu.waitFor();
-    await send('touchEnd');
-    if (!drag) {
-      await menu.waitFor();
-      const box = await menu.boundingBox();
-      assert.ok(box.x >= 0 && box.x + box.width <= 391 && box.y >= 0 && box.y + box.height <= 845);
-    }
-  };
+  const gesture = await hold(p, menu);
   await open();
   const attack = p.locator('dialog.synth [data-lane-key="synth.attack"] input[type=range]');
   const old = await attack.inputValue();
@@ -131,4 +114,66 @@ test('holding a slider, selector or button does not apply changes, dragging and 
   const { mix, mute } = await session();
   assert.equal(mute, false);
   assert.equal(mix.curves.mute[0].value, 0);
+});
+
+async function hold(p, menu) {
+  const touch = await p.context().newCDPSession(p);
+  const gesture = async (target, drag = 0) => {
+    await target.scrollIntoViewIfNeeded();
+    const rect = await target.boundingBox();
+    const x = rect.x + rect.width * 0.58,
+      y = rect.y + rect.height / 2;
+    const send = (type, dx = 0) =>
+      touch.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: x + dx, y }] });
+    await send('touchStart');
+    await send('touchMove', 1);
+    if (drag) await send('touchMove', drag);
+    else await menu.waitFor();
+    await send('touchEnd');
+    if (!drag) {
+      await menu.waitFor();
+      const box = await menu.boundingBox();
+      assert.ok(box.x >= 0 && box.x + box.width <= 391 && box.y >= 0 && box.y + box.height <= 845);
+    }
+  };
+  return gesture;
+}
+
+test('a touch user can automate MIDI devices, sampler switches and individual pads, then play and save', async (t) => {
+  const { page, select, menu, press, button, activate, session } = await start(t, true, true);
+  const gesture = await hold(page, menu);
+  const picked = [];
+  const add = async (key, suffix = '', reveal = true) => {
+    const target = page.locator('dialog[open] [data-lane-key="' + key + '"]' + suffix).first();
+    await target.waitFor({ state: 'visible' });
+    await target.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'center' }));
+    await gesture(target);
+    await activate(reveal ? 'Automate parameter' : 'Point at playhead');
+    if (reveal) assert.equal(await select.inputValue(), key);
+    picked.push(key);
+  };
+  for (const [name, key, part] of [
+    ['Step sequencer', 'midi.sequence.mode', ' select'],
+    ['Sparks', 'midi.melody.temperature', ' .device-dial'],
+    ['Chord generator', 'midi.progression.strum', ' .device-dial'],
+  ]) {
+    await press('Add ' + name);
+    await press('Open ' + name);
+    if (name === 'Chord generator') await press('Progression');
+    await add(key, part);
+  }
+  await press('Open Sampler');
+  await add('sampler.reverse', '', false);
+  await add('sampler.trigger', ' select', false);
+  await page.locator('dialog[open]').last().getByRole('button', { name: 'Slices', exact: true }).tap();
+  if (await button('Pad settings').count()) await press('Pad settings');
+  await add('sampler.pad.1.gain', ' .device-dial');
+  await press('Open Sampler');
+  await add('sampler.filter', ' select');
+  await press('Play');
+  await page.waitForFunction(() => Number(document.querySelector('[aria-label="Console position"]')?.value) > 0.2);
+  await press('Stop');
+  const { mix } = await session();
+  for (const k of picked) assert.equal(mix.curves[k]?.length, 1, k);
+  assert.equal(mix.curves['sampler.reverse'][0].value, 0);
 });

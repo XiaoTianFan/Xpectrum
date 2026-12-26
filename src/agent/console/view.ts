@@ -3,7 +3,8 @@ import { check, type Job } from '../jobs';
 import { session, setSession, setLaneTools } from '../../lib/console/session';
 import { navigate, onConsole, useStudio } from '../../lib/console/actions';
 import { transport, seek, setVolume, stopConsole, toggleConsole, useTransport } from '../../lib/console/transport';
-import { adjust, automate, chooseTrackView } from '../../components/console/desk';
+import { focusPoints } from '../../components/console/automationEdit';
+import { adjust, automate, chooseTrackView, zoom } from '../../components/console/desk';
 import { editable, read, findClip, findTrack, validRange, guard, liveRevision, only } from './context';
 import { focus, playback } from './inspect';
 import { findParameter } from './parameters';
@@ -22,17 +23,33 @@ export function view(a: Args<'console_view'>) {
     check(!(a.pane === 'piano' || a.keys) || !!t.instrument, 'Piano roll and keys require an instrument.');
     check(!(a.region && (a.clip || a.lane)) && !(a.clip && a.lane), 'Choose one region, clip or parameter lane.');
     check(!a.lane || !a.trackMode || a.trackMode === 'automation', 'Lanes require automation mode.');
-    if (a.lane) findParameter(c, t, a.lane);
+    check(!(a.layout === 'timeline' && (a.pane || a.keys)), 'Show the lower pane to view its controls.');
+    check(!(a.layout === 'mixer' && (a.lane || a.region || a.trackMode)), 'Show the timeline to edit a lane.');
+    check(!(a.laneTool || a.points) || a.lane, 'Specify a lane for points or a drawing tool.');
+    check(
+      !a.points || !a.laneTool || ['point', 'select'].includes(a.laneTool),
+      'Use point or select for a point selection.',
+    );
+    const parameter = a.lane && findParameter(c, t, a.lane);
+    if (a.points) validRange(a.points);
     const region = a.region && { ...validRange(a.region), tracks: a.region.tracks.map((k) => findTrack(c, k).id) };
     navigate('console');
     if (a.track || x || region) setSession({ track: id, selected: x ? [x.id] : [], region, pointSelection: undefined });
     if (a.trackMode) chooseTrackView(id, a.trackMode);
     if (a.trackMode === 'stretch' && x) setLaneTools(id, { stretchClip: x.id });
-    if (a.lane) automate(id, a.lane);
+    if (parameter) {
+      automate(id, parameter.key);
+      if (a.laneTool || a.points) setLaneTools(id, { automationTool: a.laneTool ?? 'select' });
+      if (a.points) focusPoints({ track: id, key: parameter.key, ...a.points });
+    }
+    if (a.zoom !== undefined) zoom(a.zoom);
     adjust({
       reveal: id,
       ...(a.pane && { bottom: a.pane, pane: 'both' }),
       ...(a.keys !== undefined && { keys: a.keys, pane: 'both' }),
+      ...(a.layout && { pane: a.layout }),
+      ...(a.follow !== undefined && { follow: a.follow }),
+      ...(a.grid && { grid: a.grid }),
       ...(region && { regionTool: true }),
       ...((t.kind === 'aux' || t.kind === 'bus' || t.kind === 'master') && { showOutputs: true }),
     });

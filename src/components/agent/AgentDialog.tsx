@@ -200,7 +200,7 @@ function PairForm() {
             <label className="agent-check">
               <input type="checkbox" checked={media} onChange={(e) => setMedia(e.target.checked)} />
               <Headphones size={16} />
-              Share WAV clips {access === 'edit' ? 'and media exports' : ''}
+              Share WAV clips {access === 'edit' ? 'and exports, including complete project files' : ''}
             </label>
             <p>
               All modes share MIDI, settings, measurements and graphs. Your client may send results to its AI provider.
@@ -257,7 +257,7 @@ function Connected() {
         </button>
       </div>
       <p>
-        {accessNotes[grant.access]} {grant.media ? 'Audio sharing is on.' : 'WAV and media exports are off.'}
+        {accessNotes[grant.access]} {grant.media ? 'Audio sharing is on.' : 'WAV and file exports are off.'}
       </p>
       {task && (
         <div role="status">

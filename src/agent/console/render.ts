@@ -5,6 +5,7 @@ import { findTrack, guard, read, validRange, proposal } from './context';
 import { graphPcm } from '../graph';
 import { measurePcm } from '../readings';
 import { media, save } from '../resources';
+import { samples } from '../../lib/console/graph';
 import { planMixdown } from '../../lib/console/mixdown';
 import { renderChannel } from '../../lib/console/prepare';
 import { encodePcmWav, exportName, exportRecording } from '../../lib/exportAudio';
@@ -31,7 +32,7 @@ function asserted(c: ReturnType<typeof read>, job: Job) {
   guard(c.revision);
   if (c.previewId) proposal(c.previewId);
 }
-async function render(a: Read | Save, job: Job) {
+async function render(a: Read | Save, job: Job, review?: { start: number; span: number }) {
   const c = read(a);
   const { project, library } = c;
   const track = findTrack(c, a.track);
@@ -51,7 +52,14 @@ async function render(a: Read | Save, job: Job) {
     video: lane,
   };
   let mix = planMixdown(project, library, settings);
-  if (listen && !scope && mix.duration > 10) mix = { ...mix, end: 10 * rate, duration: 10 };
+  // Window the full mix after planning. A review can include a long
+  // explicit tail, even beyond the natural decay of all devices.
+  if (review) {
+    const first = samples(review.start, rate),
+      end = Math.min(mix.end, first + samples(review.span, rate));
+    check(end > first, 'The chosen excerpt is past the end of this mix.');
+    mix = { ...mix, first, end, duration: (end - first) / rate };
+  } else if (listen && !scope && mix.duration > 10) mix = { ...mix, end: 10 * rate, duration: 10 };
   check(!listen || mix.duration <= 30, 'Limit listening to 30 seconds including tails, or use console_export.');
   const start = mix.first / rate,
     end = mix.end / rate;
@@ -107,18 +115,7 @@ export async function reviewPcm(id: string, proposed: boolean, start: number, sp
   return runJob('console_render', { signal }, async (job) => {
     proposal(id);
     const a = consoleCatalog.console_render.schema.parse({ previewId: proposed ? id : undefined });
-    const c = read(a);
-    const mix = planMixdown(c.project, c.library, {
-      channel: 'master',
-      rate: a.rate,
-      tail: c.project.tail,
-      automation: true,
-      ignoreMuteSolo: false,
-    });
-    const end = Math.min(start + span, mix.duration);
-    check(end > start, 'The chosen excerpt is past the end of this mix.');
-    const window = { start, end };
-    const p = await render({ ...a, range: window }, job);
+    const p = await render(a, job, { start, span });
     proposal(id);
     return p.audio;
   });

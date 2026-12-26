@@ -23,6 +23,7 @@ import {
   MASTER,
   maxTime,
 } from '../../lib/console/model';
+import { resizeLane } from '../../lib/console/trackLayout';
 import { ordered } from '../../lib/console/graph';
 import { warp } from '../../lib/console/project';
 import { applyClipWarp, applyMidiWarp, durationOf, editForClip, midiWarp, newWarp } from '../../lib/console/timing';
@@ -43,8 +44,11 @@ export async function add(c: Context, a: Op<'add'>, job: Job) {
   return { track: t.id, summary: 'Add ' + kind + ' · ' + t.name };
 }
 export function channel(c: Context, a: Op<'channel'>) {
-  const { track, op, gain, pan, invert, insertOrder, sends, output, ...values } = a;
-  check(supplied({ gain, pan, invert, insertOrder, sends, output, ...values }), 'Supply channel settings.');
+  const { track, op, heightScale, gain, pan, invert, insertOrder, sends, output, ...values } = a;
+  check(
+    supplied({ heightScale, gain, pan, invert, insertOrder, sends, output, ...values }),
+    'Supply channel settings.',
+  );
   const original = findTrack(c, track);
   const master = original.kind === 'master';
   check(!values.armed || original.kind === 'audio', 'Only audio tracks can be armed.');
@@ -75,6 +79,7 @@ export function channel(c: Context, a: Op<'channel'>) {
     Object.assign(t, changedStrip(c, t, strip));
   }
   setTrack(c, original, t);
+  if (heightScale !== undefined) c.project = resizeLane(c.project, t.id, heightScale);
   if (output || sends) ordered(c.project.tracks);
   const description = Object.entries(a)
     .filter(([k]) => !['track', 'op'].includes(k))

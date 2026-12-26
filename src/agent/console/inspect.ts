@@ -34,7 +34,7 @@ export function playback() {
 export function focus() {
   const s = session();
   const { view, consoleMeters } = useStudio.getState();
-  const { bottom, pane, keys } = desk();
+  const { bottom, pane, keys, grid, follow, zoom } = desk();
   const track = s.project.tracks.find((t) => t.id === s.track);
   return {
     view: view === 'spectrogram' ? 'editor' : view === 'metering' ? 'meters' : view,
@@ -44,7 +44,11 @@ export function focus() {
     region: s.region,
     trackMode: track && trackView(track, s.laneTools),
     lane: s.automation[s.track],
+    laneTool: s.laneTools[s.track]?.automationTool ?? 'point',
     points: s.pointSelection,
+    grid,
+    follow,
+    zoom,
     pane: bottom,
     layout: pane,
     keys: !!track?.instrument && keys,
@@ -73,6 +77,7 @@ export function state(a: Args<'console_state'>) {
     return {
       id: t.id,
       index: i + 1,
+      heightScale: p.trackSizes?.[t.id] ?? 1,
       kind: t.kind,
       name: t.name,
       color: t.color,
@@ -129,13 +134,11 @@ export function state(a: Args<'console_state'>) {
     duration: c.duration,
     media,
     tracks,
-    clips: clips
-      .slice(a.offset, a.offset + a.limit)
-      .map(({ warp, ...x }) => ({
-        ...x,
-        duration: clipLength({ ...x, warp }, c.library),
-        stretch: a.track ? warp : warp && { mode: warp.mode, percent: warp.percent },
-      })),
+    clips: clips.slice(a.offset, a.offset + a.limit).map(({ warp, ...x }) => ({
+      ...x,
+      duration: clipLength({ ...x, warp }, c.library),
+      stretch: a.track ? warp : warp && { mode: warp.mode, percent: warp.percent },
+    })),
     total: clips.length,
     offset: a.offset,
     aliases: Object.fromEntries(c.aliases),

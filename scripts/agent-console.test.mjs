@@ -58,7 +58,9 @@ test('local Console tools · atomic preview, routing, automation, media, review,
     [
       { op: 'add', kind: 'bus', alias: 'sum' },
       { op: 'add', kind: 'aux', alias: 'room' },
-      { ...stage, output: '@sum', sends: [{ to: '@room', gain: -90 }] },
+      { ...stage, output: '@sum', sends: [{ to: '@room', gain: -90 }], heightScale: 1.5 },
+      { op: 'parameters', track, values: [{ key: 'send.@room.pre', value: true }] },
+      lane(track, 'send.@room.gain', [0, -90], [2, -90]),
       lane(track, 'gain', [0, 0], [0.9, 0], [1, -6]),
       {
         op: 'parameters',
@@ -78,6 +80,11 @@ test('local Console tools · atomic preview, routing, automation, media, review,
   const pending = await call('console_state', preview);
   assert.equal(pending.tracks.length, 4);
   assert.equal(pending.tracks[0].output, a.aliases.sum);
+  assert.equal(pending.tracks[0].heightScale, 1.5);
+  assert.equal(pending.tracks[0].sends[0].pre, true);
+  const send = (await call('console_parameters', { ...preview, track, key: 'send.@room.gain' })).controls[0];
+  assert.equal(send.key, 'send.' + a.aliases.room + '.gain');
+  assert.equal(send.count, 2);
   assert.equal((await call('console_parameters', { ...preview, track, key: 'gain', at: 1.2 })).controls[0].current, -9);
   const range = { start: 1.2, end: 1.85 };
   const levels = (args = {}) => call('console_render', { range, kind: 'levels', ...args });
@@ -154,9 +161,20 @@ test('local Console tools · atomic preview, routing, automation, media, review,
   });
   assert.equal(out.outputChannels, 1);
   assert.equal(out.resource.size, Math.round((range.end - range.start) * 48000) * 2 + 44);
-  const focus = await call('console_view', { track, pane: 'inserts', lane: 'fx.bassHz' });
+  const focus = await call('console_view', {
+    track,
+    pane: 'inserts',
+    lane: 'fx.bassHz',
+    zoom: 2,
+    grid: 'bars',
+    points: { start: 0.1, end: 0.5 },
+  });
   assert.equal(focus.focus.lane, 'fx.bassHz');
   assert.equal(focus.focus.trackMode, 'automation');
+  assert.equal(focus.focus.laneTool, 'select');
+  assert.equal(focus.focus.points.start, 0.1);
+  assert.equal(focus.focus.grid, 'bars');
+  assert.equal(focus.focus.zoom, 2);
   const seek = await call('console_transport', { action: 'seek', at: 1.25 });
   assert.equal(seek.transport.seconds, 1.25);
   const printed = await call('console_print');
@@ -229,6 +247,10 @@ test('MIDI, instruments, performed output, discrete choices, sessions and MIDI r
   const performed = await call('console_notes', { ...prev, track: '@bass', performed: true });
   assert.ok(performed.total > 0);
   const control = (key, track = '@keys') => call('console_parameters', { ...prev, track, key, at: 1 });
+  const ch = (await control('midi.progression.strum')).controls[0];
+  assert.equal(ch.current, -25);
+  assert.equal(ch.sampledAt, 0);
+  assert.equal(ch.lane, -15);
   assert.equal((await control('synth.a')).controls[0].display, 'triangle');
   assert.equal((await control('sampler.pad.1.gain', '@pads')).controls[0].current, -2);
   await fail(
@@ -364,5 +386,51 @@ test('Console timeline uses the same clip, region, stretch and marker semantics 
     ),
   );
   assert.equal((await call('console_state')).clips.length, 3);
+  ok();
+});
+
+test('every published control round-trips through manual and automated writes across device families', async (t) => {
+  const { call, ok } = await workspace(t);
+  const p = await call(
+    'console_edit',
+    edit([
+      add('synth'),
+      add('pads', 'sampler'),
+      add('bass'),
+      add('kit', 'sampler'),
+      { op: 'device', track: '@synth', device: 'chords' },
+      { op: 'device', track: '@synth', device: 'sparks', sparks: { part: 'melody', seed: 4 } },
+      { op: 'device', track: '@bass', device: 'sparks', sparks: { part: 'bass', seed: 12 } },
+      { op: 'device', track: '@kit', device: 'sparks', sparks: { part: 'percussion', seed: 7 } },
+      { op: 'device', track: '@kit', device: 'sequence', preset: 'pulse' },
+      { op: 'device', track: '@kit', device: 'progression', count: 3, progression: { repeats: 1, seed: 24 } },
+      { op: 'sample', track: '@pads', mode: 'slices', slice: { method: 'equal', count: 4 } },
+    ]),
+  );
+  let previewId = p.previewId;
+  const checked = new Set();
+  for (const track of ['@synth', '@pads', '@bass', '@kit']) {
+    const list = async () => (await call('console_parameters', { previewId, track, limit: 2048 })).controls;
+    const controls = (await list()).filter((x) => !checked.has(x.key));
+    for (const c of controls) {
+      checked.add(c.key);
+      assert.ok(c.base >= c.min && c.base <= c.max, JSON.stringify(c));
+    }
+    const ops = controls.map((c) => lane(track, c.key, [0, c.choices?.[c.base] ?? c.base]));
+    const manual = controls.map((c) => ({ key: c.key, value: c.choices?.[c.base] ?? c.base }));
+    previewId = (await call('console_edit', edit([{ op: 'parameters', track, values: manual }, ...ops], { previewId })))
+      .previewId;
+    const after = await list();
+    for (const c of controls) {
+      const x = after.find((x) => x.key === c.key);
+      assert.equal(x?.base, c.base, c.key + ' manual');
+      assert.equal(x?.current, c.base, c.key + ' automated');
+      assert.equal(x?.automation, 'active', c.key);
+    }
+  }
+  t.diagnostic('Unique parameter keys checked ' + checked.size);
+  assert.ok(checked.size > 130);
+  const v = await call('console_export', { format: 'xpectrum', previewId });
+  assert.ok(v.resource.size > 500);
   ok();
 });
