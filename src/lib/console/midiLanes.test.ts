@@ -3,8 +3,10 @@ import assert from 'node:assert/strict';
 import { buildPlan, mergeChanges, planChanges, sessionPlan } from './graph';
 import { automationParameters, withLane, validLane } from './automation';
 import { newProject, newTrack, changeTrack, type Project, type Track } from './model';
-import { activeChords, midiMotion, omitLanes } from './midiLanes';
+import { midiLatch, activeChords, midiMotion, omitLanes } from './midiLanes';
 import {
+  progressionPlayback,
+  sparksDisplay,
   performedNotes,
   currentStep,
   chordDefault,
@@ -179,4 +181,74 @@ test('the MIDI lane catalog validates every active scope and round-trips without
   assert.deepEqual(q.project.tracks[0].mix.curves, t.mix.curves);
   assert.deepEqual(notes(q.project), notes(p));
   assert.deepEqual(buildPlan(q.project, new Map(), 48000), buildPlan(p, new Map(), 48000));
+});
+test('automating recorded MIDI alone retains stable arrays across subscriptions, fader moves and independent takes', () => {
+  const p = project();
+  const events = Array.from({ length: 3000 }, (_, i) => ({
+    id: 'note' + i,
+    start: i / 100,
+    velocity: 100,
+    pitch: 48 + (i % 12),
+    duration: 0.05,
+  }));
+  p.tracks[0].instrument.notes = events;
+  assert.equal(notes(lane(p, 'midi.recorded', [0, 1])), events);
+  const gated = lane(p, 'midi.recorded', [0, 0], [15, 1]);
+  const left = notes(gated);
+  assert.equal(left.length, 1500);
+  assert.equal(notes(gated), left);
+  const q = project();
+  q.tracks[0].instrument.notes = events.slice(0, 300);
+  q.tracks[0].mix = gated.tracks[0].mix;
+  assert.equal(notes(q).length, 0);
+  assert.equal(notes(lane(gated, 'gain', [0, -6])), left);
+  assert.equal(notes(lane(gated, 'midi.recorded', [0, 0], [1, 1])).length, 2900);
+});
+
+test('readouts and agents see the last swung step, while values are sampled before swing', () => {
+  let p = project({ recorded: false, sequence: { ...sequence, swing: 75 } });
+  const key = 'midi.sequence.transpose';
+  p = lane(p, key, [0, 0], [0.25, 12]);
+  const latch = (time: number) => midiLatch(p.tracks[0], key, 120, time);
+  assert.deepEqual(latch(0.2), { at: 0, value: 0 });
+  assert.deepEqual(latch(0.21875), { at: 0.125, value: 6 });
+  assert.deepEqual(latch(0.25), { at: 0.25, value: 12 });
+  p = lane(p, 'midi.sequence.swing', [0, 0], [0.125, 50]);
+  assert.deepEqual(latch(0.1875), { at: 0.125, value: 6 });
+  assert.deepEqual(latch(0.17), { at: 0, value: 0 });
+});
+
+test('neutral automation preserves the stored Sparks phrase and all repeats of a progression', () => {
+  const d: MidiDevices = {
+    recorded: false,
+    melody: { ...melodyDefault, tokens: [10, 1, 4, 12], prompt: 'recorded' },
+    chords: {
+      ...chordDefault,
+      mode: 'progression',
+      progression: { ...progressionDefault, repeats: 4, colour: 'ninth' },
+    },
+  };
+  const p = project(d);
+  let q = p;
+  for (const par of automationParameters(p.tracks[0], p.tracks[0].mix)) {
+    if (!par.key.startsWith('midi.')) continue;
+    q = lane(q, par.key, [0, par.value]);
+    assert.deepEqual(notes(q), notes(p), par.key);
+  }
+  const changed = lane(q, 'midi.melody.density', [0, 3], [1, 5]);
+  const a = changed.tracks[0];
+  assert.equal(sparksDisplay(a, p, 0).phrase, d.melody);
+  assert.equal(sparksDisplay(a, p, 1).phrase.density, 4);
+  assert.deepEqual(midiLatch(a, 'midi.melody.density', 120, 0.9), { at: 0, value: 3 });
+  assert.deepEqual(midiLatch(a, 'midi.melody.density', 120, 1.4), { at: 1, value: 5 });
+  const g = lane(q, 'midi.progression.centre', [0, 51], [6, 77]);
+  const { voices } = progressionPlayback(d.chords, p.bpm, midiMotion(g.tracks[0].mix.curves));
+  assert.equal(voices.length, 16);
+  const played = notes(g);
+  for (const [i, v] of voices.entries()) {
+    assert.deepEqual(
+      v.pitches,
+      played.filter((n) => n.id.startsWith('progression-' + i + '-')).map((n) => n.pitch),
+    );
+  }
 });

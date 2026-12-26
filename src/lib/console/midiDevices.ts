@@ -4,7 +4,16 @@
 import { generateSparks } from './sparks';
 import { varySequence } from './variation';
 import { isKit } from './instrument';
-import { midiMotion, sameMidi, sampleMidi, sameLanes, audible, type Lanes, type MidiMotion } from './midiLanes';
+import {
+  midiBaseValue,
+  midiMotion,
+  sameMidi,
+  sampleMidi,
+  sameLanes,
+  audible,
+  type Lanes,
+  type MidiMotion,
+} from './midiLanes';
 import { padPitch, type SamplerPatch } from './sampler';
 import { drumPitches, type SparksOptions } from './sparksTypes';
 import { changedSpan, spliceItems } from './arrayEdit';
@@ -13,7 +22,14 @@ import { clamp, maxTime, type Project, type Track } from './model';
 
 import { randomSequence, scalePitch, nearestDegree, type Scale } from './tonality';
 export { scales, randomSequence, scalePitch, nearestDegree, type Scale } from './tonality';
-import { composeDegrees, progressionEnd, progressionNotes, type Progression } from './progression';
+import {
+  composeDegrees,
+  progressionEnd,
+  progressionNotes,
+  progressionVoicings,
+  type Progression,
+  type ProgressionStep,
+} from './progression';
 export const chordIntervals = {
   diatonic: [0, 2, 4],
   diatonic7: [0, 2, 4, 6],
@@ -329,6 +345,18 @@ export function sequenceNotes(s: Sequencer, bpm: number, lanes?: Lanes, drums = 
 // evaluated once per distinct repeat, never per note or render quantum.
 const variants = new WeakMap<Melody, { source: unknown; bpm: number; beats: number; results: Map<string, Melody> }>();
 function phraseAt(base: Melody, bpm: number, beats: number, time: number, lanes: Lanes, track?: Track) {
+  // A first point at the existing setting must preserve the actual
+  // stored phrase, including legacy tokens and a subsequently edited
+  // prompt. Only regenerate when a structural control differs.
+  let changed = false;
+  for (const l of lanes) {
+    if (l.spec.timing !== 'repeat' || (l.spec.parts && !l.spec.parts.includes(base.part ?? 'melody'))) continue;
+    if (Math.round(l.cursor.read(time, !!l.spec.discrete)) !== midiBaseValue(base, l.name, l.spec, base[l.name])) {
+      changed = true;
+      break;
+    }
+  }
+  if (!changed) return base;
   const source =
     base.prompt === 'sequence'
       ? track?.midiDevices?.sequence
@@ -352,21 +380,37 @@ function phraseAt(base: Melody, bpm: number, beats: number, time: number, lanes:
   }
   return result;
 }
+// The miniature graph uses the same repeat and step decisions as
+// playback. Preserve slots even through disabled sections and rests.
+export function sparksDisplay(track: Track, { bpm, beats }: Tempo, repeat: number) {
+  const base = track.midiDevices.melody;
+  const lanes = midiMotion(track.mix.curves).melody;
+  const offset = repeat * base.tokens.length;
+  const phrase = lanes ? phraseAt(base, bpm, beats, nominal(base, offset, bpm), lanes, track) : base;
+  const m = lanes ? { ...phrase } : phrase;
+  const pitches = phrase.tokens.map((token, i) => {
+    if (token < 2) return;
+    if (lanes) sampleMidi(m, lanes, nominal(base, offset + i, bpm), false, base.part);
+    return clamp(scalePitch(m.root, m.scale, token - 9) + m.transpose, 0, 127);
+  });
+  return { phrase, pitches };
+}
+
 export function melodyNotes(m: Melody, { bpm, beats }: Tempo, pads?: SamplerPatch, lanes?: Lanes, track?: Track) {
   // Preserve the pitched transpose setting across role changes without
   // rerouting fixed kit notes or playing past the last available slice.
-  if (m.part === 'percussion' && m.transpose) m = { ...m, transpose: 0 };
   const base = m;
   const generate = lanes?.some(
     (l) => l.spec.timing === 'repeat' && (!l.spec.parts || l.spec.parts.includes(m.part ?? 'melody')),
   );
-  if (lanes) m = { ...base };
+  const unpitched = m.part === 'percussion' && m.transpose;
+  if (lanes || unpitched) m = { ...base, ...(unpitched && { transpose: 0 }) };
   const notes: MidiNote[] = [];
   for (let i = 0; i < m.tokens.length * m.repeats; i++) {
     const idx = i % m.tokens.length;
     if (lanes) {
       const at = nominal(base, i, bpm);
-      if (generate && !idx) m = { ...phraseAt(base, bpm, beats, at, lanes, track) };
+      if (generate && !idx) m = { ...phraseAt(base, bpm, beats, at, lanes, track), ...(unpitched && { transpose: 0 }) };
       sampleMidi(m, lanes, at, false, base.part);
       if (!m.enabled) continue;
     }
@@ -427,7 +471,6 @@ const empty: MidiNote[] = [];
 // visible timeline, session plan or export owns its current output. Older
 // harmonies can be reclaimed and deterministically rebuilt on demand.
 type Collection = {
-  raw?: MidiNote[];
   seqMapping: number;
   motion: MidiMotion;
   prompt: unknown;
@@ -441,16 +484,30 @@ const rendered = new WeakMap<MidiDevices, Collection>();
 const harmonies = new WeakMap<Chords, WeakRef<MidiNote[]>>();
 const sources = new WeakMap<MidiNote[], MidiNote[]>();
 
-function playProgression(c: Chords, bpm: number, motion: MidiMotion) {
+type ProgressionPlayback = {
+  bpm: number;
+  chords?: Lanes;
+  progression?: Lanes;
+  voices: ProgressionStep[];
+  steps?: Chords[];
+};
+const progressions = new WeakMap<Chords, ProgressionPlayback>();
+export function progressionPlayback(c: Chords, bpm: number, motion: MidiMotion): ProgressionPlayback {
   const { chords, progression } = motion;
-  if (!chords && !progression) return progressionNotes(c, bpm);
+  if (!chords && !progression) return { bpm, voices: progressionVoicings(c) };
+  const previous = progressions.get(c);
+  if (
+    previous &&
+    previous.bpm === bpm &&
+    sameLanes(chords, previous.chords) &&
+    sameLanes(progression, previous.progression)
+  )
+    return previous;
   const p = c.progression;
   const play: Chords[] = [];
   let basis = p;
   const structural = progression?.some((l) => l.spec.timing === 'repeat');
-  const pitch =
-    chords?.some((l) => l.name === 'key' || l.name === 'scale') ||
-    progression?.some((l) => !['rhythm', 'strum', 'gate', 'velocity'].includes(l.name));
+  let pitch = false;
   for (let i = 0; i < p.degrees.length * p.repeats; i++) {
     const time = p.start + (i * p.beats * 60) / bpm;
     const ch = sampleMidi({ ...c }, chords, time);
@@ -460,9 +517,24 @@ function playProgression(c: Chords, bpm: number, motion: MidiMotion) {
         basis.degrees = composeDegrees(basis, ch.scale);
     }
     ch.progression = sampleMidi({ ...basis }, progression, time);
+    const v = ch.progression;
+    pitch ||=
+      ch.key !== c.key ||
+      ch.scale !== c.scale ||
+      v.degrees !== p.degrees ||
+      v.colour !== p.colour ||
+      v.centre !== p.centre ||
+      v.leading !== p.leading ||
+      v.spread !== p.spread;
     play.push(ch);
   }
-  return progressionNotes(c, bpm, play, !!pitch);
+  const result = { bpm, chords, progression, steps: play, voices: progressionVoicings(c, pitch ? play : undefined) };
+  progressions.set(c, result);
+  return result;
+}
+function playProgression(c: Chords, bpm: number, motion: MidiMotion) {
+  const { steps, voices } = progressionPlayback(c, bpm, motion);
+  return progressionNotes(c, bpm, steps, voices);
 }
 
 function movingHarmony(notes: MidiNote[], c: Chords, lanes: Lanes) {
@@ -632,6 +704,22 @@ function combine(inputs: MidiNote[], parts: MidiNote[][], previous?: Collection)
   return merged;
 }
 
+// A track may automate recorded MIDI with no generator device installed.
+// Memoize by immutable gate and take, never by a shared default device.
+// Returning the same array also keeps external store selectors stable.
+const takes = new WeakMap<object, WeakMap<MidiNote[], WeakRef<MidiNote[]>>>();
+function gatedTake(raw: MidiNote[], input: Lanes) {
+  const { points, cursor } = input[0];
+  if (!raw.length || points.length === 1) return points[0].value ? raw : empty;
+  let cache = takes.get(points);
+  if (!cache) takes.set(points, (cache = new WeakMap()));
+  const saved = cache.get(raw)?.deref();
+  if (saved) return saved;
+  const notes = raw.filter((n) => cursor.read(n.start, true) > 0);
+  const filtered = !notes.length ? empty : notes.length === raw.length ? raw : notes;
+  cache.set(raw, new WeakRef(filtered));
+  return filtered;
+}
 export function performedNotes(track: Track, tempo: Tempo) {
   const raw = track.instrument?.notes ?? empty;
   const d = track.midiDevices ?? midiDefault;
@@ -645,11 +733,7 @@ export function performedNotes(track: Track, tempo: Tempo) {
   )
     return raw;
   const previous = rendered.get(d);
-  let inputs = d.recorded || motion.input ? raw : empty;
-  if (motion.input) {
-    if (previous?.raw === raw && sameLanes(previous.motion.input, motion.input)) inputs = previous.inputs;
-    else inputs = raw.filter((n) => motion.input[0].cursor.read(n.start, true) > 0);
-  }
+  const inputs = motion.input ? gatedTake(raw, motion.input) : d.recorded ? raw : empty;
   if (d === midiDefault) return inputs;
   // Mapping affects generated drum hits and step variation, not pitched
   // notes or stored grids. A new prompt only matters during generation.
@@ -723,7 +807,6 @@ export function performedNotes(track: Track, tempo: Tempo) {
     mapping,
     seqMapping,
     inputs,
-    raw: motion.input ? raw : undefined,
     output: new WeakRef(output),
     bpm,
     beats,

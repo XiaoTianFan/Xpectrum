@@ -13,6 +13,7 @@ import {
 import { firstPoint, splicePoints } from '../../lib/console/pointOps';
 import { toneShapes } from '../../lib/console/rack';
 import { filterKeys, loopKeys, triggerKeys } from '../../lib/console/samplerLanes';
+import { midiLatch } from '../../lib/console/midiLanes';
 import { transport } from '../../lib/console/transport';
 import { deviceValues } from './devices';
 import type { Op } from './schema';
@@ -55,6 +56,7 @@ export function parameters(a: Args<'console_parameters'>) {
     const { key, label, group, min, max, step, unit, toggle, choices, log, timing } = p;
     const ps = s.curves[key] ?? [];
     const lane = curveValue(p, ps, at);
+    const latched = midiLatch(t, key, c.project.bpm, at);
     const base = trim(key) ? s[key] : p.value;
     const current =
       key === 'pan'
@@ -63,7 +65,7 @@ export function parameters(a: Args<'console_parameters'>) {
           ? base <= -90 || lane <= -90
             ? -90
             : base + lane
-          : lane;
+          : (latched?.value ?? lane);
     return {
       key,
       label,
@@ -82,6 +84,7 @@ export function parameters(a: Args<'console_parameters'>) {
       timing: timing ?? 'continuous',
       mode: trim(key) ? 'trim' : 'absolute',
       lane,
+      sampledAt: latched?.at,
       automation: ps.length ? 'active' : s.bypassed?.[key]?.length ? 'disabled' : 'none',
       count: ps.length || s.bypassed?.[key]?.length || 0,
     };

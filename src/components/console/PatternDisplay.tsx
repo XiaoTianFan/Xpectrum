@@ -1,4 +1,4 @@
-import { midiMotion, activeChords, type Lanes } from '../../lib/console/midiLanes';
+import { midiClock, midiMotion, activeChords, type Lanes } from '../../lib/console/midiLanes';
 import { padPitch } from '../../lib/console/sampler';
 import { parts, drumNames } from '../../lib/console/sparksTypes';
 import { useLayoutEffect, useRef, useMemo, useState } from 'react';
@@ -10,16 +10,16 @@ import {
   chordReadout,
   performedNotes,
   currentStep,
-  scalePitch,
+  sparksDisplay,
+  progressionPlayback,
   type Clock,
   type Chords,
-  type Melody,
   type Sequencer,
 } from '../../lib/console/midiDevices';
 import { clamp, type Track } from '../../lib/console/model';
 import { useConsole } from '../../lib/console/session';
 import { useTransport, transport } from '../../lib/console/transport';
-import { voiceProgression } from '../../lib/console/progression';
+import type { ProgressionStep } from '../../lib/console/progression';
 import { editDevice } from './midiDeviceEdit';
 
 // Clock changes should repaint two columns, never reconcile every
@@ -130,9 +130,18 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
   );
 }
 
-export function PhraseDisplay({ m, track }: { m: Melody; track: Track }) {
+export function PhraseDisplay({ track }: { track: Track }) {
+  const bpm = useConsole((s) => s.project.bpm);
+  const beats = useConsole((s) => s.project.beats);
+  const lanes = midiMotion(track.mix.curves).melody;
+  const clock = lanes && midiClock(track.midiDevices, 'melody', bpm, lanes);
+  const repeat = useTransport((s) => (clock ? Math.floor(clock.slotAt(s.seconds) / clock.count) : 0));
+  const { phrase: m, pitches } = useMemo(
+    () => sparksDisplay(track, { bpm, beats }, repeat),
+    [track, bpm, beats, repeat],
+  );
   const n = m.tokens.length,
-    marker = useStepMarker<SVGSVGElement>(m, n, 0, undefined, midiMotion(track.mix.curves).melody);
+    marker = useStepMarker<SVGSVGElement>(m, n, 0, undefined, lanes);
   if (m.part === 'percussion') {
     const slot = 640 / n;
     return (
@@ -161,9 +170,6 @@ export function PhraseDisplay({ m, track }: { m: Melody; track: Track }) {
       </svg>
     );
   }
-  const pitches = m.tokens.map((t) =>
-    t > 1 ? clamp(scalePitch(m.root, m.scale, t - 9) + m.transpose, 0, 127) : undefined,
-  );
   const sounding = pitches.filter((p) => p !== undefined);
   const max = (sounding.length ? Math.max(...sounding) : 0) + 1,
     min = (sounding.length ? Math.min(...sounding) : 0) - 1;
@@ -266,19 +272,27 @@ export function ChordDisplay({ c, root = 60 + c.key, voices: held }: { c: Chords
   );
 }
 
-export function useProgressionPosition(c: Chords) {
+export function useProgressionDisplay(track: Track) {
+  const c = track.midiDevices.chords;
   const bpm = useConsole((s) => s.project.bpm);
   const p = c.progression;
-  return useTransport((s) => {
-    if (!p || !c.enabled || !['playing', 'recording', 'paused'].includes(s.phase)) return -1;
-    const i = Math.floor(((s.seconds - p.start) * bpm) / 60 / p.beats + 1e-7);
-    return i < 0 || i >= p.degrees.length * p.repeats ? -1 : i % p.degrees.length;
-  });
+  const motion = midiMotion(track.mix.curves);
+  const { voices, steps } = progressionPlayback(c, bpm, motion);
+  const n = p.degrees.length;
+  const index = useTransport((s) =>
+    clamp(Math.floor(((s.seconds - p.start) * bpm) / (60 * p.beats) + 1e-8), -1, n * p.repeats),
+  );
+  const playing = useTransport((s) => ['playing', 'recording', 'paused'].includes(s.phase));
+  const active =
+    playing && index >= 0 && index < n * p.repeats && (steps?.[index]?.enabled ?? c.enabled) ? index % n : -1;
+  const offset = clamp(Math.floor(index / n), 0, p.repeats - 1) * n;
+  const rows = useMemo(() => (voices.length === n ? voices : voices.slice(offset, offset + n)), [voices, n, offset]);
+  return { rows, active };
 }
-
-export function ProgressionDisplay({ c }: { c: Chords }) {
-  const steps = voiceProgression(c),
-    current = useProgressionPosition(c);
+export function LiveProgression({ track }: { track: Track }) {
+  return <ProgressionDisplay {...useProgressionDisplay(track)} />;
+}
+export function ProgressionDisplay({ rows: steps, active: current }: { rows: ProgressionStep[]; active: number }) {
   const pitches = steps.flatMap((s) => s.pitches);
   const lo = Math.min(...pitches) - 1;
   const dy = 108 / (Math.max(...pitches) - lo + 2),

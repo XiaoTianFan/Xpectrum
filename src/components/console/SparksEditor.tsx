@@ -73,7 +73,7 @@ export function SparksEditor({ track, children }: { track: Track; children: Reac
         ))}
       </div>
       <div className="pattern-graph">
-        <PhraseDisplay m={m} track={track} />
+        <PhraseDisplay track={track} />
       </div>
       {!track.instrument.sampler && (drums !== kit || (bass && track.instrument.patch.preset !== 'finger')) && (
         <div className="sparks-route">

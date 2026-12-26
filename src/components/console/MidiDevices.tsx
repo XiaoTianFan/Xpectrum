@@ -28,7 +28,7 @@ import {
   updateDevices,
   type Unit,
 } from './midiDeviceEdit';
-import { StepDisplay, PhraseDisplay, CurrentChord, ProgressionDisplay } from './PatternDisplay';
+import { StepDisplay, PhraseDisplay, CurrentChord, LiveProgression } from './PatternDisplay';
 import './midiDevices.css';
 
 import { SamplerDevice } from './SamplerDevice';
@@ -255,7 +255,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
             onClick={open}
             aria-label={'View Sparks · ' + parts[m.part ?? 'melody']}
           >
-            <PhraseDisplay m={m} track={track} />
+            <PhraseDisplay track={track} />
             <span className="part-label">{parts[m.part ?? 'melody']}</span>
           </button>
           <DeviceControls>
@@ -293,7 +293,7 @@ function UnitCard({ unit, track, open }: { key?: string; unit: Unit; track: Trac
       {unit === 'chords' && ch.mode === 'progression' && (
         <>
           <button type="button" className="pattern-scope" onClick={open} aria-label="Edit chord progression">
-            <ProgressionDisplay c={ch} />
+            <LiveProgression track={track} />
           </button>
           <DeviceControls>
             <DeviceKnob

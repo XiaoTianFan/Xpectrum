@@ -4,19 +4,11 @@ import { useState } from 'react';
 import { LockKeyhole, LockKeyholeOpen, Dices } from 'lucide-react';
 import { noteName } from '../../lib/console/instrument';
 import { maxTime, type Track } from '../../lib/console/model';
-import {
-  voiceProgression,
-  chordInfo,
-  traditions,
-  endings,
-  colours,
-  patterns,
-  type Progression,
-} from '../../lib/console/progression';
+import { chordInfo, traditions, endings, colours, patterns, type Progression } from '../../lib/console/progression';
 import { changeProgression, editDevice, newProgression, scaleTitles } from './midiDeviceEdit';
 import { Choice, names, Numeric } from './PatternFields';
 import { DeviceKnob, DeviceControls } from './DeviceControls';
-import { ProgressionDisplay, useProgressionPosition } from './PatternDisplay';
+import { ProgressionDisplay, useProgressionDisplay } from './PatternDisplay';
 import { useComputerKeys, MidiKeyboard } from './MidiKeyboard';
 
 export function ProgressionEditor({ track }: { track: Track }) {
@@ -26,8 +18,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
     ch = useMidiReadout(track, 'chords');
   const [cursor, set] = useState(0);
   const i = Math.min(p.degrees.length - 1, cursor);
-  const active = useProgressionPosition(c);
-  const rows = voiceProgression(c);
+  const { active, rows } = useProgressionDisplay(track);
   const locked = p.locks.includes(i);
   const arp = ['rise', 'fall', 'broken'].includes(p.rhythm);
   const change = (patch: Partial<Progression>, key?: string, count?: number) =>
@@ -133,7 +124,7 @@ export function ProgressionEditor({ track }: { track: Track }) {
         <span>{note.pitches.map(noteName).join(' · ')}</span>
       </div>
       <div className="pattern-graph harmony">
-        <ProgressionDisplay c={c} />
+        <ProgressionDisplay rows={rows} active={active} />
       </div>
       <div className="pattern-fields">
         <Choice

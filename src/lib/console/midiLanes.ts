@@ -33,7 +33,7 @@ export const chordTitles = {
 };
 
 export const orderTitles = { forward: 'Forward', reverse: 'Reverse', alternate: 'Alternate', shuffle: 'Shuffle' };
-type Unit = 'input' | 'sequence' | 'melody' | 'chords' | 'progression';
+export type MidiUnit = 'input' | 'sequence' | 'melody' | 'chords' | 'progression';
 type Timing = AutomationParameter['timing'];
 type Spec = Omit<AutomationParameter, 'key' | 'group' | 'value'> & {
   codes?: string[];
@@ -91,7 +91,7 @@ for (const name of ['bassStyle', 'passing', 'leaps']) melodySpecs[name].parts = 
 for (const name of ['anchor', 'cymbal', 'ghosts', 'fill', 'feel', 'drumStyle'])
   melodySpecs[name].parts = ['percussion'];
 melodySpecs.syncopation.parts = ['bass', 'percussion'];
-const params: Record<Unit, Record<string, Spec>> = {
+const params: Record<MidiUnit, Record<string, Spec>> = {
   input: { recorded: { ...power, label: 'Play recorded MIDI', timing: 'note' } },
   sequence: { ...common, mode: choose('Order', orderTitles), variation: variation('Variation', 60) },
   melody: melodySpecs,
@@ -122,29 +122,29 @@ const params: Record<Unit, Record<string, Spec>> = {
     gate: control('Gate', 5, 150, '%', 'chord'),
   },
 };
-const groups: Record<Unit, string> = {
+const groups: Record<MidiUnit, string> = {
   input: 'MIDI input',
   sequence: 'Step sequencer',
   melody: 'Sparks',
   chords: 'Chord generator',
   progression: 'Progression',
 };
-type Info = { key: string; unit: Unit; name: string; spec: Spec };
+type Info = { key: string; unit: MidiUnit; name: string; spec: Spec };
 const catalog = new Map<string, Info>();
-for (const unit of Object.keys(params) as Unit[])
+for (const unit of Object.keys(params) as MidiUnit[])
   for (const [name, spec] of Object.entries(params[unit])) {
     const key = unit === 'input' ? 'midi.recorded' : 'midi.' + unit + '.' + name;
     catalog.set(key, { key, unit, name, spec });
   }
 
-function present(unit: Unit, d: MidiDevices) {
+function present(unit: MidiUnit, d: MidiDevices) {
   return unit === 'input' || (unit === 'progression' ? !!d?.chords : !!d?.[unit]);
 }
 export function midiRange(key: string, d: MidiDevices) {
   const info = catalog.get(key);
   if (info && present(info.unit, d)) return info.spec;
 }
-function baseValue(m: Melody, name: string, spec: Spec, raw: unknown) {
+export function midiBaseValue(m: Melody, name: string, spec: Spec, raw: unknown) {
   if (raw != null) return spec.codes ? spec.codes.indexOf(String(raw)) : Number(raw) + (spec.offset ?? 0);
   if (name === 'recorded') return 1;
   if (m?.part === 'bass') {
@@ -168,7 +168,7 @@ export function midiParameters(d: MidiDevices, strip: Strip) {
           : !spec.parts || spec.parts.includes(d?.melody?.part ?? 'melody');
     if (!playing && !strip.curves[key]?.length && !strip.bypassed?.[key]?.length) continue;
     const source = unit === 'input' ? d : unit === 'progression' ? d?.chords?.progression : d?.[unit];
-    const value = baseValue(d?.melody, name, spec, source?.[name]);
+    const value = midiBaseValue(d?.melody, name, spec, source?.[name]);
     const { codes, parts, offset, initial, ...shape } = spec;
     result.push({
       ...shape,
@@ -197,7 +197,7 @@ export function omitLanes(strip: Strip, prefix: string) {
 // sampler, synth and FX edits never trigger pattern generation.
 type Lane = Info & { points: Point[]; cursor: LaneCursor };
 export type Lanes = Lane[] | undefined;
-export type MidiMotion = Partial<Record<Unit, Lane[]>>;
+export type MidiMotion = Partial<Record<MidiUnit, Lane[]>>;
 const subset = new WeakMap<Strip['curves'], MidiMotion>();
 const none: MidiMotion = Object.freeze({});
 export function midiMotion(curves?: Strip['curves']): MidiMotion {
@@ -220,6 +220,54 @@ export function sameLanes(a: Lanes, b: Lanes) {
     a === b || (!!a && a.length === b?.length && a.every((v, i) => v.key === b[i].key && v.points === b[i].points))
   );
 }
+// All readers, including the UI and agents, use the nominal grid to
+// sample lanes. Wait for the shifted onset before advancing the readout.
+// Otherwise an odd step at 75% swing displays the next value almost a
+// whole step before that note is actually played.
+export function midiClock(d: MidiDevices, unit: MidiUnit, bpm: number, motion: Lanes) {
+  const seq = unit === 'sequence' ? d?.sequence : undefined;
+  const sparks = unit === 'melody' ? d?.melody : undefined;
+  const clock = seq ?? sparks;
+  const phrase =
+    (unit === 'progression' || unit === 'chords') && d?.chords?.mode === 'progression'
+      ? d.chords.progression
+      : undefined;
+  const start = clock?.start ?? phrase?.start ?? 0;
+  const count = phrase?.degrees.length ?? seq?.count ?? sparks?.tokens.length ?? 1;
+  const beats = phrase?.beats ?? 1;
+  const division = clock?.division ?? 1;
+  const denominator = bpm * division;
+  const limit = (clock?.repeats ?? phrase?.repeats ?? 1) * count;
+  const swing = clock && motion?.find((l) => l.name === 'swing');
+  function time(slot: number, repeat: boolean) {
+    if (!clock && !phrase) return slot;
+    const i = repeat ? Math.floor(slot / count) * count : slot;
+    return start + (i * beats * 60) / denominator;
+  }
+  function slotAt(seconds: number) {
+    if (!clock && !phrase) return seconds;
+    let i = Math.floor(((seconds - start) * denominator) / (60 * beats) + 1e-8);
+    if (i <= 0) return 0;
+    if (i >= limit) return limit - 1;
+    if (clock && division % 2 === 0 && i % 2) {
+      const amount = swing ? Math.round(swing.cursor.read(time(i, false))) : clock.swing;
+      if (seconds < start + ((i + amount / 100) * 60) / denominator - 1e-8) i--;
+    }
+    return i;
+  }
+  return { time, slotAt, count };
+}
+
+export function midiLatch(t: Track, key: string, bpm: number, seconds: number) {
+  const info = catalog.get(key);
+  if (!info || !t.mix.curves[key]?.length) return;
+  const motion = midiMotion(t.mix.curves)[info.unit];
+  const clock = midiClock(t.midiDevices, info.unit, bpm, motion);
+  const at = clock.time(clock.slotAt(seconds), info.spec.timing === 'repeat');
+  const lane = motion.find((l) => l.key === key);
+  return { at, value: Math.round(lane.cursor.read(at, !!(lane.spec.discrete || lane.spec.toggle))) };
+}
+
 export function sameMidi(a: MidiMotion, b: MidiMotion) {
   return (
     a === b ||

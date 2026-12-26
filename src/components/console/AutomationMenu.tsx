@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
 import { CirclePlus, Eye, Pause, Play, Spline, Trash2, X } from 'lucide-react';
+import { midiLatch } from '../../lib/console/midiLanes';
 import { automationParameters, curveValue, parameterLabel } from '../../lib/console/automation';
 import { clamp, maxTime, stripFor, timecode, withPoint } from '../../lib/console/model';
 import { finishChange, session, useConsole } from '../../lib/console/session';
@@ -43,6 +44,7 @@ function Choices({ target, close }: { target: Request; close(): void }) {
   const count = data.length;
   const on = !disabled && count > 0;
   const value = curveValue(p, data, at);
+  const latched = on && midiLatch(t, key, session().project.bpm, at);
   const trim = key === 'gain' || key === 'pan';
   const reveal = () => {
     close();
@@ -87,13 +89,16 @@ function Choices({ target, close }: { target: Request; close(): void }) {
       </div>
       <div className="lane-status" data-on={on}>
         <span>
-          {trim ? 'Trim ' : ''}
+          {trim ? 'Trim ' : latched && value !== latched.value ? 'Lane ' : ''}
           {parameterLabel(p, value)}
         </span>
         <span>{count ? (disabled ? 'Off · ' : '') + count + (count === 1 ? ' point' : ' points') : 'Manual'}</span>
       </div>
       {p.timing && (
         <small className="lane-timing">
+          {latched &&
+            parameterLabel(p, value) !== parameterLabel(p, latched.value) &&
+            'Playing ' + parameterLabel(p, latched.value) + ' · '}
           {p.timing === 'note'
             ? 'Read at note onset'
             : p.timing === 'step'

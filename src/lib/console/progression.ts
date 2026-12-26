@@ -255,20 +255,19 @@ export const progressionEnd = (c: Chords | undefined, bpm: number, automated = f
 };
 // Recompute the voicing path only for controls which change pitches.
 // Gate, level, rhythm and strum reuse the existing progression.
-export function progressionNotes(c: Chords, bpm: number, steps?: Chords[], pitched = false) {
+export function progressionVoicings(c: Chords, steps?: Chords[]) {
+  if (!steps) return voiceProgression(c);
+  const base = c.progression;
+  return voicePath(
+    steps.map(({ key, scale, progression: p }, i) => chordInfo(key, scale, p.degrees[i % p.degrees.length], p.colour)),
+    (i) => steps[i].progression,
+    base.ending === 'loop' || base.repeats > 1,
+  );
+}
+export function progressionNotes(c: Chords, bpm: number, steps?: Chords[], chords = progressionVoicings(c, steps)) {
   const base = c.progression,
     result: MidiNote[] = [];
   if ((!c.enabled && !steps) || c.mode !== 'progression' || !base) return result;
-  const chords =
-    steps && pitched
-      ? voicePath(
-          steps.map(({ key, scale, progression: p }, i) =>
-            chordInfo(key, scale, p.degrees[i % p.degrees.length], p.colour),
-          ),
-          (i) => steps[i].progression,
-          base.ending === 'loop' || base.repeats > 1,
-        )
-      : voiceProgression(c);
   const seconds = (base.beats * 60) / bpm;
   let sort = false;
   for (let i = 0; i < base.degrees.length * base.repeats; i++) {
