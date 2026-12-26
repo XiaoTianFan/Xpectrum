@@ -1,5 +1,5 @@
 import { AutomationQueue } from './automationQueue';
-import { publishCursor } from './automationClock';
+import { pauseRequested, publishCursor } from './automationClock';
 import { type Plan, type Revision, mergeChanges, AudioEditBuffers } from './graph';
 import { Mixer, type Planes, type Bank, type MonitorRoute, type LiveInput } from './render';
 import type { MeterPacket } from '../metering/feed';
@@ -480,6 +480,10 @@ export class ConsoleProcessor {
       }
       return;
     }
+    // Only playback graphs have this cursor. Leave the host's zeroed
+    // output untouched while the device is kept warm for a rapid replay.
+    // A pause command sends its own final meter and position report.
+    if (this.cursor && !this.capture && (!this.playing || pauseRequested(this.cursor, this.serial))) return;
     const cue = this.monitorGain;
     const slope = (this.monitor - cue) / n;
     this.monitorGain = this.monitor;

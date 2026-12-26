@@ -200,6 +200,8 @@ class Driver {
   private recorder: Recorder;
   private takeWarning = '';
   private timer = 0;
+  private standby = 0;
+  private suspending?: Promise<void>;
   private updating = false;
   private pendingMix = false;
   private prefs: DeviceConfig;
@@ -350,6 +352,7 @@ class Driver {
     this.landed.clear();
     this.queued.length = 0;
     window.clearTimeout(this.timer);
+    window.clearTimeout(this.standby);
     stopMedia(this.stream);
     if (this.node) {
       this.node.onprocessorerror = null;
@@ -696,6 +699,30 @@ class Driver {
     this.queued.length = 0;
     set({ phase: 'playing', progress: 0, seconds: frame / plan.rate });
   }
+  // Stop audio in the processor immediately. Let a quick replay reuse
+  // the device. In particular, WebKit can leave currentTime frozen on
+  // a "running" context if suspend and resume race each other.
+  private restOutput() {
+    if (this.standby || this.suspending || this.ctx.state === 'suspended') return;
+    this.standby = window.setTimeout(() => {
+      this.standby = 0;
+      if (this.disposed || (!this.parked && transport().phase !== 'paused')) return;
+      this.suspending = awaitAudioDevice(this.ctx.suspend());
+      this.suspending.then(() => {
+        this.suspending = undefined;
+      }, this.fail);
+    }, 500);
+  }
+
+  private async wakeOutput() {
+    window.clearTimeout(this.standby);
+    this.standby = 0;
+    // Only a start in the middle of an actual device suspension waits.
+    // Otherwise the resume call stays in the original user gesture.
+    if (this.suspending) await this.suspending;
+    if (!this.disposed && !this.parked && this.ctx.state !== 'running') await resumeOutput(this.ctx);
+  }
+
   // Stop rewinds. Keep a playback-only graph suspended briefly for a
   // repeat take. Other modes, device changes, media changes and pagehide
   // dispose it immediately. A microphone is never parked.
@@ -704,12 +731,13 @@ class Driver {
     if (this.capture || this.midi || !this.plan || this.updating || !['playing', 'paused'].includes(transport().phase))
       return false;
     this.parked = true;
+    this.clock.hold();
     recorder.finish();
     this.reportOutput();
     this.post({ type: 'pause' });
     set({ phase: 'idle' });
     silenceLevels();
-    void this.ctx.suspend().catch(this.fail);
+    this.restOutput();
     releaseAudioSession(this.interrupt);
     this.timer = window.setTimeout(() => this.release(), 15000);
     return true;
@@ -729,7 +757,7 @@ class Driver {
     this.timer = 0;
     claimAudioSession('playback', this.interrupt);
     set({ phase: 'preparing' });
-    void resumeOutput(this.ctx)
+    void this.wakeOutput()
       .then(() => {
         if (!this.disposed) this.playPlan(this.plan);
       })
@@ -738,7 +766,8 @@ class Driver {
   }
   async resume() {
     try {
-      await resumeOutput(this.ctx);
+      set({ phase: 'preparing' });
+      await this.wakeOutput();
       if (!this.disposed && !this.parked) {
         this.playOrigin = this.firstFrame(this.plan);
         this.post({ type: 'resume' });
@@ -750,6 +779,7 @@ class Driver {
     }
   }
   pause() {
+    this.clock.hold();
     recorder.finish();
     if (this.midi) {
       const origin = this.playOrigin / this.ctx.sampleRate;
@@ -769,7 +799,7 @@ class Driver {
       set({ phase: 'paused' });
     }
     silenceLevels();
-    void this.ctx.suspend().catch(this.fail);
+    this.restOutput();
   }
   seek(seconds: number) {
     if (this.parked) return;

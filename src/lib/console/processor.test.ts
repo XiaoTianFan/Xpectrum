@@ -380,3 +380,25 @@ test('the live automation cursor includes a partial final quantum and counts eve
   run(224);
   assert.deepEqual(cursor(), [169, 1]);
 });
+
+test('a quick pause holds both the signal and its cursor before the port replies, then resumes the exact sample', () => {
+  const { processor, plan, run, events } = fixture();
+  const clock = new AutomationClock(true);
+  clock.reset(3, 128, 0, plan.rate);
+  processor.command({ type: 'play', serial: 3, frame: 128, cursor: clock.cursor });
+  run(128);
+  clock.hold();
+  const held = clock.read(plan, 0);
+  const previous = events.length;
+  for (let i = 0; i < 16; i++) {
+    assert.ok(run(128).every((p) => p.every((sample) => sample === 0)));
+    assert.deepEqual(clock.read(plan, 0), held);
+  }
+  assert.equal(events.length, previous);
+  processor.command({ type: 'pause', serial: 4 });
+  clock.reset(5, 256, 0, plan.rate);
+  processor.command({ type: 'resume', serial: 5 });
+  const [out] = run(128);
+  assert.equal(out[0], 0.25);
+  assert.equal(Math.round(clock.read(plan, 0).time * plan.rate), 384);
+});

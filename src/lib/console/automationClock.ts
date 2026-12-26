@@ -3,6 +3,14 @@ import type { Plan } from './graph';
 import type { Clock } from './processor';
 
 const high = 0x100000000;
+const pausedThrough = 5;
+// The last word belongs to the transport. A pause already requested in
+// the UI silences the next block, even if port delivery is delayed. It
+// cannot cancel the serial of a subsequent Play, Resume or Seek.
+export function pauseRequested(cursor: Int32Array, serial: number) {
+  return serial > 0 && Atomics.load(cursor, pausedThrough) >= serial;
+}
+
 // A single writer publishes a coherent transport position at quantum
 // boundaries. Keep frame numbers beyond 2^32 (24-hour high-rate projects).
 // Never block the audio thread or allocate a message per render quantum.
@@ -23,7 +31,10 @@ export class AutomationClock {
   private lap = 0;
   private serial = 0;
   constructor(shared: boolean) {
-    if (shared) this.cursor = new Int32Array(new SharedArrayBuffer(20));
+    if (shared) this.cursor = new Int32Array(new SharedArrayBuffer((pausedThrough + 1) * Int32Array.BYTES_PER_ELEMENT));
+  }
+  hold() {
+    if (this.cursor && this.serial) Atomics.store(this.cursor, pausedThrough, this.serial);
   }
   reset(serial: number, frame: number, now: number, rate: number) {
     this.serial = serial;

@@ -317,3 +317,66 @@ test('a live pass reuses a dense original and keeps the new stroke visible after
   const prior = await call('parameters', { track: '#1', key: 'pan' });
   assert.equal(prior.total, points.length);
 });
+
+test('rapid passes keep one graph and a restart during device suspension waits for it to finish', async (t) => {
+  const { page, transport, later, position } = await studio(t);
+  await page.evaluate(() => {
+    const Base = AudioWorkletNode;
+    const timing = (window.timing = { graphs: 0, suspends: 0, overlap: false });
+    window.AudioWorkletNode = class extends Base {
+      constructor(...params) {
+        super(...params);
+        if (params[1] !== 'xpectrum-console') return;
+        timing.graphs++;
+        const ctx = this.context;
+        const suspend = ctx.suspend.bind(ctx),
+          resume = ctx.resume.bind(ctx);
+        ctx.suspend = async () => {
+          timing.suspends++;
+          await suspend();
+          await new Promise((resolve) => {
+            timing.settle = () => {
+              delete timing.settle;
+              resolve();
+            };
+          });
+        };
+        ctx.resume = () => {
+          if (timing.settle) timing.overlap = true;
+          return resume();
+        };
+      }
+    };
+  });
+  await transport('mode', { track: '#1', automationMode: 'latch' });
+  await transport('play');
+  await later(0.18);
+  await transport('adjust', { track: '#1', values: [{ key: 'pan', value: 37 }] });
+  const immediate = await page.evaluate(async () => {
+    await xpectrum.call('console_transport', { action: 'stop' });
+    await xpectrum.call('console_transport', { action: 'play' });
+    return timing.suspends;
+  });
+  assert.equal(immediate, 0);
+  await later(0.24);
+  await transport('pause');
+  await page.waitForFunction(() => !!timing.settle);
+  const held = await position();
+  await page.evaluate(() => {
+    timing.play = xpectrum.call('console_transport', { action: 'play' });
+  });
+  await page.locator('.preparing-mix').waitFor();
+  const resumed = await page.evaluate(async () => {
+    timing.settle();
+    const { transport } = await timing.play;
+    return {
+      phase: transport.phase,
+      graphs: timing.graphs,
+      overlap: timing.overlap,
+      suspends: timing.suspends,
+    };
+  });
+  assert.deepEqual(resumed, { phase: 'playing', graphs: 1, overlap: false, suspends: 1 });
+  await later(held + 0.24);
+  await transport('stop');
+});

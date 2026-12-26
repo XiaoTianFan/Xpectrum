@@ -5,7 +5,7 @@ This report compares the first Console release [8151bf4](https://github.com/Xiao
 ## What changes during use
 
 - Console streams only the required samples through a phase-aligned rate converter. Large mixed-rate sessions can convert ahead in a bounded worker. If it falls behind, the worklet computes the same samples immediately. Range renders read the source windows plus filter margins and retain any earlier history needed by effects.
-- Stop rewinds and suspends playback-only audio for up to 15 seconds. Replay uses the current mix. Leaving Console playback, changing media or I/O, or hiding the page via `pagehide` releases the graph. Microphone capture ends on Stop.
+- Pause and Stop silence the processor and leave the playback device ready for a quick replay. After 500 ms of inactivity the device suspends. If Play arrives during suspension it waits for the device to settle. Stop also rewinds and retains the graph for up to 15 seconds. Replay uses the current mix. Leaving Console playback, changing media or I/O, or hiding the page via `pagehide` releases the graph. Microphone capture ends on Stop.
 - The recorder publishes completed frames and builds the Editor spectrum in small batches during the take. The analysis worker, Console and Editor can read the same immutable samples on cross-origin isolated pages. Private copies keep editing and undo available on other hosts.
 - Meters can receive samples directly from the audio thread. If a view stalls, display updates can be combined while measurements continue. Active controls send the changed parts of the mix immediately. Offscreen waveforms and meters avoid drawing work.
 
