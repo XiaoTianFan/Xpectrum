@@ -27,8 +27,10 @@ export function agentBuild(): Plugin {
   // the worker's fixed list forces a takeover, which can leave an update
   // waiting on an older open tab. Keep a stable, public link for people.
   const consoleGuide = readFileSync(new URL('../docs/CONSOLE-AGENT.md', import.meta.url), 'utf8');
-  const guideAsset =
-    'assets/console-guide-' + createHash('sha256').update(consoleGuide).digest('hex').slice(0, 16) + '.txt';
+  const automationExample = readFileSync(new URL('../docs/automation.json', import.meta.url), 'utf8');
+  const hash = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 16);
+  const guideAsset = 'assets/console-guide-' + hash(consoleGuide) + '.txt';
+  const exampleAsset = 'assets/console-automation-' + hash(automationExample) + '.json';
   const manifest = JSON.stringify({
     name: 'Xpectrum',
     version,
@@ -45,7 +47,7 @@ export function agentBuild(): Plugin {
       workflow: ['console_edit', 'console_render', 'console_review'],
       live: ['console_state', 'console_monitor', 'console_view', 'console_transport', 'console_parameters'],
       automation: {
-        example: '/agent/automation.json',
+        example: '/' + exampleAsset,
         modes: ['read', 'touch', 'latch', 'write'],
         gesture: ['begin', 'move', 'release'],
         pending: 'includePending on console_parameters, console_notes or console_render',
@@ -83,11 +85,16 @@ export function agentBuild(): Plugin {
     'openapi.json': JSON.stringify(schema),
     '.well-known/xpectrum.json': manifest,
     'agent/connect.txt': readFileSync(new URL('../docs/CONNECT.md', import.meta.url), 'utf8'),
-    'agent/automation.json': readFileSync(new URL('../docs/automation.json', import.meta.url), 'utf8'),
     'agent/xpectrum.mjs': helper,
     'agent/xpectrum.mjs.sha256': checksum + '  xpectrum.mjs\n',
   };
-  const published = { ...documents, 'agent/console.txt': consoleGuide, [guideAsset]: consoleGuide };
+  const published = {
+    ...documents,
+    'agent/console.txt': consoleGuide,
+    'agent/automation.json': automationExample,
+    [guideAsset]: consoleGuide,
+    [exampleAsset]: automationExample,
+  };
   return {
     name: 'xpectrum-agent-workspace',
     enforce: 'post',

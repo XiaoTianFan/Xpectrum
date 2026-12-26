@@ -475,3 +475,68 @@ test('agent can focus and edit clips, exact points, markers, timeline range and 
   assert.deepEqual((await call('console_state')).timeline, before.timeline);
   ok();
 });
+
+test('native WebMCP, local fetch and the page share one proposal, live gesture and undo history', async (t) => {
+  const { page, call, ok } = await workspace(t);
+  if (!(await page.evaluate(() => !!(document.modelContext?.getTools && document.modelContext.executeTool))))
+    return t.skip('Browser does not offer the WebMCP test registry.');
+  await call('open', { files: [{ name: 'linked.wav', base64: wav(15, 0.2, 12000).toString('base64') }] });
+  const result = await page.evaluate(async () => {
+    const model = document.modelContext;
+    const advertised = await model.getTools();
+    const native = async (name, params = {}) => {
+      const tool = advertised.find((t) => t.name === 'xpectrum_' + name);
+      if (!tool) throw Error('Missing ' + name);
+      const r = JSON.parse(await model.executeTool(tool, params));
+      if (r.isError || !r.structuredContent) throw Error(name + ' failed');
+      return r.structuredContent;
+    };
+    const post = (name, args) => xpectrum.fetch('/v1/' + name, { method: 'POST', body: JSON.stringify(args) });
+    const state = await native('console_state');
+    const manifest = await (await fetch('/.well-known/xpectrum.json')).json();
+    const example = await (await fetch(manifest.console.automation.example)).json();
+    const proposal = await native('console_edit', {
+      ...example.find((step) => step.tool === 'console_edit').args,
+      ifConsoleRevision: state.revision,
+    });
+    const query = { track: 'master', key: 'gain', at: 1.4 };
+    const at = await (await post('console_parameters', { ...query, previewId: proposal.previewId })).json();
+    await native('console_review', { action: 'apply', previewId: proposal.previewId });
+    if (!(await post('console_history', { action: 'undo' })).ok) throw Error('Undo failed');
+    const after = await native('console_parameters', query);
+
+    const control = (action, params) => native('console_transport', { action, ...params });
+    await control('mode', { track: 'master', automationMode: 'touch' });
+    const { transport } = await control('play', { at: 0.1 });
+    const fresh = { ifPlaybackId: transport.playbackId };
+    const { gestureId } = await control('begin', { ...fresh, track: 'master', values: [{ key: 'gain', value: -1 }] });
+    const move = await post('console_transport', {
+      ...fresh,
+      action: 'move',
+      gestureId,
+      track: 'master',
+      values: [{ key: 'gain', value: -9 }],
+    });
+    const live = await native('console_monitor', { ...fresh, channels: [{ track: 'master', keys: ['gain'] }] });
+    await xpectrum.call('console_transport', { ...fresh, action: 'release', gestureId });
+    await control('pause', fresh);
+    const stale = await post('console_transport', { ...fresh, action: 'release', gestureId });
+    const end = await native('console_state');
+    return {
+      proposalDb: at.controls[0].current,
+      afterUndo: after.controls[0].current,
+      moved: move.ok,
+      live: live.channels[0].controls[0],
+      stale: stale.status,
+      undo: end.history.undo,
+    };
+  });
+  assert.equal(result.proposalDb, -6);
+  assert.equal(result.afterUndo, 0);
+  assert.equal(result.moved, true);
+  assert.equal(result.live.current, -9);
+  assert.equal(result.live.heldBy, 'self');
+  assert.equal(result.stale, 409);
+  assert.equal(result.undo, 'Record automation');
+  ok();
+});

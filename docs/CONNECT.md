@@ -97,7 +97,7 @@ The first editor operation opens the live site in a fresh headless Chrome profil
 
 ### Run JSON steps without MCP
 
-For a ready-to-run Console example, download [automation.json](https://xpectrum.xiaotianfanx.com/agent/automation.json) beside the helper. Use any audio file of at least two seconds. In a fresh directory run the following with the local file path in place of `take.wav`.
+For a ready-to-run Console example, download [automation.json](https://xpectrum.xiaotianfanx.com/agent/automation.json) beside the helper. In the offline workspace an agent can get the same example from the manifest's `console.automation.example` path. Use any audio file of at least two seconds. In a fresh directory run the following with the local file path in place of `take.wav`.
 
 ```sh
 node xpectrum.mjs --batch --input take.wav --output-dir . < automation.json
