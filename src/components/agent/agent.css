@@ -81,3 +81,4 @@
 
 .agent-changes {display:block;margin:0;max-height:130px;overflow:auto;overscroll-behavior:contain;padding:0 5px 0 20px;list-style:decimal;font-size:12.5px;line-height:1.5;overflow-wrap:anywhere}
 .agent-changes li+li{margin-top:4px}
+.agent-changes .agent-cue {display:inline-flex;min-height:27px;margin:1px 0 1px 6px;padding:1px 6px;color:var(--color-brand-blue);background:#e9eefb;font-size:12px;white-space:nowrap}

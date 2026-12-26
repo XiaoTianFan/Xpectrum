@@ -5,10 +5,10 @@ import { displayedTracks } from '../../lib/console/trackLayout';
 import { buildPlan } from '../../lib/console/graph';
 import { type Project, type Library, type Track, type Strip, editedSource, changeTrack } from '../../lib/console/model';
 import { check, get, type Job } from '../jobs';
-import { update } from '../linkState';
+import { update, type ReviewChange } from '../linkState';
 
 export type Context = { project: Project; library: Library; aliases: Map<string, string> };
-type Proposal = Context & { id: string; label: string; changes: string[]; duration: number };
+type Proposal = Context & { id: string; label: string; changes: ReviewChange[]; duration: number };
 let staged: Proposal | undefined;
 let revision: string = crypto.randomUUID();
 
@@ -75,7 +75,7 @@ export function read(query: { ifConsoleRevision?: string; previewId?: string }) 
     previewId: preview?.id,
   };
 }
-export function publish(c: Context, label: string, changes: string[], apply: boolean, rev: string, job: Job) {
+export function publish(c: Context, label: string, changes: ReviewChange[], apply: boolean, rev: string, job: Job) {
   job.signal.throwIfAborted();
   guard(rev);
   editable();
@@ -92,9 +92,13 @@ export function publish(c: Context, label: string, changes: string[], apply: boo
   }
   const id = crypto.randomUUID();
   staged = { project: c.project, library: c.library, aliases: c.aliases, id, label, changes, duration };
-  const t = transport().seconds;
+  // A proposed edit can be minutes from the current transport. Cue the
+  // local A/B excerpt there without moving the user's actual playhead.
+  const limit = Math.max(session().duration, duration);
+  const cue = changes.find((v) => v.cueAt !== undefined && v.cueAt < limit)?.cueAt;
+  const t = cue ?? transport().seconds;
   update({
-    consoleReview: { id, label, duration, changes, sourceLength: session().duration, start: t < duration ? t : 0 },
+    consoleReview: { id, label, duration, changes, sourceLength: session().duration, start: t < limit ? t : 0 },
   });
   return { revision, applied: false, previewId: id, label, duration, aliases };
 }

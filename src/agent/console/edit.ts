@@ -1,3 +1,4 @@
+import type { ReviewChange } from '../linkState';
 import type { Args } from '../catalog';
 import { check, AgentError, type Job } from '../jobs';
 import {
@@ -53,7 +54,7 @@ function perform(c: Context, a: Operation, job: Job) {
       check(a.time !== undefined && markers.length < 10000, 'Specify a time. Maximum 10,000 markers.');
       const marker = { id: crypto.randomUUID(), time: a.time, name: a.name ?? 'Marker ' + (markers.length + 1) };
       c.project = { ...c.project, markers: [...markers, marker].sort((a, b) => a.time - b.time) };
-      return { id: marker.id, summary: marker.name + ' · ' + marker.time + ' s' };
+      return { id: marker.id, cueAt: marker.time, summary: marker.name + ' · ' + marker.time + ' s' };
     }
     case 'add':
       check(c.project.tracks.length < 512, 'Maximum 512 tracks.');
@@ -116,9 +117,10 @@ export async function edit(a: Args<'console_edit'>, job: Job) {
     const step = (p: number, phase?: string) => job.update((i + p) / n, phase ?? 'Console · ' + op.op);
     step(0);
     try {
-      const { summary, ...info } = await perform(c, op, { signal: job.signal, update: step });
+      const item = await perform(c, op, { signal: job.signal, update: step });
+      const { summary, cueAt, ...info } = item as typeof item & ReviewChange;
       check(c.project.clips.length <= 50000, 'Maximum 50,000 clips.');
-      changes.push(summary);
+      changes.push({ summary, cueAt });
       results.push({ op: op.op, ...info });
     } catch (e) {
       job.signal.throwIfAborted();
@@ -137,7 +139,7 @@ export async function edit(a: Args<'console_edit'>, job: Job) {
   const label =
     a.label ??
     previous?.label ??
-    (changes.length === 1 ? changes[0].slice(0, 120) : 'Agent · ' + changes.length + ' Console edits');
+    (changes.length === 1 ? changes[0].summary.slice(0, 120) : 'Agent · ' + changes.length + ' Console edits');
   return { ...publish(c, label, changes, a.mode === 'apply', c.revision, job), results };
 }
 export function review(a: Args<'console_review'>, job: Job) {

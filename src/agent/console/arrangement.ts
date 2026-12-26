@@ -122,6 +122,7 @@ export function clip(c: Context, a: Op<'clip'>) {
     track: t.id,
     clip: value.id,
     length,
+    cueAt: value.start,
     summary: t.name + ' · ' + (id ? 'Adjust' : 'Add') + ' clip at ' + value.start + ' s',
   };
 }
@@ -131,14 +132,19 @@ export function cut(c: Context, a: Op<'cut'>) {
   if (a.remove) {
     check(!a.alias, 'Removed clips cannot have an alias.');
     c.project = { ...c.project, clips: c.project.clips.filter((v) => v !== x) };
-    return { clip: x.id, summary: findTrack(c, x.track).name + ' · Remove clip at ' + x.start + ' s' };
+    return { clip: x.id, cueAt: x.start, summary: findTrack(c, x.track).name + ' · Remove clip at ' + x.start + ' s' };
   }
   const p = splitClip(c.project, c.library, x.id, a.splitAt);
   check(p !== c.project, 'Choose a time inside the clip.');
   c.project = p;
   const id = p.clips.at(-1).id;
   bind(c, a.alias, id);
-  return { clip: id, left: x.id, summary: findTrack(c, x.track).name + ' · Split at ' + a.splitAt + ' s' };
+  return {
+    clip: id,
+    left: x.id,
+    cueAt: a.splitAt,
+    summary: findTrack(c, x.track).name + ' · Split at ' + a.splitAt + ' s',
+  };
 }
 export function region(c: Context, a: Op<'region'>) {
   const targets = a.tracks.map((k) => findTrack(c, k));
@@ -164,7 +170,17 @@ export function region(c: Context, a: Op<'region'>) {
   }
   return {
     tracks,
-    summary: a.action + ' · ' + r.start + '–' + r.end + ' s · ' + targets.map((t) => t.name).join(', '),
+    cueAt: a.at ?? r.start,
+    summary:
+      a.action +
+      ' · ' +
+      r.start +
+      '–' +
+      r.end +
+      ' s' +
+      (a.at === undefined ? '' : ' → ' + a.at + ' s') +
+      ' · ' +
+      targets.map((t) => t.name).join(', '),
   };
 }
 export function stretch(c: Context, a: Op<'stretch'>) {
@@ -199,6 +215,7 @@ export function stretch(c: Context, a: Op<'stretch'>) {
   return {
     track: t.id,
     clip: x?.id,
+    cueAt: x?.start,
     summary: t.name + ' · ' + (reset ? 'Reset stretch' : 'Stretch · ' + edit.percent + '% · ' + mode),
   };
 }
@@ -213,5 +230,5 @@ export function video(c: Context, a: Op<'video'>) {
       ...c.project,
       videos: c.project.videos.map((x) => (x.source === a.source ? adjustVideo(x, a.edge, a.time) : x)),
     };
-  return { source: v.source, summary: 'Adjust video · ' + findSource(c, v.source).name };
+  return { source: v.source, cueAt: v.start, summary: 'Adjust video · ' + findSource(c, v.source).name };
 }

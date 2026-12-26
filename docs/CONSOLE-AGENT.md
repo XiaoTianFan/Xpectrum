@@ -32,7 +32,7 @@ const before = await run('console_render', excerpt)
 const after = await run('console_render', { ...excerpt, ...stage })
 ```
 
-At one second, `check.controls[0].lane` is −1.5 dB and `current` includes the base fader. Compare the two measurements over the same range. Repeat with `kind: 'waveform'`, `'spectrogram'`, `'meters'` or `'audio'` as needed. In a shared session with Preview permission, **stop here** and have the user listen under **Agent → Review**. When authorized to commit, use the same preview ID and revision.
+At one second, `check.controls[0].lane` is −1.5 dB and `current` includes the base fader. Compare the two measurements over the same range. Repeat with `kind: 'waveform'`, `'spectrogram'`, `'meters'` or `'audio'` as needed. In a shared session with Preview permission, **stop here** and have the user listen under **Agent → Review**. The review lists the edited times and values. For longer mixes, use **Go to** on a change to cue its excerpt without seeking the live transport. When authorized to commit, use the same preview ID and revision.
 
 ```js
 await run('console_review', { ...stage, action: 'apply' })

@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Square, Play } from 'lucide-react';
 import { stopConsole, transport, useTransport } from '../../lib/console/transport';
 import { resolve } from '../../agent/session';
-import { record, type ReviewInfo } from '../../agent/linkState';
+import { record, type ReviewChange, type ReviewInfo } from '../../agent/linkState';
 import { amplitude } from '../../lib/playbackGain';
 import { playbackDb } from '../../lib/loudnessMatch';
 import { formatTime } from '../../lib/spectrogramView';
@@ -14,7 +14,7 @@ type Choice = 'Original' | 'Preview';
 // Bounded, human-initiated local audition. No media passes to the agent,
 // no full-track copy, and no interference with its resource handles.
 let stopOther: () => void;
-export default function Review({ review, changes }: { review: ReviewInfo; changes?: string[] }) {
+export default function Review({ review, changes }: { review: ReviewInfo; changes?: ReviewChange[] }) {
   const pending = useRef<AbortController>(null);
   const [loading, setLoading] = useState<Choice>();
   const context = useRef<AudioContext>(null);
@@ -24,7 +24,8 @@ export default function Review({ review, changes }: { review: ReviewInfo; change
   const [saving, setSaving] = useState(false);
   const limit = Math.max(review.sourceLength, review.duration);
   const span = Math.min(limit, 12);
-  const [start, setStart] = useState(Math.min(Math.max(0, review.start - 0.25), limit - span));
+  const excerpt = (seconds: number) => Math.min(Math.max(0, seconds - 0.25), limit - span);
+  const [start, setStart] = useState(excerpt(review.start));
   const name = useAppStore((s) => s.recordings.find((t) => t.id === s.activeRecording)?.name);
   function release() {
     const last = player.current;
@@ -173,8 +174,23 @@ export default function Review({ review, changes }: { review: ReviewInfo; change
             Console · {changes.length} {changes.length === 1 ? 'change' : 'changes'} · One undo step
           </small>
           <ol className="agent-changes">
-            {changes.map((item, i) => (
-              <li key={i}>{item}</li>
+            {changes.map(({ summary, cueAt }, i) => (
+              <li key={i}>
+                {summary}
+                {cueAt !== undefined && limit > span && cueAt < limit && (
+                  <button
+                    type="button"
+                    aria-label={'Review change ' + (i + 1) + ' at ' + formatTime(cueAt)}
+                    className="agent-cue"
+                    onClick={() => {
+                      cancel();
+                      setStart(excerpt(cueAt));
+                    }}
+                  >
+                    Go to {formatTime(cueAt)}
+                  </button>
+                )}
+              </li>
             ))}
           </ol>
         </>

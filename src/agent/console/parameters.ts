@@ -114,10 +114,12 @@ export function manual(c: Context, a: Op<'parameters'>) {
     check(p, 'Unknown or duplicate control ' + key + ' on ' + t.name + '. Use console_parameters.');
     list.delete(key);
     const n = matches(p, value);
-    if (s.curves[key]?.length && (a.bypassAutomation || !trim(key))) {
+    const bypass = s.curves[key]?.length && (a.bypassAutomation || !trim(key));
+    if (bypass) {
       check(a.bypassAutomation, 'Disable automation on ' + key + ' first, or set bypassAutomation.');
       s = withLane(s, key, s.curves[key], true);
     }
+    const base = key === 'gain' || key === 'pan' ? s[key] : p.value;
     const v = p.toggle ? !!n : n;
     const [unit, name, pad, sub] = key.split('.');
     if (key === 'mute' || key === 'solo') next[key] = !!n;
@@ -142,7 +144,9 @@ export function manual(c: Context, a: Op<'parameters'>) {
         instr = { ...instr, sampler: { ...patch, [name]: choice ? choice[n] : v } };
       }
     } else s = { ...s, [key]: v };
-    changed.push(p.label + ' ' + parameterLabel(p, n));
+    changed.push(
+      p.label + ' ' + parameterLabel(p, base) + ' → ' + parameterLabel(p, n) + (bypass ? ' (automation off)' : ''),
+    );
   }
   if (Object.keys(boundaries).length) {
     const p = instr.sampler,
@@ -168,6 +172,9 @@ export function automate(c: Context, a: Op<'automation'>) {
   const key = p.key;
   const old = s.bypassed?.[key] ?? s.curves[key] ?? [];
   let points = old;
+  let affected = old; // summarize only the touched span, even in a very long curve
+  let lo = 0;
+  let hi = old.length;
   let disabled = !!s.bypassed?.[key];
   const required = ['op', 'track'];
   if (mode === 'replace' || mode === 'merge') {
@@ -178,6 +185,8 @@ export function automate(c: Context, a: Op<'automation'>) {
       points.every((pt, i) => !i || pt.time > points[i - 1].time),
       'Duplicate point times.',
     );
+    affected = points;
+    hi = points.length;
     if (mode === 'merge') {
       if (points.length === 1) {
         const index = firstPoint(old, points[0].time);
@@ -197,6 +206,8 @@ export function automate(c: Context, a: Op<'automation'>) {
       const first = a.range ? firstPoint(old, a.range.start) : 0;
       const end = a.range ? firstPoint(old, a.range.end, true) : old.length;
       check(end > first, 'No points in that interval.');
+      lo = first;
+      hi = end;
       if (mode === 'erase') {
         check(a.range, 'Supply a range or use clear.');
         points = splicePoints(old, first, end, []);
@@ -213,6 +224,7 @@ export function automate(c: Context, a: Op<'automation'>) {
           'Shift would cross another point or a timeline boundary.',
         );
         points = splicePoints(old, first, end, section);
+        affected = points;
       }
     } else {
       only(args, ...required);
@@ -225,10 +237,40 @@ export function automate(c: Context, a: Op<'automation'>) {
     'Unsupported automation values or more than 50,000 points.',
   );
   setTrack(c, t, changedStrip(c, t, withLane(s, key, points, disabled)));
+  const first = affected[lo],
+    last = affected[hi - 1];
+  const unit = (x: number) => Number(x.toFixed(4)) + ' s';
+  const times = first === last ? unit(first.time) : unit(first.time) + '–' + unit(last.time);
+  const details = [mode + ' ' + (hi - lo) + (hi - lo === 1 ? ' point' : ' points'), times];
+  if (mode === 'shift') {
+    if (a.seconds) details.push('move ' + unit(a.seconds));
+    if (a.amount) details.push('change ' + (a.amount > 0 ? '+' : '') + a.amount + ' ' + (p.unit ?? ''));
+  }
+  if (mode === 'replace' || mode === 'merge' || mode === 'shift') {
+    if (hi - lo <= 3) {
+      details.push(
+        affected
+          .slice(lo, hi)
+          .map((pt) => parameterLabel(p, pt.value))
+          .join(' → '),
+      );
+    } else {
+      let min = first.value,
+        max = first.value;
+      for (let i = lo + 1; i < hi; i++) {
+        min = Math.min(min, affected[i].value);
+        max = Math.max(max, affected[i].value);
+      }
+      details.push(min === max ? parameterLabel(p, min) : parameterLabel(p, min) + ' to ' + parameterLabel(p, max));
+    }
+    if (mode === 'replace' && old.length) details.push('replaces ' + old.length);
+    if (s.bypassed?.[key]) details.push('resumed');
+  }
   return {
     track: t.id,
     key,
     count: points.length,
-    summary: t.name + ' · ' + p.group + ' · ' + p.label + ' · ' + mode + ' (' + points.length + ')',
+    cueAt: first.time,
+    summary: [t.name, p.group, p.label + (trim(key) ? ' trim' : ''), ...details].join(' · '),
   };
 }

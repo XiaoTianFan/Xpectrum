@@ -515,3 +515,38 @@ test('automating an edited instrument asks before switching to live MIDI and und
   assert.ok((await call('state')).tracks.some((t) => t.id === print.source));
   ok();
 });
+
+test('review shows the actual automation edits and cues each part without changing the live timeline', async (t) => {
+  const { page, call, ok } = await workspace(t);
+  await call('open', { files: [{ name: 'Two passages.wav', base64: wav(42, 0.35, 16000).toString('base64') }] });
+  const initial = await call('console_state');
+  await call('console_edit', {
+    label: 'Adjust both passages',
+    operations: [
+      lane('master', 'gain', [4, 0], [9, -3]),
+      { ...lane('master', 'gain', [21, -3], [23, 0]), mode: 'merge' },
+      { op: 'parameters', track: '#1', values: [{ key: 'gain', value: -2 }] },
+    ],
+  });
+  await page.getByRole('button', { name: 'Review agent preview' }).click();
+  const region = page.getByRole('region', { name: 'Review Console changes' });
+  const rows = region.getByRole('listitem');
+  assert.match(await rows.nth(0).innerText(), /4 s–9 s.*0 dB → -3 dB/);
+  assert.match(await rows.nth(1).innerText(), /21 s–23 s.*-3 dB → 0 dB/);
+  assert.match(await rows.nth(2).innerText(), /Gain 0 dB → -2 dB/);
+  const start = region.getByLabel('Excerpt start');
+  assert.equal(Number(await start.inputValue()), 3.75);
+  await region.getByRole('button', { name: /Review change 2/ }).click();
+  assert.equal(Number(await start.inputValue()), 20.75);
+  await region.getByRole('button', { name: 'Preview', exact: true }).click();
+  await region.locator('button[aria-pressed="true"]').waitFor();
+  await region.getByRole('button', { name: /Review change 1/ }).click();
+  assert.equal(Number(await start.inputValue()), 3.75);
+  await region.getByRole('button', { name: 'Discard' }).click();
+  await region.waitFor({ state: 'hidden' });
+  const current = await call('console_state');
+  assert.equal(current.revision, initial.revision);
+  assert.equal(current.transport.seconds, initial.transport.seconds);
+  assert.equal(current.review, undefined);
+  ok();
+});

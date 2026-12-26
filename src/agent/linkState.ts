@@ -3,13 +3,14 @@
 export type Access = 'inspect' | 'preview' | 'edit';
 export type Grant = { access: Access; media: boolean };
 type Entry = { label: string; time: number; failed: boolean };
+export type ReviewChange = { summary: string; cueAt?: number };
 export type ReviewInfo = { id: string; label: string; duration: number; sourceLength: number; start: number };
 type Snapshot = {
   phase: 'idle' | 'connecting' | 'preparing' | 'connected';
   grant?: Grant;
   error?: string;
   review?: ReviewInfo;
-  consoleReview?: ReviewInfo & { changes: string[] };
+  consoleReview?: ReviewInfo & { changes: ReviewChange[] };
   activity: Entry[];
   task?: { name: string; progress: number; phase: string };
 };
