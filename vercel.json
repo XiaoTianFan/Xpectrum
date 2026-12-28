@@ -1,10 +1,24 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "rewrites": [
+    { "source": "/download/Xpectrum.mp4", "destination": "/launch/Xpectrum.mp4" },
     { "source": "/codec-source/ffmpeg-7.1.4.tar.xz", "destination": "https://ffmpeg.org/releases/ffmpeg-7.1.4.tar.xz" },
     { "source": "/codec-source/lame_3.100.orig.tar.gz", "destination": "https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz" }
   ],
   "headers": [
+    {
+      "source": "/download/Xpectrum.mp4",
+      "headers": [
+        { "key": "Content-Disposition", "value": "attachment; filename=\"Xpectrum.mp4\"" },
+        { "key": "Cache-Control", "value": "public, max-age=3600, must-revalidate" }
+      ]
+    },
+    {
+      "source": "/launch/(.*).mp4",
+      "headers": [
+        { "key": "Cache-Control", "value": "public, max-age=3600, must-revalidate" }
+      ]
+    },
     {
       "source": "/agent/release.json",
       "headers": [

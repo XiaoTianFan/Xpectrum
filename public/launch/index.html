@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#faf9f6">
+    <title>Xpectrum — Launch film</title>
+    <meta name="description" content="Hear Xpectrum remove a hum, solo drums and mix a track. See how to preview an agent’s edits in the same browser tab.">
+    <link rel="canonical" href="https://xpectrum.xiaotianfanx.com/launch/">
+    <link rel="icon" href="/xpectrum.svg" type="image/svg+xml">
+    <meta property="og:type" content="video.other">
+    <meta property="og:title" content="Xpectrum — An audio studio in your browser">
+    <meta property="og:description" content="Watch the 52-second launch film.">
+    <meta property="og:url" content="https://xpectrum.xiaotianfanx.com/launch/">
+    <meta property="og:image" content="https://xpectrum.xiaotianfanx.com/launch/poster.jpg">
+    <meta property="og:image:width" content="1920">
+    <meta property="og:image:height" content="1080">
+    <meta property="og:video" content="https://xpectrum.xiaotianfanx.com/launch/watch.mp4">
+    <meta property="og:video:type" content="video/mp4">
+    <meta property="og:video:width" content="1920">
+    <meta property="og:video:height" content="1080">
+    <meta name="twitter:card" content="summary_large_image">
+    <style>
+      * { box-sizing: border-box }
+      :root { --blue: #002fa7; --ink: #171819; --line: #deddd7 }
+      body { margin: 0; background: #faf9f6; color: var(--ink); font: 550 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.025em }
+      main { width: min(1440px, 92vw, max(680px, (100svh - 174px) * 16 / 9)); margin: auto; padding: 24px 0 }
+      header, h1, header a, .badge { display: flex; align-items: center; gap: 9px }
+      h1 { flex: 1; margin: 0; font-size: 18px; line-height: 1.1; letter-spacing: -.04em }
+      h1 img { width: 32px; height: 32px }
+      header a { border-radius: 7px; padding: 0 16px; min-height: 42px; color: inherit; text-decoration: none }
+      svg { flex: none; height: 18px; width: 18px }
+      a[download] { border: 1px solid var(--line) }
+      a[download]:hover { background: white; border-color: var(--blue); color: var(--blue) }
+      .open, .badge { background: var(--blue); color: white }
+      .open:hover, #cover:hover .badge { background: #001e73 }
+      a:focus-visible, button:focus-visible, video:focus-visible { outline: 3px solid #f24c26; outline-offset: 3px }
+      section { margin: 21px 0 19px; position: relative; background: #f6f5f0; border-radius: 12px; box-shadow: 0 0 0 1px #17181920, 0 4px 10px #17181908 }
+      video { width: 100%; aspect-ratio: 16/9; display: block; border-radius: inherit }
+      button { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer }
+      #cover { position: absolute; inset: 0; width: 100%; border-radius: inherit; container-type: inline-size }
+      .badge { position: absolute; left: 6.6%; top: 69%; padding: .65em 1.18em; font-weight: 600; border-radius: 100px; gap: .55em; font-size: clamp(12px, 1.6cqw, 22px) }
+      .badge svg { width: 1.1em; height: 1.1em }
+      .badge span { opacity: .8; font-weight: 450; font-variant-numeric: tabular-nums }
+      nav { display: grid; grid-template-columns: repeat(6, 1fr); gap: clamp(6px, 1vw, 18px) }
+      nav button { text-align: left; min-height: 48px; padding-top: 7px; border-top: 2px solid var(--line); font-weight: 600 }
+      nav span { color: #646466; display: block; padding-bottom: 2px; font: 12px/1.3 ui-monospace, monospace; letter-spacing: 0 }
+      nav button:is(:hover, [aria-current]), nav button:is(:hover, [aria-current]) span { color: var(--blue); border-color: var(--blue) }
+      [hidden] { display: none }
+      @media (max-width: 680px) {
+        main { padding: 16px 0 }
+        header { gap: 6px; flex-wrap: wrap }
+        header a { min-height: 38px; padding: 0 10px; gap: 5px; font-size: 13px }
+        h1 { font-size: 16px; gap: 7px }
+        h1 img { width: 25px; height: 25px }
+        section { margin: 16px 0 }
+        nav { grid-template-columns: repeat(3, 1fr); row-gap: 16px; font-size: 14px }
+        .format { display: none }
+      }
+      @media (max-width: 420px) {
+        h1 { flex-basis: 100%; margin-bottom: 7px }
+        header a { flex: 1; justify-content: center }
+      }
+      @media (max-width: 375px) {
+        .badge span { display: none }
+      }
+      @media (max-height: 500px) and (orientation: landscape) {
+        main { padding: 6px 0; width: min(92vw, (100svh - 67px) * 16 / 9) }
+        header a { min-height: 36px; padding: 0 8px; font-size: 12px }
+        section { margin: 9px 0 16px }
+        h1 { flex-basis: auto; margin-bottom: 0; font-size: 14px }
+        h1 img { width: 24px; height: 24px }
+        nav { grid-template-columns: repeat(3, 1fr) }
+        .format { display: none }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <h1><img src="/xpectrum.svg" alt="Xpectrum"> Launch film</h1>
+        <a href="/download/Xpectrum.mp4" download="Xpectrum.mp4" aria-label="Download Xpectrum launch film as 1440p MP4" title="MP4 · 2560 × 1440 · 60 fps">
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/>
+          </svg>
+          <span>Download<span class="format"> 1440p</span></span>
+        </a>
+        <a class="open" href="/">Open studio
+          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6 18 18 6H7m11 0v11"/>
+          </svg>
+        </a>
+      </header>
+      <section aria-label="Xpectrum launch film">
+        <video controls playsinline preload="none" poster="/launch/poster.jpg" src="/launch/watch.mp4" aria-label="Xpectrum, an audio studio in your browser">
+          <track kind="captions" src="/launch/captions.vtt" srclang="en" label="English">
+          <a href="/download/Xpectrum.mp4">Download the launch film</a>
+        </video>
+        <button id="cover" type="button" hidden>
+          <span class="badge">
+            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 4Q5 2 7 3L21 11Q23 12 21 13L7 21Q5 22 5 20Z"/></svg>
+            Play film <span>0:52</span>
+          </span>
+        </button>
+      </section>
+      <nav aria-label="Film chapters" hidden>
+        <button data-time="0"><span>0:00</span>Intro</button>
+        <button data-time="4.1"><span>0:04</span>Repair</button>
+        <button data-time="14"><span>0:14</span>Stems</button>
+        <button data-time="18"><span>0:18</span>Console</button>
+        <button data-time="26"><span>0:26</span>Meters</button>
+        <button data-time="30.6"><span>0:31</span>Agents</button>
+      </nav>
+    </main>
+    <script>
+      const film = document.querySelector('video');
+      const cover = document.getElementById('cover');
+      const chapters = Array.from(document.querySelectorAll('nav button'));
+      let pendingTime = 0;
+      let activeChapter;
+      function showControls() {
+        cover.hidden = true;
+        film.controls = true;
+      }
+      function play(time) {
+        showControls();
+        if (film.readyState) film.currentTime = time;
+        else pendingTime = time;
+        film.play().catch(showControls);
+      }
+      function showChapter() {
+        const current = chapters.filter(button => Number(button.dataset.time) <= film.currentTime).pop();
+        if (activeChapter === current) return;
+        activeChapter?.removeAttribute('aria-current');
+        current?.setAttribute('aria-current', 'true');
+        activeChapter = current;
+      }
+      cover.onclick = () => { play(0); film.focus({preventScroll: true}); };
+      for (const button of chapters) button.onclick = () => play(Number(button.dataset.time));
+      film.addEventListener('loadedmetadata', () => {
+        if (pendingTime) film.currentTime = pendingTime;
+        pendingTime = 0;
+      });
+      film.addEventListener('timeupdate', showChapter);
+      film.addEventListener('play', showControls);
+      film.addEventListener('error', showControls);
+      if (film.canPlayType('video/mp4')) {
+        film.controls = false;
+        cover.hidden = false;
+        document.querySelector('nav').hidden = false;
+        showChapter();
+      }
+    </script>
+  </body>
+</html>
