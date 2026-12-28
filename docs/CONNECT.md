@@ -11,9 +11,20 @@ Choose **This tab** to work on recordings that are already open. Choose **New se
 | Agent with authorized JavaScript access to a browser page | Open [the agent workspace](https://xpectrum.xiaotianfanx.com/agent/) or use the editor's in-page API directly. |
 | Chat with only URL browsing | A URL opens a separate editor. It cannot transfer your tab, recordings or local file permissions. Use a client with one of the capabilities above. |
 
-The [Console guide](https://xpectrum.xiaotianfanx.com/agent/console.txt) covers automation, instruments, arrangement and mixdown. After setup the page can fetch the offline copy at the path in `console.guide` in [the manifest](https://xpectrum.xiaotianfanx.com/.well-known/xpectrum.json). If your helper predates Console tools, download it again and restart the MCP client. Save any unsaved work before refreshing an older browser tab.
+The [Console guide](https://xpectrum.xiaotianfanx.com/agent/console.txt) covers automation, instruments, arrangement and mixdown. After setup the page can fetch the offline copy at the path in `console.guide` in [the manifest](https://xpectrum.xiaotianfanx.com/.well-known/xpectrum.json).
 
-Check `apiVersion` in `console_state` for the active page. Version 1.2.0 adds linked live automation, precise timed rides and `console_monitor`. The updated helper reports `helperVersion` and `sameVersion` on a connected `xpectrum_pair` status or local HTTP `/connection`. If the page is older, keep the tab open until the person using it has saved the session. Download the current helper and reconnect to the updated tab. The pairing code is single-use.
+Check `apiVersion` in `console_state` for the active page. Version 1.2.0 adds linked live automation, precise timed rides and `console_monitor`. The updated helper reports `helperVersion` and `sameVersion` on a connected `xpectrum_pair` status or local HTTP `/connection`. If the page is older, keep the tab open until the person using it has saved the session. Restart the helper and reconnect to the updated tab. The pairing code is single-use.
+
+## Automatic helper updates
+
+Download and verify the [production helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) once. Keep using the same path in your MCP client, HTTP adapter or batch command. If `node xpectrum.mjs --version` reports an unknown option, replace that legacy download once and restart the helper.
+
+Each new process checks [the release manifest](https://xpectrum.xiaotianfanx.com/agent/release.json) before opening files or pairing. An update request includes no audio, filenames, session IDs, codes or credentials. The launcher verifies the Ed25519 signature against its built-in public key, checks the size and SHA-256 of the new program and runs those verified bytes. It keeps the original download intact. Running processes keep their version until restarted, so an update cannot interrupt an edit or recording.
+
+- Run `node xpectrum.mjs --version` to check the effective API version, release date, source and update status. Different releases can share an API version.
+- If the check times out or verification fails, the launcher uses the newest verified local copy or the original download. An independent headless editor still needs network access to open the site.
+- For a pinned installation use `--no-update` or `XPECTRUM_NO_UPDATE=1`. This skips both the network check and cached releases. Local development builds and previews also skip automatic updates.
+- The cache is `xpectrum/helper-v1` under `XDG_CACHE_HOME`, Windows `LOCALAPPDATA` or `~/.cache`. Deleting that folder clears updates. With a read-only cache a verified release can run directly in memory.
 
 ## Start by copying a prompt
 

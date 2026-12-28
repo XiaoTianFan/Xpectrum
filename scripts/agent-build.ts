@@ -1,8 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { createHash } from 'node:crypto';
-import { gzipSync } from 'node:zlib';
-import { fileURLToPath } from 'node:url';
-import { buildSync } from 'esbuild';
+import { bundleHelper, publishHelper } from './companion/publish.mjs';
+import { releaseKey, releaseOrigin, releasePath } from './companion/release.mjs';
 import { cacheName } from '../src/agent/offline';
 import type { Plugin } from 'vite';
 import { openapi, policy, version, tools, instructions } from '../src/agent/spec';
@@ -11,18 +10,24 @@ export function agentBuild(): Plugin {
   const schema = openapi();
   // The portable client needs no package install. Embed the same schemas so
   // local agents can discover tools before launching Chrome or pairing a tab.
-  const contract = gzipSync(JSON.stringify({ version, instructions, tools: tools(), openapi: schema }));
-  const helper = buildSync({
-    entryPoints: [fileURLToPath(new URL('./companion/main.mjs', import.meta.url))],
-    platform: 'node',
-    target: 'node22',
-    format: 'esm',
-    define: { XPECTRUM_CONTRACT: JSON.stringify(contract.toString('base64')) },
-    bundle: true,
-    write: false,
-    banner: { js: '#!/usr/bin/env node\n// Xpectrum local companion · MIT · https://github.com/XiaoTianFan/Xpectrum' },
-  }).outputFiles[0].text;
-  const checksum = createHash('sha256').update(helper).digest('hex');
+  const contract = { version, instructions, tools: tools(), openapi: schema };
+  // A production deployment issues a monotonically dated, detached signature.
+  // Local builds and previews stay self-contained and never check production.
+  const production =
+    process.env.VERCEL_ENV === 'production' &&
+    (Boolean(process.env.XPECTRUM_HELPER_SIGNING_KEY) ||
+      process.env.VERCEL_PROJECT_ID === 'prj_qMliX0pzfNUch8IwgIMiONnoRvGj');
+  if (production && process.env.VERCEL_GIT_COMMIT_REF && process.env.VERCEL_GIT_COMMIT_REF !== 'master')
+    throw new Error('Publish the helper from master.');
+  const issued = production ? Date.now() : 0;
+  const helper = bundleHelper(contract, issued, releaseKey);
+  const receipt = publishHelper(helper, {
+    issued,
+    version,
+    publicKey: releaseKey,
+    secret: production ? process.env.XPECTRUM_HELPER_SIGNING_KEY : undefined,
+  });
+  const checksum = receipt.sha256;
   // New references belong under the existing /assets/ route. Extending
   // the worker's fixed list forces a takeover, which can leave an update
   // waiting on an older open tab. Keep a stable, public link for people.
@@ -59,6 +64,13 @@ export function agentBuild(): Plugin {
     companion: {
       url: '/agent/xpectrum.mjs',
       sha256: checksum,
+      updates: {
+        enabled: production,
+        manifest: releaseOrigin + releasePath,
+        verification: 'Ed25519',
+        trigger: 'On launch before any files or pairing. Running sessions are unchanged.',
+        optOut: '--no-update',
+      },
       node: '>=22',
       guide: '/agent/connect.txt',
       checksum: '/agent/xpectrum.mjs.sha256',
@@ -90,6 +102,7 @@ export function agentBuild(): Plugin {
   };
   const published = {
     ...documents,
+    [releasePath.slice(1)]: JSON.stringify(receipt),
     'agent/console.txt': consoleGuide,
     'agent/automation.json': automationExample,
     [guideAsset]: consoleGuide,

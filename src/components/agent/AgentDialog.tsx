@@ -17,7 +17,7 @@ const briefs = {
   shared: [
     'Help me work in the Xpectrum tab already open on this computer. Keep it open. Do not reload it.',
     'If you have the local Xpectrum MCP tools, call xpectrum_pair.',
-    'Otherwise, if you have a local shell on this computer, follow ' +
+    'Otherwise, if you have a local shell on this computer, reuse the self-updating helper or follow ' +
       guide +
       ' to download and verify ' +
       download +
@@ -30,7 +30,7 @@ const briefs = {
   separate: [
     'Use a fresh Xpectrum session with the files I authorize in your environment. Do not clone a repository.',
     'If you can run JavaScript inside your own browser, open https://xpectrum.xiaotianfanx.com/agent/ and use window.xpectrum after awaiting its ready promise.',
-    'Otherwise follow ' +
+    'Otherwise reuse the self-updating helper or follow ' +
       guide +
       ' to download and verify ' +
       download +
@@ -107,6 +107,10 @@ function Setup({ headless }: { headless: boolean }) {
         label={headless ? 'Copy instructions for an autonomous agent' : 'Copy instructions for a local agent'}
         command={headless ? briefs.separate : briefs.shared}
       />
+      <p>
+        The helper checks for signed updates each time it starts. Replace older copies without <code>--version</code>{' '}
+        once.
+      </p>
       <details open={headless}>
         <summary>{headless ? 'Start a headless editor' : 'Manual setup'}</summary>
         <p>

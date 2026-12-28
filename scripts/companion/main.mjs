@@ -6,6 +6,7 @@ import { gunzipSync } from 'node:zlib';
 import { once } from 'node:events';
 import { startBrowser } from './headless.mjs';
 import { makeLink, loopback, check } from './link.mjs';
+import { resolveRelease } from './update.mjs';
 import { createClient } from './client.mjs';
 
 const help = `Xpectrum · deployed audio editor
@@ -13,6 +14,9 @@ const help = `Xpectrum · deployed audio editor
   node xpectrum.mjs --pair                                      MCP to an open tab
   node xpectrum.mjs --serve [--pair]                            Private loopback HTTP
   node xpectrum.mjs --batch --input FILE --output-dir DIR        JSON steps on stdin
+  node xpectrum.mjs --version                                  Effective release
+Signed releases update on launch. Use --no-update or XPECTRUM_NO_UPDATE=1 to
+run exactly the downloaded file. An active session is never restarted.
 Node 22+. Autonomous modes start installed Chrome or Chromium. Set XPECTRUM_CHROMIUM
 to select the executable. A new session uses the deployed site and a fresh profile.
 Repeat --input for multiple files. No filesystem tools beyond the paths granted.
@@ -101,9 +105,10 @@ async function batch(client) {
   }
   write(results);
 }
-async function main() {
+export async function runCompanion() {
   const { values: options } = parseArgs({
     options: {
+      'no-update': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
       input: { type: 'string', multiple: true, default: [] },
       'output-dir': { type: 'string' },
@@ -194,7 +199,39 @@ async function main() {
     await browser?.close();
   }
 }
-main().catch((e) => {
-  console.error(JSON.stringify({ error: { code: e.code ?? 'FAILED', message: e.message } }));
-  process.exitCode = 1;
-});
+async function launch() {
+  const args = process.argv.slice(2);
+  const pinned = args.includes('--no-update') || process.env.XPECTRUM_NO_UPDATE === '1';
+  const update =
+    XPECTRUM_ISSUED && !pinned && !process.env.XPECTRUM_DEV_ORIGIN && !args.includes('-h') && !args.includes('--help');
+  const release = update ? await resolveRelease(XPECTRUM_ISSUED, { key: XPECTRUM_PUBLIC_KEY }) : undefined;
+  // Only load the exact verified bytes. There is no second file read between
+  // signature verification and execution, and no writable installation needed.
+  let run = runCompanion;
+  if (release?.bytes) {
+    const module = await import('data:text/javascript;base64,' + release.bytes.toString('base64'));
+    check(typeof module.runCompanion === 'function', 'Incompatible companion release.');
+    run = module.runCompanion;
+  }
+  if (args.includes('--version')) {
+    const { version } = JSON.parse(gunzipSync(Buffer.from(XPECTRUM_CONTRACT, 'base64')).toString());
+    const issued = release?.receipt.issued ?? XPECTRUM_ISSUED;
+    write({
+      version: release?.receipt.version ?? version,
+      release: issued ? new Date(issued).toISOString() : null,
+      source: release?.source ?? 'bundled',
+      updateCheck: release ? (release.checked ? 'verified' : 'unavailable') : 'disabled',
+      ...(release?.persisted === false ? { cached: false } : {}),
+    });
+    return;
+  }
+  await run();
+}
+
+// The startup path belongs to the downloaded launcher, never to a cached
+// module. Keep MCP stdout exclusively for protocol messages.
+if (import.meta.url.startsWith('file:'))
+  launch().catch((e) => {
+    console.error(JSON.stringify({ error: { code: e.code ?? 'FAILED', message: e.message } }));
+    process.exitCode = 1;
+  });
