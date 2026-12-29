@@ -2,7 +2,7 @@
 
 Xpectrum is a browser-based audio workstation. Record into **Editor**, arrange clips and mix channels in **Console**, and check your signal in **Meters**. Audio processing stays on the device.
 
-[Take the interactive tour](https://xpectrum.xiaotianfanx.com/launch/) · [Watch the 52-second film](https://xpectrum.xiaotianfanx.com/launch/#film) · [Download the MP4](https://xpectrum.xiaotianfanx.com/download/Xpectrum.mp4)
+[Open the studio](https://xpectrum.xiaotianfanx.com/studio/) · [Take the interactive tour](https://xpectrum.xiaotianfanx.com/) · [Watch the 52-second film](https://xpectrum.xiaotianfanx.com/#film) · [Download the MP4](https://xpectrum.xiaotianfanx.com/download/Xpectrum.mp4)
 
 Choose **Open → Open files** for local audio or video, **Record audio** for a new take, or **Audio I/O** to set up an interface. The empty Editor offers the same options under **Open or record**.
 
@@ -78,11 +78,7 @@ npm install
 npm run dev
 ```
 
-The development server runs on:
-
-```text
-http://localhost:3000
-```
+Open the [homepage](http://localhost:3000/) or go straight to the [studio](http://localhost:3000/studio/). The production build also includes the offline [agent workspace](http://localhost:3000/agent/).
 
 ### Build
 

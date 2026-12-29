@@ -4,6 +4,8 @@
 
 ## Choose a session
 
+The homepage is a product tour. For interactive use open the [studio](/studio/). For a new autonomous session go directly to [/agent/](/agent/). Both expose window.xpectrum. Stay in the existing tab when working with open recordings.
+
 - [Standalone Node helper](/agent/xpectrum.mjs) and [SHA-256](/agent/xpectrum.mjs.sha256). Use Node 22+. Reuse the installed helper. It checks for signed updates at launch. Run `node xpectrum.mjs --version` to check or `--no-update` to pin the original download. Legacy helpers without --version need one replacement. See [connection guide](/agent/connect.txt) for exact MCP, batch and HTTP examples.
 - Existing recordings in a desktop tab require a local client on that computer. Launch `node xpectrum.mjs --pair` as an MCP stdio server. Call xpectrum_pair. Give the user only the XPT code to enter in Agent → This tab. Wait for approval, check xpectrum_pair with {"action":"status"}, then call xpectrum_state. Respect Inspect, Preview or Edit permissions and the separate media grant. Stop at the review stage in Preview mode. Never reload their tab.
 - For browsers requiring local HTTPS the user can run the helper with --pair --tls-cert CERT.pem --tls-key KEY.pem and a trusted certificate for 127.0.0.1. Keep keys on the local computer. Never disable TLS verification.

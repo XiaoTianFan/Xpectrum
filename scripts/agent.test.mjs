@@ -329,7 +329,7 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
       },
     });
   });
-  await page.goto(url + '/');
+  await page.goto(url + '/studio/');
   const n = await page.evaluate(async () => {
     await window.registered;
     return window.toolManager.tools.size;
@@ -510,6 +510,10 @@ test('a fresh deployment reuses the cached model shards and opens the new shell 
   await page.reload();
   const cached = await page.evaluate(() => window.xpectrum.ready);
   assert.equal(cached.build, second);
+  await page.goto(url + '/studio/');
+  const studio = await page.evaluate(() => window.xpectrum.ready);
+  assert.equal(studio.build, second);
+  assert.equal(studio.offline, true);
   assert.ok(await page.evaluate(() => crossOriginIsolated));
 });
 

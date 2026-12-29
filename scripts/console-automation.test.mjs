@@ -26,7 +26,7 @@ async function start(t, mobile, sampler = false) {
     await menu.getByRole('button', { name, exact: true })[mobile ? 'tap' : 'click']();
     await menu.waitFor({ state: 'hidden' });
   };
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   for (const name of ['Console', 'Add tracks', 'Instrument', ...(sampler ? ['Sampler'] : []), 'Add 1 track', 'Inserts'])
     await press(name);
   const open = () => press('Edit instrument · Instrument 1');

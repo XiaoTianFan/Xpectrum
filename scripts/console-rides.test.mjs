@@ -14,7 +14,7 @@ async function studio(t, touch = false) {
   const errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
   t.after(() => assert.deepEqual(errors, []));
-  await page.goto(url);
+  await page.goto(url + '/studio/');
   await page.evaluate(() => xpectrum.ready);
   const call = (name, args = {}) => page.evaluate(([n, a]) => xpectrum.call('console_' + n, a), [name, args]);
   const transport = (action, args) => call('transport', { action, ...args });

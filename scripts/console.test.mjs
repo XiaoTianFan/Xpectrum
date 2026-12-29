@@ -65,7 +65,7 @@ async function workspace(t, touch = false) {
       return stream;
     };
   });
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   const button = (name) => page.getByRole('button', { name, exact: true });
   await button('Console').first().waitFor();
   const load = async (...files) => {

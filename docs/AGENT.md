@@ -6,6 +6,8 @@ For Console, use the [Console command guide](CONSOLE-AGENT.md) for arrangement, 
 
 ## In a browser
 
+The homepage is the product tour. The [studio](https://xpectrum.xiaotianfanx.com/studio/) hosts shared sessions. [Open pairing](https://xpectrum.xiaotianfanx.com/studio/#connect-agent) in a fresh tab or choose **Agent** in an existing session.
+
 Start a new session at [the agent workspace](https://xpectrum.xiaotianfanx.com/agent/). If the user already opened recordings, **stay in that tab** and run the same calls in its top-level page context. Navigating or reloading clears the session.
 
 ```js

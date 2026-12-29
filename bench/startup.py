@@ -21,10 +21,10 @@ from playwright.sync_api import expect, sync_playwright
 class Assets(SimpleHTTPRequestHandler):
     def do_GET(self):
         time.sleep(self.server.delay)
-        if self.path != "/":
+        if self.path != self.server.studio:
             return super().do_GET()
         # Exclude third-party font availability from the network experiment.
-        html = (Path(self.directory) / "index.html").read_text()
+        html = (Path(self.directory) / self.server.studio.lstrip("/") / "index.html").read_text()
         data = re.sub(r"<link [^>]*fonts\.g[^>]*>", "", html).encode()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
@@ -48,11 +48,12 @@ def serve(directory, delay):
     if not (directory / "index.html").is_file() or not (directory / "assets").is_dir():
         raise ValueError(f"Missing Vite build in {directory}")
     with ThreadingHTTPServer(("127.0.0.1", 0), partial(Assets, directory=str(directory))) as server:
+        server.studio = "/studio/" if (directory / "studio/index.html").is_file() else "/"
         server.delay = delay / 1000
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}/"
+            yield f"http://127.0.0.1:{server.server_port}{server.studio}"
         finally:
             server.shutdown()
             thread.join()

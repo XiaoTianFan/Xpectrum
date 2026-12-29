@@ -21,7 +21,7 @@ async function workspace(t) {
     );
   });
   const button = (name) => page.getByRole('button', { name, exact: true });
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   const { one, two } = await filmFixtures(page);
   const pick = async (name, ...files) => {
     const chooser = page.waitForEvent('filechooser');

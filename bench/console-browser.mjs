@@ -112,7 +112,7 @@ async function trial(browser, url, file) {
   const button = (name) => page.getByRole('button', { name, exact: true });
   page.setDefaultTimeout(90000);
   try {
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
     await button('Open').click();
     await button('Audio I/O').click();
     await page.getByLabel('Sample rate').selectOption('48000');

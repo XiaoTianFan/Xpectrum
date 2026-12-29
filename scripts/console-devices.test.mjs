@@ -46,7 +46,7 @@ async function setup(t, touch) {
     await page.waitForTimeout(130);
     await send('touchEnd');
   }
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   await press('Open');
   const choice = page.waitForEvent('filechooser');
   await press('Open files');

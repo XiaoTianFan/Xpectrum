@@ -102,7 +102,7 @@ async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand')
     assert.deepEqual(manifest.documents, []);
     return { file, track: manifest.project.tracks[0] };
   };
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   await action('Console');
   await action('Add tracks');
   await action('Instrument');

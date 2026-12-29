@@ -12,7 +12,7 @@ async function surface(t, viewport, inserts) {
   t.after(() => assert.deepEqual(errors, []));
   const button = (name) => page.getByRole('button', { name, exact: true });
   const field = (name) => page.getByLabel(name, { exact: true });
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   for (const name of ['Console', 'Add tracks', 'Instrument', 'Add 1 track']) await button(name).tap();
   if (inserts) await button('Inserts').tap();
   await button('Edit instrument · Instrument 1').tap();

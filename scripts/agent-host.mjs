@@ -46,6 +46,7 @@ export async function staticFiles() {
     if (/^xpectrum-offline-[a-f0-9]{16}\.js$/.test(name)) files.set('/' + name, root + name);
   for (const name of [
     'index.html',
+    'studio/index.html',
     'agent/index.html',
     'agent/xpectrum.mjs',
     'agent/connect.txt',
@@ -61,7 +62,10 @@ export async function staticFiles() {
     files.set('/' + name, root + name);
   }
   files.set('/', root + 'index.html');
-  files.set('/agent/', root + 'agent/index.html');
+  for (const entry of ['agent', 'studio']) {
+    files.set('/' + entry, root + entry + '/index.html');
+    files.set('/' + entry + '/', root + entry + '/index.html');
+  }
   return async (pathname) => {
     const path = files.get(pathname);
     if (!path) return null;

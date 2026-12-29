@@ -26,7 +26,7 @@ async function mount(t, touch) {
     await field.fill(String(value));
     await field.press('Enter');
   };
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   await press('Open');
   const pick = page.waitForEvent('filechooser');
   await press('Open files');

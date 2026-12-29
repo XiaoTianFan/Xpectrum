@@ -228,7 +228,7 @@ input.scrub, .ruler input { position: absolute; inset: 0; width: 100%; height: 1
 .moving .stage { position: fixed; inset: var(--top) 0 var(--bottom); min-height: 0; visibility: hidden; z-index: 1 }
 .moving .on .stage { visibility: visible }
 .moving .chapter[inert] .stage { pointer-events: none }
-.measuring .stage :is(.copy, .controls, .frequency, .mixer, .track, .scope, .request, .review, .screen, .credits) { transform: none !important }
+.measuring .stage :is(.copy, .controls, .frequency, .mixer, .track, .scope, .request, .review, .screen, .film-action) { transform: none !important }
 #intro .copy { padding-top: 1.3vw }
 #intro p { font-size: min(2.01vw, 3.36svh); margin-top: .8em }
 .actions { gap: 2.3vw; margin-top: min(3.1vw, 5.4svh) }
@@ -246,7 +246,7 @@ input.scrub, .ruler input { position: absolute; inset: 0; width: 100%; height: 1
   .reset:hover svg { transform: rotate(-45deg) }
   .watch:hover i { background-color: var(--ink); color: var(--paper) }
   .switch button[aria-pressed="false"]:hover { background: #8080801a }
-  .credits a:hover, .text-link:hover { text-decoration: underline; text-underline-offset: .19em }
+  .film-action a:hover, .text-link:hover { text-decoration: underline; text-underline-offset: .19em }
 }
 .studio:active, .round:active { transform: scale(.96) }
 @media (max-width: 980px), (max-height: 560px) {

@@ -90,6 +90,7 @@ test(
     assert.equal(png.length, plot.saved.bytes);
     assert.equal(png.toString('ascii', 1, 4), 'PNG');
     assert.ok(requests.includes('GET /agent/'));
+    assert.ok(!requests.includes('GET /') && !requests.includes('GET /studio/'));
     assert.ok(requests.every((r) => r.startsWith('GET ') && !r.includes('.wav')));
   },
 );
@@ -117,7 +118,7 @@ function tool(rpc) {
 }
 async function loaded(browser, url, duration = 2) {
   const page = await browser.newPage({ viewport: { width: 1280, height: 850 } });
-  await page.goto(url + '/', { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   await page
     .locator('input[type=file]')
     .first()

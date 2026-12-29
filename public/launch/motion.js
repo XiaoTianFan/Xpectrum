@@ -55,7 +55,7 @@ export class Motion {
     this.request = $('.request');
     this.review = $('.review');
     this.screen = $('.screen');
-    this.credits = $('.credits');
+    this.filmAction = $('.film-action');
   }
 
   layout(enabled, demos) {
@@ -72,7 +72,7 @@ export class Motion {
         panel.classList.remove('on');
         panel.inert = false;
         panel
-          .querySelectorAll('.copy,.frequency,.controls,.mixer,.track,.scope,.request,.review,.screen,.credits')
+          .querySelectorAll('.copy,.frequency,.controls,.mixer,.track,.scope,.request,.review,.screen,.film-action')
           .forEach((el) => {
             for (const key of ['opacity', 'transform', 'clipPath']) el.style[key] = '';
           });
@@ -171,7 +171,7 @@ export class Motion {
       const rise = ease(p, 4.37, 4.94);
       const reveal = ease(p, 4.37, 5);
       pose(film, rise, 0, h * 0.1 * (1 - rise));
-      pose(this.credits, rise, 0, h * 0.08 * (1 - rise));
+      pose(this.filmAction, rise, 0, h * 0.08 * (1 - rise));
       pose(this.screen, reveal, 0, h * 0.08 * (1 - reveal), 0.81 + 0.19 * reveal);
       this.screen.style.clipPath = reveal < 1 ? 'inset(' + (1 - reveal) * 45 + '% 0 round 10px)' : '';
     }

@@ -9,7 +9,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
-  if (request.mode === 'navigate' && ['/', '/agent', '/agent/', '/agent/index.html'].includes(url.pathname)) {
+  if (request.mode === 'navigate' && /^\/(studio|agent)(\/index\.html|\/)?$/.test(url.pathname)) {
     // Online navigation picks up the newest release. The cached local
     // workspace includes its original isolation headers and no remote fonts.
     event.respondWith(

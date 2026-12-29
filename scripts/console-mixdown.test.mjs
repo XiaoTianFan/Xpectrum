@@ -33,7 +33,7 @@ async function workspace(t, phone = false) {
       return post.call(this, message, ...args);
     };
   });
-  await page.goto(url, { waitUntil: 'domcontentloaded' });
+  await page.goto(url + '/studio/', { waitUntil: 'domcontentloaded' });
   const button = (name) => page.getByRole('button', { name, exact: true });
   const dialog = page.getByRole('dialog', { name: 'Mixdown' });
   const select = (name) => dialog.getByRole('combobox', { name, exact: true });

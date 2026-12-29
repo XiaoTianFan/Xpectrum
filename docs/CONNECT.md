@@ -1,6 +1,6 @@
 # Connect an agent to Xpectrum
 
-[Open the editor](https://xpectrum.xiaotianfanx.com/) · [Download the helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) · [SHA-256](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs.sha256) · [Tool reference](https://github.com/XiaoTianFan/Xpectrum/blob/master/docs/AGENT.md)
+[Open the editor](https://xpectrum.xiaotianfanx.com/studio/) · [Download the helper](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs) · [SHA-256](https://xpectrum.xiaotianfanx.com/agent/xpectrum.mjs.sha256) · [Tool reference](https://github.com/XiaoTianFan/Xpectrum/blob/master/docs/AGENT.md)
 
 Choose **This tab** to work on recordings that are already open. Choose **New session** to give a desktop or cloud agent its own editor. Both use the deployed Xpectrum tools. Neither requires a checkout, developer server, browser extension or simulated mouse clicks.
 

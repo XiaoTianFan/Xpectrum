@@ -41,6 +41,8 @@ export function agentBuild(): Plugin {
     version,
     description: policy,
     entry: '/agent/',
+    studio: '/studio/',
+    connect: '/studio/#connect-agent',
     api: 'window.xpectrum',
     ready: 'await window.xpectrum.ready',
     openapi: '/openapi.json',
@@ -123,7 +125,7 @@ export function agentBuild(): Plugin {
       order: 'post',
       handler(_, bundle) {
         for (const [fileName, source] of Object.entries(published)) this.emitFile({ type: 'asset', fileName, source });
-        const index = bundle['index.html'];
+        const index = bundle['studio/index.html'];
         if (index?.type !== 'asset') this.error('Missing editor entry point');
         const script = readFileSync(new URL('./offline-worker.js', import.meta.url), 'utf8');
         const assets = Object.keys(bundle)

@@ -1,6 +1,6 @@
 # Recording and Console
 
-[Open Xpectrum](https://xpectrum.xiaotianfanx.com/) over HTTPS or run it on localhost. The same tab holds the recording library, arrangement and mixer. Files and recordings stay on your device. **Save session** before leaving the page.
+[Open Xpectrum](https://xpectrum.xiaotianfanx.com/studio/) over HTTPS or run it on localhost. The same tab holds the recording library, arrangement and mixer. Files and recordings stay on your device. **Save session** before leaving the page.
 
 ## Record a take
 

@@ -187,7 +187,7 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
             your mix with live meters.
           </p>
           <p>Audio and video files are processed locally in your browser.</p>
-          <a href="/launch/" target="_blank" rel="noopener noreferrer">
+          <a href="/" target="_blank" rel="noopener noreferrer">
             Take the interactive tour <ArrowUpRight size={16} aria-hidden="true" />
           </a>
           <a href="/third-party-notices.txt" target="_blank" rel="noopener noreferrer">

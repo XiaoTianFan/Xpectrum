@@ -11,12 +11,29 @@ const isolation = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 };
 
-// Match Vercel's directory index and attachment routes in local development.
-// Keep the self-contained tour out of the editor's offline asset manifest.
-function tourRoutes({ middlewares }: { middlewares: Connect.Server }) {
+// Serve the optional HLS player separately from the studio's offline bundle.
+const filmPlayer = '/launch/hls.light.min.mjs';
+const playerSource = () => readFileSync(new URL('./node_modules/hls.js/dist/hls.light.min.mjs', import.meta.url), 'utf8')
+  .replace(/\/\/# sourceMappingURL=.*$/, '');
+
+function tourRoutes({ middlewares }: { middlewares: Connect.Server }, dev: boolean) {
   middlewares.use((req, res, next) => {
-    const path = req.url?.split('?')[0];
-    if (path === '/launch' || path === '/launch/') req.url = '/launch/index.html';
+    const path = req.url?.split('?')[0] || '';
+    const query = req.url?.slice(path.length) || '';
+    if (['/launch', '/launch/', '/launch/index.html'].includes(path)) {
+      res.writeHead(308, { Location: '/' + query });
+      return res.end();
+    }
+    if (path === '/') req.url = '/index.html' + query;
+    if (path === '/studio' || path === '/studio/') req.url = '/studio/index.html' + query;
+    if (path === '/agent' || path === '/agent/' || path === '/agent/index.html')
+      req.url = (dev ? '/studio/index.html' : '/agent/index.html') + query;
+    if (dev && path === filmPlayer) {
+      res.setHeader('Content-Type', 'text/javascript');
+      return res.end(playerSource());
+    }
+    if (path.endsWith('.m3u8')) res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
+    if (path.endsWith('.m4s')) res.setHeader('Content-Type', 'video/mp4');
     if (path === '/download/Xpectrum.mp4') {
       req.url = '/launch/Xpectrum.mp4';
       res.setHeader('Content-Disposition', 'attachment; filename="Xpectrum.mp4"');
@@ -28,10 +45,18 @@ function tourRoutes({ middlewares }: { middlewares: Connect.Server }) {
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
+    // public/index.html is the lightweight homepage. Only the studio is bundled.
+    appType: 'mpa',
+    build: { rollupOptions: { input: 'studio/index.html' } },
     plugins: [react(), tailwindcss(), stemAssets(), agentBuild(), {
       name: 'tour',
-      configureServer: tourRoutes,
-      configurePreviewServer: tourRoutes,
+      configureServer(server) { tourRoutes(server, true); },
+      configurePreviewServer(server) { tourRoutes(server, false); },
+      generateBundle() {
+        this.emitFile({ type: 'asset', fileName: filmPlayer.slice(1), source: playerSource() });
+        this.emitFile({ type: 'asset', fileName: 'launch/hls.LICENSE.txt',
+          source: readFileSync(new URL('./node_modules/hls.js/LICENSE', import.meta.url)) });
+      },
     }, {
       name: 'codec-source',
       generateBundle() {
@@ -64,7 +89,7 @@ export default defineConfig(({mode}) => {
       }],
     },
     // Avoid a dev-server dependency discovery reload on the first separation.
-    optimizeDeps: { entries: ['index.html'], include: ['fflate', '@breezystack/lamejs'] },
+    optimizeDeps: { entries: ['studio/index.html'], include: ['fflate', '@breezystack/lamejs'] },
     define: {
       'process.env.GEMINI_API_KEY': JSON.stringify(env.GEMINI_API_KEY),
     },

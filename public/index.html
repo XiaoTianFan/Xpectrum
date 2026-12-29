@@ -6,12 +6,23 @@
     <meta name="theme-color" content="#f8f7f3">
     <title>Xpectrum — An audio studio in your browser</title>
     <meta name="description" content="Try spectral repair, mix four stems, explore live meters and audition an AI agent’s edit. Record, edit and mix on your device with Xpectrum.">
-    <link rel="canonical" href="https://xpectrum.xiaotianfanx.com/launch/">
+    <script>
+      // Keep existing shared-session bookmarks working across the move.
+      function openAgent() {
+        if (location.hash === '#connect-agent') location.replace('/studio/' + location.search + location.hash);
+      }
+      openAgent();
+      addEventListener('hashchange', openAgent);
+    </script>
+    <link rel="service-desc" type="application/vnd.oai.openapi+json" href="/openapi.json">
+    <link rel="service-doc" type="text/plain" href="/llms.txt">
+    <link rel="alternate" type="application/json" href="/.well-known/xpectrum.json" title="Xpectrum local tools">
+    <link rel="canonical" href="https://xpectrum.xiaotianfanx.com/">
     <link rel="icon" href="/xpectrum.svg" type="image/svg+xml">
     <meta property="og:type" content="website">
     <meta property="og:title" content="Xpectrum — An audio studio in your browser">
     <meta property="og:description" content="Hear what a repair changes, solo a stem and preview an agent’s edit in the interactive tour.">
-    <meta property="og:url" content="https://xpectrum.xiaotianfanx.com/launch/">
+    <meta property="og:url" content="https://xpectrum.xiaotianfanx.com/">
     <meta property="og:image" content="https://xpectrum.xiaotianfanx.com/launch/poster.jpg">
     <meta property="og:image:width" content="1920">
     <meta property="og:image:height" content="1080">
@@ -29,7 +40,6 @@
       <symbol id="spectrum" viewBox="0 0 24 24"><path d="M2 10v4m4-7v10m4-14v18m4-13v8m4-11v14m4-10v6"/></symbol>
       <symbol id="wave" viewBox="0 0 24 24"><path d="M1 12Q2.5 20 4 12T7 12Q9 31 11 12T15 12Q17 24 19 12T23 12"/></symbol>
       <symbol id="restore" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.4 7.2M3 4v7h7"/></symbol>
-      <symbol id="download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 16v5h18v-5"/></symbol>
       <symbol id="spark" viewBox="0 0 24 24"><path d="M12 1Q13 11 23 12Q13 13 12 23Q11 13 1 12Q11 11 12 1Z"/></symbol>
       <symbol id="send" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
     </svg>
@@ -42,7 +52,7 @@
         <a href="#agents">Agents</a>
         <a href="#film" class="menu-film">Film <span>0:52</span></a>
       </nav>
-      <a class="studio" href="/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
+      <a class="studio" href="/studio/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
       <button class="menu" aria-label="Tour menu" aria-controls="chapters" aria-expanded="false"><i></i><i></i></button>
     </header>
 
@@ -57,7 +67,7 @@
             <h1 id="intro-name"><span>An audio studio</span> <em>in your browser.</em></h1>
             <p>Record, repair and mix audio on your device. <br>Work solo or bring your own AI agent.</p>
             <div class="actions">
-              <a class="studio" href="/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
+              <a class="studio" href="/studio/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
               <a class="watch" href="#film"><i><svg aria-hidden="true"><use href="#play"/></svg></i>Watch film <span>0:52</span></a>
             </div>
           </div>
@@ -162,7 +172,7 @@
                     <button class="round" aria-label="Run loudness preview" title="Run loudness preview"><svg aria-hidden="true"><use href="#send"/></svg></button>
                   </div>
                 </form>
-                <a class="text-link" href="/#connect-agent">Connect an agent <svg aria-hidden="true"><use href="#go"/></svg></a>
+                <a class="text-link" href="/studio/#connect-agent">Connect an agent <svg aria-hidden="true"><use href="#go"/></svg></a>
               </div>
               <div class="review">
                 <h3>Agent preview</h3>
@@ -195,35 +205,18 @@
           <div class="cinema">
             <div class="copy">
               <h2 id="film-name">Watch the film.</h2>
-              <a class="text-link" href="/download/Xpectrum.mp4" download="Xpectrum.mp4" title="MP4 · 2560 × 1440 · 60 fps"><svg aria-hidden="true"><use href="#download"/></svg>Download 1440p</a>
             </div>
             <div class="screen">
-              <a class="cover" href="/launch/watch.mp4" aria-label="Play the 52-second film">
+              <a class="cover" href="/launch/film-v1/film.mp4" aria-label="Play the 52-second film">
                 <img alt="" width="1920" height="1080" decoding="async" data-poster="/launch/poster.jpg">
                 <span><svg aria-hidden="true"><use href="#play"/></svg>Play film 0:52</span>
               </a>
-              <video hidden playsinline preload="none" controls aria-label="Xpectrum launch film">
+              <video hidden playsinline preload="none" controls controlslist="nodownload" aria-label="Xpectrum launch film">
                 <track kind="captions" src="/launch/captions.vtt" srclang="en" label="English">
               </video>
             </div>
-            <div class="credits">
-              <a href="https://xiaotianfanx.com/">By Xiaotian Fan</a>
-              <div class="film-controls" hidden>
-                <select aria-label="Jump to film chapter">
-                  <option value="" disabled selected>Chapters</option>
-                  <option value="0">Intro</option>
-                  <option value="4.1">Repair</option>
-                  <option value="14">Stems</option>
-                  <option value="18">Console</option>
-                  <option value="26">Meters</option>
-                  <option value="30.6">Agents</option>
-                </select>
-                <select aria-label="Film quality">
-                  <option value="/launch/stream-720.mp4">720p</option>
-                  <option value="/launch/watch.mp4">1080p</option>
-                </select>
-              </div>
-              <a class="text-link" href="/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
+            <div class="film-action">
+              <a class="text-link" href="/studio/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
             </div>
           </div>
         </div>
