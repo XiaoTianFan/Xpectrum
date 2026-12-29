@@ -166,7 +166,12 @@
 }
 .cover:hover span { transform: scale(1.05) }
 .cover:focus-visible { outline-offset: -4px }
-.film-action { display: flex; justify-content: center; margin-top: 1.6svh; font-size: var(--small) }
+.film-status:not(:empty) {
+  position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none;
+  padding: .55em .85em; white-space: nowrap; font-size: clamp(13px, 2cqw, 20px);
+  border-radius: var(--radius); background: var(--ink); color: white;
+}
+.film-action { display: flex; justify-content: center; gap: 1.25em; margin-top: 1.6svh; font-size: var(--small) }
 .film-action a { min-height: max(44px, 1.9em) }
 
 @media (max-width: 1070px), (max-height: 550px) {

@@ -11,11 +11,6 @@ const isolation = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 };
 
-// Serve the optional HLS player separately from the studio's offline bundle.
-const filmPlayer = '/launch/hls.light.min.mjs';
-const playerSource = () => readFileSync(new URL('./node_modules/hls.js/dist/hls.light.min.mjs', import.meta.url), 'utf8')
-  .replace(/\/\/# sourceMappingURL=.*$/, '');
-
 function tourRoutes({ middlewares }: { middlewares: Connect.Server }, dev: boolean) {
   middlewares.use((req, res, next) => {
     const path = req.url?.split('?')[0] || '';
@@ -28,10 +23,6 @@ function tourRoutes({ middlewares }: { middlewares: Connect.Server }, dev: boole
     if (path === '/studio' || path === '/studio/') req.url = '/studio/index.html' + query;
     if (path === '/agent' || path === '/agent/' || path === '/agent/index.html')
       req.url = (dev ? '/studio/index.html' : '/agent/index.html') + query;
-    if (dev && path === filmPlayer) {
-      res.setHeader('Content-Type', 'text/javascript');
-      return res.end(playerSource());
-    }
     if (path.endsWith('.m3u8')) res.setHeader('Content-Type', 'application/vnd.apple.mpegurl');
     if (path.endsWith('.m4s')) res.setHeader('Content-Type', 'video/mp4');
     if (path === '/download/Xpectrum.mp4') {
@@ -52,11 +43,6 @@ export default defineConfig(({mode}) => {
       name: 'tour',
       configureServer(server) { tourRoutes(server, true); },
       configurePreviewServer(server) { tourRoutes(server, false); },
-      generateBundle() {
-        this.emitFile({ type: 'asset', fileName: filmPlayer.slice(1), source: playerSource() });
-        this.emitFile({ type: 'asset', fileName: 'launch/hls.LICENSE.txt',
-          source: readFileSync(new URL('./node_modules/hls.js/LICENSE', import.meta.url)) });
-      },
     }, {
       name: 'codec-source',
       generateBundle() {

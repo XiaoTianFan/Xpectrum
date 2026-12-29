@@ -116,15 +116,15 @@ test('the interactive tour keeps all six chapters independent of the editor', as
   assert.match(response.headers.get('content-disposition'), /attachment/i);
   assert.equal((await response.arrayBuffer()).byteLength, 32);
   const supported = await page.evaluate(() =>
-    window.MediaSource?.isTypeSupported('video/mp4; codecs="avc1.4d401e, mp4a.40.2"'),
+    document.createElement('video').canPlayType('video/mp4; codecs="avc1.42c01e, mp4a.40.2"'),
   );
   await Promise.all([
-    page.waitForRequest((r) => /film-v1\/film\.(m3u8|mp4)$/.test(r.url())),
+    page.waitForRequest((r) => /\/tour-(360|lite)\.mp4$/.test(r.url())),
     page.locator('.cover').tap(),
   ]);
   if (supported) {
     await page.waitForFunction(() => document.querySelector('video').currentTime > 0.25);
-    assert.equal(urls.find((path) => path.endsWith('.m4s')), '/launch/film-v1/360/00.m4s');
+    assert.ok(!urls.some((path) => /hls\.light|\.m3u8$|\.m4s$/.test(path)));
     await page.locator('video').evaluate((v) => { v.currentTime = 39; });
     await page.waitForFunction(() => document.querySelector('video').currentTime > 39.4);
   }
@@ -137,7 +137,7 @@ test('the interactive tour keeps all six chapters independent of the editor', as
   assert.deepEqual(errors, []);
 });
 
-test('a failed native stream falls back to a seekable inline MP4 without another tap', async (t) => {
+test('a rejected byte range recovers with one whole-file request and stays seekable', async (t) => {
   const server = await preview({ logLevel: 'error', preview: { port: 0, host: '127.0.0.1' } });
   t.after(() => server.close());
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
@@ -145,27 +145,28 @@ test('a failed native stream falls back to a seekable inline MP4 without another
   t.after(() => browser.close());
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const supported = await page.evaluate(() =>
-    document.createElement('video').canPlayType('video/mp4; codecs="avc1.4d401f, mp4a.40.2"'),
+    document.createElement('video').canPlayType('video/mp4; codecs="avc1.42c01e, mp4a.40.2"'),
   );
   if (!supported) return t.skip('H.264 and AAC unavailable in this browser build');
-  await page.addInitScript(() => {
-    // Simulate a browser that advertises native HLS but cannot open the playlist.
-    Object.defineProperty(window, 'MediaSource', { value: undefined });
-    const canPlay = HTMLMediaElement.prototype.canPlayType;
-    HTMLMediaElement.prototype.canPlayType = function (type) {
-      return type.includes('mpegurl') ? 'probably' : canPlay.call(this, type);
-    };
+  const ranges = [];
+  await page.route('**/launch/tour-*.mp4*', (route) => {
+    const range = route.request().headers().range;
+    ranges.push(range);
+    if (range) return route.fulfill({ status: 416, body: '' });
+    return route.continue();
   });
-  await page.route('**/film.m3u8', (route) => route.fulfill({ status: 404, body: '' }));
   await page.goto(origin + '/');
   await page.waitForSelector('html.moving');
   await Promise.all([
-    page.waitForRequest('**/film.m3u8'),
+    page.waitForRequest('**/tour-lite.mp4?whole=1'),
     page.locator('.watch').tap(),
   ]);
   await page.waitForFunction(() => document.querySelector('video').currentTime > 0.25);
   const video = page.locator('video');
-  assert.ok(await video.evaluate((v) => v.playsInline && v.currentSrc.endsWith('/film.mp4')));
+  assert.ok(ranges[0]?.startsWith('bytes='));
+  assert.equal(ranges.filter((r) => !r).length, 1);
+  assert.ok(await video.evaluate((v) => v.playsInline && v.currentSrc.startsWith('blob:') && v.videoWidth === 512));
+  assert.equal(await page.locator('.film-status').innerText(), '');
   await video.evaluate((v) => { v.currentTime = 41; });
   await page.waitForFunction(() => document.querySelector('video').currentTime > 41.5);
 });

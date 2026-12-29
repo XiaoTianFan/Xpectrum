@@ -4,137 +4,157 @@ export function cinema(section) {
   const player = section.querySelector('video');
   const cover = section.querySelector('.cover');
   const image = cover.querySelector('img');
-  const manifest = navigator.connection?.saveData ? '/launch/film-v1/360/index.m3u8' : '/launch/film-v1/film.m3u8';
-  const native = player.canPlayType('application/vnd.apple.mpegurl') &&
-    (!window.MediaSource || 'webkitShowPlaybackTargetPicker' in player);
-  let mode = 'idle';
-  let stream;
-  let playing = false;
+  const direct = section.querySelector('.direct-film');
+  const status = section.querySelector('.film-status');
+  let request;
+  let localURL;
   let timer;
   let lastTime = 0;
+  let requested = false;
+
+  // Choose once. A missing speed estimate (including Safari) gets the
+  // lightweight 30 fps file. Never interrupt playback to change resolution.
+  function source() {
+    const net = navigator.connection;
+    if (net?.saveData || net?.downlink < 0.85 || ['slow-2g', '2g'].includes(net?.effectiveType)) return direct.href;
+    if (net?.downlink >= 6 && matchMedia('(pointer:fine) and (min-width:1024px)').matches)
+      return '/launch/film-v1/film.mp4'; // 540p fast-start MP4
+    return cover.href;
+  }
 
   function poster() {
     if (!image.hasAttribute('src')) image.src = image.dataset.poster;
   }
 
-  function run() {
-    if (!playing) return;
-    const source = mode;
-    player.play().catch((error) => {
-      if (source !== mode || error.name === 'AbortError') return;
-      if (error.name === 'NotAllowedError') {
-        pause();
-        notice('Press Play in the video to start the film.');
-      } else recover();
-    });
-  }
-
-  function progressive() {
-    mode = 'mp4';
+  function pause() {
+    requested = false;
     clearTimeout(timer);
-    stream?.destroy();
-    stream = undefined;
-    player.src = cover.href;
-    if (lastTime > 0) player.currentTime = lastTime;
-    run();
+    status.value = '';
+    player.pause();
+    if (request) {
+      request.abort();
+      request = undefined;
+      cover.hidden = false;
+      player.hidden = true;
+    }
   }
 
-  function recover() {
-    if (mode === 'idle') return;
-    if (mode !== 'mp4') return progressive();
-    // Give a failed network request a real retry path, including on iOS
-    // where a media error can leave the native controls disabled.
+  function retry(showError = true) {
     pause();
-    mode = 'idle';
+    if (localURL) URL.revokeObjectURL(localURL);
+    localURL = undefined;
     player.removeAttribute('src');
     player.load();
     player.hidden = true;
     cover.hidden = false;
-    notice('Couldn’t load the film. Check your connection and tap Play to retry.');
-  }
-
-  // Some browsers announce HLS support but never deliver a decoded frame.
-  function watchProgress() {
-    clearTimeout(timer);
-    if (playing && mode === 'hls') timer = setTimeout(progressive, 10000);
-  }
-
-  async function adaptive() {
-    try {
-      const { default: Hls } = await import('/launch/hls.light.min.mjs');
-      if (mode !== 'hls') return;
-      if (!Hls.isSupported()) return progressive();
-      stream = new Hls({
-        startLevel: 0,
-        capLevelToPlayerSize: true,
-        abrEwmaDefaultEstimate: 600000,
-        maxBufferLength: 10,
-        maxMaxBufferLength: 16,
-        backBufferLength: 6,
-      });
-      stream.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal && mode === 'hls') progressive();
-      });
-      stream.attachMedia(player);
-      stream.loadSource(manifest);
-      run();
-    } catch {
-      if (mode === 'hls') progressive();
+    if (showError) {
+      direct.hidden = false;
+      notice('Tap Play to retry or open the film directly.');
     }
+  }
+
+  // A CDN or proxy can serve ordinary GETs but reject the media stack's
+  // byte-range probes. Read the entire small alternate file in one GET.
+  // The same video element keeps its controls, captions and play permission.
+  function recover() {
+    if (request || !player.hasAttribute('src')) return;
+    // A late error after navigating away must not restart playback.
+    if (!requested) return retry(false);
+    if (localURL) return retry();
+    clearTimeout(timer);
+    const xhr = new XMLHttpRequest();
+    request = xhr;
+    player.removeAttribute('src');
+    player.load();
+    status.value = 'Buffering film…';
+    xhr.open('GET', direct.href + '?whole=1');
+    xhr.responseType = 'blob';
+    xhr.timeout = 120000;
+    xhr.onprogress = (event) => {
+      if (event.lengthComputable && event.total)
+        status.value = 'Buffering film · ' + Math.floor(100 * event.loaded / event.total) + '%';
+    };
+    xhr.onerror = xhr.ontimeout = () => retry();
+    xhr.onload = () => {
+      request = undefined;
+      if (xhr.status !== 200 || !xhr.response?.size) return retry();
+      localURL = URL.createObjectURL(xhr.response.slice(0, xhr.response.size, 'video/mp4'));
+      play();
+    };
+    xhr.send();
+  }
+
+  // Handle a stalled startup as well as explicit media errors. Never
+  // replace a paused film or let a late timeout restart it off screen.
+  function watch() {
+    clearTimeout(timer);
+    if (requested && !player.paused && !player.ended && !request) timer = setTimeout(recover, 6500);
   }
 
   function play() {
+    if (request) return;
     silence();
-    playing = true;
+    requested = true;
     poster();
     player.poster = image.src;
     cover.hidden = true;
+    direct.hidden = true;
     player.hidden = false;
-    player.focus({ preventScroll: true });
-    if (mode !== 'idle') {
-      if (player.hasAttribute('src')) run();
-      return;
+    if (!player.hasAttribute('src')) {
+      status.value = 'Loading film…';
+      player.src = localURL || source();
+      player.load();
     }
-    mode = 'hls';
-    watchProgress();
-    // Set the source and call play synchronously in the tap for Safari.
-    // The first variant is 360p. Only the player can opt up after measuring.
-    if (native) {
-      player.src = manifest;
-      run();
-    } else if (window.MediaSource) {
-      adaptive();
-    } else progressive();
+    // Safari requires the initial play() in the original tap, without an
+    // intervening import, fetch or metadata callback.
+    const url = player.src;
+    player.play().catch((error) => {
+      if (url !== player.src || error.name === 'AbortError') return;
+      if (error.name === 'NotAllowedError') {
+        pause();
+        player.hidden = true;
+        cover.hidden = false;
+        notice('Film ready. Tap Play to start.');
+      } else recover();
+    });
+    watch();
+    player.focus({ preventScroll: true });
   }
 
-  function pause() {
-    playing = false;
-    clearTimeout(timer);
-    player.pause();
-  }
   cover.addEventListener('click', (event) => {
     if (event.metaKey || event.altKey || event.ctrlKey || event.shiftKey) return;
     event.preventDefault();
     play();
   });
-  player.addEventListener('error', recover);
+  player.addEventListener('error', () => {
+    if (player.error) recover();
+  });
   player.addEventListener('play', () => {
+    if (player.paused) return;
+    requested = true;
     silence();
-    playing = true;
-    watchProgress();
+    watch();
+  });
+  player.addEventListener('loadedmetadata', () => {
+    if (lastTime > 0 && lastTime < player.duration) player.currentTime = lastTime;
+  });
+  player.addEventListener('playing', () => {
+    status.value = '';
+    watch();
   });
   player.addEventListener('pause', () => {
-    if (!player.error) {
-      playing = false;
+    if (player.paused && !request && !player.error) {
+      requested = false;
       clearTimeout(timer);
+      status.value = '';
     }
   });
   player.addEventListener('timeupdate', () => {
-    if (!player.error && player.currentTime !== lastTime) {
+    if (!player.error && player.readyState && player.currentTime !== lastTime) {
       lastTime = player.currentTime;
-      watchProgress();
+      watch();
     }
   });
-  player.addEventListener('seeked', watchProgress);
+  player.addEventListener('seeked', watch);
   return { poster, play, pause };
 }
