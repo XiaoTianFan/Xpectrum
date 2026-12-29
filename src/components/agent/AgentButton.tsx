@@ -5,7 +5,12 @@ import { snapshot, subscribe } from '../../agent/linkState';
 const Dialog = lazy(() => import('./AgentDialog'));
 
 export function AgentButton() {
-  const [open, setOpen] = useState(false);
+  // The tour can show connection instructions. Pairing still needs explicit approval.
+  const [open, setOpen] = useState(() => window.location.hash === '#connect-agent');
+  const close = () => {
+    setOpen(false);
+    if (location.hash === '#connect-agent') history.replaceState(history.state, '', location.pathname + location.search);
+  };
   const { phase, task, review: editor, consoleReview, error } = useSyncExternalStore(subscribe, snapshot);
   const review = editor ?? consoleReview;
   const online = phase === 'connected';
@@ -37,7 +42,7 @@ export function AgentButton() {
       </button>
       {open && (
         <Suspense fallback={null}>
-          <Dialog close={() => setOpen(false)} />
+          <Dialog close={close} />
         </Suspense>
       )}
     </>

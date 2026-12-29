@@ -3,153 +3,258 @@
   <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-    <meta name="theme-color" content="#faf9f6">
-    <title>Xpectrum — Launch film</title>
-    <meta name="description" content="Hear Xpectrum remove a hum, solo drums and mix a track. See how to preview an agent’s edits in the same browser tab.">
+    <meta name="theme-color" content="#f8f7f3">
+    <title>Xpectrum — An audio studio in your browser</title>
+    <meta name="description" content="Try spectral repair, mix four stems, explore live meters and audition an AI agent’s edit. Record, edit and mix on your device with Xpectrum.">
     <link rel="canonical" href="https://xpectrum.xiaotianfanx.com/launch/">
     <link rel="icon" href="/xpectrum.svg" type="image/svg+xml">
-    <meta property="og:type" content="video.other">
+    <meta property="og:type" content="website">
     <meta property="og:title" content="Xpectrum — An audio studio in your browser">
-    <meta property="og:description" content="Watch the 52-second launch film.">
+    <meta property="og:description" content="Hear what a repair changes, solo a stem and preview an agent’s edit in the interactive tour.">
     <meta property="og:url" content="https://xpectrum.xiaotianfanx.com/launch/">
     <meta property="og:image" content="https://xpectrum.xiaotianfanx.com/launch/poster.jpg">
     <meta property="og:image:width" content="1920">
     <meta property="og:image:height" content="1080">
-    <meta property="og:video" content="https://xpectrum.xiaotianfanx.com/launch/watch.mp4">
-    <meta property="og:video:type" content="video/mp4">
-    <meta property="og:video:width" content="1920">
-    <meta property="og:video:height" content="1080">
     <meta name="twitter:card" content="summary_large_image">
-    <style>
-      * { box-sizing: border-box }
-      :root { --blue: #002fa7; --ink: #171819; --line: #deddd7 }
-      body { margin: 0; background: #faf9f6; color: var(--ink); font: 550 15px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; letter-spacing: -.025em }
-      main { width: min(1440px, 92vw, max(680px, (100svh - 174px) * 16 / 9)); margin: auto; padding: 24px 0 }
-      header, h1, header a, .badge { display: flex; align-items: center; gap: 9px }
-      h1 { flex: 1; margin: 0; font-size: 18px; line-height: 1.1; letter-spacing: -.04em }
-      h1 img { width: 32px; height: 32px }
-      header a { border-radius: 7px; padding: 0 16px; min-height: 42px; color: inherit; text-decoration: none }
-      svg { flex: none; height: 18px; width: 18px }
-      a[download] { border: 1px solid var(--line) }
-      a[download]:hover { background: white; border-color: var(--blue); color: var(--blue) }
-      .open, .badge { background: var(--blue); color: white }
-      .open:hover, #cover:hover .badge { background: #001e73 }
-      a:focus-visible, button:focus-visible, video:focus-visible { outline: 3px solid #f24c26; outline-offset: 3px }
-      section { margin: 21px 0 19px; position: relative; background: #f6f5f0; border-radius: 12px; box-shadow: 0 0 0 1px #17181920, 0 4px 10px #17181908 }
-      video { width: 100%; aspect-ratio: 16/9; display: block; border-radius: inherit }
-      button { font: inherit; letter-spacing: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer }
-      #cover { position: absolute; inset: 0; width: 100%; border-radius: inherit; container-type: inline-size }
-      .badge { position: absolute; left: 6.6%; top: 69%; padding: .65em 1.18em; font-weight: 600; border-radius: 100px; gap: .55em; font-size: clamp(12px, 1.6cqw, 22px) }
-      .badge svg { width: 1.1em; height: 1.1em }
-      .badge span { opacity: .8; font-weight: 450; font-variant-numeric: tabular-nums }
-      nav { display: grid; grid-template-columns: repeat(6, 1fr); gap: clamp(6px, 1vw, 18px) }
-      nav button { text-align: left; min-height: 48px; padding-top: 7px; border-top: 2px solid var(--line); font-weight: 600 }
-      nav span { color: #646466; display: block; padding-bottom: 2px; font: 12px/1.3 ui-monospace, monospace; letter-spacing: 0 }
-      nav button:is(:hover, [aria-current]), nav button:is(:hover, [aria-current]) span { color: var(--blue); border-color: var(--blue) }
-      [hidden] { display: none }
-      @media (max-width: 680px) {
-        main { padding: 16px 0 }
-        header { gap: 6px; flex-wrap: wrap }
-        header a { min-height: 38px; padding: 0 10px; gap: 5px; font-size: 13px }
-        h1 { font-size: 16px; gap: 7px }
-        h1 img { width: 25px; height: 25px }
-        section { margin: 16px 0 }
-        nav { grid-template-columns: repeat(3, 1fr); row-gap: 16px; font-size: 14px }
-        .format { display: none }
-      }
-      @media (max-width: 420px) {
-        h1 { flex-basis: 100%; margin-bottom: 7px }
-        header a { flex: 1; justify-content: center }
-      }
-      @media (max-width: 375px) {
-        .badge span { display: none }
-      }
-      @media (max-height: 500px) and (orientation: landscape) {
-        main { padding: 6px 0; width: min(92vw, (100svh - 67px) * 16 / 9) }
-        header a { min-height: 36px; padding: 0 8px; font-size: 12px }
-        section { margin: 9px 0 16px }
-        h1 { flex-basis: auto; margin-bottom: 0; font-size: 14px }
-        h1 img { width: 24px; height: 24px }
-        nav { grid-template-columns: repeat(3, 1fr) }
-        .format { display: none }
-      }
-    </style>
+    <link rel="stylesheet" href="/launch/tour.css">
+    <link rel="stylesheet" href="/launch/scenes.css">
+    <script type="module" src="/launch/tour.js"></script>
   </head>
   <body>
-    <main>
-      <header>
-        <h1><img src="/xpectrum.svg" alt="Xpectrum"> Launch film</h1>
-        <a href="/download/Xpectrum.mp4" download="Xpectrum.mp4" aria-label="Download Xpectrum launch film as 1440p MP4" title="MP4 · 2560 × 1440 · 60 fps">
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M12 3v12m-5-5 5 5 5-5M4 15v4q0 2 2 2h12q2 0 2-2v-4"/>
-          </svg>
-          <span>Download<span class="format"> 1440p</span></span>
-        </a>
-        <a class="open" href="/">Open studio
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-            <path d="M6 18 18 6H7m11 0v11"/>
-          </svg>
-        </a>
-      </header>
-      <section aria-label="Xpectrum launch film">
-        <video controls playsinline preload="none" poster="/launch/poster.jpg" src="/launch/watch.mp4" aria-label="Xpectrum, an audio studio in your browser">
-          <track kind="captions" src="/launch/captions.vtt" srclang="en" label="English">
-          <a href="/download/Xpectrum.mp4">Download the launch film</a>
-        </video>
-        <button id="cover" type="button" hidden>
-          <span class="badge">
-            <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M5 4Q5 2 7 3L21 11Q23 12 21 13L7 21Q5 22 5 20Z"/></svg>
-            Play film <span>0:52</span>
-          </span>
-        </button>
-      </section>
-      <nav aria-label="Film chapters" hidden>
-        <button data-time="0"><span>0:00</span>Intro</button>
-        <button data-time="4.1"><span>0:04</span>Repair</button>
-        <button data-time="14"><span>0:14</span>Stems</button>
-        <button data-time="18"><span>0:18</span>Console</button>
-        <button data-time="26"><span>0:26</span>Meters</button>
-        <button data-time="30.6"><span>0:31</span>Agents</button>
+    <svg width="0" height="0" class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+      <symbol id="go" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+      <symbol id="down" viewBox="0 0 24 24"><path d="M12 3v18m-8-8 8 8 8-8"/></symbol>
+      <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M6 3.2Q6 2 7.5 2.8L22 11Q23.4 12 22 13L7.5 21.2Q6 22 6 20.8Z"/></symbol>
+      <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="5" stroke-linecap="round" d="M7 5v14M17 5v14"/></symbol>
+      <symbol id="spectrum" viewBox="0 0 24 24"><path d="M2 10v4m4-7v10m4-14v18m4-13v8m4-11v14m4-10v6"/></symbol>
+      <symbol id="wave" viewBox="0 0 24 24"><path d="M1 12Q2.5 20 4 12T7 12Q9 31 11 12T15 12Q17 24 19 12T23 12"/></symbol>
+      <symbol id="restore" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.4 7.2M3 4v7h7"/></symbol>
+      <symbol id="download" viewBox="0 0 24 24"><path d="M12 2v13m-5-5 5 5 5-5M3 16v5h18v-5"/></symbol>
+      <symbol id="spark" viewBox="0 0 24 24"><path d="M12 1Q13 11 23 12Q13 13 12 23Q11 13 1 12Q11 11 12 1Z"/></symbol>
+      <symbol id="send" viewBox="0 0 24 24"><path d="M3 12h18m-8-8 8 8-8 8"/></symbol>
+    </svg>
+    <header class="mast">
+      <a class="brand" href="#intro" aria-label="Xpectrum, back to top">Xpectrum</a>
+      <nav aria-label="Product tour" id="chapters">
+        <a href="#editor">Editor</a>
+        <a href="#console">Console</a>
+        <a href="#meters">Meters</a>
+        <a href="#agents">Agents</a>
+        <a href="#film" class="menu-film">Film <span>0:52</span></a>
       </nav>
+      <a class="studio" href="/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
+      <button class="menu" aria-label="Tour menu" aria-controls="chapters" aria-expanded="false"><i></i><i></i></button>
+    </header>
+
+    <main>
+      <div id="iris" aria-hidden="true"></div>
+      <canvas id="thread" aria-hidden="true"></canvas>
+
+      <section class="chapter" id="intro" aria-labelledby="intro-name">
+        <div class="stage">
+          <canvas class="still" aria-hidden="true"></canvas>
+          <div class="copy">
+            <h1 id="intro-name"><span>An audio studio</span> <em>in your browser.</em></h1>
+            <p>Record, repair and mix audio on your device. <br>Work solo or bring your own AI agent.</p>
+            <div class="actions">
+              <a class="studio" href="/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
+              <a class="watch" href="#film"><i><svg aria-hidden="true"><use href="#play"/></svg></i>Watch film <span>0:52</span></a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="editor" aria-labelledby="editor-name">
+        <div class="stage">
+          <div class="editor-layout">
+            <div class="copy">
+              <h2 id="editor-name">See what you <em>hear.</em></h2>
+              <p>Isolate a sound by time and frequency.<br>Hear how De-hum removes a 120 Hz buzz.</p>
+            </div>
+            <div class="frequency" role="group" aria-label="Chime with a low electrical hum">
+              <div class="hz" aria-hidden="true"></div>
+              <div class="recording">
+                <div class="spectrogram">
+                  <img width="1620" height="600" data-spectrum="/launch/sound/chime.webp" alt="Chime spectrogram with a continuous hum at 120 Hz" decoding="async" fetchpriority="low">
+                  <img width="1620" height="600" data-spectrum="/launch/sound/clean.webp" alt="The same chime after reducing the hum and its harmonics" decoding="async">
+                </div>
+                <canvas class="wave" aria-hidden="true"></canvas>
+                <i class="band"></i>
+                <i class="needle"></i>
+                <input class="scrub" type="range" aria-label="Seek in the chime" min="0" max="2.5" step=".001" value="0">
+              </div>
+            </div>
+            <div class="controls">
+              <div class="transport"></div>
+              <div class="switch" role="group" aria-label="Chime repair">
+                <button aria-pressed="true">Original</button><button aria-pressed="false">De-hum</button>
+              </div>
+              <div class="blend">
+                <button><svg aria-hidden="true"><use href="#spectrum"/></svg>Spectrogram</button>
+                <input type="range" aria-label="Spectrogram and waveform blend" min="0" max="100" value="0">
+                <button><svg aria-hidden="true"><use href="#wave"/></svg>Waveform</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="console" aria-labelledby="console-name">
+        <div class="stage">
+          <canvas class="still" aria-hidden="true"></canvas>
+          <div class="copy">
+            <h2 id="console-name"><span>From stems</span> <em>to a mix.</em></h2>
+            <p>Split a recording into four parts. Solo a stem or ride the faders while the loop plays.</p>
+            <button class="reset text-link"><svg aria-hidden="true"><use href="#restore"/></svg>Reset mix</button>
+          </div>
+          <div class="mixer">
+            <div class="mix-head">
+              <div class="transport"></div>
+              <div class="beats" aria-hidden="true"></div>
+            </div>
+            <div class="tracks"></div>
+            <div class="mix-time">
+              <i class="needle"></i>
+              <input class="scrub" type="range" aria-label="Seek in the mix" min="0" max="8" step=".001" value="0">
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="meters" aria-labelledby="meters-name">
+        <div class="stage">
+          <div class="copy">
+            <h2 id="meters-name"><span>Watch the</span> <span>stereo field.</span></h2>
+            <p>See how wide the mix sounds, where its energy sits and how loud it gets.</p>
+            <div class="controls">
+              <div class="transport"></div>
+              <div class="switch" role="group" aria-label="Meter display">
+                <button aria-pressed="true">Stereo</button><button aria-pressed="false">Spectrum</button><button aria-pressed="false">VU</button>
+              </div>
+            </div>
+          </div>
+          <div class="scope">
+            <canvas role="img" aria-label="Stereo vectorscope showing the left and right channels"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="agents" aria-labelledby="agents-name">
+        <div class="stage">
+          <canvas class="still" aria-hidden="true"></canvas>
+          <div class="agent-layout">
+            <div class="copy">
+              <h2 id="agents-name">Bring your <em>agent.</em></h2>
+              <p>Connect through MCP. Let your agent suggest an edit, then listen before you apply it.</p>
+            </div>
+            <div class="pair">
+              <div class="request">
+                <form class="prompt" aria-label="Try a sample agent request">
+                  <label for="target"><svg aria-hidden="true"><use href="#spark"/></svg>Your agent</label>
+                  <div>Match this take to
+                    <select id="target" aria-label="Example loudness target in LUFS">
+                      <option value="-14">−14</option>
+                      <option value="-16" selected>−16</option>
+                      <option value="-18">−18</option>
+                      <option value="-20">−20</option>
+                      <option value="-23">−23</option>
+                    </select> LUFS.
+                    <button class="round" aria-label="Run loudness preview" title="Run loudness preview"><svg aria-hidden="true"><use href="#send"/></svg></button>
+                  </div>
+                </form>
+                <a class="text-link" href="/#connect-agent">Connect an agent <svg aria-hidden="true"><use href="#go"/></svg></a>
+              </div>
+              <div class="review">
+                <h3>Agent preview</h3>
+                <span>Lift.wav</span>
+                <div class="comparison">
+                  <div class="take">
+                    <b>Original</b> −13.3 LUFS
+                    <div class="strip"><canvas aria-hidden="true"></canvas></div>
+                  </div>
+                  <div class="take">
+                    <b>Preview</b> <output for="target">−16.0 LUFS</output>
+                    <div class="strip"><canvas aria-hidden="true"></canvas></div>
+                  </div>
+                  <input class="scrub" type="range" aria-label="Seek in both loudness examples" min="0" max="10.1" step=".001" value="0" data-no-counter>
+                </div>
+                <div class="controls">
+                  <div class="transport"></div>
+                  <div class="switch" role="group" aria-label="Listen to agent edit">
+                    <button aria-pressed="false">Original</button><button aria-pressed="true">Preview</button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="chapter" id="film" aria-labelledby="film-name">
+        <div class="stage">
+          <div class="cinema">
+            <div class="copy">
+              <h2 id="film-name">Watch the film.</h2>
+              <a class="text-link" href="/download/Xpectrum.mp4" download="Xpectrum.mp4" title="MP4 · 2560 × 1440 · 60 fps"><svg aria-hidden="true"><use href="#download"/></svg>Download 1440p</a>
+            </div>
+            <div class="screen">
+              <a class="cover" href="/launch/watch.mp4" aria-label="Play the 52-second film">
+                <img alt="" width="1920" height="1080" decoding="async" data-poster="/launch/poster.jpg">
+                <span><svg aria-hidden="true"><use href="#play"/></svg>Play film 0:52</span>
+              </a>
+              <video hidden playsinline preload="none" controls aria-label="Xpectrum launch film">
+                <track kind="captions" src="/launch/captions.vtt" srclang="en" label="English">
+              </video>
+            </div>
+            <div class="credits">
+              <a href="https://xiaotianfanx.com/">By Xiaotian Fan</a>
+              <div class="film-controls" hidden>
+                <select aria-label="Jump to film chapter">
+                  <option value="" disabled selected>Chapters</option>
+                  <option value="0">Intro</option>
+                  <option value="4.1">Repair</option>
+                  <option value="14">Stems</option>
+                  <option value="18">Console</option>
+                  <option value="26">Meters</option>
+                  <option value="30.6">Agents</option>
+                </select>
+                <select aria-label="Film quality">
+                  <option value="/launch/stream-720.mp4">720p</option>
+                  <option value="/launch/watch.mp4">1080p</option>
+                </select>
+              </div>
+              <a class="text-link" href="/">Open studio <svg aria-hidden="true"><use href="#go"/></svg></a>
+            </div>
+          </div>
+        </div>
+      </section>
     </main>
-    <script>
-      const film = document.querySelector('video');
-      const cover = document.getElementById('cover');
-      const chapters = Array.from(document.querySelectorAll('nav button'));
-      let pendingTime = 0;
-      let activeChapter;
-      function showControls() {
-        cover.hidden = true;
-        film.controls = true;
-      }
-      function play(time) {
-        showControls();
-        if (film.readyState) film.currentTime = time;
-        else pendingTime = time;
-        film.play().catch(showControls);
-      }
-      function showChapter() {
-        const current = chapters.filter(button => Number(button.dataset.time) <= film.currentTime).pop();
-        if (activeChapter === current) return;
-        activeChapter?.removeAttribute('aria-current');
-        current?.setAttribute('aria-current', 'true');
-        activeChapter = current;
-      }
-      cover.onclick = () => { play(0); film.focus({preventScroll: true}); };
-      for (const button of chapters) button.onclick = () => play(Number(button.dataset.time));
-      film.addEventListener('loadedmetadata', () => {
-        if (pendingTime) film.currentTime = pendingTime;
-        pendingTime = 0;
-      });
-      film.addEventListener('timeupdate', showChapter);
-      film.addEventListener('play', showControls);
-      film.addEventListener('error', showControls);
-      if (film.canPlayType('video/mp4')) {
-        film.controls = false;
-        cover.hidden = false;
-        document.querySelector('nav').hidden = false;
-        showChapter();
-      }
-    </script>
+    <footer class="timeline">
+      <a href="#editor" class="advance"><span>Scroll to explore</span><svg aria-hidden="true"><use href="#down"/></svg></a>
+      <div class="ruler">
+        <i></i>
+        <input type="range" min="0" max="500" step="1" value="0" aria-label="Scrub product tour" aria-valuetext="Introduction">
+      </div>
+      <span class="index"><b>01</b> / 06</span>
+    </footer>
+    <div id="notice" role="status"></div>
+    <noscript>
+      <style>
+        .mast nav{display:none}
+        .spectrogram{background:url(/launch/sound/chime.webp) center/100% 100% no-repeat}
+        .spectrogram img{display:none}
+        .editor-layout{height:70vh}
+        #intro .stage::after{content:'';position:absolute;inset:0 0 0 53%;background:url(/launch/poster.jpg) right center/190% auto no-repeat}
+        .controls,.menu,.timeline,.mixer,.reset,.prompt,.review,.scope, .scrub, .band, .needle{display:none!important}
+        .cover{background:url(/launch/poster.jpg) center/100% 100%}
+        .chapter{padding-bottom:var(--top)}
+        .chapter .stage{min-height:0}
+        #intro .stage{min-height:55vw}
+        @media (orientation:portrait){
+          #intro .stage::after{position:static;display:block;height:96vw;flex:none;margin:5vw calc(-1 * var(--side)) 0}
+          .chapter{padding-bottom:2vh}
+        }
+      </style>
+    </noscript>
   </body>
 </html>

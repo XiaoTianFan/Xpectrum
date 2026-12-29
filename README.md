@@ -2,7 +2,7 @@
 
 Xpectrum is a browser-based audio workstation. Record into **Editor**, arrange clips and mix channels in **Console**, and check your signal in **Meters**. Audio processing stays on the device.
 
-[Watch the 52-second launch film](https://xpectrum.xiaotianfanx.com/launch/) · [Download the MP4](https://xpectrum.xiaotianfanx.com/download/Xpectrum.mp4)
+[Take the interactive tour](https://xpectrum.xiaotianfanx.com/launch/) · [Watch the 52-second film](https://xpectrum.xiaotianfanx.com/launch/#film) · [Download the MP4](https://xpectrum.xiaotianfanx.com/download/Xpectrum.mp4)
 
 Choose **Open → Open files** for local audio or video, **Record audio** for a new take, or **Audio I/O** to set up an interface. The empty Editor offers the same options under **Open or record**.
 
@@ -103,6 +103,7 @@ npm run dev
 npm run build
 npm run preview
 npm run lint
+npm run test:tour
 npm run test:selection
 npm run test:watermark
 npm run test:dsp
@@ -114,6 +115,7 @@ npm run bench:dsp
 - `build` creates a production build in `dist`.
 - `preview` serves the production build locally.
 - `lint` runs TypeScript checks with `tsc --noEmit`.
+- `test:tour` exercises the built landing page, audio controls, mobile layouts, film delivery and reduced motion in Chromium. Run `npm run build` first.
 - `test:selection` runs spectrogram view tests.
 - `test:watermark` checks embedding, detection and compatibility with the reference transform.
 - `test:dsp` checks the FFT, gain, history, restoration, peak ceilings, stem processing, the playback worklet and audio export.

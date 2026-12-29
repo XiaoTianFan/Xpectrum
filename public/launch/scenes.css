@@ -1,0 +1,350 @@
+/* Editor. Frequency labels and the highlighted hum use the same logarithmic scale. */
+.editor-layout {
+  display: grid; grid-template-rows: auto 1fr auto;
+  width: 100%; height: calc(var(--room) * .95);
+}
+#editor .copy { display: flex; align-items: center; gap: 2.7vw; margin-bottom: 4.1svh }
+#editor h2 { font-size: min(5.38vw, 10svh); white-space: nowrap; padding-top: .13em }
+#editor p { margin: 0; font-size: min(1.84vw, 3.24svh); border-left: 1px solid #16161666; padding-left: 2.45vw; line-height: 1.36 }
+.frequency {
+  display: grid; grid-template-columns: max(5.9vw, 58px) minmax(0,1fr);
+  min-height: 0; --hum: 80.38%;
+}
+.hz, .recording { position: relative }
+.hz, .band, .recording .needle::after { opacity: var(--spectral,1) }
+.hz span {
+  position: absolute; right: 1.05vw; transform: translateY(-50%);
+  color: #36373a; font-size: var(--small); white-space: nowrap; font-weight: 590;
+}
+.hz span::after { content: ""; position: absolute; top: 50%; left: 106%; width: .54vw; border-top: 1px solid currentColor }
+.hz .hum { color: #d12f04; font-weight: 800 }
+.spectrogram, .band, .wave, .spectrogram img {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+}
+.spectrogram img { transition: opacity .22s }
+.spectrogram img + img { opacity: 0 }
+.cleaned img + img { opacity: 1 }
+.band {
+  top: var(--hum); transform: translateY(-50%); height: 4.34%; min-height: 11px;
+  border: max(1.5px,.12vw) solid var(--pulse); border-radius: .35vw;
+  background: #ff531721; box-shadow: 0 0 0 1px #fff9;
+}
+.wave { opacity: 0 }
+.needle { position: absolute; top: 0; bottom: 0; width: max(2px,.15vw); left: var(--at, 0%); background: var(--pulse); transform: translateX(-50%); box-shadow: 0 0 2px white }
+.needle::before { position: absolute; top: 0; left: 50%; content: ""; width: 1em; height: .82em; transform: translateX(-50%); clip-path: polygon(0 0,100% 0,50% 100%); background: var(--pulse) }
+.recording .needle::after {
+  position: absolute; content: ""; left: 50%; top: var(--hum); width: .73em; height: .73em;
+  transform: translate(-50%,-50%); background: var(--pulse); border-radius: 50%;
+}
+#editor .controls {
+  margin-top: 2.3svh; border-top: 1px solid var(--line); padding-top: 2.2svh;
+  justify-content: space-between; gap: 2.9vw;
+}
+#editor .transport { gap: 2vw }
+#editor .time { padding-inline: 2.2vw; border-inline: 1px solid var(--line) }
+.blend {
+  flex: 1; display: flex; align-items: center; justify-content: space-between;
+  font-size: var(--small); font-weight: 620; padding-left: 2.4vw; gap: 1.9vw;
+  border-left: 1px solid var(--line); --rail: var(--pulse); --edge: var(--blue);
+}
+.blend button { min-height: 40px }
+.blend svg { width: 1.5em; height: 1.5em; stroke-width: 1.6 }
+
+/* Console */
+#console .stage { flex-direction: row-reverse }
+#console .copy { flex-basis: 32%; padding-bottom: min(11.5svh, 8vw) }
+#console h2 { font-size: min(5.38vw, 9.4svh); white-space: nowrap }
+#console p { max-width: 15.5em; font-size: min(1.86vw, 3.1svh) }
+.reset { min-height: 44px; margin-top: min(2.25vw, 3.5svh) }
+.mixer {
+  --strip: 28%; --ruler: min(11svh,7vw);
+  position: relative; width: 63.6%; height: min(69svh, 46vw);
+  display: grid; grid-template-rows: var(--ruler) minmax(0,1fr);
+}
+.mix-head, .track { display: grid; grid-template-columns: var(--strip) minmax(0,1fr); align-items: center }
+.mix-head { --disc: min(4vw,7.2svh); padding-bottom: 1.2svh }
+.mix-head .time { font-weight: 770 }
+.beats {
+  height: 2.1em; border-left: 1px solid var(--line); padding-left: .8vw;
+  display: flex; justify-content: space-between; font-size: var(--small); position: relative;
+  font-variant-numeric: tabular-nums;
+}
+.beats::after {
+  content: ""; position: absolute; bottom: 0; inset-inline: .7vw 1px; height: .65em;
+  background: linear-gradient(90deg, var(--ink) 1px, transparent 1px) repeat-x;
+  background-size: calc(100% / 32) 100%; opacity: .66; border-right: 1px solid;
+}
+.tracks { display: grid; grid-template-rows: repeat(4,minmax(0,1fr)); border-bottom: 1px solid var(--line) }
+.track { border-top: 1px solid var(--line); min-height: 0 }
+.track .channel { display: grid; grid-template-columns: 1fr auto; align-items: center; padding-right: 1.2vw; gap: 1vh .6vw }
+.channel b { font-size: min(1.77vw,3svh); font-weight: 800 }
+.solo {
+  position: relative; border-radius: .28em; border: 1px solid #2227;
+  min-width: max(26px,1.8em); height: max(24px,1.62em); font-size: var(--small); font-weight: 800;
+}
+.solo::after { position: absolute; content: ""; width: max(100%,42px); height: max(100%,40px); inset: 50% auto auto 50%; transform: translate(-50%,-50%) }
+.solo[aria-pressed="true"] { color: white; background: var(--blue); border-color: transparent }
+.level { grid-column: 1/-1; display: flex; align-items: center; font-size: var(--small); gap: .65vw; white-space: nowrap }
+.level input { flex: 1; height: max(32px,1.9em) }
+.track output { display: inline-block; min-width: 4.44em; font-size: .93em }
+.track canvas { width: 100%; height: 82%; min-height: 0; border-left: 1px solid var(--line); padding-left: .7vw; transition: opacity .2s }
+.track.muted canvas { opacity: .17 }
+.mix-time { position: absolute; inset: calc(var(--ruler) - 1.28em) 0 0 calc(var(--strip) + .7vw); pointer-events: none }
+.mix-time .scrub { pointer-events: auto }
+
+/* Meters */
+#meters, .in-blue .mast, .in-blue .timeline {
+  --accent: white; --on-accent: var(--blue); color: white; background: var(--blue);
+}
+.moving #meters { background: transparent }
+.in-blue .ruler::before { opacity: .8 }
+#meters .copy { width: 45% }
+#meters h2 { font-size: min(6.87vw, 11.7svh); line-height: .99; white-space: nowrap }
+#meters p { font-size: min(2.01vw,3.5svh); max-width: 19.8em; text-wrap: balance }
+#meters .controls { margin-top: min(4.3vw,6.4svh); gap: 2vw }
+#meters .switch { font-size: min(1.48vw,2.56svh); min-width: 26vw }
+#meters .switch button { padding-inline: 1.28em }
+.scope { width: min(48vw, var(--room)); aspect-ratio: 1; position: relative }
+.scope canvas { position: absolute; width: 100%; height: 100% }
+
+/* Agent audition */
+.agent-layout { width: 100% }
+#agents .copy { text-align: center; margin: 0 auto min(4.3vw,7svh) }
+#agents h2 { font-size: min(7.42vw,12.4svh) }
+#agents p { font-size: min(1.84vw,3.1svh); margin-top: .85em }
+.pair { display: flex; align-items: center; justify-content: space-between }
+.request, .review { position: relative; width: 38.6% }
+.prompt, .review {
+  --disc: clamp(44px, min(3.6vw, 6.25svh), 82px);
+  background: #fff; border-radius: min(1.5vw, 2.6svh);
+  border: 1px solid #99999a; padding: min(1.9vw, 3svh);
+}
+.prompt label { display: flex; gap: .41em; align-items: center; font-weight: 800; margin-bottom: .88em }
+.prompt label svg { color: var(--blue) }
+.prompt div {
+  display: flex; align-items: center; white-space: nowrap; font-weight: 570;
+  font-size: 1.84vw; letter-spacing: -.032em;
+}
+.prompt button { margin-left: auto }
+#target {
+  -webkit-appearance: none; appearance: none; border-bottom: 2px solid currentColor;
+  color: var(--blue); border-radius: 0; outline-offset: 1px; min-width: 2.1em;
+  margin: 0 .2em; text-align: center; line-height: 1.35; font-weight: 690;
+}
+.request .text-link { position: absolute; left: 1.7vw; top: 110%; min-height: 44px }
+.review { padding: min(1.9vw,3svh) min(2.18vw,3.6svh); border-color: #18182524; box-shadow: 0 .5vw 1.9vw #1d1e251c,0 1vw 1.4vw #22222209 }
+.review h3 { font-size: min(2.1vw, 3.6svh); font-weight: 800; line-height: 1.1; letter-spacing: -.045em }
+.review > span, .take { font-size: var(--small); color: #4d4d4d }
+.review > span { display: block; margin-top: .45em }
+.comparison, .strip { position: relative }
+.comparison:has(input:focus-visible) { outline: 3px solid var(--blue); outline-offset: 4px }
+.strip::after {
+  content: ""; position: absolute; top: 0; bottom: 0; width: 2px; left: var(--at,0%);
+  background: var(--pulse); box-shadow: 0 0 2px white; transform: translateX(-50%);
+}
+.take { margin-top: min(1.27vw,2.25svh) }
+.take b { margin-right: .5em; font-weight: 800; color: var(--ink) }
+.take canvas { display: block; width: 100%; height: min(3.17vw,5.65svh); margin-top: .34em }
+.take.active b { color: var(--blue) }
+.review .controls { margin-top: min(2.4vw,3.8svh); gap: 2vw }
+.review .switch { border-color: var(--line); border-radius: 3em }
+.review .switch button { border-radius: 3em; min-height: max(38px, 2.2em); padding-inline: 1.48em }
+
+/* Film. No video source is attached until play. */
+.cinema { width: min(84vw, calc(var(--room) * 1.27)); margin: auto }
+#film .copy { display: flex; gap: 2vw; justify-content: space-between; align-items: center; margin-bottom: 3svh }
+#film h2 { font-size: min(7.74vw, calc(var(--room)*.119)); line-height: 1; padding-top: .13em; white-space: nowrap }
+#film .copy a { font-size: min(1.9vw, calc(var(--room)*.032)); white-space: nowrap }
+.screen {
+  position: relative; aspect-ratio: 16/9; container-type: inline-size; border-radius: var(--radius);
+  overflow: hidden; box-shadow: 0 0 0 1px #0001; background: #f4f3ee;
+}
+.screen img, .screen video, .cover { display: block; width: 100%; height: 100%; position: absolute; inset: 0 }
+.cover span {
+  position: absolute; left: 6.56%; top: 68.4%; color: white; background: var(--blue);
+  font-size: clamp(13px, 2.4cqw, 36px); font-weight: 770; display: inline-flex; gap: .4em;
+  align-items: center; padding: .55em .97em .55em .78em; border-radius: .42em; transition: transform .26s var(--ease);
+}
+.cover:hover span { transform: scale(1.05) }
+.cover:focus-visible { outline-offset: -4px }
+.credits { display: flex; align-items: center; justify-content: center; gap: 2vw; font-size: var(--small); font-weight: 720; margin-top: 1.6svh }
+.credits a { min-height: max(34px, 1.9em) }
+.film-controls { display: flex; gap: .75em }
+.film-controls select { color: var(--blue); min-height: 34px; padding-inline: .25em; border-radius: 5px; border: 1px solid var(--line) }
+@media (max-width: 680px), (max-height: 510px) {
+  .film-controls:not([hidden]) + a { display: none }
+  .credits { font-size: min(3.8vw,14px) }
+}
+
+@media (max-width: 1070px), (max-height: 550px) {
+  #editor .controls { gap: 1.6vw }
+  #editor .time { padding-inline: 1.4vw }
+  #editor .transport { gap: 1.45vw }
+  .blend { gap: 1.24vw; padding-left: 1.5vw }
+  .blend svg { display: none }
+  .switch button { padding-inline: 1.06em }
+  .mixer { --strip: 31% }
+  .tracks .channel { gap: .5svh 0 }
+  .review .switch button { padding-inline: 1em }
+  #meters .switch { font-size: var(--small) }
+}
+@media (max-height: 525px) and (orientation: landscape) {
+  #editor .copy { margin-bottom: 2.5svh }
+  #editor p { font-size: min(1.96vw, 3.8svh) }
+  #editor .controls { padding-top: .9svh; margin-top: 1.5svh }
+  .frequency { grid-template-columns: 51px minmax(0,1fr) }
+  .hz span { font-size: 11px }
+  #console .copy { padding-bottom: 4svh }
+  #console p, #agents p, #meters p { font-size: clamp(13px,1.8vw,16px) }
+  .reset { margin-top: 2svh }
+  .mixer { --ruler: 12svh; --strip: 32%; height: 73svh }
+  .mix-head { --disc: 36px }
+  .track output { font-size: 11px }
+  .level input { height: 26px }
+  .channel b { font-size: 14px }
+  .solo { min-height: 24px; height: 24px; min-width: 30px }
+  .solo::after { height: 28px }
+  .track .channel { padding-right: 1vw; gap: 0 }
+  #agents .copy { margin-bottom: 3svh }
+  #agents h2 { font-size: 10.6svh }
+  .prompt, .review { padding: 2.5svh 1.8vw; --disc: 35px }
+  .review h3 { font-size: 15px }
+  .review > span { display: none }
+  .take { margin-top: 1.3svh }
+  .take canvas { height: 5svh }
+  .review .controls { margin-top: 2svh }
+  .request .text-link { top: 100% }
+  .switch button, .review .switch button { min-height: 31px }
+  .credits { margin-top: .6svh }
+  #film .copy { margin-bottom: 1.7svh }
+  #film .copy a { font-size: 12px }
+  .cinema { width: calc(var(--room)*1.15) }
+  #film h2 { font-size: calc(var(--room)*.095) }
+  .cover span { font-size: 11px }
+}
+
+@media (max-aspect-ratio: 1/1), (max-width: 670px) and (min-height: 500px) {
+  :root { --section: min(9.9vw, 7.6svh) }
+  .copy p { margin-top: .66em }
+  #editor .copy, #film .copy { display: block; margin-bottom: 3.3svh }
+  #editor h2, #console h2, #meters h2, #agents h2, #film h2 { font-size: var(--section) }
+  #editor p, #console p, #meters p, #agents p {
+    margin-top: .75em; font-size: var(--body); letter-spacing: -.027em; max-width: none;
+    line-height: 1.33; padding-left: 0; border: 0;
+  }
+  .editor-layout { height: calc(var(--room)*.94) }
+  .frequency { grid-template-columns: max(48px, 12.5vw) minmax(0,1fr) }
+  .hz span { font-size: min(2.96vw, 18px); right: 1.7vw }
+  .hz span::after { width: 1vw }
+  #editor .controls { gap: 1.12svh 0; flex-wrap: wrap; margin-top: 2.6svh; padding-top: 1.7svh }
+  #editor .transport { gap: 2vw }
+  #editor .time { padding: 0; font-size: var(--small); border: 0 }
+  #editor .switch { width: 55% }
+  #editor .switch button { padding-inline: .75em }
+  .blend { flex: 0 0 100%; padding: 0; border: 0; gap: 2.5vw }
+  .blend svg { display: inline; width: 1.25em; height: 1.25em }
+  #console .stage { flex-direction: column; gap: 1svh }
+  #console .copy { flex: none; padding: 0 }
+  #console h2 > *, #meters h2 > * { display: inline }
+  #console h2 { font-size: min(9vw,7.5svh) }
+  #console .reset { margin-top: .5svh }
+  .mixer { --strip: 34%; --ruler: 8svh; width: 100%; height: min(53svh,110vw) }
+  .mix-head { --disc: clamp(36px,5.35svh,58px) }
+  .mix-head .time { font-size: var(--small) }
+  .beats { font-size: min(3.1vw,17px); padding-left: 2vw }
+  .beats::after { background-size: calc(100% / 16) 100% }
+  .channel b { font-size: var(--ui) }
+  .solo { min-width: 2.1em; min-height: 1.9em }
+  .track .channel { padding-right: 2.8vw; gap: .6svh 0 }
+  .level { gap: .7vw; flex-direction: column-reverse; position: relative }
+  .track output { position: absolute; left: 0; top: -.4em; font-size: .84em; font-weight: 620 }
+  .level input { margin-top: .36em; width: 100%; height: max(30px, 3.85svh); flex: auto }
+  .mix-time { left: calc(var(--strip) + 2vw) }
+  .track canvas { padding-left: 2vw }
+  #meters h2 { font-size: min(8.4vw,7svh) }
+  #meters .copy { width: 100% }
+  #meters p { text-wrap: initial }
+  #meters .controls { margin-top: 2.45svh; gap: 4vw }
+  #meters .switch { flex: 1; font-size: 1em }
+  #meters .switch button { padding-inline: .6em }
+  .scope { align-self: center; width: min(100%, 50svh); margin-top: 4svh }
+  #agents .copy { text-align: left; margin-bottom: 3svh }
+  #agents h2 { font-size: min(10.7vw,7.1svh) }
+  .pair { flex-direction: column; gap: 8svh; width: 100% }
+  .request, .review { width: 100% }
+  .prompt, .review {
+    --disc: clamp(38px,5.3svh,62px);
+    padding: min(2.26svh,4.7vw) 5vw; border-radius: 3.3vw;
+  }
+  .prompt label { margin-bottom: .58em }
+  .prompt div { font-size: min(4.33vw,2.6svh) }
+  .request { position: static }
+  .pair { position: relative }
+  .request > a.text-link { position: absolute; top: 100%; margin-top: .7svh; left: 0 }
+  .agent-layout { padding-bottom: 6svh }
+  .review h3 { font-size: min(5.25vw,3.4svh) }
+  .review > span { position: absolute; right: 5vw; top: min(2.45svh,5vw); margin: 0 }
+  .take { margin-top: 1.58svh }
+  .take canvas { height: 4.5svh }
+  .review .controls { margin-top: 2.6svh; gap: 4.6vw }
+  .review .switch { flex: 1 }
+  .cinema { width: 100% }
+  #film h2 { font-size: 11.5vw }
+  #film .copy a { min-height: 44px; font-size: var(--ui); margin-top: 1svh }
+  #film .copy { margin-bottom: 1.5svh }
+  .credits { justify-content: space-between; margin-top: 2svh; font-size: var(--ui) }
+  .cover span { font-size: max(12px,3.25vw) }
+}
+@media (max-width: 359px), (max-height: 700px) and (orientation: portrait) {
+  .level { flex-direction: row; gap: 1vw }
+  .track output { position: static; font-size: .79em; min-width: 3.8em }
+  .level input { flex: 1; height: 25px; margin-top: 0 }
+  .solo { min-height: 24px }
+  .solo::after { height: 30px }
+  .track .channel { gap: .17svh }
+  .blend svg { display: none }
+  .mixer { --strip: 36%; height: 51svh }
+  .mix-head .time { font-size: 11px }
+  .pair { gap: 6.5svh }
+  .prompt, .review { padding: 1.65svh 4vw }
+  .take canvas { height: 4svh }
+  .review .controls { margin-top: 1.7svh }
+}
+
+/* Wider portrait devices and compact phones have less room for stacked controls. */
+@media (orientation: portrait) and (min-aspect-ratio: 13/20) and (max-height: 925px),
+       (orientation: portrait) and (max-height: 620px) {
+  :root { --body: clamp(15px, 3.5vw, 2.8svh) }
+  #agents .copy { margin-bottom: 1.9svh }
+  .agent-layout { padding-bottom: 7svh }
+  .pair { gap: 5.4svh }
+  .prompt, .review { --disc: clamp(36px, 5svh, 56px); padding: 1.4svh 4.8vw }
+  .prompt label { margin-bottom: .34em }
+  .review > span { top: 1.64svh }
+  .review .controls { margin-top: 1.2svh }
+  .take { margin-top: 1svh }
+  .take canvas { height: 3.4svh }
+  .request > a.text-link { margin-top: 0 }
+  .scope { width: min(100%, 45svh); margin-top: 2.7svh }
+  .mixer { height: 47svh }
+  .level { flex-direction: row; gap: 1vw }
+  .track output { position: static; font-size: .78em; min-width: 3.8em }
+  .level input { flex: 1; height: 26px; margin-top: 0 }
+  .track .channel { gap: .2svh }
+  #console .reset { min-height: 37px }
+  #console h2 { font-size: min(8.7vw,6svh) }
+}
+@media (max-width: 620px) and (orientation: landscape) {
+  .mixer { --strip: 35% }
+  .mix-head .time { font-size: 11px }
+  .level { gap: .3vw }
+  .track output { font-size: 10px; min-width: 3.9em }
+  .request .text-link { min-height: 33px }
+  .prompt button { --disc: 30px }
+  .switch button { padding-inline: .55em }
+  .review .switch button { padding-inline: .64em }
+  #intro p { font-size: 2.02vw }
+  #intro .actions { font-size: 12px }
+  .actions .studio { font-size: 12px; padding-inline: .65em }
+  .watch i { width: 1.7em; height: 1.7em }
+}

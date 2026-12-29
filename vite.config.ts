@@ -4,17 +4,35 @@ import { stemAssets } from './dsp/stem-assets.mjs';
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import path from 'path';
-import {defineConfig, loadEnv} from 'vite';
+import {defineConfig, loadEnv, type Connect} from 'vite';
 
 const isolation = {
   'Cross-Origin-Opener-Policy': 'same-origin',
   'Cross-Origin-Embedder-Policy': 'require-corp',
 };
 
+// Match Vercel's directory index and attachment routes in local development.
+// Keep the self-contained tour out of the editor's offline asset manifest.
+function tourRoutes({ middlewares }: { middlewares: Connect.Server }) {
+  middlewares.use((req, res, next) => {
+    const path = req.url?.split('?')[0];
+    if (path === '/launch' || path === '/launch/') req.url = '/launch/index.html';
+    if (path === '/download/Xpectrum.mp4') {
+      req.url = '/launch/Xpectrum.mp4';
+      res.setHeader('Content-Disposition', 'attachment; filename="Xpectrum.mp4"');
+    }
+    next();
+  });
+}
+
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, '.', '');
   return {
     plugins: [react(), tailwindcss(), stemAssets(), agentBuild(), {
+      name: 'tour',
+      configureServer: tourRoutes,
+      configurePreviewServer: tourRoutes,
+    }, {
       name: 'codec-source',
       generateBundle() {
         for (const name of ['roundtrip.c', 'build.sh', 'README.md']) {
