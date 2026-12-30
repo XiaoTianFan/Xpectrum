@@ -5,7 +5,7 @@ import { mapTime } from '../processors/warp';
 import { beatAt, bpmAt, afterBeats, timeAt, validTempo, type TempoPoint } from './tempo';
 import { followAudio, followPlacements, setTempo, showTempo } from './tempoEdit';
 import { archive, readArchive, validateSessionHeader } from './project';
-import { mapping, newWarp } from './timing';
+import { applyClipWarp, mapping, newWarp, movePin, setDurationPercent } from './timing';
 import { newTrack, newProject, newClip, snapped, splitClip, clipLength, type Library } from './model';
 import { sessionPlan, buildPlan } from './graph';
 import { ConsoleProcessor } from './processor';
@@ -200,4 +200,82 @@ test('tempo follow preserves existing manual stretch pins and rejects impossible
   assert.equal(result.clips[0].warp, prior);
   near(result.clips[0].offset, 1);
   assert.throws(() => followAudio(setTempo(p, lib, 20), lib, t.id, { mode: 'music', bpm: 350 }), /8×/);
+});
+
+test('a pin edited on a following lane keeps its beat through tempo changes and a reset removes only manual timing', () => {
+  const { p, t, lib } = audio();
+  const q = setTempo(followAudio(p, lib, t.id, { mode: 'rhythm', bpm: 120 }), lib, 60);
+  const clip = q.clips[0];
+  near(clipLength(clip, lib), 16);
+  const edit = movePin(
+    {
+      ...clip.warp,
+      pins: [
+        { x: 0, y: 0 },
+        { x: 0.5, y: 0.5 },
+        { x: 1, y: 1 },
+      ],
+    },
+    1,
+    6,
+  );
+  const moved = applyClipWarp(clip, edit, lib);
+  const result = followPlacements(q, { ...q, clips: [moved] }, lib);
+  near(clipLength(result.clips[0], lib), 16);
+  const next = setTempo(result, lib, 120).clips[0];
+  near(clipLength(next, lib), 8);
+  near(mapTime(mapping(next.warp, 8000), 4), 3);
+  const reset = applyClipWarp(result.clips[0], edit, lib, true);
+  const restored = followPlacements(result, { ...result, clips: [reset] }, lib);
+  near(clipLength(restored.clips[0], lib), 16);
+  near(mapTime(mapping(restored.clips[0].warp, 8000), 4), 8);
+  const fixed = followAudio(restored, lib, t.id);
+  near(clipLength(fixed.clips[0], lib), 8);
+  near(fixed.clips[0].offset, 1);
+  assert.equal(fixed.clips[0].warp, undefined);
+});
+
+test('hand stretching through a ramp round-trips without accumulating the tempo transformation', async () => {
+  const { p, t, lib } = audio();
+  const q = setTempo(followAudio(p, lib, t.id, { mode: 'music', bpm: 120 }), lib, clock);
+  const clip = q.clips[0];
+  const edit = setDurationPercent(clip.warp, clip.warp.percent * 1.05);
+  const changed = applyClipWarp(clip, edit, lib);
+  const result = followPlacements(q, { ...q, clips: [changed] }, lib);
+  const back = setTempo(setTempo(result, lib, 90), lib, clock);
+  const beforeMap = mapping(edit, 8000),
+    afterMap = mapping(back.clips[0].warp, 8000);
+  for (let x = 0; x <= 8; x += 0.01) near(mapTime(afterMap, x), mapTime(beforeMap, x), 0.00065);
+  const signal = new AbortController().signal;
+  const file = await archive(back, lib, 'Warp', signal, () => {});
+  const { project } = await readArchive(file, signal, () => {});
+  assert.deepEqual(project.clips[0].tempoBase.warp.pins, back.clips[0].tempoBase.warp.pins);
+});
+
+test('local tempo edits keep prepared waveforms outside the affected interval and invalidate a ramp from its start', () => {
+  const { p, t, lib } = audio();
+  const step = (time: number, bpm: number): TempoPoint => ({ time, bpm, shape: 'step' });
+  const pulse = [step(0, 90), step(20, 100), step(30, 120)];
+  p.bpm = 90;
+  p.tempo = pulse;
+  p.clips = [
+    { ...p.clips[0], length: 3 },
+    { ...newClip(t.id, 0, 41), length: 5 },
+    { ...newClip(t.id, 0, 33), length: 5 },
+  ];
+  const a = followAudio(p, lib, t.id, { bpm: 132, mode: 'rhythm' });
+  const b = setTempo(a, lib, [pulse[0], step(20, 110), pulse[2]]);
+  assert.equal(b.clips[0], a.clips[0]);
+  assert.notEqual(b.clips[1].start, a.clips[1].start);
+  assert.equal(b.clips[1].warp, a.clips[1].warp);
+  near(b.clips[1].tempoBase.origin, b.clips[1].start);
+  const c = setTempo(b, lib, [{ ...pulse[0], shape: 'ramp' }, step(20, 110), pulse[2]]);
+  assert.notEqual(c.clips[0].warp, a.clips[0].warp);
+  near(beatAt(c.tempo, c.clips[0].start), beatAt(a.tempo, a.clips[0].start));
+  const d = setTempo(c, lib, [{ ...pulse[0], shape: 'ramp' }, step(20, 115), pulse[2]]);
+  assert.notEqual(d.clips[0].warp, c.clips[0].warp);
+  assert.equal(d.clips[1].warp, c.clips[1].warp);
+  // The earlier recording really does cross the step after moving.
+  assert.ok(d.clips[2].start < 30);
+  assert.notEqual(d.clips[2].warp, c.clips[2].warp);
 });

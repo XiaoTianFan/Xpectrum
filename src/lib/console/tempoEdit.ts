@@ -13,16 +13,28 @@ import {
   type Strip,
   type Track,
 } from './model';
-import { beatAt, bpmAt, maxBpm, minBpm, pulse, timeAt, validTempo, type Pulse, type TempoPoint } from './tempo';
+import {
+  beatAt,
+  bpmAt,
+  commonPrefix,
+  sameTempoSpan,
+  maxBpm,
+  minBpm,
+  pulse,
+  timeAt,
+  validTempo,
+  type Pulse,
+  type TempoPoint,
+} from './tempo';
 import { editForClip, mapping } from './timing';
 
 // MIDI, the generator origins, their modulation and enabled audio tracks
 // use musical time. Markers, videos and the punch range stay at timecode.
-function rebaseStrip(strip: Strip, at: (t: number) => number): Strip {
+function rebaseStrip(strip: Strip, at: (t: number) => number, prefix: number): Strip {
   function curves(c: Strip['curves']) {
     let next = c;
     for (const [key, points] of Object.entries(c)) {
-      if (!points.length) continue;
+      if (!points.length || points.at(-1).time <= prefix) continue;
       if (next === c) next = { ...c };
       next[key] = points.map((p) => ({ ...p, time: at(p.time) }));
     }
@@ -32,9 +44,9 @@ function rebaseStrip(strip: Strip, at: (t: number) => number): Strip {
     bypassed = strip.bypassed && curves(strip.bypassed);
   return lanes === strip.curves && bypassed === strip.bypassed ? strip : { ...strip, curves: lanes, bypassed };
 }
-function rebaseTrack(t: Track, at: (t: number) => number) {
+function rebaseTrack(t: Track, at: (t: number) => number, prefix: number) {
   if (!t.instrument && !t.followTempo) return t;
-  const mix = rebaseStrip(t.mix, at);
+  const mix = rebaseStrip(t.mix, at, prefix);
   if (!t.instrument) return mix === t.mix ? t : { ...t, mix };
   const d = t.midiDevices;
   const start = <T extends { start: number }>(clock: T) => clock && { ...clock, start: at(clock.start) };
@@ -44,9 +56,12 @@ function rebaseTrack(t: Track, at: (t: number) => number) {
     melody: d.melody && { ...start(d.melody), guide: start(d.melody.guide) },
     chords: d.chords && { ...d.chords, progression: start(d.chords.progression) },
   };
-  const notes = t.instrument.notes.map((n) => retimeNote(n, at));
+  const events = t.instrument.notes;
+  const notes = events.some((n) => n.start + n.duration > prefix)
+    ? events.map((n) => (n.start + n.duration <= prefix ? n : retimeNote(n, at)))
+    : events;
   const warp = t.warp && { ...t.warp, sourceStart: at(t.warp.sourceStart) };
-  return { ...t, mix, warp, midiDevices, instrument: { ...t.instrument, notes } };
+  return { ...t, mix, warp, midiDevices, instrument: notes === events ? t.instrument : { ...t.instrument, notes } };
 }
 
 // Return to the source's own timing, preserving trims/splits made while
@@ -136,6 +151,8 @@ function conform(raw: Clip, lib: Library, clock: Pulse, follow: AudioFollow): Cl
     curve: flat(),
     pins,
   };
+  if (Math.round(output * rate) * buffer.numberOfChannels > 160_000_000)
+    throw new Error('Split this audio clip before stretching it to this tempo.');
   const tempoBase = { origin: start, warp: raw.warp, offset: raw.offset, length: raw.length };
   return { ...raw, offset: 0, length: null, warp, tempoBase };
 }
@@ -156,6 +173,42 @@ export function followAudio(p: Project, lib: Library, id: string, follow?: Audio
   };
 }
 
+// The stretch editor displays *audible* timing. When a pin moves on a
+// following lane, factor out the current tempo so the next edit won't
+// apply the same acceleration twice. This inverts only the time map,
+// without resampling the recording or changing what the user just heard.
+function manualTiming(c: Clip, lib: Library, clock: Pulse, follow: AudioFollow): Clip {
+  if (!c.warp) return conform({ ...c, tempoBase: undefined }, lib, clock, follow);
+  const buffer = lib.get(c.source)?.buffer;
+  if (!buffer) return c;
+  const shape = mapping(c.warp, buffer.sampleRate);
+  const end = shape.at(-1);
+  const anchors = shape.slice(1, -1).map((p) => p.x);
+  const first = beatAt(clock, c.start);
+  const sourceTime = (seconds: number) => ((beatAt(clock, c.start + seconds) - first) * 60) / follow.bpm;
+  const duration = sourceTime(end.y);
+  if (Array.isArray(clock)) {
+    for (const p of clock) {
+      if (p.time >= c.start + end.y) break;
+      if (p.time > c.start) anchors.push(mapTime(shape, p.time - c.start, true));
+    }
+  }
+  if (
+    Math.abs(duration - end.y) < 1e-8 &&
+    Math.abs(bpmAt(clock, c.start) - follow.bpm) < 1e-8 &&
+    anchors.length === shape.length - 2
+  )
+    return { ...c, tempoBase: undefined };
+  const warp: ClipWarp = {
+    ...c.warp,
+    mode: 'interval',
+    percent: clamp((100 * duration) / end.x, 12.5, 800),
+    curve: flat(),
+    pins: adaptivePins(end.x, duration, anchors, (x) => sourceTime(mapTime(shape, x))),
+  };
+  return { ...c, tempoBase: { origin: c.start, offset: 0, length: null, warp } };
+}
+
 // A clip placed later on a lane can enter a different segment of the
 // map. Recalculate once on drop. A pure split keeps its shared warp.
 export function followPlacements(previous: Project, p: Project, lib: Library): Project {
@@ -171,10 +224,16 @@ export function followPlacements(previous: Project, p: Project, lib: Library): P
     const follow = lanes.get(c.track);
     if (!follow && !c.tempoBase) return c;
     if (prev && follow !== prior.get(c.track)) return c; // already conformed by followAudio
-    if (prev?.warp !== c.warp && prev?.tempoBase && c.tempoBase === prev.tempoBase) {
-      // A deliberate manual stretch defines a new timing reference.
+    if (
+      follow &&
+      prev &&
+      prev.track === c.track &&
+      prev.source === c.source &&
+      prev.warp !== c.warp &&
+      c.tempoBase === prev.tempoBase
+    ) {
       changed = true;
-      return { ...c, tempoBase: undefined };
+      return manualTiming(c, lib, pulse(p), follow);
     }
     if (prev && prev.track === c.track && prev.start === c.start && prev.source === c.source) return c;
     if (
@@ -202,18 +261,30 @@ export function setTempo(p: Project, lib: Library, next: Pulse): Project {
   const updated = { ...p, bpm, tempo, tempoHidden: tempo ? p.tempoHidden : undefined };
   // Showing or hiding a flat lane has no effect on voices or clip caches.
   if (bpm === p.bpm && !(tempo?.length > 1) && !(p.tempo?.length > 1)) return updated;
+  const prefix = commonPrefix(old, next);
+  if (prefix === Infinity) return updated;
   const at = (seconds: number) => {
+    if (seconds <= prefix) return seconds;
     const target = timeAt(next, beatAt(old, seconds));
     if (target > maxTime + 1e-8) throw new Error('This tempo would move events past 24 hours.');
     return Math.min(maxTime, target);
   };
-  const tracks = p.tracks.map((t) => rebaseTrack(t, at));
+  const tracks = p.tracks.map((t) => rebaseTrack(t, at, prefix));
   const follow = new Map(tracks.filter((t) => t.followTempo).map((t) => [t.id, t.followTempo]));
   const clips = follow.size
     ? p.clips.map((c) => {
         const mode = follow.get(c.track);
         if (!mode) return c;
-        return conform({ ...sourceClip(c, lib), start: at(c.start) }, lib, next, mode);
+        const length = clipLength(c, lib);
+        if (c.start + length <= prefix) return c;
+        const start = at(c.start);
+        const origin = c.tempoBase ? c.tempoBase.origin + (start - c.start) : 0;
+        if (origin >= 0 && sameTempoSpan(old, c.start, next, start, length)) {
+          if (Math.abs(c.start - start) < 1e-10) return c;
+          if (start + length > maxTime + 1e-8) throw new Error('This tempo would extend the clip past 24 hours.');
+          return { ...c, start, tempoBase: c.tempoBase && { ...c.tempoBase, origin } };
+        }
+        return conform({ ...sourceClip(c, lib), start }, lib, next, mode);
       })
     : p.clips;
   return { ...updated, tracks, clips };

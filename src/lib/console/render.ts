@@ -386,6 +386,20 @@ export class ChannelBuffer {
       const l = f.to.left,
         r = f.to.right;
       let value = f.current;
+      // A continuous send lane already has a block of linear gains.
+      // Keep switches and live route transitions out of this inner loop.
+      if (f.values && !this.soloFeeds && !f.tap && !ramp) {
+        const gains = f.values,
+          left = this.left,
+          right = this.right;
+        for (let i = 0; i < n; i++) {
+          const level = gains[i];
+          l[i] += left[i] * level;
+          r[i] += right[i] * level;
+        }
+        f.current = f.level;
+        continue;
+      }
       if (this.soloFeeds || f.curve || f.tap) {
         const gate = this.soloFeeds?.[j];
         const step = ramp ? (f.level - value) / ramp : 0;
@@ -512,7 +526,7 @@ export class ChannelBuffer {
       }
     }
     this.lastFrame = time + n - 1;
-    if (!ramp && !this.bridge && !this.pan.length && !this.polarity && this.mute === 1) {
+    if (!ramp && !this.bridge && !this.polarity && this.mute === 1) {
       const first = this.feeds[0];
       const direct =
         this.feeds.length === 1 &&
@@ -526,6 +540,34 @@ export class ChannelBuffer {
         rp = this.peakR;
       const a = this.leftTrim,
         b = this.rightTrim;
+      if (this.pan.length) {
+        // The centre and the near speaker have unity gain. In the
+        // steady case only the far speaker needs a cosine. Keep the
+        // operation order identical to the general live-change path.
+        this.send(true, n, 0);
+        const gains = this.gain.length ? this.gainValues : undefined;
+        const pans = this.panValues;
+        if (gains) automation(this.gain, gains, time, n, true, this.rate);
+        automation(this.pan, pans, time, n, false, this.rate);
+        let left = a,
+          right = b;
+        for (let i = 0; i < n; i++) {
+          const gain = gains ? gains[i] : 1,
+            pan = this.position + pans[i];
+          left = a * gain;
+          right = b * gain;
+          if (pan > 0) left *= side(pan);
+          else if (pan < 0) right *= side(-pan);
+          lp = Math.max(lp, Math.abs((l[i] *= left)));
+          rp = Math.max(rp, Math.abs((r[i] *= right)));
+        }
+        this.edgeLeft = left;
+        this.edgeRight = right;
+        this.peakL = lp;
+        this.peakR = rp;
+        this.send(false, n, 0);
+        return;
+      }
       if (this.gain.length) {
         this.send(true, n, 0);
         automation(this.gain, this.gainValues, time, n, true, this.rate);

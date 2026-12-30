@@ -23,6 +23,17 @@
   flex: 1;
   font-size: 14px;
 }
+.tempo-head strong small {
+  font-size: 9px;
+  font-weight: 600;
+  color: #53658b;
+}
+/* Ramps must not move adjacent toolbar controls as the digits change. */
+.tempo-value[data-map='true'] {
+  font-variant-numeric: tabular-nums;
+  min-width: 5ch;
+  text-align: right;
+}
 .tempo-head > div:nth-child(2) button {
   flex: 1;
 }
@@ -103,6 +114,22 @@
   border-radius: 50%;
   background: #fff;
   border: 2px solid var(--color-brand-blue);
+}
+/* Keep both end anchors touchable even when the playhead is over one.
+   The flat edge marks the exact boundary on the time axis. */
+.tempo-handle[data-endpoint='start'] {
+  transform: translateY(-50%);
+  justify-items: start;
+}
+.tempo-handle[data-endpoint='start']::before {
+  border-radius: 0 100% 100% 0;
+}
+.tempo-handle[data-endpoint='end'] {
+  transform: translate(-100%, -50%);
+  justify-items: end;
+}
+.tempo-handle[data-endpoint='end']::before {
+  border-radius: 100% 0 0 100%;
 }
 .tempo-handle[aria-pressed='true'] {
   z-index: 2;

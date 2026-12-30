@@ -42,6 +42,36 @@ function segment(anchors: Float64Array, x: number) {
   return lo;
 }
 
+// Compare the outgoing slopes as well as the knots. Moving the end of
+// a ramp changes the music starting at its *previous* point, whereas
+// changing a step only changes music at the step.
+export function commonPrefix(before: Pulse, after: Pulse): number {
+  if (before === after) return Infinity;
+  const a = typeof before === 'number' ? [{ time: 0, bpm: before, shape: 'step' as const }] : before;
+  const b = typeof after === 'number' ? [{ time: 0, bpm: after, shape: 'step' as const }] : after;
+  const old = tempoIndex(a),
+    next = tempoIndex(b);
+  for (let i = 0; ; i++) {
+    if (a[i].bpm !== b[i].bpm || old.slopes[i] !== next.slopes[i]) return a[i].time;
+    const end = a[i + 1]?.time ?? Infinity;
+    const limit = b[i + 1]?.time ?? Infinity;
+    if (!Number.isFinite(end) || end !== limit) return Math.min(end, limit);
+  }
+}
+
+// A moved clip can reuse its rendered samples anywhere on the same
+// straight portion of the tempo curve. Avoid walking the entire map.
+export function sameTempoSpan(a: Pulse, start: number, b: Pulse, dest: number, length: number) {
+  const i = typeof a === 'number' ? 0 : segment(tempoIndex(a).times, start);
+  const j = typeof b === 'number' ? 0 : segment(tempoIndex(b).times, dest);
+  if (typeof a !== 'number' && a[i + 1]?.time < start + length) return false;
+  if (typeof b !== 'number' && b[j + 1]?.time < dest + length) return false;
+  return (
+    (typeof a === 'number' ? 0 : tempoIndex(a).slopes[i]) === (typeof b === 'number' ? 0 : tempoIndex(b).slopes[j]) &&
+    Math.abs(bpmAt(a, start) - bpmAt(b, dest)) < 1e-10
+  );
+}
+
 export function bpmAt(clock: Pulse, time: number) {
   if (typeof clock === 'number') return clock;
   if (time <= 0) return clock[0].bpm;

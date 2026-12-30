@@ -36,7 +36,11 @@ export function editTempo(next: Pulse) {
 export function TempoReadout() {
   const clock = useConsole((s) => pulse(s.project));
   const bpm = useTransport((s) => +bpmAt(clock, s.seconds).toFixed(1));
-  return <span className="tempo-value">{bpm}</span>;
+  return (
+    <span className="tempo-value" data-map={typeof clock !== 'number' && clock.length > 1}>
+      {bpm}
+    </span>
+  );
 }
 
 export function AudioTimebase({ track }: { track: Track }) {
@@ -218,6 +222,7 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
         key={i}
         className="tempo-handle"
         data-index={i}
+        data-endpoint={!i ? 'start' : point.time * view.scale >= view.extent * view.scale - 0.5 ? 'end' : undefined}
         aria-label={'Tempo point ' + (i + 1) + ' · ' + point.bpm + ' BPM at ' + timecode(point.time, true)}
         aria-pressed={i === index}
         title={point.bpm + ' BPM · ' + timecode(point.time, true)}
@@ -271,7 +276,10 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
     e.preventDefault();
     const hit = (e.target as Element).closest<HTMLElement>('[data-index]');
     const pt = pointer(e);
-    if (pencil) pt.shape = 'ramp';
+    if (pencil) {
+      pt.shape = 'ramp';
+      if (hit?.dataset.endpoint === 'start') pt.time = 0;
+    }
     let i = !pencil && hit ? +hit.dataset.index : points.findIndex((p) => Math.abs(p.time - pt.time) < gap - 1e-9);
     const add = i === -1;
     if (add && points.length >= tempoLimit) return warn(new Error('Remove a tempo point to add more.'));
@@ -342,7 +350,9 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
       <div className="track-head tempo-head">
         <div>
           <Gauge size={17} />
-          <strong>Tempo</strong>
+          <strong>
+            Tempo <small>BPM</small>
+          </strong>
           <button aria-label="Hide tempo track" title="Hide tempo track" onClick={() => toggleTempo(false)}>
             <EyeOff size={16} />
           </button>
@@ -373,12 +383,12 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
             <Trash2 size={15} />
           </button>
           <button
-            title="Switch BPM scale"
+            title={full ? 'Fit the tempo curve' : 'Show the full 20–400 BPM range'}
             aria-label="Full tempo scale"
             aria-pressed={full}
             onClick={() => expand(!full)}
           >
-            {full ? 'Fit' : 'All'}
+            {full ? 'Fit' : 'Full'}
           </button>
         </div>
         <div>

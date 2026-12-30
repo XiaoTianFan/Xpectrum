@@ -204,6 +204,18 @@ Run `npm run bench:console:rides` with Node 24. The test makes 960 fader changes
 
 `scripts/console-rides.test.mjs` exercises mouse and simultaneous touch gestures, channel modes, shared undo, device windows and the live lane. `scripts/console-mixdown.test.mjs` checks samples in an exported WAV and a printed master when rendering directly from a pass. Clock, ring overflow, thinning error, loop, seek and archive tests are in the Console unit suite.
 
+## Touch scrolling and variable tempo
+
+The Console paints fixed canvas tiles in track or clip coordinates. Scrolling reveals those pixels directly. Crossing a 384 px boundary moves a larger virtual window that includes a margin on either side. The pointer and playhead still read the actual scroll position. A waveform that is already visible keeps the same canvas and source samples while the next tile is being painted.
+
+The touch test plays a six-minute fixture with a long recording, short cuts, MIDI and gain automation. It pans forward with touch events and back in smaller steps. In one Linux Chromium run, the forward movement covered 1,180 CSS pixels. The backing canvases moved **0 px relative to their clips**. All 35 observations contained the expected MIDI notes and waveform coverage. The greatest difference between a gain point and its calculated position was 0.016 px. This tests geometry while the transport runs. It does not measure device frame rate.
+
+The tempo test plays eight attacks through a ramp from 60 to 180 BPM, a hold and a step down to 90. It calculates the expected attack times independently from the integrated tempo, then finds the first crossing of 25% of the local peak in the rendered WAV. In a 48 kHz browser render the greatest absolute offsets were 0.05 ms in Rhythm, 0.06 ms in Tape and 1.19 ms in Music. The synthesizer's attack envelope reached this threshold about 1.69 ms after a note began, with less than one sample of variation. The test also checks that fixed audio keeps its original times.
+
+An edit to a step preserves earlier prepared warps. Moving a ramp endpoint can change audio as far back as the preceding point. A shifted clip can reuse its prepared audio when the full interval has the same initial BPM and slope. Manual pins are factored back into the source timing before another tempo edit.
+
+Run these checks against a production build with `node --test --test-concurrency=1 scripts/console-scroll.test.mjs scripts/console-tempo.test.mjs`.
+
 ## Reproduce
 
 Use the same machine, browser and power settings for both builds. Install dependencies with `npm ci` and run `npm run build` in each checkout. Set `XPECTRUM_CHROMIUM` if the local Chromium executable is outside the standard locations. From the revised checkout run the following commands with `BASE` pointing to the built previous checkout.

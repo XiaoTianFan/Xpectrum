@@ -57,6 +57,16 @@ test('fast touch pans keep waveform tiles, MIDI and automation on their world co
       document.querySelector('.midi-clip canvas')?.width > 0 &&
       document.querySelectorAll('.automation-plot [data-point]').length > 1,
   );
+  // Pan away from the playhead while the real AudioWorklet is mixing.
+  // Disable automatic page turns here so returning to the cursor cannot
+  // mask a missed frame. The production default stays on.
+  await page.getByRole('button', { name: 'Follow playhead', exact: true }).tap();
+  await page.getByRole('button', { name: 'Play', exact: true }).tap();
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor();
+  await page.evaluate(() => xpectrum.ready);
+  const playback = () => page.evaluate(async () => (await xpectrum.call('console_state', {})).transport);
+  const started = await playback();
+  assert.equal(started.phase, 'playing');
   // A touch pan changes the scroller between two paints. Sample immediately
   // after layout, not only after the final deferred waveform jobs complete.
   const cdp = await page.context().newCDPSession(page);
@@ -145,7 +155,11 @@ test('fast touch pans keep waveform tiles, MIDI and automation on their world co
     await touch('touchEnd');
   }
   const result = await page.evaluate(() => window.reverseScroll());
-  t.diagnostic(JSON.stringify(result));
+  const ended = await playback();
+  t.diagnostic(JSON.stringify({ ...result, elapsed: ended.seconds - started.seconds }));
+  assert.equal(ended.phase, 'playing');
+  assert.ok(ended.seconds > started.seconds + 0.1);
+  await page.getByRole('button', { name: 'Pause', exact: true }).tap();
   assert.ok(result.left > 700, JSON.stringify(result));
   assert.ok(
     result.wave < 0.1 && result.midiFrames === result.frames && result.drift < 0.1 && result.worst < 1.55,
