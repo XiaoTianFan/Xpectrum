@@ -266,18 +266,8 @@ rows = [
 ]
 # A lightweight listening copy. Derive every marker, variation and pair
 # of display levels from this print. No analysis or session on the listener.
-captions = [
-    'A hand taps a glass to see how much water is left. Someone taps back.',
-    'The piano leaves a phrase open. A bass clarinet answers in the cello’s place.',
-    'One hand counts to thirteen, the other to five. A breath steals a beat.',
-    'Lights in a drawing fall as drops. Each rings on the far side of the room.',
-    'One breath keeps arriving too soon. At 9:42 a single gasp fills the room.',
-    'The clock slows as the tune travels between players twice, then three times as fast.',
-    'A glass breaks in place of the fifth chord. The rain learns the rhythm of the pieces.',
-    'The piano remembers the fracture. Cello and clarinet trade places and meet on D.',
-]
 cues = [
-    dict(name=m['name'], start=starts[i], note=captions[i], variation=rows[i][0], at=round(studies[i], 3))
+    dict(name=m['name'], start=starts[i], variation=rows[i][0], at=round(studies[i], 3))
     for i, m in enumerate(clock)
 ]
 readings = next(s['data'] for s in strips if s['name'] == 'Master')

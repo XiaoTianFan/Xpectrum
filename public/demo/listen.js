@@ -39,7 +39,6 @@ const movements = cues.map((cue, index) => {
   main.querySelector('.roman').textContent = roman;
   main.querySelector('.name').textContent = name;
   main.querySelector('.stamp').textContent = clock(cue.start);
-  detail.querySelector('p').textContent = cue.note;
   variation.querySelector('.stamp').textContent = clock(Math.round(cue.at));
   variation.querySelector('.name').textContent = cue.variation;
 

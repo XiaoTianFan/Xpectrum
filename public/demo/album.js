@@ -3,56 +3,48 @@ export const cues = [
   {
     "name": "I · Mouth of glass",
     "start": 0,
-    "note": "A hand taps a glass to see how much water is left. Someone taps back.",
     "variation": "Filling the glass",
     "at": 48.01
   },
   {
     "name": "II · A room for two",
     "start": 92,
-    "note": "The piano leaves a phrase open. A bass clarinet answers in the cello’s place.",
     "variation": "A third voice",
     "at": 140.108
   },
   {
     "name": "III · Paper engine",
     "start": 260,
-    "note": "One hand counts to thirteen, the other to five. A breath steals a beat.",
     "variation": "Table for two",
     "at": 276.0
   },
   {
     "name": "IV · Afterimage",
     "start": 356,
-    "note": "Lights in a drawing fall as drops. Each rings on the far side of the room.",
     "variation": "Twenty-one lights",
     "at": 387.57
   },
   {
     "name": "V · One lung",
     "start": 460,
-    "note": "One breath keeps arriving too soon. At 9:42 a single gasp fills the room.",
     "variation": "Behind the pane",
     "at": 510.31
   },
   {
     "name": "VI · Relay",
     "start": 628,
-    "note": "The clock slows as the tune travels between players twice, then three times as fast.",
     "variation": "A line in pieces",
     "at": 675.976
   },
   {
     "name": "VII · Cloudburst",
     "start": 724,
-    "note": "A glass breaks in place of the fifth chord. The rain learns the rhythm of the pieces.",
     "variation": "Inside the break",
     "at": 747.971
   },
   {
     "name": "VIII · Open window",
     "start": 844,
-    "note": "The piano remembers the fracture. Cello and clarinet trade places and meet on D.",
     "variation": "Meeting on D",
     "at": 883.73
   }

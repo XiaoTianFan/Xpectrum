@@ -30,8 +30,7 @@
 }
 body,
 h1,
-ol,
-p {
+ol {
   margin: 0;
   padding: 0;
 }
@@ -320,20 +319,12 @@ li:first-child {
 .detail {
   padding: 0 0.15rem 0.68rem var(--indent);
 }
-.detail p {
-  font-size: 1.07rem;
-  max-width: 25em;
-  font-weight: 540;
-  letter-spacing: 0.002em;
-  text-wrap: pretty;
-}
 .variation {
   color: var(--teal);
   font-size: 1.13rem;
   font-weight: 730;
   letter-spacing: -0.015em;
   gap: 0.86rem;
-  margin-top: 0.25rem;
   min-height: 44px;
 }
 .variation svg {
@@ -387,9 +378,6 @@ li:first-child {
   }
   .start .stamp {
     font-size: 1.05rem;
-  }
-  .detail p {
-    font-size: 1.02rem;
   }
   h1 img {
     position: sticky;
@@ -463,12 +451,8 @@ li:first-child {
   .detail {
     padding-bottom: 0.43rem;
   }
-  .detail p {
-    font-size: 1.08rem;
-  }
   .variation {
     gap: 0.67rem;
-    margin-top: 0.1rem;
   }
   li {
     scroll-margin-top: 7.6rem;

@@ -18,6 +18,8 @@ test('listen at a shared variation without starting Studio, then follow the musi
   await button(page, 'Play').waitFor();
   assert.equal(await studio.getAttribute('href'), '/studio/#demo/7/variation');
   assert.equal(await page.getByRole('slider').inputValue(), '747');
+  assert.equal(await page.locator('a[href$=".pdf"], #movements p').count(), 0);
+  assert.ok(await button(page, 'Play Inside the break').isVisible());
   assert.equal(await page.locator('li .start[aria-current]').count(), 1);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
   assert.ok(!requests.some((r) => r.endsWith('.mp3')));
