@@ -142,20 +142,13 @@
 }
 .tempo-handle > span {
   position: absolute;
-  bottom: 20px;
-  left: 14px;
+  transform: translate(-50%, -50%);
   color: #11337b;
+  border-radius: 3px;
+  background: #f5f7fbe8;
   font: 650 11px/1.4 var(--font-epilogue);
   font-variant-numeric: tabular-nums;
   pointer-events: none;
-}
-.tempo-handle > span.below {
-  top: 20px;
-  bottom: auto;
-}
-.tempo-handle > span[data-end='true'] {
-  left: auto;
-  right: 14px;
 }
 .tempo-handle[aria-pressed='true'] > span {
   padding: 1px 5px;

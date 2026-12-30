@@ -177,6 +177,45 @@ function strokePoint(d: Drag, point: TempoPoint, pixelsPerSecond: number, final 
   d.index = d.draft.indexOf(point);
 }
 
+type Handle = { i: number; px: number; py: number };
+
+// Keep close neighbours on steep parts of a stroke. Only suppress a
+// marker if its circle would physically overlap an already drawn one.
+function overlaps(drawn: Handle[], px: number, py: number) {
+  for (let i = drawn.length - 1; i >= 0 && px - drawn[i].px < 10; i--) {
+    if ((px - drawn[i].px) ** 2 + (py - drawn[i].py) ** 2 < 100) return true;
+  }
+  return false;
+}
+
+// Centre the value on the point, above a crest or below a trough. Scan
+// just the nearby dots. This takes no layout reads while drawing.
+function labelPosition(handles: Handle[], k: number, selected: boolean, digits: number, view: Viewport) {
+  const { px, py, i } = handles[k];
+  const half = digits * 4 + (selected ? 6 : 2);
+  const edge = view.extent * view.scale;
+  const trueX = px + view.offset;
+  const cx = clamp(trueX, half + 2, edge - half - 2) - view.offset;
+  const anchor = !i ? 0 : trueX >= edge - 0.5 ? 26 : 13;
+  let above = py - 18,
+    below = py + 18;
+  for (const dir of [-1, 1]) {
+    for (let n = k + dir; handles[n] && (handles[n].px - cx) * dir <= half + 7; n += dir) {
+      above = Math.min(above, handles[n].py - 17);
+      below = Math.max(below, handles[n].py + 17);
+    }
+  }
+  const up = above >= 10 && (below > tempoHeight - 11 || py - above <= below - py);
+  const cy = up ? above : below;
+  // When the trace is too steep, keep the active readout and let the
+  // remaining points speak for themselves until the user zooms in.
+  if (!selected && (Math.abs(py - cy) > 29 || cy > tempoHeight - 11)) return;
+  return {
+    left: anchor + cx - px,
+    top: 13 + (Math.abs(py - cy) <= 33 && cy <= tempoHeight - 11 ? cy - py : py >= 29 ? -18 : 18),
+  };
+}
+
 export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport }) {
   const points = useConsole((s) => s.project.tempo);
   const [preview, setPreview] = useState<TempoPoint[]>();
@@ -199,9 +238,7 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
   const left = view.offset / view.scale,
     right = (view.offset + view.visible) / view.scale;
   const path = ['M 0 ' + y(bpmAt(active, left))];
-  const dots = [];
-  let lastLabel = -100,
-    lastHandle = -100;
+  const handles: Handle[] = [];
   for (let i = 0; i < active.length; i++) {
     const point = active[i];
     const px = x(point.time),
@@ -212,11 +249,16 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
       if (active[i - 1]?.shape === 'step') path.push('H ' + px);
       path.push('L ' + px + ' ' + py);
     }
-    if (px - lastHandle < 9 && i !== index) continue;
-    const label = px - lastLabel > 72 && (i === index || Math.abs(x(selected.time) - px) > 60);
-    if (label || i === index) lastLabel = px;
-    lastHandle = px;
-    dots.push(
+    if (i === index || !overlaps(handles, px, py)) handles.push({ i, px, py });
+  }
+  let lastLabel = -100;
+  const dots = handles.map(({ i, px, py }, k) => {
+    const point = active[i];
+    const value = String(+point.bpm.toFixed(1));
+    const show = i === index || (px - lastLabel > 62 && Math.abs(x(selected.time) - px) > 62);
+    const label = show && labelPosition(handles, k, i === index, value.length, view);
+    if (label) lastLabel = px;
+    return (
       <button
         type="button"
         key={i}
@@ -243,14 +285,10 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
           }
         }}
       >
-        {(label || i === index) && (
-          <span className={py < 27 ? 'below' : ''} data-end={point.time > view.extent - 50 / view.scale}>
-            {+point.bpm.toFixed(1)}
-          </span>
-        )}
-      </button>,
+        {label && <span style={label}>{value}</span>}
+      </button>
     );
-  }
+  });
   path.push('L ' + view.visible + ' ' + y(bpmAt(active, right)));
   const min = index === 0 ? 0 : points[index - 1]?.time + gap;
   const max = Math.min(maxTime, (points[index + 1]?.time ?? maxTime + gap) - gap);
@@ -281,6 +319,24 @@ export const TempoTrack = memo(function TempoTrack({ view }: { view: Viewport })
       if (hit?.dataset.endpoint === 'start') pt.time = 0;
     }
     let i = !pencil && hit ? +hit.dataset.index : points.findIndex((p) => Math.abs(p.time - pt.time) < gap - 1e-9);
+    if (hit && !pencil) {
+      // The hit areas are larger than their markers. Prefer the closest
+      // circle in overlapping targets, irrespective of paint order.
+      const rect = e.currentTarget.getBoundingClientRect();
+      const px = e.clientX - rect.left,
+        py = e.clientY - rect.top;
+      let best = Infinity;
+      for (const h of handles) {
+        const dx = h.px - px,
+          dy = h.py - py;
+        if ((Math.abs(dx) > 13 || Math.abs(dy) > 13) && h.i !== +hit.dataset.index) continue;
+        const distance = dx * dx + dy * dy;
+        if (distance < best) {
+          best = distance;
+          i = h.i;
+        }
+      }
+    }
     const add = i === -1;
     if (add && points.length >= tempoLimit) return warn(new Error('Remove a tempo point to add more.'));
     const draft = points.slice();

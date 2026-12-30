@@ -20,10 +20,25 @@ test('phone tempo track supports precise edits, a slow touch stroke, undo and hi
   await lane.waitFor();
   const box = await lane.locator('.tempo-viewport').boundingBox();
   assert.ok(box.width > 140);
-  await page.touchscreen.tap(box.x + box.width * 0.36, box.y + 40);
+  const bpm = page.getByLabel('Tempo point BPM');
+  const first = box.x + box.width * 0.36;
+  await page.touchscreen.tap(first, box.y + 40);
+  const value = await bpm.inputValue();
+  // These points are closer in time than a single marker's width but
+  // clearly separated vertically. Keep both visible and selectable.
+  await page.touchscreen.tap(first + 6, box.y + 100);
+  assert.equal(await dots.count(), 3);
+  await bpm.fill(String(+value - 11));
+  await bpm.press('Enter');
+  // The touch targets now overlap. The far marker is selected and on
+  // top, but the original point should still be reachable by tapping it.
+  await page.touchscreen.tap(first, box.y + 40);
+  assert.equal(await bpm.inputValue(), value);
+  await page.keyboard.press('Control+z');
+  await page.keyboard.press('Control+z');
+  assert.equal(await dots.count(), 2);
   await page.touchscreen.tap(box.x + box.width * 0.81, box.y + 95);
   assert.equal(await dots.count(), 3);
-  const bpm = page.getByLabel('Tempo point BPM');
   await bpm.fill('77.5');
   await bpm.press('Enter');
   assert.equal(await bpm.inputValue(), '77.5');
@@ -42,6 +57,16 @@ test('phone tempo track supports precise edits, a slow touch stroke, undo and hi
   const path = lane.locator('.tempo-surface svg path').last();
   const trajectory = await path.getAttribute('d');
   assert.ok(count > 8, 'A continuous stroke should keep both bends');
+  const obscured = await dots.evaluateAll((nodes) => {
+    const labels = nodes.flatMap((n) => [...n.querySelectorAll('span')].map((s) => s.getBoundingClientRect()));
+    return nodes.some((n) => {
+      const r = n.getBoundingClientRect();
+      const x = r.left + r.width / 2,
+        y = r.top + r.height / 2;
+      return labels.some((l) => l.left < x + 4 && l.right > x - 4 && l.top < y + 4 && l.bottom > y - 4);
+    });
+  });
+  assert.equal(obscured, false, 'BPM labels must leave the tempo markers visible');
   await page.keyboard.press('Control+z');
   assert.equal(await dots.count(), 3);
   await page.keyboard.press('Control+Shift+z');
