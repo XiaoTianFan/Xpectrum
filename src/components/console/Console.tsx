@@ -84,9 +84,9 @@ export default function Console() {
   );
   useLayoutEffect(() => {
     if (!reveal) return;
-    const rows = ref.current?.querySelectorAll<HTMLElement>('[data-strip-id],[data-track-id]');
+    const rows = ref.current?.querySelectorAll<HTMLElement>('[data-strip-id],[data-track-id],[data-folder-id]');
     rows?.forEach((el) => {
-      if (el.dataset.stripId === reveal || el.dataset.trackId === reveal)
+      if (el.dataset.stripId === reveal || el.dataset.trackId === reveal || el.dataset.folderId === reveal)
         el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     });
     adjust({ reveal: undefined });

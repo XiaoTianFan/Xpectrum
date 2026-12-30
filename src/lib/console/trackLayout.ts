@@ -31,19 +31,7 @@ export function displayedLanes(project: Project) {
   const byId = new Map(lanes.map((row) => ['kind' in row ? row.id : row.source, row]));
   return project.trackOrder.map((id) => byId.get(id)).filter(Boolean);
 }
-export function moveLane(project: Project, id: LaneKey, near: LaneKey, after: boolean): Project {
-  if (id === near) return project;
-  const order: LaneKey[] =
-    project.trackOrder?.slice() ?? displayedLanes(project).map((row) => ('kind' in row ? row.id : row.source));
-  const from = order.indexOf(id),
-    to = order.indexOf(near);
-  if (from < 0 || to < 0) return project;
-  const dst = to + Number(after) - Number(from < to);
-  if (dst === from) return project;
-  order.splice(dst, 0, ...order.splice(from, 1));
-  return { ...project, trackOrder: order };
-}
-
+export { reorderLane as moveLane } from './folderOrder';
 export const maxRowHeight = 400;
 export function rowPixels(base: number, ratio: number | undefined, min: number) {
   return Math.max(min, Math.min(maxRowHeight, Math.round(base * (ratio ?? 1))));

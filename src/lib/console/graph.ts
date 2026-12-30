@@ -22,27 +22,8 @@ import { patternEnd, performedInstrument } from './midiDevices';
 import { samplerDurationChanged } from './samplerDuration';
 import { instrumentEnd, type MidiNote, type InstrumentState } from './instrument';
 
-const destinations = (t: Track) => [t.output, ...t.sends.map((s) => s.to)].filter(Boolean);
-
-// Keep feedback impossible even through a muted send or an inactive print.
-// Routing menus and the project reader enforce the same graph invariant.
-export function canRoute(tracks: Track[], from: string, to: string) {
-  if (!to || from === MASTER || from === to) return false;
-  const target = tracks.find((t) => t.id === to);
-  if (!target || target.kind === 'audio' || target.kind === 'instrument') return false;
-  const pending = [to],
-    seen = new Set<string>();
-  while (pending.length) {
-    const id = pending.pop();
-    if (id === from) return false;
-    if (seen.has(id)) continue;
-    seen.add(id);
-    const t = tracks.find((t) => t.id === id);
-    if (t) pending.push(...destinations(t));
-  }
-  return true;
-}
-
+import { destinations } from './model';
+export { canRoute } from './model';
 export function ordered(tracks: Track[]) {
   const tracksById = new Map(tracks.map((t) => [t.id, t])),
     pending = new Set<string>(),

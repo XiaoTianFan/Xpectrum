@@ -1,0 +1,212 @@
+.track-dialog.studio-dialog .track-kinds {
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.track-dialog .track-kinds button {
+  grid-column: span 3;
+  min-height: 66px;
+}
+.track-dialog .track-kinds button:nth-child(n + 5) {
+  grid-column: span 4;
+}
+.folder-fields {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.folder-lede {
+  color: #565550;
+  font-size: 13px;
+  line-height: 1.4;
+}
+.folder-list-title {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+}
+.folder-list-title button {
+  color: var(--color-brand-blue);
+  font-weight: 650;
+  min-height: 28px;
+}
+.folder-list {
+  max-height: min(28dvh, 240px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--desk-line);
+  border-radius: 6px;
+  background: #fff;
+}
+.studio-dialog .folder-list label,
+.studio-dialog .folder-remove {
+  display: flex;
+  gap: 9px;
+  align-items: center;
+  padding: 7px 9px;
+  min-height: 38px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 13px;
+}
+.folder-list label + label {
+  border-top: 1px solid #ebe9e3;
+}
+.studio-dialog .folder-list input,
+.studio-dialog .folder-remove input {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  accent-color: var(--color-brand-blue);
+}
+.folder-list label:has(input:checked) {
+  background: #edf2fe;
+}
+.folder-list span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.folder-list i {
+  height: 11px;
+  width: 6px;
+  border-radius: 2px;
+}
+.folder-list small {
+  text-transform: capitalize;
+  font-weight: 500;
+  color: #67655e;
+}
+.folder-dialog.studio-dialog {
+  width: min(446px, calc(100vw - 24px));
+}
+.folder-dialog [role='alert'] {
+  color: #a5291e;
+  font-size: 13px;
+}
+.folder-dialog .track-colors button[aria-pressed='true'] {
+  outline: 2px solid #171719;
+  outline-offset: 2px;
+}
+.folder-row {
+  background: color-mix(in srgb, var(--group) 6%, transparent);
+}
+.arrange-row .track-head.folder-head {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  padding: 0 4px;
+  background: color-mix(in srgb, var(--group) 8%, #fbfaf7);
+  border-left: 4px solid var(--group);
+}
+.track-head.folder-head::before {
+  display: none;
+}
+.track-head.folder-head button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 36px;
+  flex: none;
+  width: 23px;
+  border-radius: 4px;
+}
+.folder-head button svg {
+  flex: none;
+  color: var(--group);
+}
+.track-head.folder-head .folder-name {
+  flex: 1;
+  min-width: 0;
+  gap: 5px;
+  font-size: 13px;
+  font-weight: 730;
+  touch-action: none;
+  cursor: grab;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.folder-head button:hover {
+  background: #ffffffa8;
+}
+.folder-name span {
+  flex: 1;
+  text-align: left;
+  min-width: 0;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.folder-name small {
+  font: 650 11px var(--font-epilogue);
+  color: var(--group);
+  padding-right: 2px;
+}
+.folder-summary {
+  position: relative;
+  overflow: clip;
+  min-width: 0;
+}
+.folder-summary > svg {
+  pointer-events: none;
+  position: absolute;
+  top: 0;
+  max-width: none;
+}
+.folder-summary button {
+  display: grid;
+  place-items: center;
+  min-width: 26px;
+  height: 26px;
+  border: 1px solid #cbcaca;
+  border-radius: 4px;
+  background: #fff;
+  color: #222;
+  font-weight: 650;
+  font-size: 12px;
+}
+.folder-mix,
+.folder-empty {
+  display: flex;
+  position: sticky;
+  left: calc(var(--rail) + 7px);
+  margin: 9px 7px;
+  gap: 3px;
+  width: fit-content;
+}
+.folder-summary .folder-empty {
+  padding: 0 10px;
+  color: var(--group);
+}
+.folder-mix button[aria-pressed='true']:first-child {
+  background: #ffbeaf;
+}
+.folder-mix button[aria-pressed='true']:nth-child(2) {
+  background: #ffdb77;
+}
+.arrange-row[data-grouped='true'] > .track-head {
+  box-shadow: inset 3px 0 var(--group);
+}
+.arrange-row[data-grouped='true'] > .track-head::before {
+  left: 6px;
+}
+@media (max-width: 550px) {
+  .track-dialog.studio-dialog .track-kinds {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 6px;
+  }
+  .track-dialog .track-kinds button,
+  .track-dialog .track-kinds button:nth-child(n + 5) {
+    grid-column: span 1;
+    min-height: 42px;
+    font-size: 13px;
+  }
+  .track-dialog.studio-dialog .track-kinds button:last-child {
+    grid-column: span 2;
+  }
+  .track-dialog.studio-dialog form {
+    gap: 11px;
+  }
+}

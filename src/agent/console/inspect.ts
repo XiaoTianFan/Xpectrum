@@ -15,7 +15,8 @@ import { check, type Job } from '../jobs';
 import { liveCatalog, resolveKey } from './parameters';
 import { readingAt, parameterLabel } from '../../lib/console/automation';
 import { desk } from '../../components/console/desk';
-import { displayedTracks, displayedLanes } from '../../lib/console/trackLayout';
+import { laneOrder, parentOf } from '../../lib/console/folderOrder';
+import { displayedTracks } from '../../lib/console/trackLayout';
 import { editedSource, printFor, stripFor, clipLength } from '../../lib/console/model';
 import { insertIds, insertNames, resolveInsert } from '../../lib/console/rack';
 import { performedNotes, starterNames, grids } from '../../lib/console/midiDevices';
@@ -238,6 +239,7 @@ export function state(a: Args<'console_state'>) {
       index: i + 1,
       heightScale: p.trackSizes?.[t.id] ?? 1,
       followTempo: t.followTempo,
+      folder: parentOf(p, t.id)?.id,
       kind: t.kind,
       name: t.name,
       color: t.color,
@@ -311,7 +313,8 @@ export function state(a: Args<'console_state'>) {
     offset: a.offset,
     aliases: Object.fromEntries(c.aliases),
     timeline: {
-      order: displayedLanes(p).map((row) => ('kind' in row ? row.id : row.source)),
+      order: laneOrder(p),
+      folders: p.folders,
       bpm: p.bpm,
       tempo: p.tempo,
       tempoVisible: !!p.tempo && !p.tempoHidden,

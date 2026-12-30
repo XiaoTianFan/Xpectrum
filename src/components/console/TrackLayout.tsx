@@ -1,6 +1,7 @@
 import { useRef, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { clamp } from '../../lib/console/model';
-import { commit } from '../../lib/console/session';
+import { commit, session } from '../../lib/console/session';
+import { contents } from '../../lib/console/folderOrder';
 import { maxRowHeight, moveLane, resizeLane, type LaneKey } from '../../lib/console/trackLayout';
 import { drag } from './Controls';
 import { adjust, useDesk } from './desk';
@@ -94,12 +95,14 @@ export function RowEdge({ id, name, size, min, base }: SizeProps) {
 
 type Surface = 'tracks' | 'mixer' | 'video';
 const idOf = (node: HTMLElement): LaneKey =>
-  node.dataset.trackId ?? node.dataset.stripId ?? Number(node.dataset.videoLane);
+  node.dataset.trackId ?? node.dataset.folderId ?? node.dataset.stripId ?? Number(node.dataset.videoLane);
 const horizontal = (s: Surface) => s === 'mixer';
 function lanes(owner: Element, surface: Surface) {
   const root = owner.closest<HTMLElement>(horizontal(surface) ? '.mixer-scroll' : '.arrange-scroll');
   const rows = Array.from(
-    root.querySelectorAll<HTMLElement>(horizontal(surface) ? '[data-strip-id]' : '[data-video-lane],[data-track-id]'),
+    root.querySelectorAll<HTMLElement>(
+      horizontal(surface) ? '[data-strip-id]' : '[data-video-lane],[data-track-id],[data-folder-id]',
+    ),
   );
   return { root, rows };
 }
@@ -112,7 +115,9 @@ export function orderKey(e: KeyboardEvent, id: LaneKey, surface: Surface) {
   e.stopPropagation();
   const { rows } = lanes(e.currentTarget, surface);
   const start = rows.findIndex((el) => idOf(el) === id);
-  const dest = rows[start + (direction ? 1 : -1)];
+  const group = session().project.folders?.find((f) => f.id === id);
+  const skip = direction && group && !group.collapsed ? contents(group).length : 0;
+  const dest = rows[start + (direction ? 1 + skip : -1)];
   if (!dest) return;
   const row = rows[start];
   commit('Reorder tracks', (p) => moveLane(p, id, idOf(dest), !!direction));

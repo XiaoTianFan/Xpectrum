@@ -9,6 +9,7 @@ import { seek, stopConsole, transport } from '../../lib/console/transport';
 import { adjustVideo, enableVideo, type VideoLane, type VideoEdge } from '../../lib/console/video';
 import { drawFilmstrip, pictureRatio } from '../../lib/console/filmstrip';
 import { drag } from './Controls';
+import { scrollBucket } from '../../lib/console/paintWindow';
 import { editBlocked, toTime, type Viewport } from './timelineGestures';
 import './videoLanes.css';
 
@@ -143,8 +144,8 @@ export function VideoRow({
   const width = lane.length * view.scale;
   const tiles = Math.max(1, Math.round(width / clamp((rowHeight - 10) * ratio, Math.max(24, view.visible / 64), 480)));
   const step = width / tiles;
-  const first = Math.max(0, Math.floor((view.offset - x) / step) - 1);
-  const last = Math.min(tiles, Math.ceil((view.offset + view.visible - x) / step) + 1);
+  const first = Math.max(0, Math.floor((view.offset - x - scrollBucket) / step) - 1);
+  const last = Math.min(tiles, Math.ceil((view.offset + view.visible - x + scrollBucket * 2) / step) + 1);
   const active = lane.enabled && !!media.video;
   const label = media.video ? (active ? 'Hide video' : 'Show video') : 'Relink video';
   const title = label + ' · ' + media.name;

@@ -1,10 +1,13 @@
+import { FolderTrack, folderHeight } from './FolderTrack';
+import { arrangementRows } from '../../lib/console/folders';
+import { parentOf } from '../../lib/console/folderOrder';
 import { TempoTrack, tempoHeight } from './TempoTrack';
 import { beatLines } from '../../lib/console/tempo';
 import { ride, useRide, useMonitor } from './liveControls';
 import { AutomationModeControl } from './AutomationModeControl';
 import { monitorTrack } from '../../lib/console/automationRecorder';
 import { RowEdge, orderKey, orderPointer } from './TrackLayout';
-import { displayedLanes, rowPixels } from '../../lib/console/trackLayout';
+import { displayedTracks, rowPixels } from '../../lib/console/trackLayout';
 import { StretchLane, StretchToolbar } from './StretchLane';
 import {
   memo,
@@ -16,7 +19,17 @@ import {
   type CSSProperties,
   type PointerEvent,
 } from 'react';
-import { ChevronDown, ChevronRight, Ellipsis, FolderOpen, ListMusic, Maximize2, MousePointer2, SlidersVertical, X } from 'lucide-react';
+import {
+  ChevronDown,
+  ChevronRight,
+  Ellipsis,
+  FolderOpen,
+  ListMusic,
+  Maximize2,
+  MousePointer2,
+  SlidersVertical,
+  X,
+} from 'lucide-react';
 import {
   clipLength,
   clamp,
@@ -74,9 +87,24 @@ function tickSpacing(scale: number, grid: string, bpm: number, beats: number) {
   return seconds.find((d) => d * scale >= (d < 1 ? 72 : 46)) ?? 86400;
 }
 
-const TimeRuler = memo(function TimeRuler({ view, step, bars }: { view: Viewport; step: number; bars?: ReturnType<typeof beatLines> }) {
+const TimeRuler = memo(function TimeRuler({
+  view,
+  step,
+  bars,
+}: {
+  view: Viewport;
+  step: number;
+  bars?: ReturnType<typeof beatLines>;
+}) {
   const p = useConsole(
-    useShallow(({ project: { bpm, beats, tempo, snap, range, markers } }) => ({ bpm, beats, tempo, snap, range, markers })),
+    useShallow(({ project: { bpm, beats, tempo, snap, range, markers } }) => ({
+      bpm,
+      beats,
+      tempo,
+      snap,
+      range,
+      markers,
+    })),
   );
   const grid = useDesk((s) => s.grid);
   const range = p.range;
@@ -142,7 +170,7 @@ const TimeRuler = memo(function TimeRuler({ view, step, bars }: { view: Viewport
       aria-label="Timeline ruler"
       title="Click to seek · Drag a range to loop or punch in · Shift bypasses snap"
     >
-      {bars?.map(({beat,time})=><i key={beat} className="tempo-grid" style={{left:time*view.scale}}/>)}
+      {bars?.map(({ beat, time }) => <i key={beat} className="tempo-grid" style={{ left: time * view.scale }} />)}
       {ticks}
       <i className="head-pointer" ref={pointer} />
       {range && (
@@ -185,7 +213,9 @@ const TimeRuler = memo(function TimeRuler({ view, step, bars }: { view: Viewport
                     'Move marker',
                     (s) => ({
                       ...s,
-                      markers: s.markers.map((a) => (a.id === m.id ? { ...a, time } : a)).sort((a, b) => a.time - b.time),
+                      markers: s.markers
+                        .map((a) => (a.id === m.id ? { ...a, time } : a))
+                        .sort((a, b) => a.time - b.time),
                     }),
                     gesture,
                   );
@@ -361,7 +391,14 @@ const ClipBlock = memo(function ClipBlock({
         (selected ? ' selected' : '') +
         (clip.muted ? ' muted' : '')
       }
-      style={{ left: x, width: Math.max(width, overview === 'compact' ? 1 : 4), '--clip-color': color, ...vertical } as CSSProperties}
+      style={
+        {
+          left: x,
+          width: Math.max(width, overview === 'compact' ? 1 : 4),
+          '--clip-color': color,
+          ...vertical,
+        } as CSSProperties
+      }
       role="button"
       tabIndex={0}
       aria-label={'Clip ' + source.name}
@@ -482,8 +519,9 @@ const LaneClips = memo(function LaneClips({
   }
   if (cuts.length) {
     for (const { left, width } of tiles.reverse()) {
-      const intersecting = cuts.filter(({ clip, end }) =>
-        clip.start * view.scale < left + width && end * view.scale + 5 > left);
+      const intersecting = cuts.filter(
+        ({ clip, end }) => clip.start * view.scale < left + width && end * view.scale + 5 > left,
+      );
       if (intersecting.length)
         visible.unshift(
           <ClipOverview
@@ -757,6 +795,7 @@ function OpenOnLane({ track }: { track: Track }) {
 // A pointer event in one lane must not rebuild the contents of every
 // other track. Off-screen rows retain a header and their exact geometry.
 type RowProps = {
+  groupColor?: string;
   t: Track;
   i: number;
   rowSize: number;
@@ -778,6 +817,7 @@ type RowProps = {
 };
 const TrackRow = memo(function TrackRow({
   t: saved,
+  groupColor,
   i,
   rowSize,
   rowHeight,
@@ -811,11 +851,12 @@ const TrackRow = memo(function TrackRow({
   return (
     <div
       data-track-id={t.id}
+      data-grouped={!!groupColor}
       data-view={mode}
       data-recording={live}
       data-audio-lane={t.kind === 'audio' ? t.id : undefined}
       className={'arrange-row' + (rowSize < 62 ? ' short-lanes' : '')}
-      style={{ '--strip': t.color, height: rowSize } as CSSProperties}
+      style={{ '--strip': t.color, '--group': groupColor, height: rowSize } as CSSProperties}
     >
       <TrackHeader
         base={rowHeight}
@@ -944,7 +985,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
     project.videos?.reduce((n, v) => Math.max(n, v.start + v.length), 0) ?? 0,
     project.range?.end ?? 0,
     project.markers.at(-1)?.time ?? 0,
-    project.tempo?.at(-1)?.time??0,
+    project.tempo?.at(-1)?.time ?? 0,
     inProgress,
   );
   const scale = holding ?? Math.min((visible / extent) * zoom, Math.max(visible / extent, 6000000 / extent));
@@ -961,22 +1002,27 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
   const onDrag = useCallback((dragging: boolean) => hold(dragging ? scale : null), [scale]);
   const step = tickSpacing(scale, grid, project.bpm, project.beats);
   const showClock = !!project.tempo && !project.tempoHidden;
-  const bars=useMemo(()=>{
-    if(grid!=='bars'||!project.tempo || visible<=1)return;
-    const fastest=Math.max(...project.tempo.map(pt=>pt.bpm));
-    let stride=project.beats;
-    while(stride*scale*60/fastest<52)stride*=2;
-    return beatLines(project.tempo,paint.offset/scale,(paint.offset+paint.visible+90)/scale,stride).filter(b=>b.time<=extent);
-  },[grid,project.tempo,project.beats,visible,paint,scale,extent]);
-  const visibleTracks = displayedLanes(project).filter(
+  const bars = useMemo(() => {
+    if (grid !== 'bars' || !project.tempo || visible <= 1) return;
+    const fastest = Math.max(...project.tempo.map((pt) => pt.bpm));
+    let stride = project.beats;
+    while ((stride * scale * 60) / fastest < 52) stride *= 2;
+    return beatLines(project.tempo, paint.offset / scale, (paint.offset + paint.visible + 90) / scale, stride).filter(
+      (b) => b.time <= extent,
+    );
+  }, [grid, project.tempo, project.beats, visible, paint, scale, extent]);
+  const numbers = new Map(displayedTracks(project).map((t, i) => [t.id, i]));
+  const visibleTracks = arrangementRows(project).filter(
     (t) => !('kind' in t) || t.kind === 'audio' || t.kind === 'instrument' || showOutputs,
   );
   const lanes = visibleTracks.length + (recording?.targets.some((t) => !t.lane) ? 1 : 0);
-  const emptyState = showClock ? undefined : !lanes
-    ? 'empty'
-    : lanes === 1 && visibleTracks[0] && 'kind' in visibleTracks[0] && visibleTracks[0].kind === 'master'
-      ? 'master'
-      : undefined;
+  const emptyState = showClock
+    ? undefined
+    : !lanes
+      ? 'empty'
+      : lanes === 1 && visibleTracks[0] && 'kind' in visibleTracks[0] && visibleTracks[0].kind === 'master'
+        ? 'master'
+        : undefined;
   // Expanded controls change their own lane's minimum, without changing
   // the height or editing mode of every other track in a dense project.
   const contentHeight = height - (width <= 540 ? 39 : 44);
@@ -999,8 +1045,8 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
     if (lane.top < top || lane.height > area.bottom - top) list.scrollTop += lane.top - top;
     else if (lane.bottom > area.bottom) list.scrollTop += lane.bottom - area.bottom;
   }, [recording, height, scroller]);
-  let top = (width <= 540 ? 39 : 44)+(showClock?tempoHeight:0);
-  let stripIndex = 0;
+  let top = (width <= 540 ? 39 : 44) + (showClock ? tempoHeight : 0);
+
   const gridSize = { '--step': bars ? '0px' : step * scale + 'px' } as CSSProperties;
   const vars = {
     '--rail': rail + 'px',
@@ -1089,17 +1135,26 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
             <TimeRuler view={paint} step={step} bars={bars} />
           </div>
           <div className="lane-backdrop" style={gridSize}>
-            {bars?.map(({beat,time})=><i className="tempo-grid" key={beat} style={{left:time*scale}}/>)}
+            {bars?.map(({ beat, time }) => <i className="tempo-grid" key={beat} style={{ left: time * scale }} />)}
           </div>
-          {showClock && <TempoTrack view={paint}/>}
+          {showClock && <TempoTrack view={paint} />}
           {drop && (
             <div className="drop-point" style={{ left: rail + drop.time * scale }}>
-              <span style={{ transform: drop.time * scale - desk().offset > visible * 0.6 ? 'translateX(-100%)' : undefined }}>
+              <span
+                style={{
+                  transform: drop.time * scale - desk().offset > visible * 0.6 ? 'translateX(-100%)' : undefined,
+                }}
+              >
                 {project.tracks.find((t) => t.id === drop.lane)?.name ?? 'New tracks'} · {timecode(drop.time, true)}
               </span>
             </div>
           )}
           {visibleTracks.map((t) => {
+            if ('members' in t) {
+              const show = !windowed || (top + folderHeight >= pageTop - 160 && top <= pageTop + height + 288);
+              top += folderHeight;
+              return <FolderTrack key={t.id} folder={t} view={show ? paint : undefined} />;
+            }
             if (!('kind' in t)) {
               const media = lib.get(t.source);
               if (!media) return null;
@@ -1118,7 +1173,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
                 />
               );
             }
-            const i = stripIndex++;
+            const i = numbers.get(t.id);
             const layer = layers.get(t.id);
             const rows = layer?.ends.length ?? 1;
             const live = recording?.targets.some((v) => v.lane === t.id);
@@ -1134,6 +1189,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
             return (
               <TrackRow
                 key={t.id}
+                groupColor={parentOf(project, t.id)?.color}
                 t={t}
                 i={i}
                 rowSize={rowSize}
@@ -1167,7 +1223,11 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
             <div className="empty-arrangement">
               <ListMusic size={28} />
               <strong>Start a session</strong>
-              <button className="desk-button desk-primary" aria-haspopup="dialog" onClick={(e) => showChooser(e.currentTarget)}>
+              <button
+                className="desk-button desk-primary"
+                aria-haspopup="dialog"
+                onClick={(e) => showChooser(e.currentTarget)}
+              >
                 Open or record <ChevronDown size={16} />
               </button>
             </div>

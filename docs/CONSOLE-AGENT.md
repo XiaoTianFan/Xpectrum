@@ -74,6 +74,26 @@ For a new track or clip, set `alias: 'room'` and refer to it as `@room` in the s
 
 Call `console_presets` for instruments, sample sources, step patterns and generators. Use `device: 'sparks'` to configure Sparks. Its automation keys retain the `midi.melody.` prefix for all three roles. Use `console_notes` for the piano roll and `performed: true` for the actual generated and automated notes. Structural changes like selecting a source or changing the number of steps are edit operations. Only controls returned by `console_parameters` accept automation.
 
+### Tempo changes and folders
+
+Read `console_state.timeline` for the tempo map, its visibility, and folders. A folder ID identifies a visual row. A bus folder also has a separate audio channel ID for mix operations. For example, stage this `console_edit` batch in an empty session.
+
+```json
+{
+  "operations": [
+    {"op":"tempo","points":[{"time":0,"bpm":80,"shape":"ramp"},{"time":12,"bpm":120,"shape":"step"},{"time":20,"bpm":72,"shape":"step"}]},
+    {"op":"add","kind":"instrument","alias":"keys"},
+    {"op":"add","kind":"audio","alias":"kit"},
+    {"op":"audioTempo","track":"@kit","mode":"rhythm","sourceBpm":90},
+    {"op":"folder","action":"create","name":"Band","members":["@keys","@kit"],"summing":true,"alias":"band","busAlias":"sum"},
+    {"op":"channel","track":"@sum","gain":-3},
+    {"op":"folder","action":"edit","folder":"@band","collapsed":true}
+  ]
+}
+```
+
+Times are seconds. Supply the complete map, beginning at zero, with strictly increasing times and 20–400 BPM. A shape controls the interval after its point. Use `visible:false` to hide, or `flatten:true` to remove tempo changes. MIDI follows automatically. Audio modes are `fixed`, `music`, `rhythm` and `tape`. The latter varies pitch. Omitting `summing` creates a display folder. Editing `members` replaces the membership list. Use `action:"ungroup"` to keep all tracks. Specify `removeBus:true` only when you also want to discard the summing channel and restore former destinations.
+
 ## Choose an automation workflow
 
 Read the `automation` object from `console_presets` for timing and limits. For exact timing, use a staged `ride`. For responding to what the listener is doing right now, use a live gesture. Both use the mixer's recording engine and **absolute** control values, including dB on a fader and −100 to 100 for pan. Direct `automation` point edits use **trim offsets** for those two controls.

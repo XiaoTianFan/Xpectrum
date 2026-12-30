@@ -87,6 +87,22 @@ Each newly opened file gets a clip at zero. Drop a file on a lane to place it th
 | Hold still for two seconds on touch, then drag | Select a time region across one or more tracks |
 | **Select region** or Alt-drag in Arrange | Draw the same edit region with a mouse |
 
+### Draw the tempo
+
+Choose **Add tracks → Tempo** or **Tempo and metronome → Show tempo track**. Each session has one tempo lane. Hiding it keeps the changes audible. Tap the line to add a point, drag a point to adjust its time and BPM or use the pencil for a continuous curve. The point at zero sets the initial tempo. **Ramp** moves gradually to the next point. **Step** holds the current value until the next point. Use the BPM menu to reset to the initial tempo. Undo restores the previous map.
+
+Switch the ruler to bars to see the beat spacing. Recorded notes, their expression, generated parts, the piano roll, the click and MIDI export follow this map. Clock times for video, markers and the ruler range stay fixed.
+
+**Track settings → Tempo follow** controls each audio track. Leave speech, picture sound or free performances on **Off** to preserve seconds. For rhythmic material, enter the **Source BPM** of the recording and choose **Music** for sustained sounds, **Rhythm** to protect attacks, or **Tape** to change pitch with speed. Clips on that track follow the beat at their starting position. Moving a clip into a new tempo recalculates the warp on drop. Tempo edits use the original audio. Turn follow off to restore the clip’s underlying timing.
+
+### Organize tracks
+
+Choose **Add tracks → Folder** to group selected tracks while keeping their outputs. **Bus folder** also routes them to a new summing channel. Use that channel for shared processing, inserts and automation. If all members already feed the same destination, the new bus feeds it too. Track sends remain independent.
+
+Use the arrow to fold or unfold the tracks. The folder shows an overview of its parts and the mixer keeps every strip accessible. Drag the folder name to move the group or reorder tracks within it. A track belongs to one folder. Change membership in **Track settings → Folder** or the folder’s **…** menu. Removing a member from a bus folder restores its previous output where available. **Ungroup** keeps the bus and its processing unless you also choose **Remove the summing bus**. Both choices keep the tracks and clips.
+
+### Timeline editing
+
 Individual height ratios and track order are saved in the session. Undo and redo work on both. The size shown beside Track height is the global baseline. Content such as overlapping takes or an open automation lane can require more room.
 
 The edit region and ruler range are independent. **A region contained in one automation lane selects points on its active curve.** Use Arrange for a clip edit on that lane, or drag across several tracks for a multi-track region. Drag the region edges or open its duration to enter exact times. Split at both edges, copy, cut, duplicate or delete the covered audio and MIDI. Paste at the playhead. A single-lane copy can go to another compatible lane. Use **Set playback loop to region** to copy the selection to the ruler explicitly.

@@ -1,9 +1,11 @@
+import { createFolder, editFolder, getFolder, ungroup } from '../../lib/console/folders';
 import { followAudio, followPlacements, setTempo, showTempo } from '../../lib/console/tempoEdit';
 import type { ReviewChange } from '../linkState';
 import type { Args } from '../catalog';
 import { check, AgentError, type Job } from '../jobs';
 import {
   type Context,
+  bind,
   read,
   findTrack,
   instrument,
@@ -30,6 +32,40 @@ import type { Operation } from './schema';
 
 function perform(c: Context, a: Operation, job: Job) {
   switch (a.op) {
+    case 'folder': {
+      const { action, folder: ref, alias, busAlias, removeBus, summing, name, color, collapsed } = a;
+      const key = ref?.startsWith('@') ? c.aliases.get(ref.slice(1)) : ref;
+      check(action === 'create' ? !ref : !!key, 'Choose an existing folder when editing or ungrouping.');
+      check(action === 'create' || summing === undefined, 'Only creating a folder sets its type.');
+      check(action === 'ungroup' || removeBus === undefined, 'Only ungrouping can remove the bus.');
+      if (action === 'ungroup') {
+        check(
+          !supplied({ alias, busAlias, name, color, collapsed, members: a.members }),
+          'Specify only folder and removeBus to ungroup.',
+        );
+        const f = getFolder(c.project, key);
+        c.project = ungroup(c.project, key, removeBus);
+        return { id: key, summary: 'Ungroup · ' + f.name };
+      }
+      const members = a.members?.map((ref) => findTrack(c, ref).id);
+      let id = key;
+      if (action === 'create') {
+        const result = createFolder(c.project, !!summing, { name, color, collapsed, members: members ?? [] });
+        c.project = result.project;
+        id = result.folder.id;
+      } else c.project = editFolder(c.project, id, { name, color, collapsed, members });
+      const f = getFolder(c.project, id);
+      bind(c, alias, id);
+      if (busAlias) {
+        check(!!f.bus, 'A simple folder has no bus.');
+        bind(c, busAlias, f.bus);
+      }
+      return {
+        id,
+        track: f.bus,
+        summary: (f.bus ? 'Bus folder' : 'Folder') + ' · ' + f.name + ' · ' + f.members.length + ' tracks',
+      };
+    }
     case 'tempo': {
       check(a.points || a.visible !== undefined || a.flatten, 'Specify tempo points, visibility or flatten.');
       check(!(a.points && a.flatten), 'Choose points or flatten.');
@@ -108,7 +144,10 @@ function perform(c: Context, a: Operation, job: Job) {
     }
     case 'move': {
       const lane = (ref: number | string) => {
-        if (typeof ref === 'string') return findTrack(c, ref);
+        if (typeof ref === 'string') {
+          const key = ref.startsWith('@') ? c.aliases.get(ref.slice(1)) : ref;
+          return c.project.folders?.find((f) => f.id === key) ?? findTrack(c, ref);
+        }
         check(
           c.project.videos?.some((v) => v.source === ref),
           'Missing video lane.',

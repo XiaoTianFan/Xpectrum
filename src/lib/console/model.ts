@@ -1,3 +1,4 @@
+import { withoutChannel, type Folder } from './folderOrder';
 import { type TempoPoint, pulse, snapTime } from './tempo';
 // Times in the document are seconds. Only the render plan uses device frames.
 // A clip is a window on an Editor document. It never owns or modifies PCM.
@@ -104,6 +105,7 @@ export type Project = {
   tracks: Track[];
   // Timeline ids are strings for strips and numeric sources for picture lanes.
   trackOrder?: (string | number)[];
+  folders?: Folder[];
   trackSizes?: Record<string, number>;
   clips: Clip[];
   videos?: VideoLane[];
@@ -243,8 +245,39 @@ export function addTrack(p: Project, t: Track) {
   }
   return next;
 }
+export const destinations = (t: Track) => [t.output, ...t.sends.map((s) => s.to)].filter(Boolean);
+
+// Keep feedback impossible even through a muted send or an inactive print.
+// Routing menus and the project reader enforce the same graph invariant.
+export function canRoute(tracks: Track[], from: string, to: string) {
+  if (!to || from === MASTER || from === to) return false;
+  const target = tracks.find((t) => t.id === to);
+  if (!target || target.kind === 'audio' || target.kind === 'instrument') return false;
+  const pending = [to],
+    seen = new Set<string>();
+  while (pending.length) {
+    const id = pending.pop();
+    if (id === from) return false;
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const t = tracks.find((t) => t.id === id);
+    if (t) pending.push(...destinations(t));
+  }
+  return true;
+}
+
+export function restoreRoute(p: Project, t: Track, prior?: string) {
+  return prior && !t.sends.some((s) => s.to === prior) && canRoute(p.tracks, t.id, prior) ? prior : MASTER;
+}
 export function removeTrack(p: Project, id: string): Project {
   if (id === MASTER) return p;
+  const folder = p.folders?.find((f) => f.bus === id);
+  if (folder)
+    for (const member of folder.members) {
+      const t = p.tracks.find((t) => t.id === member);
+      if (t?.output === id) p = changeTrack(p, member, { output: restoreRoute(p, t, folder.priorOutputs?.[member]) });
+    }
+  p = withoutChannel(p, id);
   const sizes = { ...p.trackSizes };
   delete sizes[id];
   return {
@@ -285,8 +318,14 @@ function pruneSends(t: Track): Track {
   return { ...t, mix: keep(t.mix), ...(t.edited && { edited: keep(t.edited) }) };
 }
 export function changeTrack(p: Project, id: string, delta: Partial<Track>): Project {
+  const bus = (delta.name || delta.color) && p.folders?.find((f) => f.bus === id);
   return {
     ...p,
+    ...(bus && {
+      folders: p.folders.map((f) =>
+        f === bus ? { ...f, name: delta.name ?? f.name, color: delta.color ?? f.color } : f,
+      ),
+    }),
     tracks: p.tracks.map((t) =>
       t.id === id ? (delta.sends ? pruneSends({ ...t, ...delta }) : { ...t, ...delta }) : t,
     ),

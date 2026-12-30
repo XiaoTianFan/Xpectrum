@@ -1,3 +1,5 @@
+import { FolderSelect } from './FolderTrack';
+import { displayedTracks, moveLane } from '../../lib/console/trackLayout';
 import { AudioTimebase } from './TempoTrack';
 import { ride, useRide, useTrim, usePendingLane } from './liveControls';
 import { monitorProject } from '../../lib/console/automationRecorder';
@@ -64,7 +66,7 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
   const balance = useTrim(t.id, 'pan', strip.pan, pan, time);
   const polarity = useTransport((s) => (invert?.length ? !!toggleAt(invert, s.seconds, +strip.invert) : strip.invert));
   const busy = useAppStore((s) => s.isProcessing);
-  const tracks = useConsole((s) => s.project.tracks);
+  const tracks = useConsole((s) => displayedTracks(s.project));
   const lib = useConsole((s) => s.library);
   const clips = useConsole((s) => s.project.clips);
   const media = printFor(t, lib);
@@ -75,12 +77,8 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
   const sources = [...new Set([t.source, ...lane.map((c) => c.source)].filter((n) => n !== undefined))];
   const index = tracks.findIndex((item) => item.id === t.id);
   function shift(amount: number) {
-    commit('Reorder channels', (p) => {
-      const tracks = p.tracks.slice();
-      tracks.splice(index, 1);
-      tracks.splice(index + amount, 0, p.tracks[index]);
-      return { ...p, tracks };
-    });
+    const near = tracks[index + amount];
+    if (near) commit('Reorder channels', (p) => moveLane(p, t.id, near.id, amount > 0));
   }
   return (
     <>
@@ -164,6 +162,7 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
             </select>
           </label>
         )}
+        <FolderSelect track={t} />
         {t.kind === 'audio' && <AudioTimebase track={t} />}
       </div>
       <Slider

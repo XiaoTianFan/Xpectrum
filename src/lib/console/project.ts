@@ -1,3 +1,4 @@
+import { validGroups } from './folderOrder';
 import { tempoLimit, validTempo } from './tempo';
 // Local, versioned, lossless session format. A bounded JSON header precedes
 // planar little-endian float32 audio. No device IDs, file paths, scripts,
@@ -141,7 +142,21 @@ const schema = z.object({
     tracks: z.array(track).min(1).max(512),
     trackOrder: z
       .array(z.union([key, z.int().min(0).max(65535)]))
-      .max(1024)
+      .max(1536)
+      .optional(),
+    folders: z
+      .array(
+        z.object({
+          id: z.uuid(),
+          name: label,
+          color: track.shape.color,
+          collapsed: z.boolean(),
+          members: z.array(z.uuid()).max(511),
+          bus: z.uuid().optional(),
+          priorOutputs: z.record(z.uuid(), key).optional(),
+        }),
+      )
+      .max(512)
       .optional(),
     trackSizes: z.record(key, real(0.1, 8)).optional(),
     clips: z.array(clip).max(50000),
@@ -186,6 +201,7 @@ export function validateSessionHeader(input: unknown) {
   const ids = new Set(p.tracks.map((t) => t.id));
   const lanes = new Set<string | number>(ids);
   for (const v of p.videos ?? []) lanes.add(v.source);
+  for (const f of p.folders ?? []) lanes.add(f.id);
   const sources = new Set(documents.filter((d) => !d.print).map((d) => d.id));
   const returns = documents.filter((d) => d.print).map((d) => d.print.track);
   const audio = new Set(p.tracks.filter((t) => t.kind === 'audio').map((t) => t.id));
@@ -193,6 +209,7 @@ export function validateSessionHeader(input: unknown) {
     p.clips.some((c) => c.tempoBase && !c.warp) ||
     (p.tempo && (!validTempo(p.tempo, maxTime) || p.tempo[0].bpm !== p.bpm)) ||
     !ids.has(MASTER) ||
+    !validGroups(p as Project) ||
     (p.trackOrder &&
       (p.trackOrder.length !== lanes.size ||
         new Set(p.trackOrder).size !== lanes.size ||

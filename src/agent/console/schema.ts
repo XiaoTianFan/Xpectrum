@@ -98,6 +98,22 @@ const audioTempo = obj({
     .describe('Fixed time, pitch-preserving music or transients, or varispeed.'),
   sourceBpm: num(20, 400).optional(),
 });
+const folder = obj({
+  op: z.literal('folder'),
+  action: z.enum(['create', 'edit', 'ungroup']),
+  folder: ref.optional().describe('Folder ID or @alias when editing or ungrouping.'),
+  summing: flag.optional().describe('Create a real summing bus, routing each member through it.'),
+  name: name.optional(),
+  color: z
+    .string()
+    .regex(/^#[a-fA-F0-9]{6}$/)
+    .optional(),
+  members: z.array(ref).max(511).optional().describe('Full, ordered membership, excluding the folder bus and master.'),
+  collapsed: flag.optional(),
+  alias,
+  busAlias: alias,
+  removeBus: flag.optional().describe('Ungroup and restore prior outputs. Defaults to keeping the bus.'),
+});
 const add = obj({
   op: z.literal('add'),
   kind: choice,
@@ -291,6 +307,7 @@ export const operation = z.discriminatedUnion('op', [
   project,
   tempo,
   audioTempo,
+  folder,
   add,
   channel,
   parameters,

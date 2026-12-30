@@ -1,3 +1,4 @@
+import { editFolder, getFolder } from './folders';
 import { followPlacements } from './tempoEdit';
 import { AutomationRecorder, type AutomationSession } from './automationRecorder';
 import { displayedTracks } from './trackLayout';
@@ -235,6 +236,7 @@ export function insertTracks(
   name = '',
   preset?: string,
   sampler?: Pick<Track['instrument'], 'sample' | 'sampler'>,
+  folder?: string,
 ) {
   const { tracks } = session().project;
   if (!Number.isInteger(count) || count < 1 || count > 64 || tracks.length + count > 512) return [];
@@ -256,7 +258,12 @@ export function insertTracks(
     if (kind === 'instrument' && sampler) track.instrument = { ...track.instrument, ...sampler };
     return track;
   });
-  commit(count === 1 ? 'Add ' + kind : 'Add ' + count + ' ' + kind + ' tracks', (p) => items.reduce(addTrack, p));
+  commit(count === 1 ? 'Add ' + kind : 'Add ' + count + ' ' + kind + ' tracks', (p) => {
+    const project = items.reduce(addTrack, p);
+    if (!folder) return project;
+    const group = getFolder(p, folder);
+    return editFolder(project, folder, { members: [...group.members, ...items.map((t) => t.id)], collapsed: false });
+  });
   setSession({ track: items[0].id, selected: [], region: undefined });
   return items;
 }

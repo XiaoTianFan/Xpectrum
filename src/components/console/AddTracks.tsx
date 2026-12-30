@@ -1,7 +1,22 @@
 import { useEffect, useId, useState } from 'react';
+import { FolderFields, FolderSelect } from './FolderTrack';
+import { createFolder } from '../../lib/console/folders';
 import { toggleTempo } from './TempoTrack';
-import { Gauge, AudioLines, Cable, FilePlus, FolderOpen, GitMerge, Mic, Piano, Plus, Save } from 'lucide-react';
-import { insertTracks, useConsole } from '../../lib/console/session';
+import {
+  Folder,
+  FolderTree,
+  Gauge,
+  AudioLines,
+  Cable,
+  FilePlus,
+  FolderOpen,
+  GitMerge,
+  Mic,
+  Piano,
+  Plus,
+  Save,
+} from 'lucide-react';
+import { commit, insertTracks, useConsole } from '../../lib/console/session';
 import { loadSound } from '../../lib/console/sampleJobs';
 import { sampleNames, type FactorySample } from '../../lib/console/sampleBank';
 import { instrumentPresets } from '../../lib/console/instrument';
@@ -14,6 +29,8 @@ const kinds = [
   ['instrument', 'Instrument', Piano],
   ['bus', 'Bus', GitMerge],
   ['aux', 'Aux', Cable],
+  ['folder', 'Folder', Folder],
+  ['summing', 'Bus folder', FolderTree],
   ['tempo', 'Tempo', Gauge],
 ] as const;
 const groups = Array.from(new Set(instrumentPresets.map((p) => p.group)));
@@ -42,6 +59,9 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
   const library = useConsole((s) => s.library);
   const available = useConsole((s) => Math.min(64, 512 - s.project.tracks.length));
   const [kind, setKind] = useState<(typeof kinds)[number][0]>(instrument ? 'instrument' : 'audio');
+  const [members, selectMembers] = useState<string[]>([]);
+  const [parent, chooseParent] = useState('');
+  const isFolder = kind === 'folder' || kind === 'summing';
   const [amount, setAmount] = useState('1');
   const [channels, setChannels] = useState<1 | 2>(2);
   const [name, setName] = useState('');
@@ -70,12 +90,32 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
   }, [using, sample, prepared]);
   const preparing = using && prepared?.which !== sample;
   const hasTempo = useConsole((s) => !!s.project.tempo);
-  const valid = kind === 'tempo' || (!preparing && Number.isInteger(count) && count >= 1 && count <= available);
+  const valid =
+    isFolder || kind === 'tempo' || (!preparing && Number.isInteger(count) && count >= 1 && count <= available);
   const make = () => {
     if (!valid) return;
     if (kind === 'tempo') {
       toggleTempo(true);
       close();
+      return;
+    }
+    if (isFolder) {
+      try {
+        let reveal = '';
+        commit(kind === 'summing' ? 'Add bus folder' : 'Add folder', (p) => {
+          const result = createFolder(p, kind === 'summing', { members, name });
+          reveal = result.folder.id;
+          return result.project;
+        });
+        adjust({
+          reveal,
+          pane: desk().pane === 'mixer' ? 'both' : desk().pane,
+          ...(kind === 'summing' && { showOutputs: true }),
+        });
+        close();
+      } catch (e) {
+        error((e as Error).message);
+      }
       return;
     }
     const tracks = insertTracks(
@@ -85,6 +125,7 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
       name,
       using ? undefined : preset,
       using ? prepared.sound : undefined,
+      parent,
     );
     if (!tracks.length) return;
     const piano = kind === 'instrument';
@@ -113,7 +154,13 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
             Cancel
           </button>
           <button className="desk-button desk-primary" type="submit" form={id} disabled={!valid}>
-            {kind === 'tempo' ? (
+            {isFolder ? (
+              kind === 'summing' ? (
+                'Add bus folder'
+              ) : (
+                'Add folder'
+              )
+            ) : kind === 'tempo' ? (
               hasTempo ? (
                 'Show tempo track'
               ) : (
@@ -137,13 +184,26 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
       >
         <div role="group" aria-label="Track type" className="track-kinds">
           {kinds.map(([k, label, Icon]) => (
-            <button key={k} type="button" aria-pressed={kind === k} onClick={() => setKind(k)}>
+            <button
+              key={k}
+              type="button"
+              aria-pressed={kind === k}
+              onClick={() => {
+                setKind(k);
+                error('');
+              }}
+            >
               <Icon size={23} strokeWidth={1.7} />
               {label}
             </button>
           ))}
         </div>
-        {kind === 'tempo' ? (
+        {isFolder ? (
+          <>
+            <FolderFields {...{ members, name }} select={selectMembers} rename={setName} summing={kind === 'summing'} />
+            {failed && <span role="alert">{failed}</span>}
+          </>
+        ) : kind === 'tempo' ? (
           <p className="tempo-track-info">
             <strong>One tempo for the session</strong>Draw a curve or add individual tempo changes. MIDI follows
             automatically. Audio stays fixed until you enable Tempo follow on its channel.
@@ -220,6 +280,7 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
               Track name
               <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automatic" maxLength={200} />
             </label>
+            <FolderSelect value={parent} choose={chooseParent} />
             {!valid && (
               <span role="alert">
                 {available > 0
