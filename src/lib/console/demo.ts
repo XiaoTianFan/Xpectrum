@@ -6,7 +6,8 @@ import { warpAudio } from './warpAudio';
 // Studio link fetches the audio.
 export const demo = {
   url: '/demo/The-Weather-Inside-Glass.xpectrum',
-  originalMix: '/demo/The-Weather-Inside-Glass.mp3?v=3',
+  player: '/demo/',
+  originalMix: '/demo/The-Weather-Inside-Glass.mp3?v=4',
   title: 'The Weather Inside Glass',
   duration: 980,
   tracks: 26,

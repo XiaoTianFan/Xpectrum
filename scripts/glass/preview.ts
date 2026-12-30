@@ -4,7 +4,8 @@ import type { Project } from '../../src/lib/console/model.ts';
 
 // Carry the editable movement names and positions into players with ID3
 // chapter support. The cover lives in the ID3 tag. A single audio stream
-// keeps the tails between movements intact.
+// keeps the tails between movements intact. Use constant-size frames so
+// HTTP byte seeks stay close to the short lead-in on each variation.
 export function listeningCopy(path: string, title: string, markers: Project['markers'], end: number) {
   const escape = (value: string) => value.replace(/[\\=;#\n]/g, '\\$&');
   const chapters = markers.map((marker, i) =>
@@ -49,8 +50,8 @@ export function listeningCopy(path: string, title: string, markers: Project['mar
       '1',
       '-c:a',
       'libmp3lame',
-      '-q:a',
-      '1',
+      '-b:a',
+      '224k',
       '-id3v2_version',
       '3',
       path + '.mp3',

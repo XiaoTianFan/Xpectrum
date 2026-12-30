@@ -1,6 +1,6 @@
 # The Weather Inside Glass
 
-[Open the editable score](https://xpectrum.xiaotianfanx.com/studio/#demo) · [Listen to the 16:20 mix](https://xpectrum.xiaotianfanx.com/demo/The-Weather-Inside-Glass.mp3?v=3) · [Download the session](https://xpectrum.xiaotianfanx.com/demo/The-Weather-Inside-Glass.xpectrum)
+[Open the editable score](https://xpectrum.xiaotianfanx.com/studio/#demo) · [Listen to the 16:20 mix](https://xpectrum.xiaotianfanx.com/demo/) · [Download MP3](https://xpectrum.xiaotianfanx.com/demo/The-Weather-Inside-Glass.mp3?v=4) · [Download the session](https://xpectrum.xiaotianfanx.com/demo/The-Weather-Inside-Glass.xpectrum)
 
 A hand taps a glass to see how much water is left. Someone else taps back.
 
@@ -10,7 +10,9 @@ Five notes carry that exchange through the piece. Listen for **D, B♭, A, E, F*
 
 Choose **Open → Open demo** in an empty Console, then **Play**. The 27.3 MB download includes the instruments and recordings. You can cancel it without leaving a partial session. The book in the toolbar opens **Demo guide**. Choose a blue title to hear a movement or a green time to enter a variation. The actions on the right open the actual instruments, curves and clips. Drag the tempo graph to audition a different moment. Save a local copy with **Open another → Save session**.
 
-The guide’s **Original mix** opens the stereo MP3 separately. The [cover](../public/demo/Sleeve.jpg) traces the vibrating rim. Players with ID3 chapter support can skip between the eight entrances. Studio plays the editable tracks. You can mute the rain, change the tempo or play a different ending.
+The guide’s **Original mix** opens a [standalone player](https://xpectrum.xiaotianfanx.com/demo/). You can listen without loading Studio or the project. Tap a movement and then its green time to play a variation. Copy the address to share an entrance, such as [the glass breaking](https://xpectrum.xiaotianfanx.com/demo/#7/variation). **Open in Studio** takes you to that passage in the editable score.
+
+The [cover](../public/demo/Sleeve.jpg) traces the vibrating rim. Players with ID3 chapter support can skip between the eight entrances. Studio plays the editable tracks. You can mute the rain, change the tempo or play a different ending.
 
 If playback breaks up on a busy device, open **Audio I/O → Latency mode** and try **Balanced** or **Playback** for a larger output buffer. Use **Interactive** when playing the instruments live. The original mix can also play on its own without running the 32 mixer strips.
 
@@ -77,7 +79,7 @@ With dependencies installed and FFmpeg with libmp3lame on the path, run at the r
 OUT=./glass-print node --import tsx scripts/glass/print.ts
 ```
 
-The output includes the editable session, a 48 kHz stereo WAV with Studio’s 24-bit triangular dither, a chaptered MP3 and per-channel peak and RMS readings. The WAV measures −18.7 LUFS integrated, 9.2 LU loudness range and −1.7 dBTP with FFmpeg’s EBU R128 filter. Use `CHECK=1` to validate and rebuild the session alone. Use `FLOAT=1` for a raw interleaved float copy before dither.
+The output includes the editable session, a 48 kHz stereo WAV with Studio’s 24-bit triangular dither, a chaptered 224 kbps constant-bit-rate MP3 and per-channel peak and RMS readings. The WAV measures −18.7 LUFS integrated, 9.2 LU loudness range and −1.7 dBTP with FFmpeg’s EBU R128 filter. Use `CHECK=1` to validate and rebuild the session alone. Use `FLOAT=1` for a raw interleaved float copy before dither.
 
 To regenerate the four-page [listening score](../public/demo/Listening-score.pdf) from the session and mixer readings, install ReportLab and `fonttools[woff]` in a Python 3 environment and run the following command. It uses the same `OUT` and `TAKE` as the render.
 
@@ -85,7 +87,7 @@ To regenerate the four-page [listening score](../public/demo/Listening-score.pdf
 OUT=./glass-print python3 scripts/glass/listening.py
 ```
 
-The same script draws the square cover. Run the following command with Poppler to update the image before the next MP3 render.
+Copy the generated `Listening-score.pdf` and `album.js` into `public/demo/`. The latter contains the 16 entrances and a compact envelope derived from the master bus. The same script draws the square cover. Run the following command with Poppler to update the image before the next MP3 render.
 
 ```sh
 pdftoppm -scale-to 1440 -singlefile -jpeg -jpegopt quality=92,optimize=y glass-print/Sleeve.pdf public/demo/Sleeve

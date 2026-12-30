@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { open, readFile } from 'node:fs/promises';
+import { cues, envelope } from '../../../public/demo/album.js';
 import { demo, demoSource } from './demo';
 import {
   demoEntrance,
@@ -97,6 +98,7 @@ test('the advertised demo is a playable native score with embedded PCM and stabl
     }
   }
   assert.equal(studies.length, score.length);
+  assert.equal(cues.length, score.length);
   for (const hash of ['', '#', '#demo/0', '#demo/9', '#demo/3/extra', '#demolition', '#demo/1.5', '#demo/01'])
     assert.equal(demoEntrance(hash), undefined);
   assert.equal(entranceTime(project, demoEntrance('#demo')), 0);
@@ -107,6 +109,10 @@ test('the advertised demo is a playable native score with embedded PCM and stabl
     const bar = beatAt(project.tempo, project.markers[i].time) / project.beats;
     assert.ok(Math.abs(Math.round(bar) - bar) < 1e-5);
     const time = studyTime(project, i);
+    assert.equal(cues[i].name, project.markers[i].name);
+    assert.equal(cues[i].start, Math.round(project.markers[i].time));
+    assert.equal(cues[i].variation, study.title);
+    assert.ok(Math.abs(cues[i].at - time) < 0.001);
     assert.ok(time > project.markers[i].time && time < (project.markers[i + 1]?.time ?? demo.duration));
     const channel = project.tracks.find((t) => t.id === scoreId(study.track));
     if (study.view === 'resonator') {
@@ -148,6 +154,17 @@ test('the reference mix has a gapless chapter for every entry in the playable sc
     assert.ok(size < (await file.stat()).size);
     tag = Buffer.alloc(10 + size);
     await file.read(tag, 0, tag.length, 0);
+    // 48 kHz MPEG-1 Layer III, 224 kb/s CBR. Each 24 ms frame has
+    // exactly 672 bytes. Avoid time drift when browsers seek by byte.
+    const frames = (await file.stat()).size - tag.length;
+    const stride = 672;
+    assert.equal(frames % stride, 0);
+    assert.ok(Math.abs((frames / stride) * 0.024 - demo.duration) < 0.1);
+    for (let i = 0; i < 8; i++) {
+      await file.read(prefix, 0, 4, tag.length + stride * Math.floor((i * frames) / stride / 8));
+      assert.equal(prefix[0], 255);
+      assert.equal(prefix[2] >> 2, 49);
+    }
   } finally {
     await file.close();
   }
@@ -168,10 +185,17 @@ test('the reference mix has a gapless chapter for every entry in the playable sc
 });
 
 test('the listening score links to the current mix and all sixteen playable entrances', async () => {
+  const player = (await asset(demo.player + 'index.html')).toString('utf8');
+  assert.ok(player.includes('src="' + demo.originalMix + '"'));
+  assert.equal(envelope.length, demo.duration * 2);
+  assert.equal(Math.max(...envelope), 100);
+  for (let i = 0; i < envelope.length; i += 2) {
+    assert.ok(envelope[i] >= envelope[i + 1] && envelope[i + 1] >= 0);
+  }
   const guide = (await asset('/demo/Listening-score.pdf')).toString('latin1');
   const site = 'https://xpectrum.xiaotianfanx.com';
   assert.ok(guide.startsWith('%PDF'));
-  assert.ok(guide.includes(site + demo.originalMix));
+  assert.ok(guide.includes(site + demo.player + ')'));
   for (let i = 1; i <= score.length; i++) {
     for (const suffix of ['', '/variation']) assert.ok(guide.includes(site + '/studio/#demo/' + i + suffix + ')'));
   }

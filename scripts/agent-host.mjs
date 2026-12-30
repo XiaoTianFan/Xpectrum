@@ -13,6 +13,8 @@ const types = {
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
   '.mp4': 'video/mp4',
+  '.jpg': 'image/jpeg',
+  '.woff2': 'font/woff2',
   '.mp3': 'audio/mpeg',
   '.pdf': 'application/pdf',
   '.html': 'text/html',
@@ -51,6 +53,13 @@ export async function staticFiles() {
   for (const name of [
     'index.html',
     'studio/index.html',
+    'demo/index.html',
+    'demo/listen.js',
+    'demo/listen.css',
+    'demo/album.js',
+    'demo/Sleeve.jpg',
+    'launch/type/Epilogue.woff2',
+    'launch/type/Manrope.woff2',
     'demo/The-Weather-Inside-Glass.xpectrum',
     'demo/The-Weather-Inside-Glass.mp3',
     'demo/Listening-score.pdf',
@@ -72,7 +81,7 @@ export async function staticFiles() {
     files.set('/' + name, root + name);
   }
   files.set('/', root + 'index.html');
-  for (const entry of ['agent', 'studio']) {
+  for (const entry of ['agent', 'studio', 'demo']) {
     files.set('/' + entry, root + entry + '/index.html');
     files.set('/' + entry + '/', root + entry + '/index.html');
   }

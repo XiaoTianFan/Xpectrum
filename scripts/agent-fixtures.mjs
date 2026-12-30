@@ -53,6 +53,23 @@ export async function distribution(t, launch = true) {
       res.writeHead(404).end();
       return;
     }
+    // Mirror the CDN's single-range audio responses for real browser seeks.
+    const range = path.endsWith('.mp3') && /^bytes=(\d+)-(\d*)$/.exec(req.headers.range ?? '');
+    if (range) {
+      const size = file.body.length;
+      const start = Number(range[1]);
+      const end = Math.min(size - 1, range[2] ? Number(range[2]) : size - 1);
+      if (start > end) return res.writeHead(416, { 'Content-Range': 'bytes */' + size }).end();
+      return res
+        .writeHead(206, {
+          'Content-Type': file.contentType,
+          'Content-Length': end - start + 1,
+          'Accept-Ranges': 'bytes',
+          'Content-Range': `bytes ${start}-${end}/${size}`,
+          ...isolation,
+        })
+        .end(file.body.subarray(start, end + 1));
+    }
     const immutable = path.startsWith('/xpectrum-offline-');
     res.writeHead(200, {
       'Content-Type': file.contentType,

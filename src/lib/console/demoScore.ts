@@ -135,6 +135,7 @@ export const studies = [
   },
 ] as const;
 
+export const studyLead = 0.23;
 export const studyId = (index: number) => scoreId(0x401 + index);
 export function studyTime(p: Project, index: number) {
   const cue = studies[index];
@@ -162,7 +163,7 @@ export function entranceTime(project: Project, { index, variation }: DemoEntranc
   const start = project.markers.find((m) => m.id === scoreId(index + 1))?.time ?? 0;
   const time = variation ? studyTime(project, index) : undefined;
   // Let the attack speak, including the small lead-in used by the guide.
-  return time == null ? start : Math.max(0, time - 0.23);
+  return time == null ? start : Math.max(0, time - studyLead);
 }
 
 const markers = new Set(score.map((_, i) => scoreId(i + 1)));

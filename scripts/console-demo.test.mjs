@@ -7,6 +7,44 @@ const state = (page) => page.evaluate(() => xpectrum.call('console_state', {}));
 const title = 'The Weather Inside Glass';
 const file = '/demo/The-Weather-Inside-Glass.xpectrum';
 
+test('listen at a shared variation without starting Studio, then follow the music back into the score', async (t) => {
+  const { browser, url, requests } = await distribution(t);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.setDefaultTimeout(60000);
+  await page.goto(url + '/demo/#7/variation');
+  const studio = page.getByRole('link', { name: 'Open in Studio' });
+  await button(page, 'Play').waitFor();
+  assert.equal(await studio.getAttribute('href'), '/studio/#demo/7/variation');
+  assert.equal(await page.getByRole('slider').inputValue(), '747');
+  assert.equal(await page.locator('li .start[aria-current]').count(), 1);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+  assert.ok(!requests.some((r) => r.endsWith('.mp3')));
+  const reaches = (second) =>
+    page.waitForFunction((t) => {
+      const a = document.querySelector('audio');
+      return !a.paused && !a.seeking && a.readyState >= 2 && a.currentTime >= t && a.currentTime < t + 10;
+    }, second);
+  await button(page, 'Play').tap();
+  await reaches(748.1);
+  assert.ok(Math.abs((await page.locator('audio').evaluate((a) => a.duration)) - 980) < 0.15);
+  await button(page, 'Pause').tap();
+  assert.ok(await page.locator('audio').evaluate((a) => a.paused));
+  await button(page, 'Play A room for two').tap();
+  await reaches(92.1);
+  assert.equal(await studio.getAttribute('href'), '/studio/#demo/2');
+  await button(page, 'Play A third voice').tap();
+  await reaches(140.1);
+  assert.equal(await studio.getAttribute('href'), '/studio/#demo/2/variation');
+  await button(page, 'Pause').tap();
+  await page.getByRole('slider').press('Home');
+  await page.waitForFunction(() => document.querySelector('audio').currentTime < 0.1);
+  assert.equal(await studio.getAttribute('href'), '/studio/#demo');
+  assert.ok(!requests.some((r) => r.endsWith('.xpectrum') || r.includes('/assets/')));
+  assert.deepEqual(errors, []);
+});
+
 test('demo is opt-in, cancellable and recoverable without replacing a session', async (t) => {
   const { browser, url, requests } = await distribution(t);
   const page = await browser.newPage({ viewport: { width: 390, height: 790 }, isMobile: true, hasTouch: true });
@@ -134,7 +172,7 @@ test('demo guide opens native devices and turns an original image into a new edi
   const map = guide.getByRole('link', { name: /Listening score/ });
   assert.equal(await map.getAttribute('href'), '/demo/Listening-score.pdf');
   const mix = guide.getByRole('link', { name: /Original mix/ });
-  assert.equal(await mix.getAttribute('href'), '/demo/The-Weather-Inside-Glass.mp3?v=3');
+  assert.equal(await mix.getAttribute('href'), '/demo/');
   assert.equal(await mix.getAttribute('target'), '_blank');
   const clock = guide.getByRole('slider', { name: 'Demo position' });
   await clock.press('End');
@@ -269,6 +307,7 @@ test('a listening score link opens a variation paused and leaves a working tab u
   await button(page, 'Demo guide').tap();
   const guide = page.getByRole('dialog', { name: title });
   await guide.locator('[aria-current=step]').getByText('VII · Cloudburst').waitFor();
+  assert.equal(await guide.getByRole('link', { name: /Original mix/ }).getAttribute('href'), '/demo/#7/variation');
   const cue = button(guide, 'Play Inside the break');
   assert.ok(
     await cue.evaluate((el) => {

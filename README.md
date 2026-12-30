@@ -4,7 +4,7 @@ Xpectrum is a browser-based audio workstation. Record into **Editor**, arrange c
 
 [Open the studio](https://xpectrum.xiaotianfanx.com/studio/) · [Take the interactive tour](https://xpectrum.xiaotianfanx.com/) · [Watch the 52-second film](https://xpectrum.xiaotianfanx.com/#film) · [Download the MP4](https://xpectrum.xiaotianfanx.com/download/Xpectrum.mp4)
 
-Try [The Weather Inside Glass](https://xpectrum.xiaotianfanx.com/studio/#demo), an editable 16:20 piece for glass, breath, piano, cello, bass clarinet and electronics. Open the book in Console to play any of the [eight movements and their variations](docs/DEMO.md), retune the resonating glass, or trace how a drawing turns into rain. For listening only, open the [chaptered MP3](https://xpectrum.xiaotianfanx.com/demo/The-Weather-Inside-Glass.mp3?v=3).
+Try [The Weather Inside Glass](https://xpectrum.xiaotianfanx.com/studio/#demo), an editable 16:20 piece for glass, breath, piano, cello, bass clarinet and electronics. Open the book in Console to play any of the [eight movements and their variations](docs/DEMO.md), retune the resonating glass, or trace how a drawing turns into rain. You can also [listen and skip between the 16 passages](https://xpectrum.xiaotianfanx.com/demo/) or download the [chaptered MP3](https://xpectrum.xiaotianfanx.com/demo/The-Weather-Inside-Glass.mp3?v=4).
 
 Choose **Open → Open files** for local audio or video, **Record audio** for a new take, or **Audio I/O** to set up an interface. The empty Editor offers the same options under **Open or record**.
 

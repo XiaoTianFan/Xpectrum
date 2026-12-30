@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, FileText, Film, Image, Pause, Play } from 'lucide-react';
 import { popup } from '../../lib/console/actions';
 import { demo } from '../../lib/console/demo';
-import { hasScore, originals, score, scoreId, studies, studyTime } from '../../lib/console/demoScore';
+import { hasScore, originals, score, scoreId, studies, studyLead, studyTime } from '../../lib/console/demoScore';
 import { bpmAt, pulse } from '../../lib/console/tempo';
 import { noteBounds } from '../../lib/console/midiNotes';
 import { clipLength, timecode, type Track } from '../../lib/console/model';
@@ -238,11 +238,16 @@ function Guide({ close }: { close: () => void }) {
         const index = score.findIndex((_, i) => marker.id === scoreId(i + 1));
         if (index === -1) return [];
         const time = studyTime(project, index);
-        return [{ marker, cue: score[index], study: time == null ? undefined : studies[index], time }];
+        return [{ marker, index, cue: score[index], study: time == null ? undefined : studies[index], time }];
       }),
     [project],
   );
   const active = useTransport((s) => cues.reduce((last, { marker }, i) => (marker.time <= s.seconds ? i : last), -1));
+  const current = cues[active];
+  const variation = useTransport((s) => current?.time != null && s.seconds >= current.time - studyLead);
+  // Use the score index even if markers have been moved or removed.
+  const passage =
+    current && (current.index || variation) ? '#' + (current.index + 1) + (variation ? '/variation' : '') : '';
   const list = useRef<HTMLOListElement>(null);
   const revealCurrent = () => {
     // Recent Chromium returns a Promise here. An effect must return
@@ -304,11 +309,11 @@ function Guide({ close }: { close: () => void }) {
         <ScoreClock scrub={scrub} />
         <a
           className="score-reference"
-          href={demo.originalMix}
+          href={demo.player + passage}
           target="_blank"
           rel="noopener"
-          title="Listen to the original mix in a new tab (MP3)"
-          aria-label="Original mix (MP3, opens in a new tab)"
+          title="Listen without running the mixer in Studio"
+          aria-label="Original mix (opens in a new tab)"
           onClick={() => {
             if (playing) toggleConsole();
           }}
@@ -340,7 +345,7 @@ function Guide({ close }: { close: () => void }) {
                     className="score-seek score-study"
                     aria-label={'Play ' + study.title}
                     title={'Play from ' + timecode(Math.round(time))}
-                    onClick={() => listen(time - 0.23)}
+                    onClick={() => listen(time - studyLead)}
                   >
                     <span>
                       <Play size={11} fill="currentColor" />
@@ -348,7 +353,7 @@ function Guide({ close }: { close: () => void }) {
                     </span>
                     {study.title}
                   </button>
-                  {route(study, Math.max(0, time - 0.23))}
+                  {route(study, Math.max(0, time - studyLead))}
                 </>
               )}
             </li>

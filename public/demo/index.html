@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>The Weather Inside Glass · Xpectrum</title>
+    <meta
+      name="description"
+      content="An exchange between two people, told in glass, breath and eight movements. Listen to the mix or open the editable score in Xpectrum."
+    />
+    <meta name="theme-color" content="#f8f7f3" />
+    <meta property="og:image" content="https://xpectrum.xiaotianfanx.com/demo/Sleeve.jpg" />
+    <link rel="icon" href="/xpectrum.svg" />
+    <link rel="stylesheet" href="/demo/listen.css" />
+    <script type="module" src="/demo/listen.js"></script>
+  </head>
+  <body>
+    <header>
+      <a class="brand" href="/">Xpectrum</a>
+      <nav aria-label="Score and downloads">
+        <a
+          href="/demo/Listening-score.pdf"
+          target="_blank"
+          rel="noopener"
+          aria-label="Listening score (PDF)"
+          title="Listening score (PDF)"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 6v15c-3-2.7-7.7-2.9-10-2V3c2.3-.9 7-.7 10 2 3-2.7 7.7-2.9 10-2v16c-2.3-.9-7-.7-10 2" />
+          </svg>
+          <span>Listening score</span>
+        </a>
+        <a href="/demo/The-Weather-Inside-Glass.mp3?v=4" download aria-label="Download MP3" title="Download MP3">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2v13m-6-6 6 6 6-6M3 16v4h18v-4" /></svg>
+          <span>MP3</span>
+        </a>
+        <a id="studio" href="/studio/#demo" target="_blank" rel="noopener">
+          Open in Studio
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M6 5h13v13" /></svg>
+        </a>
+      </nav>
+    </header>
+    <main>
+      <h1><img src="/demo/Sleeve.jpg" width="1440" height="1440" alt="The Weather Inside Glass" /></h1>
+      <section aria-label="Original mix">
+        <noscript>
+          <audio src="/demo/The-Weather-Inside-Glass.mp3?v=4" controls preload="none" playsinline></audio>
+        </noscript>
+        <audio id="audio" hidden preload="none" playsinline></audio>
+        <div id="transport" hidden>
+          <button id="toggle" aria-label="Play" aria-keyshortcuts="Space">
+            <svg viewBox="0 0 40 40" aria-hidden="true">
+              <path class="play" d="M8 4 36 20 8 36Z" />
+              <path class="pause" d="M8 5h8v30H8zM24 5h8v30h-8z" />
+            </svg>
+          </button>
+          <div class="clock">
+            <div id="trace">
+              <svg aria-hidden="true" preserveAspectRatio="none" viewBox="0 -100 1 200">
+                <defs><path id="mix" /></defs>
+                <use href="#mix" fill="#7593c7" />
+                <clipPath id="past"><rect x="0" y="-100" height="200" /></clipPath>
+                <use href="#mix" clip-path="url(#past)" />
+              </svg>
+              <input type="range" aria-label="Playback position" min="0" step="1" value="0" />
+            </div>
+            <div class="time"><span id="elapsed"></span><span id="duration"></span></div>
+          </div>
+        </div>
+        <div id="message" role="alert"></div>
+        <ol aria-label="Movements" id="movements"></ol>
+      </section>
+    </main>
+    <template id="movement">
+      <li>
+        <button class="start"><span class="roman"></span><span class="name"></span><span class="stamp"></span></button>
+        <div class="detail" hidden>
+          <p></p>
+          <button class="variation">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3 2 17 10 3 18Z" /></svg>
+            <span class="stamp"></span><span class="name"></span>
+          </button>
+        </div>
+      </li>
+    </template>
+  </body>
+</html>
