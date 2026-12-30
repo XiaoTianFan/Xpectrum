@@ -7,9 +7,10 @@ import { selectRecording } from '../useAudioPlayback';
 import { buildPlan, revisionOf } from './graph';
 import { printFor } from './model';
 import { session, change, setSession, clearProject, restoreProject, isEmptySession } from './session';
-import { loadDemo } from './demo';
+import { loadDemo, type DemoProgress } from './demo';
 import { releaseWarps } from './warpAudio';
 import type { OpenedSession } from './project';
+import type { SessionTemplate } from './templates';
 import { checkInput, levels, mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
 import { renderChannel } from './prepare';
 import { analyze } from './documents';
@@ -19,10 +20,10 @@ export type View = 'spectrogram' | 'console' | 'metering';
 type Studio = {
   view: View;
   consoleMeters: boolean;
-  popup: 'open' | 'record' | 'take' | 'io' | 'mixdown' | 'save' | 'sonify' | null;
+  popup: 'open' | 'record' | 'take' | 'io' | 'mixdown' | 'save' | 'sonify' | 'templates' | null;
   media?: { files: File[]; drop?: import('./files').Drop; settings?: Partial<import('../sonify/model').Settings> };
   anchor?: DOMRect;
-  busy?: { label: string; progress: number; controller: AbortController };
+  busy?: { label: string; progress: number; controller: AbortController; demo?: DemoProgress };
 };
 export const useStudio = create<Studio>(() => ({ view: 'spectrogram', consoleMeters: false, popup: null }));
 const set = useStudio.setState;
@@ -120,7 +121,8 @@ export function showSource(id: number) {
   }
 }
 
-export async function task(label: string, run: (signal: AbortSignal, progress: (n: number) => void) => Promise<void>) {
+type TaskProgress = (fraction: number, demo?: DemoProgress) => void;
+export async function task(label: string, run: (signal: AbortSignal, progress: TaskProgress) => Promise<void>) {
   const s = useAppStore.getState();
   if (s.isProcessing || useStudio.getState().busy) return;
   const controller = new AbortController();
@@ -130,12 +132,21 @@ export async function task(label: string, run: (signal: AbortSignal, progress: (
   s.setProcessingWarning(null);
   set({ busy: { label, controller, progress: 0 }, popup: null });
   let percent = 0;
+  let last: DemoProgress | undefined;
   try {
-    await run(controller.signal, (progress) => {
+    await run(controller.signal, (progress, demo) => {
       const n = Math.round(progress * 100);
-      if (n !== percent && !controller.signal.aborted) {
+      // Don't re-render the workspace for every packet or analysis frame.
+      if (controller.signal.aborted) return;
+      if (
+        n !== percent ||
+        demo?.stage !== last?.stage ||
+        demo?.archive !== last?.archive ||
+        (demo && Math.round(demo.bytes / 1e5) !== Math.round((last?.bytes ?? 0) / 1e5))
+      ) {
         percent = n;
-        set({ busy: { label, controller, progress: n } });
+        last = demo;
+        set({ busy: { label, controller, progress: n, demo } });
       }
     });
   } catch (error) {
@@ -265,17 +276,45 @@ export async function openSession(file: File) {
   });
 }
 
-export function demoTransportReady({ phase, midi, recovery }: ReturnType<typeof transport>) {
+export function sessionReady({ phase, midi, recovery }: ReturnType<typeof transport>) {
   return (phase === 'idle' || phase === 'paused') && !midi && !recovery.length;
+}
+
+export async function createFromTemplate(recipe: SessionTemplate, title: string, bpm: number, pattern: boolean) {
+  const current = session();
+  const app = useAppStore.getState();
+  if (!title.trim() || !sessionReady(transport()) || app.isProcessing) return false;
+  if (
+    (!isEmptySession(current) || app.recordings.length) &&
+    !window.confirm(
+      'Replace the current session with “' + title.trim() + '”? Unsaved edits and recordings will be lost.',
+    )
+  )
+    return false;
+  let installed = false;
+  await task('Creating session', async (signal, step) => {
+    const { buildTemplate } = await import('./templates');
+    step(0.2);
+    const project = await buildTemplate(recipe, bpm, pattern, signal);
+    signal.throwIfAborted();
+    if (session().project !== current.project || session().library !== current.library || !sessionReady(transport()))
+      throw Error('The session changed while preparing the template. Your current work has been kept.');
+    installSession({ project, title: title.trim(), imports: [] });
+    setSession({ dirty: true });
+    installed = true;
+  });
+  return installed;
 }
 
 export async function openDemo() {
   const available = () =>
-    isEmptySession(session()) && !useAppStore.getState().recordings.length && demoTransportReady(transport());
+    isEmptySession(session()) && !useAppStore.getState().recordings.length && sessionReady(transport());
   if (!available()) return;
   await task('Opening demo', async (signal, step) => {
     try {
       const next = await loadDemo(signal, step);
+      // Let the status and a pending Cancel reach the UI before installing all tracks.
+      await new Promise((resolve) => setTimeout(resolve, 0));
       signal.throwIfAborted();
       // An instrument, take or edit can arrive while the request is in flight.
       if (!available()) throw Error('Open the demo in an empty session. Your current work has been kept.');

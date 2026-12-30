@@ -147,7 +147,7 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
           />
           <button
             className="utility-button open-button"
-            title="Open files, turn media into sound, record or set up devices"
+            title="Open files, sessions, templates and audio settings"
             aria-haspopup="dialog"
             disabled={isProcessing || capturing}
             onClick={(e) => showChooser(e.currentTarget)}

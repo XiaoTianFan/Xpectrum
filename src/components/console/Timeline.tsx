@@ -14,7 +14,7 @@ import {
   type CSSProperties,
   type PointerEvent,
 } from 'react';
-import { ChevronRight, Ellipsis, ListMusic, Maximize2, MousePointer2, SlidersVertical, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, Ellipsis, FolderOpen, ListMusic, Maximize2, MousePointer2, SlidersVertical, X } from 'lucide-react';
 import {
   clipLength,
   clamp,
@@ -40,7 +40,6 @@ import {
 } from '../../lib/console/session';
 import { recordingPhase, seek, useTransport, transport, recordingPeaks } from '../../lib/console/transport';
 import { editOutput, showChooser, showSource } from '../../lib/console/actions';
-import { OpenDemo } from './OpenDemo';
 import { openMedia, type Drop } from '../../lib/console/files';
 import { adjust, desk, focusClip, inspect, moveGroup, selectClip, selectedClips, useDesk } from './desk';
 import { drag, useSize } from './Controls';
@@ -711,6 +710,42 @@ function LiveClip({ view, lane = '' }: { view: Viewport; lane?: string }) {
   ) : null;
 }
 
+// A touch-friendly equivalent of dropping one file onto an empty track.
+// Remember the insertion time even if playback continues in the picker.
+function OpenOnLane({ track }: { track: Track }) {
+  const picker = useRef<HTMLInputElement>(null);
+  const time = useRef(0);
+  return (
+    <>
+      <button
+        className="lane-label lane-open"
+        aria-label={'Open file on ' + track.name}
+        title="Place a file at the playhead"
+        onPointerDown={(e) => e.stopPropagation()}
+        onClick={() => {
+          if (editBlocked()) return;
+          time.current = transport().seconds;
+          picker.current?.click();
+        }}
+      >
+        <FolderOpen size={14} /> Open file
+      </button>
+      <input
+        hidden
+        type="file"
+        aria-label={'File for ' + track.name}
+        ref={picker}
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          e.target.value = '';
+          if (file && !editBlocked() && session().project.tracks.some((t) => t.id === track.id))
+            void openMedia([file], undefined, { lane: track.id, time: time.current });
+        }}
+      />
+    </>
+  );
+}
+
 // A pointer event in one lane must not rebuild the contents of every
 // other track. Off-screen rows retain a header and their exact geometry.
 type RowProps = {
@@ -797,6 +832,9 @@ const TrackRow = memo(function TrackRow({
         {visibleRow && (
           <>
             {layer && <LaneClips layer={layer} lib={lib} color={t.color} view={view} active={active} onDrag={onDrag} />}
+            {t.kind === 'audio' && !layer?.clips.length && !live && !region && mode === 'arrange' && (
+              <OpenOnLane track={t} />
+            )}
             {t.instrument && (
               <MidiLane
                 track={t}
@@ -1104,12 +1142,9 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
             <div className="empty-arrangement">
               <ListMusic size={28} />
               <strong>Start a session</strong>
-              <div className="arrangement-actions">
-                <button className="desk-button desk-primary" onClick={(e) => showChooser(e.currentTarget)}>
-                  Open or record
-                </button>
-                <OpenDemo placement="console" />
-              </div>
+              <button className="desk-button desk-primary" aria-haspopup="dialog" onClick={(e) => showChooser(e.currentTarget)}>
+                Open or record <ChevronDown size={16} />
+              </button>
             </div>
           )}
           {project.range && (

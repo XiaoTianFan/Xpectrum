@@ -1,7 +1,17 @@
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react';
-import { AudioLines, Download, FilePlus, FolderOpen, FolderSync, Headphones, Mic, Save } from 'lucide-react';
+import {
+  AudioLines,
+  Download,
+  FilePlus,
+  FolderOpen,
+  FolderSync,
+  Headphones,
+  LayoutTemplate,
+  Mic,
+  Save,
+} from 'lucide-react';
 import { Mixdown } from './Mixdown';
-import { OpenDemo } from './OpenDemo';
+import { OpenDemo, OpeningDemo } from './OpenDemo';
 import { encodePcmWav } from '../../lib/exportAudio';
 import { useConsole } from '../../lib/console/session';
 import { useTransport } from '../../lib/console/transport';
@@ -12,6 +22,7 @@ import './dialogs.css';
 
 const close = () => popup(null);
 const MediaToSound = lazy(() => import('../sonify/MediaToSound'));
+const TemplateChooser = lazy(() => import('./TemplateChooser'));
 function SaveSession() {
   const [title, rename] = useState(useConsole((s) => s.title));
   const [template, setTemplate] = useState(false);
@@ -145,7 +156,11 @@ export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputEle
             <FolderSync />
             Open session
           </button>
-          <OpenDemo placement="menu" />
+          <OpenDemo />
+          <button onClick={() => popup('templates')}>
+            <LayoutTemplate />
+            New from template
+          </button>
           <button onClick={() => popup('save')}>
             <Save />
             Save session
@@ -160,24 +175,45 @@ export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputEle
         <AudioSetup record={panel !== 'io'} quick={panel === 'take'} consoleMode={consoleMode} />
       )}
       {panel === 'save' && <SaveSession />}
+      {panel === 'templates' && (
+        <Suspense
+          fallback={
+            <Dialog close={close} title="New from template">
+              Opening…
+            </Dialog>
+          }
+        >
+          <TemplateChooser close={close} />
+        </Suspense>
+      )}
       {panel === 'sonify' && (
-        <Suspense fallback={<Dialog close={close} title="Media to sound">Opening…</Dialog>}>
+        <Suspense
+          fallback={
+            <Dialog close={close} title="Media to sound">
+              Opening…
+            </Dialog>
+          }
+        >
           <MediaToSound close={close} />
         </Suspense>
       )}
       {panel === 'mixdown' && <Mixdown />}
-      {(busy || saving !== null) && (
-        <div className="processing-overlay import-progress" role="status">
-          <span className="import-spinner" />
-          <strong>
-            {busy?.label ?? 'Opening recording'} · {busy?.progress ?? saving}%
-          </strong>
-          {busy && (
-            <button className="utility-button" onClick={() => busy.controller.abort()}>
-              Cancel
-            </button>
-          )}
-        </div>
+      {busy?.demo ? (
+        <OpeningDemo detail={busy.demo} percent={busy.progress} cancel={() => busy.controller.abort()} />
+      ) : (
+        (busy || saving !== null) && (
+          <div className="processing-overlay import-progress" role="status">
+            <span className="import-spinner" />
+            <strong>
+              {busy?.label ?? 'Opening recording'} · {busy?.progress ?? saving}%
+            </strong>
+            {busy && (
+              <button className="utility-button" onClick={() => busy.controller.abort()}>
+                Cancel
+              </button>
+            )}
+          </div>
+        )
       )}
       <Recovery />
     </>

@@ -4,7 +4,7 @@
 
 A glass rim sounds once, becomes a keyboard, breaks into a rainstorm and rings again. The pitch of the first strike anchors a six-note figure. Its intervals move among the instruments, sometimes as a chord, sometimes as the spacing between drops. The final phrase changes one of those intervals.
 
-In an empty Studio choose **Open demo**, then **Play**. Open the book in the Console toolbar for the **Demo guide**. The movement titles start playback at each marker. The links on their right open the actual devices, automation and notes. Use **Open another → Save session** to keep edits locally.
+In an empty Console choose **Open → Open demo**. The download runs alongside audio analysis. The progress window shows the current file, megabytes received and how many sources and sampler sounds are ready. Cancel leaves your session empty. When the score opens, choose **Play**. Open the book in the Console toolbar for the **Demo guide**. The movement titles start playback at each marker. The links on their right open the actual devices, automation and notes. Use **Open another → Save session** to keep edits locally.
 
 To see the drawing inside the sound, switch to **Editor** and select **Image · Meniscus**. Move the display slider all the way to **Spectrogram**. The drop appears around the middle of the fifteen-second clip. Return to **Console** to play the arrangement.
 

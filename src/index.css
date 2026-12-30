@@ -301,7 +301,7 @@
   gap:12px;
 }
 .import-progress span:not(.import-spinner) { max-width: 86vw; text-overflow:ellipsis; overflow:hidden; white-space:nowrap; }
-.workspace:has(.import-progress) main .processing-overlay { display:none; }
+.workspace:has(.import-progress, .demo-progress) main .processing-overlay { display:none; }
 .open-audio {
   container: welcome / size;
   display:flex;
@@ -318,46 +318,11 @@
 .open-audio h2 { font: 800 clamp(21px,2vw,29px)/1.15 var(--font-epilogue); letter-spacing:-.04em; }
 .open-audio p { max-width:405px; font-size:clamp(13px,1.1vw,15px); color:#615e5a; text-wrap:balance; }
 .open-audio > div { display:flex; gap:9px; margin-top:5px; }
-.open-demo {
-  display:flex;
-  flex:none;
-  width:min(100%, 352px);
-  align-items:center;
-  justify-content:center;
-  gap:18px;
-  margin-top:13px;
-  padding:12px;
-  text-align:left;
-  color:var(--color-brand-blue);
-  border:1px solid #c6c3bc;
-  border-radius:6px;
-  background:#faf9f6;
-  line-height:1.32;
-  cursor:pointer;
-}
-.demo-cover { width:84px; flex-shrink:1; min-width:0; }
-.open-demo > span { display:grid; gap:3px; flex:none; }
-.demo-action { display:flex; align-items:center; gap:2px; font-size:13px; font-weight:700; }
-.open-demo strong { color:#262321; font:700 15px/1.4 var(--font-epilogue); letter-spacing:-.03em; }
-.demo-details { color:#615e5a; font-size:12px; font-variant-numeric:tabular-nums; }
-.open-demo:is(:hover, :focus-visible) { border-color:currentColor; background:#fff; }
-.open-demo:active { background:#ebeffb; }
-@container welcome (max-width:310px) {
-  .open-demo { gap:10px; }
-  .open-demo strong { font-size:14px; }
-}
 @container welcome (max-height:320px) {
   .open-audio > svg { display:none; }
-  .open-demo { padding-block:7px; margin-top:0; }
-  .demo-cover { width:70px; }
 }
 @container welcome (max-height:224px) {
   .open-audio h2, .open-audio > p { display:none; }
-}
-@container welcome (max-height:145px) {
-  .open-demo { width:auto; gap:6px; border:0; background:transparent; padding:4px 8px; }
-  .open-demo > span { display:flex; align-items:center; gap:8px; }
-  .open-demo strong, .demo-cover { display:none; }
 }
 @media (max-height: 550px) {
   .open-audio { gap:6px; }
@@ -369,7 +334,6 @@
 @media (max-height:315px) and (min-width:480px) {
   .open-audio { flex-flow:row wrap; align-content:safe center; padding-inline:4px; }
   .open-audio > div { margin-top:0; }
-  .open-audio .demo-details { display:none; }
 }
 @media (max-width: 350px) {
   .open-audio button { font-size:13px; padding-inline:8px; }

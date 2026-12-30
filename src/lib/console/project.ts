@@ -404,10 +404,20 @@ export type ArchiveStream = {
 };
 
 export type OpenedSession = { title: string; project: Project; imports: ImportedRecording[] };
+export type ArchiveProgress = {
+  stage: 'sources' | 'samples' | 'arrangement';
+  name: string;
+  sources: number;
+  samples: number;
+  clips: number;
+  sourcesReady: number;
+  samplesReady: number;
+};
 export async function readArchive(
   file: Blob | ArchiveStream,
   signal: AbortSignal,
   step: (p: number) => void,
+  describe?: (progress: ArchiveProgress) => void,
 ): Promise<OpenedSession> {
   signal.throwIfAborted();
   const bytes = (a: number, b: number) => ('take' in file ? file.take(b - a) : file.slice(a, b).arrayBuffer());
@@ -430,6 +440,7 @@ export async function readArchive(
   const { project, documents, title } = header;
   const embedded = uniqueSamples(project.tracks);
   const jobs = documents.length + embedded.size;
+  const totals = { sources: documents.length, samples: embedded.size, clips: project.clips.length };
   const ids = new Map(documents.map((doc, i) => [doc.id, i]));
   const imports: ImportedRecording[] = [];
   const read = async (d: (typeof documents)[number]) => {
@@ -457,8 +468,10 @@ export async function readArchive(
   // While workers analyze the current document, read and validate the
   // next one. Keep one file reader and a bounded number of DSP jobs. Both
   // operations settle before a cancelled or corrupt session can return.
-  let pcm = documents.length ? await read(documents[0]) : undefined;
+  let pcm: PcmAudio | undefined;
   for (const [i, d] of documents.entries()) {
+    describe?.({ ...totals, stage: 'sources', name: d.name, sourcesReady: i, samplesReady: 0 });
+    pcm ??= await read(d);
     const [current, next] = await Promise.allSettled([
       analyze(pcm, d.name, signal, (f) => step((i + f) / jobs)),
       documents[i + 1] ? read(documents[i + 1]) : undefined,
@@ -472,6 +485,13 @@ export async function readArchive(
   }
   let done = documents.length;
   for (const [id, info] of embedded) {
+    describe?.({
+      ...totals,
+      stage: 'samples',
+      name: info.name,
+      sourcesReady: documents.length,
+      samplesReady: done - documents.length,
+    });
     const inputs: Float32Array[] = [];
     for (let c = 0; c < info.channels; c++) {
       signal.throwIfAborted();
@@ -490,6 +510,13 @@ export async function readArchive(
     embedded.set(id, await finishSample(info, inputs, signal));
     step(++done / jobs);
   }
+  describe?.({
+    ...totals,
+    stage: 'arrangement',
+    name: title,
+    sourcesReady: documents.length,
+    samplesReady: embedded.size,
+  });
   for (const t of project.tracks) if (t.instrument?.sample) t.instrument.sample = embedded.get(t.instrument.sample.id);
   for (const c of project.clips) c.source = ids.get(c.source);
   for (const v of project.videos ?? []) v.source = ids.get(v.source);

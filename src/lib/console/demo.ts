@@ -1,4 +1,4 @@
-import type { ArchiveStream } from './project';
+import type { ArchiveProgress, ArchiveStream } from './project';
 import { warpAudio } from './warpAudio';
 
 // An ordinary, self-contained session. Keep the audio out of the app
@@ -50,7 +50,14 @@ export function demoSource(
   return { size: demo.bytes, take };
 }
 
-export async function loadDemo(signal: AbortSignal, step: (p: number) => void) {
+export type DemoProgress = {
+  stage: 'connecting' | 'header' | ArchiveProgress['stage'];
+  bytes: number;
+  archive?: ArchiveProgress;
+};
+
+export async function loadDemo(signal: AbortSignal, step: (p: number, detail: DemoProgress) => void) {
+  step(0, { stage: 'connecting', bytes: 0 });
   const [response, { readArchive }] = await Promise.all([
     fetch(demo.url, { signal, credentials: 'omit', redirect: 'error' }).catch(() => {
       signal.throwIfAborted();
@@ -59,11 +66,34 @@ export async function loadDemo(signal: AbortSignal, step: (p: number) => void) {
     import('./project'),
   ]);
   if (!response.ok || response.headers.get('content-type')?.includes('text/html')) throw Error(failed);
-  if (!response.body) return readArchive(await response.blob(), signal, step);
-  const reader = response.body.getReader();
   let download = 0,
     analysis = 0;
-  const progress = () => step(0.7 * download + 0.3 * analysis);
+  let archive: ArchiveProgress | undefined;
+  // The reader and analyzer overlap. Report both independently, reserving
+  // the last percent for validating the end of the stream and opening the mix.
+  const progress = () =>
+    step(0.7 * download + 0.29 * analysis, {
+      stage: archive?.stage ?? 'header',
+      bytes: Math.round(download * demo.bytes),
+      archive,
+    });
+  const analyzed = (p: number) => {
+    analysis = Math.max(analysis, p);
+    progress();
+  };
+  const describe = (data: ArchiveProgress) => {
+    archive = data;
+    progress();
+  };
+  progress();
+  if (!response.body) {
+    const file = await response.blob();
+    if (file.size !== demo.bytes) throw Error(failed);
+    download = 1;
+    progress();
+    return readArchive(file, signal, analyzed, describe);
+  }
+  const reader = response.body.getReader();
   const source: ArchiveStream = demoSource(reader, signal, (p) => {
     download = p;
     progress();
@@ -84,10 +114,7 @@ export async function loadDemo(signal: AbortSignal, step: (p: number) => void) {
       .catch(() => {}); // Playback retries any failed speculative render.
   };
   try {
-    const result = await readArchive(source, signal, (p) => {
-      analysis = p;
-      progress();
-    });
+    const result = await readArchive(source, signal, analyzed, describe);
     if (!(await reader.read()).done) throw Error(failed);
     opened = true;
     return result;

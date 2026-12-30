@@ -23,7 +23,10 @@ export type Drop = { time: number; lane?: string };
 export async function openMedia(files: File[], track?: number, drop?: Drop) {
   const { openFiles, setIsProcessing, setProcessingWarning, isProcessing } = useAppStore.getState();
   if (!files.length || isProcessing || useImportStatus.getState().controller) return;
-  if (files.length === 1 && /\.xpectrum$/i.test(files[0].name)) return openSession(files[0]);
+  if (files.length === 1 && /\.xpectrum$/i.test(files[0].name)) {
+    if (drop?.lane) return setProcessingWarning('Use Open session to load a project. Choose a media file for this track.');
+    return openSession(files[0]);
+  }
   if (
     track !== undefined &&
     useAppStore.getState().audioHistory.length > 1 &&

@@ -14,9 +14,15 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   page.on('pageerror', (e) => errors.push(e.message));
   page.setDefaultTimeout(60000);
   await page.goto(url + '/studio/');
-  const demo = page.locator('.open-demo');
-  await demo.waitFor();
-  assert.match(await demo.innerText(), /15 tracks · 6:36/);
+  const demo = button(page, 'Open demo');
+  await button(page, 'Console').waitFor();
+  assert.equal(await demo.count(), 0);
+  await button(page, 'Console').tap();
+  const chooser = button(page.locator('.empty-arrangement'), 'Open or record');
+  await chooser.waitFor();
+  assert.equal(await demo.count(), 0);
+  await chooser.tap();
+  assert.match(await demo.getAttribute('title'), /15 tracks · 6:36/);
   assert.ok(!requests.some((r) => r.includes('/demo/')));
 
   const address = url + file;
@@ -29,15 +35,33 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   let hold;
   const stalled = new Promise((resolve) => (hold = resolve));
   await page.route(address, (route) => hold(route), { times: 1 });
+  await chooser.tap();
   await demo.tap();
   const pending = await stalled;
-  await button(page, 'Cancel').tap();
+  const loading = page.getByRole('dialog', { name: 'Opening demo' });
+  await loading.getByText('Connecting to the demo').waitFor();
+  assert.match(await loading.innerText(), /0.0 \/ 11.7 MB/);
+  await button(loading, 'Cancel').tap();
   await pending.abort().catch(() => {});
-  await demo.waitFor();
+  await loading.waitFor({ state: 'hidden' });
   assert.equal(await page.locator('[role=alert]').count(), 0);
-  await button(page, 'Console').tap();
-  await button(page.locator('.empty-arrangement'), 'Open demo').tap();
+  await button(page, 'Open').tap();
+  // A cached download can finish between two Playwright round-trips.
+  // Observe the actual progress DOM until the dialog goes away.
+  await page.evaluate(() => {
+    window.demoUpdates = [];
+    const observer = new MutationObserver(() => {
+      const dialog = document.querySelector('dialog[aria-label="Opening demo"]');
+      if (dialog) window.demoUpdates.push({ text: dialog.innerText, value: dialog.querySelector('progress').value });
+      else if (window.demoUpdates.length) observer.disconnect();
+    });
+    observer.observe(document.body, { childList: true, characterData: true, subtree: true });
+  });
+  await demo.tap();
   await button(page, 'Demo guide').waitFor();
+  const updates = await page.evaluate(() => window.demoUpdates);
+  assert.ok(updates.some(({ text, value }) => value > 0 && /Preparing audio/.test(text) && /\d \/ 7/.test(text)));
+  assert.ok(updates.some(({ text }) => /7 \/ 7/.test(text) && /\d \/ 2/.test(text)));
   const markers = page.locator('.time-marker');
   assert.equal(await markers.count(), 7);
   assert.ok(

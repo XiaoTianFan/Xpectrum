@@ -360,6 +360,17 @@
   border: 1px dashed currentColor;
   border-radius: 4px;
 }
+.lane-label.lane-open {
+  margin-top: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  min-height: 31px;
+  white-space: nowrap;
+}
+.lane-open:hover {
+  background: white;
+  border-style: solid;
+}
 .capture-name {
   color: #b52222;
   display: flex;
@@ -634,16 +645,6 @@
   color: var(--ink);
   letter-spacing: -0.035em;
 }
-.arrangement-actions {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 7px;
-}
-.arrangement-actions button {
-  white-space: nowrap;
-}
-
 /* Mixer */
 .panel-divider {
   position: relative;

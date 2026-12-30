@@ -2,6 +2,23 @@
 
 [Open Xpectrum](https://xpectrum.xiaotianfanx.com/studio/) over HTTPS or run it on localhost. The same tab holds the recording library, arrangement and mixer. Files and recordings stay on your device. **Save session** before leaving the page.
 
+## Start from a template
+
+Choose **Open → New from template**. Select a setup to inspect its inputs, instruments, buses and returns. Name your session, set the tempo for a musical project and choose **Create session**. If the Console already contains work, save it first. You can cancel the replacement without losing your session.
+
+| Template | Starting point |
+| --- | --- |
+| Vocal production | Lead, panned doubles and harmonies feed a vocal bus alongside a stereo backing track. Use the plate and dotted echo sends for depth. |
+| Podcast | Host and guest start on inputs 1 and 2. The remote guest joins them on the dialogue bus. Music and stings have their own fader group. |
+| Band tracking | Stereo drums, bass, two guitars, a vocal and stereo keys use inputs 1–8. Rhythm and guitars have separate buses, with a shared room return. |
+| Beat lab | Open the drum and bass step sequencers in Inserts. Add electric keys, a lead and your own audio on Chops. |
+| Film score | Two chord generators play matching piano and string parts. Cello, brass and the hall return join the score bus. Place a video on Picture guide and mix dialogue separately. |
+| Sound design | The glass sampler has a moving pan curve. Try an image or text file on the empty lanes and blend the results with synth, field audio, delay and reverb. |
+
+The last three templates include a loop. Clear **Include editable loop** for an empty arrangement with the same instruments and routing. Templates run locally and leave all recording inputs unarmed. Check your interface and input assignments before recording.
+
+On an empty audio lane, **Open file** places a file at the playhead and keeps that channel’s routing. You can also drag a file onto the lane. **Open → Save session** saves a normal editable project. To reuse your own mixer setup, select **Mixer template only** when saving and use **Open → Open session** to load that file.
+
 ## Record a take
 
 1. Choose **Open → Record audio**. **Open another** and the empty Editor's **Open or record** offer the same menu. Use **Open files** for one or more existing recordings.

@@ -1,12 +1,14 @@
-import { ArrowUpRight, Disc3 } from 'lucide-react';
+import { Disc3 } from 'lucide-react';
 import { useAppStore } from '../../store';
 import { isEmptySession, useConsole } from '../../lib/console/session';
 import { useTransport } from '../../lib/console/transport';
-import { demoTransportReady, openDemo } from '../../lib/console/actions';
-import { demo } from '../../lib/console/demo';
+import { sessionReady, openDemo } from '../../lib/console/actions';
+import { Dialog } from './Controls';
+import { demo, type DemoProgress } from '../../lib/console/demo';
 import { timecode } from '../../lib/console/model';
 
-const details = demo.tracks + ' tracks · ' + timecode(demo.duration) + ' · ' + (demo.bytes / 1e6).toFixed(1) + ' MB';
+const size = (demo.bytes / 1e6).toFixed(1) + ' MB';
+const details = demo.tracks + ' tracks · ' + timecode(demo.duration) + ' · ' + size;
 
 // A miniature of the Meniscus score. No artwork or session requests on startup.
 function Cover() {
@@ -26,34 +28,76 @@ function Cover() {
   );
 }
 
-export function OpenDemo({ placement }: { placement: 'editor' | 'console' | 'menu' }) {
+export function OpenDemo() {
   const empty = useConsole(isEmptySession);
-  const ready = useTransport(demoTransportReady);
+  const ready = useTransport(sessionReady);
   const idle = useAppStore((s) => !s.recordings.length && !s.isProcessing);
   if (!empty || !ready || !idle) return null;
-  if (placement !== 'editor') {
-    return (
-      <button
-        type="button"
-        className={placement === 'console' ? 'desk-button' : undefined}
-        title={demo.title + ' · ' + details}
-        onClick={openDemo}
-      >
-        <Disc3 size={17} />
-        Open demo
-      </button>
-    );
-  }
   return (
-    <button type="button" className="open-demo" onClick={openDemo}>
-      <Cover />
-      <span>
-        <span className="demo-action">
-          Open demo <ArrowUpRight size={15} />
-        </span>
-        <strong>{demo.title}</strong>
-        <span className="demo-details">{details}</span>
-      </span>
+    <button type="button" title={demo.title + ' · ' + details} onClick={openDemo}>
+      <Disc3 />
+      Open demo
+      <small className="demo-size" aria-hidden="true">
+        {size}
+      </small>
     </button>
+  );
+}
+
+export function OpeningDemo({
+  detail,
+  percent,
+  cancel,
+}: {
+  detail: DemoProgress;
+  percent: number;
+  cancel: () => void;
+}) {
+  const { archive, bytes, stage } = detail;
+  const activity = {
+    connecting: 'Connecting to the demo',
+    header: 'Reading session data',
+    sources: 'Preparing audio',
+    samples: 'Loading sampler instruments',
+    arrangement: 'Setting up the mixer',
+  }[stage];
+  return (
+    <Dialog
+      className="demo-progress"
+      title="Opening demo"
+      icon={<Disc3 />}
+      close={cancel}
+      footer={
+        <button className="utility-button" onClick={cancel}>
+          Cancel
+        </button>
+      }
+    >
+      <div className="demo-title">
+        <Cover />
+        <div>
+          <strong>{demo.title}</strong>
+          <p>{details}</p>
+        </div>
+      </div>
+      <div className="demo-activity">
+        <div role="status">
+          <strong>{activity}</strong>
+          <p>{stage === 'arrangement' ? archive.clips + ' clips' : archive?.name.replace(/\.wav$/i, '')}</p>
+        </div>
+        <b>{percent}%</b>
+      </div>
+      <progress value={percent} max={100} aria-label="Opening demo" />
+      <dl>
+        <dt>Download</dt>
+        <dd>
+          {(bytes / 1e6).toFixed(1)} / {size}
+        </dd>
+        <dt>Audio files ready</dt>
+        <dd>{archive ? archive.sourcesReady + ' / ' + archive.sources : '—'}</dd>
+        <dt>Instrument samples ready</dt>
+        <dd>{archive ? archive.samplesReady + ' / ' + archive.samples : '—'}</dd>
+      </dl>
+    </Dialog>
   );
 }
