@@ -1,29 +1,67 @@
 import { notice, silence } from './sound.js';
 
-export function cinema(section) {
+export function cinema(section, onLayoutChange) {
   const player = section.querySelector('video');
   const cover = section.querySelector('.cover');
   const image = cover.querySelector('img');
   const direct = section.querySelector('.direct-film');
   const status = section.querySelector('.film-status');
+  const vertical = matchMedia('(orientation: portrait)');
+  const landscape = {
+    poster: image.dataset.poster,
+    regular: cover.getAttribute('href'),
+    lite: direct.getAttribute('href'),
+    sharp: '/launch/film-v1/film.mp4',
+  };
+  const portrait = {
+    poster: '/launch/portrait.jpg',
+    regular: '/launch/tour-portrait-360.mp4',
+    lite: '/launch/tour-portrait-lite.mp4',
+    sharp: '/launch/tour-portrait-540.mp4',
+  };
+  let edition;
   let request;
   let localURL;
   let timer;
   let lastTime = 0;
   let requested = false;
 
-  // Choose once. A missing speed estimate (including Safari) gets the
-  // lightweight 30 fps file. Never interrupt playback to change resolution.
+  // Match the viewport, including split windows. Keep the current edit through
+  // rotation, pause/resume and the whole-file retry. Only change an idle player.
+  function selectEdition() {
+    const next = vertical.matches ? portrait : landscape;
+    if (edition === next) return;
+    edition = next;
+    section.toggleAttribute('data-portrait', edition === portrait);
+    cover.href = edition.regular;
+    direct.href = edition.lite;
+    if (image.hasAttribute('src')) {
+      image.src = edition.poster;
+      onLayoutChange();
+    }
+  }
+
+  function layout() {
+    if (player.ended && vertical.matches !== (edition === portrait)) {
+      lastTime = 0;
+      retry(false);
+    } else if (!request && !localURL && !player.hasAttribute('src')) {
+      selectEdition();
+    }
+  }
+
+  // A missing speed estimate (including Safari) gets the small 30 fps file.
   function source() {
     const net = navigator.connection;
     if (net?.saveData || net?.downlink < 0.85 || ['slow-2g', '2g'].includes(net?.effectiveType)) return direct.href;
-    if (net?.downlink >= 6 && matchMedia('(pointer:fine) and (min-width:1024px)').matches)
-      return '/launch/film-v1/film.mp4'; // 540p fast-start MP4
+    if (net?.downlink >= 6 && (edition === portrait || matchMedia('(pointer:fine) and (min-width:1024px)').matches))
+      return edition.sharp;
     return cover.href;
   }
 
   function poster() {
-    if (!image.hasAttribute('src')) image.src = image.dataset.poster;
+    layout();
+    if (!image.hasAttribute('src')) image.src = edition.poster;
   }
 
   function pause() {
@@ -36,6 +74,7 @@ export function cinema(section) {
       request = undefined;
       cover.hidden = false;
       player.hidden = true;
+      selectEdition();
     }
   }
 
@@ -47,6 +86,7 @@ export function cinema(section) {
     player.load();
     player.hidden = true;
     cover.hidden = false;
+    selectEdition();
     if (showError) {
       direct.hidden = false;
       notice('Tap Play to retry or open the film directly.');
@@ -94,8 +134,8 @@ export function cinema(section) {
   function play() {
     if (request) return;
     silence();
-    requested = true;
     poster();
+    requested = true;
     player.poster = image.src;
     cover.hidden = true;
     direct.hidden = true;
@@ -156,5 +196,6 @@ export function cinema(section) {
     }
   });
   player.addEventListener('seeked', watch);
-  return { poster, play, pause };
+  player.addEventListener('ended', layout);
+  return { layout, poster, play, pause };
 }

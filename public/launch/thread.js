@@ -291,8 +291,11 @@ function bridge({ ctx, w, h }, g, p, t, signal) {
   }
   const u = signal > 0 && signal < 1 ? ease(signal) : 0.5;
   const { screen } = g;
-  const x = mix(mix(aX, bX, u), screen.x + screen.w * 0.907, out);
-  const beadY = mix(vertical ? mix(aY, bY, u) : y, screen.y + screen.h * 0.82, out);
+  // Land on the orange pulse woven into the selected poster. The film
+  // can keep its old aspect ratio through a rotation during playback.
+  const tall = screen.h > screen.w;
+  const x = mix(mix(aX, bX, u), screen.x + screen.w * (tall ? 0.767 : 0.907), out);
+  const beadY = mix(vertical ? mix(aY, bY, u) : y, screen.y + screen.h * (tall ? 0.258 : 0.82), out);
   ball(ctx, x, beadY, Math.max(7, Math.min(w, h) * 0.021) * fade * (1 + pulse * 0.45 + out * 2), fade * pulse, t);
   ctx.globalAlpha = 1;
 }

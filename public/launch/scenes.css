@@ -159,6 +159,7 @@
   overflow: hidden; box-shadow: 0 0 0 1px #0001; background: #f4f3ee;
 }
 .screen img, .screen video, .cover { display: block; width: 100%; height: 100%; position: absolute; inset: 0 }
+.screen video { object-fit: contain }
 .cover span {
   position: absolute; left: 6.56%; top: 68.4%; color: white; background: var(--blue);
   font-size: clamp(13px, 2.4cqw, 36px); font-weight: 770; display: inline-flex; gap: .4em;
@@ -173,6 +174,31 @@
 }
 .film-action { display: flex; justify-content: center; gap: 1.25em; margin-top: 1.6svh; font-size: var(--small) }
 .film-action a { min-height: max(44px, 1.9em) }
+
+/* Reserve the heading, links and both fixed bars before fitting the tall film.
+   The selected edition stays in place if a viewer rotates during playback. */
+#film[data-portrait] .cinema {
+  --title: min(10.4vw, calc(var(--room) * .063));
+  --gap: min(1.55svh, 20px);
+  --height: calc(var(--room) - 1.13 * var(--title) - 2 * var(--gap) - max(44px, 1.9em) - 5px);
+  width: 100%; max-width: 100%;
+}
+#film[data-portrait] .copy { justify-content: center; text-align: center; margin-bottom: var(--gap) }
+#film[data-portrait] h2 { font-size: var(--title) }
+#film[data-portrait] .screen {
+  width: min(100%, calc(max(170px, var(--height)) * 9 / 16));
+  aspect-ratio: 9/16; margin-inline: auto;
+}
+#film[data-portrait] .cover span {
+  left: 50%; top: 86%; translate: -50% -50%; white-space: nowrap;
+  font-size: clamp(14px, 6.1cqw, 35px);
+}
+#film[data-portrait] .film-action { margin-top: var(--gap); flex-wrap: wrap; gap: 0 1em }
+@media (orientation: landscape) {
+  /* Keep controls usable on short screens while finishing a vertical cut. */
+  #film[data-portrait] .copy, #film[data-portrait] .film-action { display: none }
+  #film[data-portrait] .screen { width: min(100%, calc(var(--room) * 9 / 16)) }
+}
 
 @media (max-width: 1070px), (max-height: 550px) {
   #editor .controls { gap: 1.6vw }
@@ -285,8 +311,8 @@
   .take canvas { height: 4.5svh }
   .review .controls { margin-top: 2.6svh; gap: 4.6vw }
   .review .switch { flex: 1 }
-  .cinema { width: 100% }
-  #film h2 { font-size: 11.5vw }
+  .cinema { width: min(100%, calc(var(--room)*1.17)) }
+  #film h2 { font-size: min(11.5vw, calc(var(--room)*.104)) }
   #film .copy { margin-bottom: 1.5svh }
   .film-action { margin-top: 2svh; font-size: var(--ui) }
   .cover span { font-size: max(12px,3.25vw) }

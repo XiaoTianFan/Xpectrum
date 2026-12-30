@@ -15,7 +15,7 @@ const header = $('.mast'),
 const nav = [...document.querySelectorAll('#chapters a')];
 const ruler = $('.ruler'),
   scrubber = ruler.querySelector('input');
-const movie = cinema($('#film'));
+const movie = cinema($('#film'), resize);
 const reduced = matchMedia('(prefers-reduced-motion: reduce)');
 const motion = new Motion(chapters);
 
@@ -51,9 +51,11 @@ function layout() {
   // zoom and small windows, flow normally instead of cropping the bottom.
   const canPin = !reduced.matches && innerWidth >= 320 && innerHeight >= 340;
   lastMotionPreference = reduced.matches;
-  const previousStep = step,
+  const previousY = scrollY,
+    previousStep = step,
     pinned = motion.enabled;
   root.classList.add('measuring');
+  movie.layout();
   root.classList.toggle('moving', canPin);
   if (
     canPin &&
@@ -72,6 +74,10 @@ function layout() {
   if (current >= 0 && (pinned !== motion.enabled || Math.abs(previousStep - step) > 1)) {
     const top = motion.enabled && pinned ? position * step : stops[current];
     window.scrollTo({ top, behavior: 'instant' });
+  } else if (!motion.enabled && scrollY < previousY - 1) {
+    // Probing the shorter pinned layout can clamp the scroll offset of a
+    // deep link near the bottom of a taller, naturally scrolling document.
+    window.scrollTo({ top: previousY, behavior: 'instant' });
   }
   parts.forEach((d) => d?.paint());
   layoutPending = false;

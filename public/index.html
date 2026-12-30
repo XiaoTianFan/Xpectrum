@@ -211,6 +211,11 @@
                 <img alt="" width="1920" height="1080" decoding="async" data-poster="/launch/poster.jpg">
                 <span><svg aria-hidden="true"><use href="#play"/></svg>Play film 0:52</span>
               </a>
+              <noscript>
+                <a class="cover portrait-link" href="/launch/tour-portrait-360.mp4" aria-label="Play the 52-second film">
+                  <span><svg aria-hidden="true"><use href="#play"/></svg>Play film 0:52</span>
+                </a>
+              </noscript>
               <video hidden playsinline webkit-playsinline crossorigin="anonymous" preload="none" controls controlslist="nodownload" aria-label="Xpectrum launch film">
                 <track kind="captions" src="/launch/captions.vtt" srclang="en" label="English">
               </video>
@@ -242,10 +247,15 @@
         #intro .stage::after{content:'';position:absolute;inset:0 0 0 53%;background:url(/launch/poster.jpg) right center/190% auto no-repeat}
         .controls,.menu,.timeline,.mixer,.reset,.prompt,.review,.scope, .scrub, .band, .needle{display:none!important}
         .cover{background:url(/launch/poster.jpg) center/100% 100%}
+        .portrait-link{display:none}
         .chapter{padding-bottom:var(--top)}
         .chapter .stage{min-height:0}
         #intro .stage{min-height:55vw}
         @media (orientation:portrait){
+          .screen{aspect-ratio:9/16;width:min(100%,40svh);margin:auto}
+          .screen>.cover{display:none}
+          .portrait-link{display:block;background-image:url(/launch/portrait.jpg)}
+          .portrait-link span{left:50%;top:86%;translate:-50% -50%;white-space:nowrap;font-size:6cqw}
           #intro .stage::after{position:static;display:block;height:96vw;flex:none;margin:5vw calc(-1 * var(--side)) 0}
           .chapter{padding-bottom:2vh}
         }

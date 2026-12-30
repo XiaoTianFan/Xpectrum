@@ -119,11 +119,12 @@ test('the interactive tour keeps all six chapters independent of the editor', as
     document.createElement('video').canPlayType('video/mp4; codecs="avc1.42c01e, mp4a.40.2"'),
   );
   await Promise.all([
-    page.waitForRequest((r) => /\/tour-(360|lite)\.mp4$/.test(r.url())),
+    page.waitForRequest((r) => /\/tour-portrait-(360|540|lite)\.mp4$/.test(r.url())),
     page.locator('.cover').tap(),
   ]);
   if (supported) {
     await page.waitForFunction(() => document.querySelector('video').currentTime > 0.25);
+    assert.ok(await page.locator('video').evaluate((v) => v.videoWidth * 16 === v.videoHeight * 9));
     assert.ok(!urls.some((path) => /hls\.light|\.m3u8$|\.m4s$/.test(path)));
     await page.locator('video').evaluate((v) => { v.currentTime = 39; });
     await page.waitForFunction(() => document.querySelector('video').currentTime > 39.4);
@@ -137,7 +138,7 @@ test('the interactive tour keeps all six chapters independent of the editor', as
   assert.deepEqual(errors, []);
 });
 
-test('a rejected byte range recovers with one whole-file request and stays seekable', async (t) => {
+test('a rejected portrait byte range recovers with one whole-file request and stays seekable', async (t) => {
   const server = await preview({ logLevel: 'error', preview: { port: 0, host: '127.0.0.1' } });
   t.after(() => server.close());
   const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
@@ -158,17 +159,74 @@ test('a rejected byte range recovers with one whole-file request and stays seeka
   await page.goto(origin + '/');
   await page.waitForSelector('html.moving');
   await Promise.all([
-    page.waitForRequest('**/tour-lite.mp4?whole=1'),
+    page.waitForRequest('**/tour-portrait-lite.mp4?whole=1'),
     page.locator('.watch').tap(),
   ]);
   await page.waitForFunction(() => document.querySelector('video').currentTime > 0.25);
   const video = page.locator('video');
   assert.ok(ranges[0]?.startsWith('bytes='));
   assert.equal(ranges.filter((r) => !r).length, 1);
-  assert.ok(await video.evaluate((v) => v.playsInline && v.currentSrc.startsWith('blob:') && v.videoWidth === 512));
+  assert.ok(await video.evaluate((v) =>
+    v.playsInline && v.currentSrc.startsWith('blob:') && v.videoWidth === 288 && v.videoHeight === 512,
+  ));
   assert.equal(await page.locator('.film-status').innerText(), '');
   await video.evaluate((v) => { v.currentTime = 41; });
   await page.waitForFunction(() => document.querySelector('video').currentTime > 41.5);
+});
+
+test('film follows the layout before play, preserves a running cut on rotation and resets after it ends', async (t) => {
+  const server = await preview({ logLevel: 'error', preview: { port: 0, host: '127.0.0.1' } });
+  t.after(() => server.close());
+  const origin = 'http://127.0.0.1:' + server.httpServer.address().port;
+  const browser = await chromium.launch({ executablePath: executable() });
+  t.after(() => browser.close());
+  const portrait = { width: 390, height: 844 };
+  const wide = { width: 844, height: 390 };
+  // A narrow landscape split uses the stacked tour in normal document flow.
+  const page = await browser.newPage({ viewport: { width: 620, height: 520 }, hasTouch: true });
+  page.setDefaultTimeout(10000);
+  // Exercise the conservative Safari path without a network estimate.
+  await page.addInitScript(() => Object.defineProperty(navigator, 'connection', { value: undefined }));
+  const requests = new Set();
+  page.on('request', (r) => {
+    if (r.url().endsWith('.mp4')) requests.add(new URL(r.url()).pathname);
+  });
+  await page.goto(origin + '/#film');
+  await page.evaluate(() => document.fonts.ready);
+  async function checkCover(tall) {
+    const src = tall ? '/launch/portrait.jpg' : '/launch/poster.jpg';
+    await page.waitForFunction((url) => {
+      const img = document.querySelector('.cover img');
+      const box = img.getBoundingClientRect();
+      return img.src.endsWith(url) && img.complete && img.naturalWidth > 0 &&
+        box.top >= document.querySelector('.mast').getBoundingClientRect().bottom &&
+        box.bottom <= document.querySelector('.timeline').getBoundingClientRect().top;
+    }, src);
+    const href = tall ? '/launch/tour-portrait-360.mp4' : '/launch/tour-360.mp4';
+    assert.equal(await page.locator('.cover').getAttribute('href'), href);
+    const screen = await page.locator('.screen').boundingBox();
+    assert.ok(Math.abs(screen.width / screen.height - (tall ? 9 / 16 : 16 / 9)) < 0.01);
+  }
+  await checkCover(false);
+  await page.setViewportSize(portrait);
+  await checkCover(true);
+  assert.equal(requests.size, 0);
+  const video = page.locator('video');
+  if (!(await video.evaluate((v) => v.canPlayType('video/mp4; codecs="avc1.42c01e, mp4a.40.2"')))) return;
+  await page.locator('.cover').tap();
+  await page.waitForFunction(() => document.querySelector('video').currentTime > 0.25);
+  await video.evaluate((v) => { v.currentTime = 18; });
+  await page.setViewportSize(wide);
+  await page.waitForFunction(() => document.querySelector('video').currentTime > 18.5);
+  assert.ok(await video.evaluate((v) => v.videoWidth === 360 && v.videoHeight === 640 && !v.paused));
+  assert.deepEqual([...requests], ['/launch/tour-portrait-360.mp4']);
+  await video.evaluate((v) => { v.currentTime = v.duration - 0.15; });
+  await page.locator('.cover').waitFor({ state: 'visible' });
+  await checkCover(false);
+  await page.locator('.cover').tap();
+  await page.waitForFunction(() => document.querySelector('video').currentTime > 0.25);
+  assert.ok(await video.evaluate((v) => v.videoWidth === 640 && v.videoHeight === 360 && v.currentTime < 5));
+  assert.deepEqual([...requests], ['/launch/tour-portrait-360.mp4', '/launch/tour-360.mp4']);
 });
 
 test('old bookmarks, discovery and pairing navigate to the right entry points', async (t) => {
