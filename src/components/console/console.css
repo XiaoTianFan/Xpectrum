@@ -360,10 +360,14 @@
   border: 1px dashed currentColor;
   border-radius: 4px;
 }
+.arrange-lane:has(> .lane-open) {
+  display: flex;
+  align-items: center;
+}
 .lane-label.lane-open {
   margin-top: 0;
-  top: 50%;
-  transform: translateY(-50%);
+  /* Stick only horizontally. Vertical centering belongs to this row. */
+  top: auto;
   min-height: 31px;
   white-space: nowrap;
 }

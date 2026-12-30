@@ -5,6 +5,18 @@ import { distribution, wav } from './agent-fixtures.mjs';
 const button = (root, name) => root.getByRole('button', { name, exact: true });
 const state = (page) => page.evaluate(() => xpectrum.call('console_state', {}));
 
+async function checkLaneButtons(page) {
+  const inside = await page.locator('.lane-open').evaluateAll((buttons) =>
+    buttons.map((element) => {
+      const button = element.getBoundingClientRect();
+      const lane = element.closest('.arrange-lane').getBoundingClientRect();
+      return { name: element.ariaLabel, above: button.top - lane.top, below: lane.bottom - button.bottom };
+    }),
+  );
+  assert.ok(inside.length > 0);
+  for (const b of inside) assert.ok(b.above >= 0 && Math.abs(b.above - b.below) <= 1, JSON.stringify(b));
+}
+
 test('an empty Console can create a custom playable session on a phone, save it and reopen it', async (t) => {
   const { browser, url, requests } = await distribution(t);
   const page = await browser.newPage({ viewport: { width: 360, height: 666 }, isMobile: true, hasTouch: true });
@@ -34,6 +46,9 @@ test('an empty Console can create a custom playable session on a phone, save it 
   await tempo.fill('120');
   await create.tap();
   await button(page, 'Open file on Chops').waitFor({ state: 'attached' });
+  await checkLaneButtons(page);
+  await button(page, 'Open file on Chops').scrollIntoViewIfNeeded();
+  await checkLaneButtons(page);
   await page.evaluate(() => xpectrum.ready);
   const beat = await state(page);
   assert.equal(beat.title, 'Night drive');
@@ -75,6 +90,8 @@ test('a template accepts media on a routed lane, protects existing work and can 
   await button(page, 'New from template').click();
   await button(page, 'Podcast').click();
   await button(page, 'Create session').click();
+  await button(page, 'Open file on Guest').waitFor();
+  await checkLaneButtons(page);
   const picker = page.waitForEvent('filechooser');
   await button(page, 'Open file on Guest').click();
   await (await picker).setFiles({ name: 'voice.wav', mimeType: 'audio/wav', buffer: wav(2) });
