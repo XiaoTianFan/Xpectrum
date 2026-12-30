@@ -56,7 +56,7 @@ Calibration follows the reported device, output pair, rate and buffer settings. 
 
 ## Start an arrangement
 
-Choose **+** at the top of the track list or in the mixer to open **Add tracks**. Pick Audio, Instrument, Bus or Aux, mono or stereo, an optional name and a count from 1 to 64. A batch has independent channels and one undo step. An empty audio track is ready to record or receive a clip. You can also start with an empty session and play an instrument without opening a file.
+Choose **+** at the top of the track list or in the mixer to open **Add tracks**. Pick Audio, Instrument, Bus or Aux to create 1 to 64 channels with an optional name and mono or stereo inputs. You can also [draw the tempo](#draw-the-tempo) or [group existing channels](#organize-tracks). A batch has independent channels and one undo step. An empty audio track is ready to record or receive a clip. You can also start with an empty session and play an instrument without opening a file.
 
 - **Instrument** opens the [piano roll](CONSOLE-INSTRUMENTS.md) with the keys visible. Choose **Synthesizer** or [**Sampler**](SAMPLER.md) when adding tracks. Play the on-screen keyboard or pads, type notes, connect a supported MIDI device or import a MIDI file. Record stores editable MIDI notes. The instrument feeds the same channel strip, effects, sends and mixdown as audio. Choose [**Inserts**](CONSOLE-MIDI.md) to add step sequences, Sparks parts and chord progressions before the instrument. Leave **Keys** on to play while editing inserts or mixing. Switch among **Mixer**, **Piano roll** and **Inserts** from any channel. The roll targets a named instrument when you select an audio channel.
 - **Bus** groups channels. Set each source's Output to the bus. **Aux** receives a parallel signal from a send. Both have tracks in the timeline, as does Master. The router excludes feedback paths.
@@ -91,9 +91,11 @@ Each newly opened file gets a clip at zero. Drop a file on a lane to place it th
 
 Choose **Add tracks → Tempo** or **Tempo and metronome → Show tempo track**. Each session has one tempo lane. Hiding it keeps the changes audible. Tap the line to add a point, drag a point to adjust its time and BPM or use the pencil for a continuous curve. The point at zero sets the initial tempo. **Ramp** moves gradually to the next point. **Step** holds the current value until the next point. Use the BPM menu to reset to the initial tempo. Undo restores the previous map.
 
-Switch the ruler to bars to see the beat spacing. Recorded notes, their expression, generated parts, the piano roll, the click and MIDI export follow this map. Clock times for video, markers and the ruler range stay fixed.
+Switch the ruler to bars to see the beat spacing. Recorded notes, expression, instrument automation, MIDI stretch pins, generated parts, the piano roll, the click and MIDI export follow this map. Clock times for video, markers and the ruler range stay fixed.
 
-**Track settings → Tempo follow** controls each audio track. Leave speech, picture sound or free performances on **Off** to preserve seconds. For rhythmic material, enter the **Source BPM** of the recording and choose **Music** for sustained sounds, **Rhythm** to protect attacks, or **Tape** to change pitch with speed. Clips on that track follow the beat at their starting position. Moving a clip into a new tempo recalculates the warp on drop. Tempo edits use the original audio. Turn follow off to restore the clip’s underlying timing.
+**Track settings → Tempo follow** controls each audio track. Leave speech, picture sound or free performances on **Off** to preserve seconds. Choose **Music** for sustained sounds, **Rhythm** to protect attacks, or **Tape** to change pitch with speed. Then enter the recording’s **Source BPM**. Clips on that track follow the beat at their starting position. Moving a clip into a new tempo recalculates the warp on drop. Tempo edits use the original audio. Turn follow off to restore the clip’s underlying timing.
+
+When you record on a following track, the new take remembers the tempo you played to, including ramps within the punch range. Playback starts with the take as recorded. Changing the tempo later keeps the performance on those beats. Changing **Source BPM** scales the recorded tempo by the same proportion.
 
 ### Organize tracks
 

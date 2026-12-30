@@ -118,7 +118,13 @@ const track = z.object({
   live: z.boolean(),
 });
 const fadePhase = z.object({ elapsed: seconds, duration: seconds.positive() }).refine((p) => p.elapsed < p.duration);
+const tempoMap = z
+  .array(z.object({ time: seconds, bpm: real(20, 400), shape: z.enum(['step', 'ramp']) }))
+  .min(1)
+  .max(tempoLimit)
+  .refine((points) => validTempo(points, maxTime));
 const clip = z.object({
+  takeTempo: z.object({ clock: z.union([real(20, 400), tempoMap]), origin: seconds, bpm: real(20, 400) }).optional(),
   tempoBase: z
     .object({ origin: seconds, warp: warp.optional(), offset: seconds, length: seconds.nullable() })
     .optional(),
@@ -162,11 +168,7 @@ const schema = z.object({
     clips: z.array(clip).max(50000),
     videos: videoLanesSchema.optional(),
     bpm: real(20, 400),
-    tempo: z
-      .array(z.object({ time: seconds, bpm: real(20, 400), shape: z.enum(['step', 'ramp']) }))
-      .min(1)
-      .max(tempoLimit)
-      .optional(),
+    tempo: tempoMap.optional(),
     tempoHidden: z.boolean().optional(),
     beats: z.int().min(1).max(16),
     snap: z.int().refine((n) => [0, 1, 2, 4, 8, 16, 32].includes(n)),
@@ -207,7 +209,7 @@ export function validateSessionHeader(input: unknown) {
   const audio = new Set(p.tracks.filter((t) => t.kind === 'audio').map((t) => t.id));
   if (
     p.clips.some((c) => c.tempoBase && !c.warp) ||
-    (p.tempo && (!validTempo(p.tempo, maxTime) || p.tempo[0].bpm !== p.bpm)) ||
+    (p.tempo && p.tempo[0].bpm !== p.bpm) ||
     !ids.has(MASTER) ||
     !validGroups(p as Project) ||
     (p.trackOrder &&

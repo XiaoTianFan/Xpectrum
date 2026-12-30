@@ -1,5 +1,5 @@
-import { flat, mapTime, type Point } from '../processors/warp';
-import { retimeNote } from './midiNotes';
+import { flat, mapTime, stretchDistance, type Point } from '../processors/warp';
+import { noteBounds, retimeNote } from './midiNotes';
 import {
   changeTrack,
   clamp,
@@ -26,7 +26,7 @@ import {
   type Pulse,
   type TempoPoint,
 } from './tempo';
-import { editForClip, mapping } from './timing';
+import { editForClip, mapping, midiWarp, newWarp, setDurationPercent } from './timing';
 
 // MIDI, the generator origins, their modulation and enabled audio tracks
 // use musical time. Markers, videos and the punch range stay at timecode.
@@ -44,6 +44,36 @@ function rebaseStrip(strip: Strip, at: (t: number) => number, prefix: number): S
     bypassed = strip.bypassed && curves(strip.bypassed);
   return lanes === strip.curves && bypassed === strip.bypassed ? strip : { ...strip, curves: lanes, bypassed };
 }
+// MIDI edits are baked into the note positions. Remember both the
+// performed beat (x) and the stretched beat (y) for the next pin edit.
+// In a ramp, they no longer occupy the same fractions of the clip.
+function rebaseMidiWarp(t: Track, at: (t: number) => number, prefix: number) {
+  const old = midiWarp(t);
+  if (!old) return t.warp;
+  const { first, end } = noteBounds(t.instrument.notes);
+  if (Math.max(end, first + old.sourceLength) <= prefix) return t.warp;
+  const start = at(first);
+  const duration = at(end) - start;
+  const source = at(first + old.sourceLength) - start;
+  const rel = (u: number, length: number, next: number) =>
+    u === 0 || u === 1 ? u : (at(first + u * length) - start) / next;
+  const phase = (u: number) => rel(u, end - first, duration);
+  const pins = old.pins.map(({ x, y }) => ({ x: rel(x, old.sourceLength, source), y: phase(y) }));
+  const curve = old.curve.map(({ x, y }) => ({ x: phase(x), y }));
+  const frames = Math.max(1, Math.round(source * 48000));
+  const warp = { ...old, sourceStart: start, sourceLength: frames / 48000, pins, curve };
+  const percent = (duration * 48000 * 100 * stretchDistance(warp)) / frames;
+  const limit = setDurationPercent(warp, percent);
+  if (Math.abs(limit.percent - percent) < 1e-5) return limit;
+  // An extreme tempo change can exceed the manual stretch editor's
+  // ratio limits. Keep all audible anchors as the new neutral positions.
+  return {
+    ...newWarp(start, Math.max(duration, 1 / 48000)),
+    algorithm: old.algorithm,
+    pins: pins.map(({ y }) => ({ x: y, y })),
+  };
+}
+
 function rebaseTrack(t: Track, at: (t: number) => number, prefix: number) {
   if (!t.instrument && !t.followTempo) return t;
   const mix = rebaseStrip(t.mix, at, prefix);
@@ -60,7 +90,7 @@ function rebaseTrack(t: Track, at: (t: number) => number, prefix: number) {
   const notes = events.some((n) => n.start + n.duration > prefix)
     ? events.map((n) => (n.start + n.duration <= prefix ? n : retimeNote(n, at)))
     : events;
-  const warp = t.warp && { ...t.warp, sourceStart: at(t.warp.sourceStart) };
+  const warp = t.warp && rebaseMidiWarp(t, at, prefix);
   return { ...t, mix, warp, midiDevices, instrument: notes === events ? t.instrument : { ...t.instrument, notes } };
 }
 
@@ -117,6 +147,44 @@ function adaptivePins(source: number, target: number, anchors: number[], at: (x:
   return points;
 }
 
+// A recorded take was played to this clock and must sound completely
+// untouched on the first pass. Keep only the knots spanning the take,
+// including the far end of a ramp that runs past the punch-out.
+export function takeTempo(p: Project, follow: AudioFollow, start: number, duration: number): Clip['takeTempo'] {
+  const clock = pulse(p);
+  const bpm = follow.bpm;
+  const flat = (value: number) => (value === bpm ? undefined : { clock: value, bpm, origin: 0 });
+  if (typeof clock === 'number') return flat(clock);
+  let lo = 0;
+  while (clock[lo + 1]?.time <= start) lo++;
+  let hi = lo;
+  while (clock[hi + 1]?.time < start + duration) hi++;
+  if (clock[hi].shape === 'ramp' && clock[hi + 1]) hi++;
+  if (lo === hi) return flat(clock[lo].bpm);
+  const zero = clock[lo].time;
+  return {
+    bpm,
+    origin: start - zero,
+    clock: clock.slice(lo, hi + 1).map((pt) => ({ ...pt, time: pt.time - zero })),
+  };
+}
+
+// Map between seconds in the unwarped recording and its performed
+// beats. Source BPM is an absolute value for imported clips. For takes
+// recorded to a changing click, it scales the original performance.
+function sourceClock(clip: Clip, start: number, follow: AudioFollow) {
+  const take = clip.takeTempo;
+  const clock = take?.clock ?? follow.bpm;
+  const origin = take ? take.origin + start : 0;
+  const first = beatAt(clock, origin);
+  const ratio = take ? follow.bpm / take.bpm : 1;
+  return {
+    knots: Array.isArray(clock) ? clock.map((p) => p.time - origin).filter((t) => t > 0) : [],
+    beats: (t: number) => (beatAt(clock, origin + t) - first) * ratio,
+    seconds: (beats: number) => timeAt(clock, first + beats / ratio) - origin,
+  };
+}
+
 // Render from immutable source frames via the same worker and caches as
 // manual stretch. Keep all hand-placed pins and tempo jumps. Between them,
 // adaptively subdivide only where an affine map would exceed 150 µs error.
@@ -130,18 +198,26 @@ function conform(raw: Clip, lib: Library, clock: Pulse, follow: AudioFollow): Cl
   const shape = mapping(base, rate);
   const end = shape.at(-1);
   const first = beatAt(clock, start);
-  const output = timeAt(clock, first + (end.y * follow.bpm) / 60) - start;
+  const source = sourceClock(raw, base.sourceStart, follow);
+  const output = timeAt(clock, first + source.beats(end.y)) - start;
   if (start + output > maxTime + 1e-8) throw new Error('This tempo would extend the clip past 24 hours.');
   const anchors = shape.slice(1, -1).map((p) => p.x);
+  for (const time of source.knots) if (time < end.y) anchors.push(mapTime(shape, time, true));
   if (Array.isArray(clock))
     for (const p of clock) {
       if (p.time >= start + output) break;
-      if (p.time > start) anchors.push(mapTime(shape, ((beatAt(clock, p.time) - first) * 60) / follow.bpm, true));
+      if (p.time > start) anchors.push(mapTime(shape, source.seconds(beatAt(clock, p.time) - first), true));
     }
-  if (!anchors.length && Math.abs(bpmAt(clock, start) - follow.bpm) < 1e-8 && Math.abs(output - end.y) < 1e-8)
+  if (
+    !raw.takeTempo &&
+    !anchors.length &&
+    Math.abs(bpmAt(clock, start) - follow.bpm) < 1e-8 &&
+    Math.abs(output - end.y) < 1e-8
+  )
     return raw;
-  const toTime = (x: number) => timeAt(clock, first + (mapTime(shape, x) * follow.bpm) / 60) - start;
+  const toTime = (x: number) => timeAt(clock, first + source.beats(mapTime(shape, x))) - start;
   const pins = adaptivePins(end.x, output, anchors, toTime);
+  if (raw.takeTempo && pins.every((pin) => Math.abs(pin.y * output - mapTime(shape, pin.x * end.x)) < 1e-8)) return raw;
   const warp: ClipWarp = {
     ...base,
     mode: 'interval',
@@ -185,8 +261,11 @@ function manualTiming(c: Clip, lib: Library, clock: Pulse, follow: AudioFollow):
   const end = shape.at(-1);
   const anchors = shape.slice(1, -1).map((p) => p.x);
   const first = beatAt(clock, c.start);
-  const sourceTime = (seconds: number) => ((beatAt(clock, c.start + seconds) - first) * 60) / follow.bpm;
+  const source = sourceClock(c, c.warp.sourceStart, follow);
+  const sourceTime = (seconds: number) => source.seconds(beatAt(clock, c.start + seconds) - first);
   const duration = sourceTime(end.y);
+  for (const time of source.knots)
+    if (time < duration) anchors.push(mapTime(shape, timeAt(clock, first + source.beats(time)) - c.start, true));
   if (Array.isArray(clock)) {
     for (const p of clock) {
       if (p.time >= c.start + end.y) break;
@@ -194,6 +273,7 @@ function manualTiming(c: Clip, lib: Library, clock: Pulse, follow: AudioFollow):
     }
   }
   if (
+    !c.takeTempo &&
     Math.abs(duration - end.y) < 1e-8 &&
     Math.abs(bpmAt(clock, c.start) - follow.bpm) < 1e-8 &&
     anchors.length === shape.length - 2

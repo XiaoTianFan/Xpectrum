@@ -1,5 +1,5 @@
 import { withoutChannel, type Folder } from './folderOrder';
-import { type TempoPoint, pulse, snapTime } from './tempo';
+import { type Pulse, type TempoPoint, pulse, snapTime } from './tempo';
 // Times in the document are seconds. Only the render plan uses device frames.
 // A clip is a window on an Editor document. It never owns or modifies PCM.
 import type { PcmAudio } from '../dsp/pcm';
@@ -82,6 +82,9 @@ export type FadePhase = { elapsed: number; duration: number };
 export type TempoBase = { origin: number; warp?: ClipWarp; offset: number; length: number | null };
 export type Clip = {
   tempoBase?: TempoBase;
+  // On an overdub, the source already contains the tempo of that take.
+  // Keep its local clock across moves, trims and subsequent map edits.
+  takeTempo?: { clock: Pulse; origin: number; bpm: number };
   id: string;
   track: string;
   source: number;

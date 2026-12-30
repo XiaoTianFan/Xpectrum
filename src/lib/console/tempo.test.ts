@@ -3,11 +3,11 @@ import assert from 'node:assert/strict';
 import { PcmAudio } from '../dsp/pcm';
 import { mapTime } from '../processors/warp';
 import { beatAt, bpmAt, afterBeats, timeAt, validTempo, type TempoPoint } from './tempo';
-import { followAudio, followPlacements, setTempo, showTempo } from './tempoEdit';
+import { followAudio, followPlacements, setTempo, showTempo, takeTempo } from './tempoEdit';
 import { archive, readArchive, validateSessionHeader } from './project';
-import { applyClipWarp, mapping, newWarp, movePin, setDurationPercent } from './timing';
+import { applyMidiWarp, midiWarp, applyClipWarp, mapping, newWarp, movePin, setDurationPercent } from './timing';
 import { newTrack, newProject, newClip, snapped, splitClip, clipLength, type Library } from './model';
-import { sessionPlan, buildPlan } from './graph';
+import { planChanges, sessionPlan, buildPlan } from './graph';
 import { ConsoleProcessor } from './processor';
 import { starterSequence, performedNotes, patternEnd, melodyDefault, currentStep, stepTime } from './midiDevices';
 import { writeMidi, readMidi } from './midiFile';
@@ -278,4 +278,106 @@ test('local tempo edits keep prepared waveforms outside the affected interval an
   // The earlier recording really does cross the step after moving.
   assert.ok(d.clips[2].start < 30);
   assert.notEqual(d.clips[2].warp, c.clips[2].warp);
+});
+
+test('a punch recorded to a moving click retains its performed beats after changing the tempo, trimming and saving', async () => {
+  const { p, t, lib } = audio();
+  const start = 4.25;
+  p.bpm = 60;
+  p.tempo = clock;
+  const follow = (t.followTempo = { bpm: 132, mode: 'music' as const });
+  const live = { ...newClip(t.id, 0, start), takeTempo: takeTempo(p, follow, start, 3.2), length: 3.2 };
+  p.clips = [live];
+  // The first ramp is entirely before the punch. The last ramp's
+  // endpoint is beyond it, but defines its slope during the take.
+  assert.deepEqual(
+    live.takeTempo.clock,
+    clock.slice(1).map((pt) => ({ ...pt, time: pt.time - 4 })),
+  );
+  assert.equal(followAudio(p, lib, t.id, follow).clips[0].warp, undefined);
+  const at = (seconds: number) => beatAt(clock, seconds) / 2;
+  const changed = setTempo(p, lib, 120);
+  const conformed = changed.clips[0];
+  near(conformed.start, at(start));
+  near(clipLength(conformed, lib), at(start + 3.2) - at(start), 0.0001);
+  const map = mapping(conformed.warp, 8000);
+  for (let x = 0; x < 3.2; x += 0.01) near(mapTime(map, x), at(start + x) - at(start), 0.00021);
+  const signal = new AbortController().signal;
+  const file = await archive(changed, lib, 'Take', signal, () => {});
+  const { project } = await readArchive(file, signal, () => {});
+  assert.deepEqual(project.clips[0].takeTempo, live.takeTempo);
+  const back = setTempo(project, lib, clock);
+  near(back.clips[0].start, start);
+  assert.equal(back.clips[0].warp, undefined);
+  near(clipLength(back.clips[0], lib), 3.2);
+  const split = splitClip(p, lib, live.id, start + 1.25);
+  const halves = setTempo(split, lib, 120).clips;
+  near(halves[1].start, at(start + 1.25));
+  near(clipLength(halves[1], lib), at(start + 3.2) - at(start + 1.25), 0.0002);
+  const fixed = followAudio(changed, lib, t.id);
+  assert.equal(fixed.clips[0].warp, undefined);
+  near(clipLength(fixed.clips[0], lib), 3.2);
+});
+
+test('overdubs on a lane with a different declared source BPM do not stretch twice', () => {
+  const { p, t, lib } = audio();
+  const follow = (t.followTempo = { mode: 'tape' as const, bpm: 160 });
+  const c = newClip(t.id, 0, 1);
+  c.takeTempo = takeTempo(p, follow, 1, 10);
+  p.clips = [c];
+  assert.deepEqual(c.takeTempo, { bpm: 160, clock: 120, origin: 0 });
+  const slower = setTempo(p, lib, 100);
+  near(clipLength(slower.clips[0], lib), 12);
+  const faster = followAudio(slower, lib, t.id, { ...follow, bpm: 80 });
+  near(clipLength(faster.clips[0], lib), 6);
+  assert.equal(takeTempo(p, { ...follow, bpm: 120 }, 1, 10), undefined);
+});
+
+test('manual MIDI pins follow the same beat as their note, including through a ramp and a second stretch', () => {
+  const { p, t } = music();
+  const lib: Library = new Map();
+  t.instrument.notes.push({ id: crypto.randomUUID(), pitch: 77, start: 2.5, duration: 0.1, velocity: 96 });
+  const manual = midiWarp(t);
+  manual.pins.splice(1, 0, { x: 0.5, y: 0.25 });
+  p.tracks[0] = applyMidiWarp(t, manual);
+  const song = setTempo(p, lib, clock);
+  const track = song.tracks[0],
+    warp = midiWarp(track);
+  const [sustain, note] = track.instrument.notes;
+  near(beatAt(clock, note.start), 3, 0.0001);
+  near(warp.sourceStart + sustain.duration * warp.pins[1].y, note.start, 0.00002);
+  const restretched = applyMidiWarp(track, movePin(warp, 1, sustain.duration * 0.45));
+  near(restretched.instrument.notes[1].start, sustain.start + sustain.duration * 0.45, 0.00006);
+  const original = midiWarp(setTempo(song, lib, 120).tracks[0]);
+  near(original.pins[1].x, 0.5, 0.0001);
+  near(original.pins[1].y, 0.25, 0.0001);
+});
+
+test('the live worklet accepts a tempo change without restarting the transport or triggering the old MIDI onset', () => {
+  const { p, t } = music();
+  t.instrument.notes[0].start = 2.4;
+  t.instrument.notes[0].duration = 0.2;
+  const bank: Library = new Map();
+  const q = setTempo(p, bank, clock);
+  const rate = 48000;
+  const render = (live: boolean) => {
+    const player = new ConsoleProcessor(rate, () => {});
+    const before = buildPlan(p, bank, rate);
+    const next = buildPlan(q, bank, rate);
+    const data = new Float32Array(3 * rate);
+    const scratch = new Float32Array(128);
+    player.command({ type: 'load', bank: new Map(), plan: live ? before : next });
+    player.command({ type: 'play', frame: 0 });
+    for (let i = 0; i < data.length; i += 128) {
+      if (live && i === rate) player.command({ type: 'mix', plan: planChanges(next, before) });
+      player.process([], [data.subarray(i, i + 128), scratch]);
+    }
+    return data;
+  };
+  const onset = Math.round(rate * timeAt(clock, 4.8));
+  const live = render(true);
+  assert.ok(onset > 2.5 * rate);
+  const first = live.findIndex((v) => Math.abs(v) > 0.0001);
+  assert.ok(first >= onset && first < onset + rate * 0.005, 'First sample at ' + first + ' instead of ' + onset);
+  assert.deepEqual(live, render(false));
 });

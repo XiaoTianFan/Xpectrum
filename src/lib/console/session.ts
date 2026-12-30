@@ -1,5 +1,5 @@
 import { editFolder, getFolder } from './folders';
-import { followPlacements } from './tempoEdit';
+import { followPlacements, takeTempo } from './tempoEdit';
 import { AutomationRecorder, type AutomationSession } from './automationRecorder';
 import { displayedTracks } from './trackLayout';
 import type { CurveSelection } from './curveSelection';
@@ -333,6 +333,8 @@ export function syncSources(app: AppState) {
       const track = lane ?? newTrack('audio', id + 1, stripExtension(name), color, id);
       if (!lane) project = addTrack(project, track);
       const clip = newClip(track.id, id, placement?.time ?? 0);
+      if (placement && !placement.dropped && lane?.followTempo)
+        clip.takeTempo = takeTempo(project, lane.followTempo, clip.start, media.buffer.duration);
       project =
         lane && placement?.replace
           ? punchLane(

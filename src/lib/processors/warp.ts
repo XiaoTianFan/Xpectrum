@@ -83,13 +83,17 @@ function sourceDistance(a: Point, b: Point, fraction = 1) {
   return (b.x - a.x) * 2 ** -a.y * (slope ? Math.expm1(slope * fraction) / slope : fraction);
 }
 
-export function stretchFrames(opt: Stretch, length: number) {
+export function stretchDistance(opt: Stretch) {
   let distance = 1;
   if (opt.mode === 'curve') {
     distance = 0;
     for (let i = 1; i < opt.curve.length; i++) distance += sourceDistance(opt.curve[i - 1], opt.curve[i]);
   }
-  return Math.max(1, Math.round((length * opt.percent) / (100 * distance)));
+  return distance;
+}
+
+export function stretchFrames(opt: Stretch, length: number) {
+  return Math.max(1, Math.round((length * opt.percent) / (100 * stretchDistance(opt))));
 }
 
 function curveMap(curve: Point[], output: number) {
