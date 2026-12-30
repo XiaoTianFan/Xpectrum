@@ -48,6 +48,7 @@ const commands: { [N in Name]: (args: Args<N>, job: Job) => object | Promise<obj
   console_print: async (a, j) => (await consoleTools()).print(a, j),
   state: (args) => state(args.points, true),
   open: importBytes,
+  sonify: async (args, job) => (await import('./sonify')).sonify(args, job),
   focus: (args) => focus(args.track),
   close: closeTrack,
   history,

@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import { Download, FilePlus, FolderOpen, FolderSync, Headphones, Mic, Save } from 'lucide-react';
+import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react';
+import { AudioLines, Download, FilePlus, FolderOpen, FolderSync, Headphones, Mic, Save } from 'lucide-react';
 import { Mixdown } from './Mixdown';
 import { encodePcmWav } from '../../lib/exportAudio';
 import { useConsole } from '../../lib/console/session';
@@ -10,6 +10,7 @@ import AudioSetup from './AudioSetup';
 import './dialogs.css';
 
 const close = () => popup(null);
+const MediaToSound = lazy(() => import('../sonify/MediaToSound'));
 function SaveSession() {
   const [title, rename] = useState(useConsole((s) => s.title));
   const [template, setTemplate] = useState(false);
@@ -121,6 +122,10 @@ export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputEle
             <FolderOpen />
             Open files
           </button>
+          <button onClick={() => popup('sonify')}>
+            <AudioLines />
+            Media to sound
+          </button>
           <button onClick={() => popup('record')}>
             <Mic />
             Record audio
@@ -153,6 +158,11 @@ export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputEle
         <AudioSetup record={panel !== 'io'} quick={panel === 'take'} consoleMode={consoleMode} />
       )}
       {panel === 'save' && <SaveSession />}
+      {panel === 'sonify' && (
+        <Suspense fallback={<Dialog close={close} title="Media to sound">Opening…</Dialog>}>
+          <MediaToSound close={close} />
+        </Suspense>
+      )}
       {panel === 'mixdown' && <Mixdown />}
       {(busy || saving !== null) && (
         <div className="processing-overlay import-progress" role="status">

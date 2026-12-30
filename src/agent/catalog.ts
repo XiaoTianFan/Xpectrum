@@ -24,7 +24,7 @@ const guard = { ifRevision: label.optional().describe('Fail unless this is the a
 const target = {
   track: track.optional(),
   version: z.enum(['current', 'previous', 'original', 'preview']).default('current'),
-  previewId: resource.optional().describe('ID from preview, gain or place. Implies version preview.'),
+  previewId: resource.optional().describe('ID from preview, gain, place or sonify. Implies version preview.'),
 };
 const range = { start: seconds.default(0), end: seconds.optional() };
 const channel = z.enum(['source', 'left', 'right', 'mid', 'side']);
@@ -48,6 +48,19 @@ const cmd = <T extends z.ZodObject>(access: 'read' | 'edit' | 'media', descripti
   schema,
 });
 
+const fileBytes = obj({
+  name: z
+    .string()
+    .min(1)
+    .max(255)
+    .regex(/^[^/\\\x00-\x1f]+$/),
+  mime: label.optional(),
+  base64: z
+    .string()
+    .min(4)
+    .max(32 * 1024 * 1024),
+});
+
 export const catalog = {
   state: cmd(
     read,
@@ -63,24 +76,60 @@ export const catalog = {
       files: z
         .array(
           z.union([
-            obj({
-              name: z
-                .string()
-                .min(1)
-                .max(255)
-                .regex(/^[^/\\\x00-\x1f]+$/),
-              mime: label.optional(),
-              base64: z
-                .string()
-                .min(4)
-                .max(32 * 1024 * 1024),
-              audioTrack: int(0, 255).optional(),
-            }),
+            fileBytes.extend({ audioTrack: int(0, 255).optional() }),
             obj({ fromTrack: track, audioTrack: int(0, 255) }),
           ]),
         )
         .min(1)
         .max(16),
+      ...guard,
+    }),
+  ),
+  sonify: cmd(
+    change,
+    'Media to sound. Supply text, a local image, text or video file as base64, or fromTrack for the picture of an open video. Never uses the soundtrack. Image mappings: scan (default), edges, fft, wave. Video: motion (default), exposure, slit, hue. Text: tones (default), bits, print. Output track appends a new recording. Layer and mask stage a preview on the active selection or whole recording. Compare with graph or audio before apply.',
+    obj({
+      source: z.union([obj({ text: z.string().min(1).max(32768) }), fileBytes, obj({ fromTrack: track })]),
+      output: z.enum(['track', 'layer', 'mask']).default('track'),
+      start: seconds.optional().describe('Video excerpt start in seconds'),
+      end: seconds.optional().describe('Video excerpt end in seconds'),
+      settings: obj({
+        mapping: z.enum([
+          'scan',
+          'edges',
+          'fft',
+          'wave',
+          'motion',
+          'exposure',
+          'slit',
+          'hue',
+          'tones',
+          'bits',
+          'print',
+        ]),
+        gray: z.enum(['luma', 'linear', 'mean', 'lightness', 'red', 'green', 'blue', 'saturation']),
+        seconds: num(0.1, 300).describe('New track duration. Edits use the target range.'),
+        scale: z.enum(['mel', 'linear', 'log']),
+        low: num(20, 19980),
+        high: num(40, 20000),
+        contrast: num(0.2, 4),
+        width: percent.describe('Stereo width. 0 creates a mono track.'),
+        invert: flag,
+        trace: flag.describe('Follow contours with continuous oscillators'),
+        bands: int(1, 8),
+        focus: z.enum(['all', 'horizontal', 'vertical']),
+        tile: z.literal([32, 64, 128]),
+        fundamental: num(20, 1000),
+        threshold: num(0, 50),
+        slit: percent,
+        unit: z.enum(['word', 'grapheme']),
+        decay: percent,
+        weight: z.enum(['regular', 'bold']),
+        level: num(-60, 6).describe('Layer gain in dB'),
+        depth: num(0, 80).describe('Mask reduction in dB'),
+      })
+        .partial()
+        .optional(),
       ...guard,
     }),
   ),

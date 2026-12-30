@@ -1,4 +1,5 @@
 import { sourceChannels } from '../../lib/importAudio';
+import { popup } from '../../lib/console/actions';
 import { HistoryButtons } from '../EditorHistory';
 import { neutralTime } from '../../lib/processors/warp';
 import { levelLimits } from '../../lib/analysis/levelOverlay';
@@ -82,6 +83,7 @@ const toolGroups = [
       ['pitch', Music2],
       ['stretch', StretchHorizontal],
       ['coloration', Blend],
+      ['sonify', AudioLines],
     ],
   },
   {
@@ -389,7 +391,13 @@ export function TrackTools({ close }: { close: () => void }) {
       {!modal && (hasEQ || listening || error) && actions}
       {toolGroups.map((group) => (
         <div key={group.label} role="group" aria-label={group.label} className="fx-buttons fx-grid">
-          {group.tools.map(([kind, Icon]) => (
+          {group.tools.map(([kind, Icon]) => kind === 'sonify' ? (
+            <button key={kind} disabled={processing || working} aria-haspopup="dialog"
+              onClick={() => { close(); popup('sonify'); }}>
+              <Icon size={15} />
+              Media to sound
+            </button>
+          ) : (
             <button key={kind} disabled={unavailable} onClick={() => setProcessorPanel(kind)}>
               <Icon size={15} />
               {titles[kind]}

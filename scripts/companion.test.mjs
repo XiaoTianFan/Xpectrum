@@ -164,6 +164,8 @@ test(
     await call('console_transport', { action: 'keys', track: '#1', keys: [] }, 'FORBIDDEN');
     assert.equal(status.media, false);
     assert.ok(status.available.includes('preview'));
+    assert.ok(status.available.includes('sonify'));
+    assert.deepEqual(status.restricted.sonify, { output: ['layer', 'mask'] });
     assert.ok(status.available.includes('match'));
     assert.ok(status.available.includes('console_monitor'));
     assert.ok(!status.available.includes('apply') && !status.available.includes('audio'));
@@ -172,6 +174,14 @@ test(
     requests.length = 0;
     const state = await call('state');
     assert.equal(state.tracks[0].name, 'live.wav');
+    const media = { source: { text: 'Rain. 雨.' }, ifRevision: state.revision };
+    await call('sonify', media, 'FORBIDDEN');
+    await call('sonify', { ...media, output: 'track' }, 'FORBIDDEN');
+    const sound = await call('sonify', { ...media, output: 'layer' });
+    assert.ok(sound.previewId);
+    await call('apply', { previewId: sound.previewId }, 'FORBIDDEN');
+    await call('discard', { previewId: sound.previewId });
+    assert.equal((await call('state')).revision, state.revision);
     // A real MCP client forgets the original ID on cancellation. A late
     // reply would disrupt the next command and produce a protocol error.
     proc.stdin.write(
@@ -343,6 +353,7 @@ test(
     for (const tool of ['console_edit', 'console_transport', 'console_export', 'audio'])
       assert.ok(!access.available.includes(tool), tool);
     assert.deepEqual(access.restricted.find_similar, { add: false });
+    assert.ok(!access.available.includes('sonify'));
     assert.deepEqual(access.restricted.fingerprint, { action: 'detect' });
     assert.deepEqual(access.restricted.console_render.kind, ['waveform', 'spectrogram', 'levels', 'meters']);
     assert.equal((await post('console_monitor')).transport.rolling, false);

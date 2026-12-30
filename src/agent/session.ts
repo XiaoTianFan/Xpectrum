@@ -57,7 +57,7 @@ function requireStage(id?: string) {
   );
   return staged;
 }
-function summary(audio: AudioHistoryState) {
+export function summary(audio: AudioHistoryState) {
   return {
     revision: revision(audio),
     operation: audio.operation?.type ?? null,
@@ -238,6 +238,19 @@ export async function openFiles(items: ImportItem[], job: Job) {
   });
   return state();
 }
+export function localFile(input: { name: string; mime?: string; base64: string }) {
+  const { name, mime, base64 } = input;
+  let bytes: string;
+  try {
+    bytes = atob(base64);
+  } catch {
+    check(false, 'Invalid base64 file data.');
+  }
+  const data = new Uint8Array(bytes.length);
+  for (let i = 0; i < data.length; i++) data[i] = bytes.charCodeAt(i);
+  return new File([data], name, { type: mime ?? '' });
+}
+
 export async function importBytes(args: Args<'open'>, job: Job) {
   check(
     args.files.reduce((n, f) => n + ('base64' in f ? f.base64.length : 0), 0) <= 32 * 1024 * 1024,
@@ -252,16 +265,7 @@ export async function importBytes(args: Args<'open'>, job: Job) {
       );
       return { file: sources.file, audioTrack: input.audioTrack };
     }
-    const { name, mime, base64, audioTrack } = input;
-    let bytes: string;
-    try {
-      bytes = atob(base64);
-    } catch {
-      check(false, 'Invalid base64 file data.');
-    }
-    const data = new Uint8Array(bytes.length);
-    for (let i = 0; i < data.length; i++) data[i] = bytes.charCodeAt(i);
-    return { file: new File([data], name, { type: mime ?? '' }), audioTrack };
+    return { file: localFile(input), audioTrack: input.audioTrack };
   });
   return openFiles(items, job);
 }

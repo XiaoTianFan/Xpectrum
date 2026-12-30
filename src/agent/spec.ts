@@ -421,6 +421,7 @@ const outputs: Record<Name, object> = {
 
   state,
   open: state,
+  sonify: { ...preview, output: string, mapping: string },
   focus: state,
   close: state,
   history: state,
@@ -586,6 +587,7 @@ const required: Record<Name, string[]> = {
 
   state: ['tracks', 'selection', 'activeTrack', 'revision', 'job'],
   open: ['tracks', 'activeTrack', 'revision'],
+  sonify: ['track', 'revision', 'output', 'mapping', 'duration', 'sampleRate'],
   focus: ['tracks', 'activeTrack', 'revision'],
   close: ['tracks', 'activeTrack'],
   history: ['tracks', 'history'],

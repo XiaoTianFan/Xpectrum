@@ -140,14 +140,14 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
             id="workspace-file-input"
             type="file"
             multiple
-            aria-label="Open local audio or video files"
+            aria-label="Open local audio, video, image or text files"
             ref={fileInputRef}
             onChange={handleFileChange}
             hidden
           />
           <button
             className="utility-button open-button"
-            title="Open files, record audio or set up devices"
+            title="Open files, turn media into sound, record or set up devices"
             aria-haspopup="dialog"
             disabled={isProcessing || capturing}
             onClick={(e) => showChooser(e.currentTarget)}
@@ -186,7 +186,7 @@ export function Header({ view, switchView, onOpen, fileInputRef }: HeaderProps) 
             Record, edit and mix multitrack audio. Explore the waveform and spectrogram, repair recordings and check
             your mix with live meters.
           </p>
-          <p>Audio and video files are processed locally in your browser.</p>
+          <p>Turn images, video frames and text into sound. All media is processed locally in your browser.</p>
           <a href="/" target="_blank" rel="noopener noreferrer">
             Take the interactive tour <ArrowUpRight size={16} aria-hidden="true" />
           </a>

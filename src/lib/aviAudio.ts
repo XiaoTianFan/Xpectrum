@@ -1,4 +1,4 @@
-import { AudioImportError } from './importAudio';
+import { AudioImportError, SilentVideoError } from './importAudio';
 import type { JobProgress } from './dsp/pool';
 
 export interface MotionJpeg {
@@ -17,7 +17,7 @@ function tag(bytes: DataView, i: number) {
 // AVI is a collection of RIFF lists. Walk only the known list levels and
 // skip picture payloads and indexes by size. Each read is bounded even when
 // the file contains very large frames or several OpenDML AVIX segments.
-export async function extractAviTrack(file: File, head: DataView, progress?: JobProgress, preferred?: number) {
+async function readAvi(file: File, head: DataView, progress?: JobProgress) {
   const invalid = 'This AVI is incomplete or damaged. Try downloading the original file again.';
   let cache = new DataView(new ArrayBuffer(0));
   let base = 0;
@@ -98,7 +98,43 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
       }
     }
   }
-  if (!streams.length) throw new AudioImportError('No audio track was found in this video. Choose a video with sound.');
+  async function scan(audioId?: string) {
+    // Blob slices reference the local file. Only the selected audio is exposed
+    // to the paged WAV reader or the browser's MP3 decoder.
+    const parts: Blob[] = [];
+    const collect = (chunk: Chunk) => {
+      if (jpeg && chunk.id === frameId) {
+        const offsets = jpeg.frames;
+        if (chunk.end > chunk.start) offsets.push(chunk.start, chunk.end);
+        else if (offsets.length) offsets.push(offsets.at(-2)!, offsets.at(-1)!); // Repeated frame
+      }
+      if (chunk.id === audioId && chunk.end > chunk.start) parts.push(file.slice(chunk.start, chunk.end));
+    };
+    for (const list of media) {
+      for await (const chunk of chunks(list)) {
+        if (chunk.kind === 'rec ') {
+          for await (const frame of chunks(chunk)) collect(frame);
+        } else collect(chunk);
+      }
+    }
+    progress?.signal.throwIfAborted();
+    return parts;
+  }
+  return { streams, jpeg, hasVideo, scan };
+}
+
+// Index picture offsets without constructing an audio blob. Silent AVI files
+// and AVIs with unsupported soundtracks can still be used for sonification.
+export async function aviPictures(file: File, head: DataView, signal: AbortSignal) {
+  const { scan, jpeg } = await readAvi(file, head, { signal, update: () => {} });
+  if (!jpeg) return;
+  await scan();
+  return jpeg.frames.length ? jpeg : undefined;
+}
+
+export async function extractAviTrack(file: File, head: DataView, progress?: JobProgress, preferred?: number) {
+  const { streams, jpeg, hasVideo, scan } = await readAvi(file, head, progress);
+  if (!streams.length) throw new SilentVideoError();
   const supported = (track: Stream) => !!track.codec && track.channels >= 1 && track.channels <= 8;
   const main = streams.findIndex(t => t.enabled && supported(t));
   const selected = preferred ?? (main < 0 ? streams.findIndex(supported) : main);
@@ -108,25 +144,7 @@ export async function extractAviTrack(file: File, head: DataView, progress?: Job
     throw new AudioImportError('Choose an AVI track with up to eight channels of PCM or MP3 audio.');
   }
 
-  // Blob slices reference the local file. Only the selected audio is exposed
-  // to the paged WAV reader or the browser's MP3 decoder.
-  const parts: Blob[] = [];
-  const collect = (chunk: Chunk) => {
-    if (jpeg && chunk.id === frameId) {
-      const offsets = jpeg.frames;
-      if (chunk.end > chunk.start) offsets.push(chunk.start, chunk.end);
-      else if (offsets.length) offsets.push(offsets.at(-2)!, offsets.at(-1)!); // Repeated frame
-    }
-    if (chunk.id === track.id && chunk.end > chunk.start) parts.push(file.slice(chunk.start, chunk.end));
-  };
-  for (const list of media) {
-    for await (const chunk of chunks(list)) {
-      if (chunk.kind === 'rec ') {
-        for await (const frame of chunks(chunk)) collect(frame);
-      } else collect(chunk);
-    }
-  }
-  progress?.signal.throwIfAborted();
+  const parts = await scan(track.id);
   if (!parts.length) throw new AudioImportError('The selected AVI audio track is empty.');
   const labels = streams.map((s, i) => [i + 1, s.codec, s.channels === 1 ? 'Mono' :
     s.channels === 2 ? 'Stereo' : s.channels + ' ch'].filter(Boolean).join(' · '));

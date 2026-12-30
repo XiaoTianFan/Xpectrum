@@ -38,6 +38,19 @@ await api.call('open', {files: [{fromTrack: activeTrack, audioTrack: 1}]}) // se
 
 The same file entry point accepts MIDI. For a saved `.xpectrum` project, supply one project file and start in an empty session. Read `console_state` to find its tracks and clips.
 
+### Turn media into sound
+
+Use [Media to sound](MEDIA-TO-SOUND.md#local-agents) for a picture, a video excerpt or text. The `sonify` command accepts inline text, a local file as `{name, mime, base64}` or `{fromTrack}` for the pictures of an open video. It never reads the soundtrack. Ordinary `open` still extracts audio from a video.
+
+```js
+const created = await api.call('sonify', {
+  source: {text: 'Rain. 雨. Rain.'},
+  settings: {mapping: 'print', seconds: 4}
+})
+```
+
+The default `output: 'track'` creates and focuses a recording and requires Edit access. Choose `output: 'layer'` or `output: 'mask'` to stage a preview over the current Editor selection or entire recording. Use `ifRevision` to guard your target. Inspect the returned `previewId` with `audio` or `graph` before `apply` or `discard`. In shared Preview mode, the user decides whether to apply the result.
+
 ### Review an edit
 
 This example reduces a band during the first second of a recording. It assumes at least one second of audio. The preview is a staged revision. It stays separate from the human operator's live preview controls.

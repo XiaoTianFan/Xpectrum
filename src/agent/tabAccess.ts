@@ -45,6 +45,7 @@ const levels = {
   discard: 'preview',
   fingerprint: 'preview',
   open: 'edit',
+  sonify: 'edit',
   close: 'edit',
   apply: 'edit',
   match: 'edit',
@@ -64,6 +65,7 @@ export type Message = {
 type SendProgress = (event: object) => void;
 
 function minimum(name: Name, args: Obj) {
+  if (name === 'sonify' && (args.output === 'layer' || args.output === 'mask')) return 'preview';
   if ((name === 'console_edit' && args.mode === 'apply') || (name === 'console_review' && args.action === 'apply'))
     return 'edit';
   if (name === 'match' && (!args.action || args.action === 'inspect')) return 'inspect';
@@ -76,17 +78,27 @@ function minimum(name: Name, args: Obj) {
 export function capabilities(grant: Grant) {
   const restricted: Partial<Record<Name, Obj>> = {
     ...(!grant.media && { console_render: { kind: ['waveform', 'spectrogram', 'levels', 'meters'] } }),
-    ...(grant.access === 'preview' && { console_edit: { mode: 'preview' }, console_review: { action: 'discard' } }),
+    ...(grant.access === 'preview' && {
+      console_edit: { mode: 'preview' },
+      console_review: { action: 'discard' },
+      sonify: { output: ['layer', 'mask'] },
+    }),
     ...(grant.access !== 'edit' ? { match: { action: 'inspect' } } : {}),
     ...(grant.access === 'inspect' ? { fingerprint: { action: 'detect' }, find_similar: { add: false } } : {}),
   };
   // Publish a restricted read path even when the same tool's editing
   // actions need a higher grant. Use the same permission check as RPC.
-  const available = (Object.keys(levels) as Name[]).filter(
-    (name) =>
-      rank[minimum(name, restricted[name] ?? {})] <= rank[grant.access] &&
-      (grant.media || (name !== 'audio' && name !== 'export' && name !== 'console_export')),
-  );
+  const available = (Object.keys(levels) as Name[]).filter((name) => {
+    // A restriction can list several allowed values, while minimum()
+    // checks a single call. Use an allowed example for discovery only.
+    const args = Object.fromEntries(
+      Object.entries(restricted[name] ?? {}).map(([k, v]) => [k, Array.isArray(v) ? v[0] : v]),
+    );
+    return (
+      rank[minimum(name, args)] <= rank[grant.access] &&
+      (grant.media || (name !== 'audio' && name !== 'export' && name !== 'console_export'))
+    );
+  });
   return { apiVersion: version, available, restricted };
 }
 function title(name: Name, args: Obj) {
@@ -186,7 +198,7 @@ export function tabAccess(grant: Grant, signal: AbortSignal) {
     const consoleCommand = name.startsWith('console_');
     if (
       access !== 'inspect' &&
-      (consoleCommand || name === 'open') &&
+      (consoleCommand || name === 'open' || (name === 'sonify' && access === 'edit')) &&
       seenConsole !== liveRevision() &&
       args.ifConsoleRevision !== liveRevision()
     )
@@ -235,7 +247,7 @@ export function tabAccess(grant: Grant, signal: AbortSignal) {
           issued.add((data.resource as { id: string }).id);
         }
         if (name === 'release') issued.delete(String(args.id));
-        if (data?.previewId && (name === 'preview' || name === 'gain' || name === 'place' || name === 'fingerprint')) {
+        if (data?.previewId && ['preview', 'gain', 'place', 'fingerprint', 'sonify'].includes(name)) {
           const s = state();
           const start = s.selection.regions[0]?.start ?? s.playback.seconds;
           if (s.preview?.previewId === data.previewId)

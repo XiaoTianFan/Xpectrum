@@ -2,7 +2,7 @@ import {
   AudioSampleSink, BlobSource, CustomSource, Input, MATROSKA, MP4, MPEG_TS, OGG, QTFF, WEBM,
   type AudioSample, type InputAudioTrack,
 } from 'mediabunny';
-import { AudioImportError, type DecodedMedia } from './importAudio';
+import { AudioImportError, SilentVideoError, type DecodedMedia } from './importAudio';
 import { PAGE_SIZE, PcmAudio } from './dsp/pcm';
 import { foldChannel, SourcePeaks } from './dsp/surround';
 import { trackBounds } from './trackTiming';
@@ -210,7 +210,7 @@ export async function extractAudio(
   try {
     if (!await input.canRead()) return null;
     const tracks = await input.getAudioTracks();
-    if (!tracks.length) throw new AudioImportError('No audio track was found in this video. Choose a video with sound.');
+    if (!tracks.length) throw new SilentVideoError();
     const labels = await Promise.all(tracks.map((t, i) => describe(t, i).catch(() => 'Track ' + (i + 1))));
     const main = preferred ?? (tracks.length === 1 ? 0 :
       tracks.indexOf(await input.getPrimaryAudioTrack().catch(() => tracks[0])));

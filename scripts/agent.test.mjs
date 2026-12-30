@@ -262,6 +262,8 @@ test('published entry, native tool registry, local fetch and workers run with no
     return {
       version: doc.openapi,
       count: tools.length,
+      sonify: tools.find((tool) => tool.name === 'xpectrum_sonify')?.name,
+      sonifyOperation: doc.paths['/v1/sonify']?.post.operationId,
       initial,
       result,
       bad: bad.status,
@@ -274,7 +276,9 @@ test('published entry, native tool registry, local fetch and workers run with no
     };
   }, media);
   assert.equal(report.version, '3.1.0');
-  assert.equal(report.count, 42);
+  assert.equal(report.count, 43);
+  assert.equal(report.sonify, 'xpectrum_sonify');
+  assert.equal(report.sonifyOperation, report.sonify);
   assert.equal(report.initial.tracks.length, 0);
   assert.equal(report.result.tracks.length, 1);
   assert.ok(report.bad >= 400 && report.invalid >= 400);
@@ -330,11 +334,12 @@ test('normal page stays lazy and ToolManager has strict local operations with ab
     });
   });
   await page.goto(url + '/studio/');
-  const n = await page.evaluate(async () => {
+  const registered = await page.evaluate(async () => {
     await window.registered;
-    return window.toolManager.tools.size;
+    return Array.from(window.toolManager.tools.keys());
   });
-  assert.equal(n, 42);
+  assert.equal(registered.length, 43);
+  assert.ok(registered.includes('xpectrum_sonify'));
   assert.ok(!requests.some((x) => x.endsWith('.bin') || x.includes('xpectrum-offline-')));
   const data = await page.evaluate(async (base64) => {
     const tools = window.toolManager.tools;

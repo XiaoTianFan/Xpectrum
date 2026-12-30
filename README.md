@@ -24,6 +24,7 @@ Right-click an automatable control, hold it on a touchscreen or focus it and pre
 
 - [Multitrack recording, arrangement and mixing](docs/CONSOLE.md) with input mapping, punch, buses, aux sends, effects, automation and editable output tabs
 - [Editor with a waveform blend control and music analysis](#editor-and-analysis) for the active recording
+- [Media to sound](docs/MEDIA-TO-SOUND.md) turns images, video frames or text into a new recording, an added layer or a spectral mask on an Editor selection
 - Paged PCM and floating-point WAV import plus browser decoding for other formats
 - [Floating video preview and local audio extraction](#opening-videos) with a choice of soundtracks
 - [A/B/C listening and meter overlays](#comparing-recordings) for multiple recordings

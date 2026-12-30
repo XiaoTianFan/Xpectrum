@@ -12,6 +12,8 @@
     "lint": "tsc --noEmit",
     "test:tour": "node --test scripts/tour.test.mjs",
     "test:selection": "tsx src/lib/spectrogramView.test.ts",
+    "test:sonify": "node --import tsx --test src/lib/sonify/*.test.ts",
+    "test:sonify:browser": "node --test scripts/sonify.test.mjs",
     "test:watermark": "tsx src/lib/watermarkEngine.test.ts",
     "test:audio": "node --import tsx --test src/components/parameterReset.test.ts src/lib/importAudio.test.ts src/lib/video.test.ts src/lib/analysis/*.test.ts src/lib/metering/*.test.ts",
     "build:dsp": "node dsp/build.mjs",

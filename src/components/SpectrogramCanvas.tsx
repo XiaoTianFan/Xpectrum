@@ -552,7 +552,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: (el:
         <div className="open-audio">
           <AudioLines size={44} strokeWidth={1.5} className="text-brand-blue" />
           <h2>Audio editor</h2>
-          <p>Open audio or video files, or record a take. Processing stays on this device.</p>
+          <p>Open audio or video, record a take, or turn images and text into sound. Files stay on this device.</p>
           <div>
             <button className="utility-button primary" onClick={e=>chooseFile(e.currentTarget)} aria-haspopup="dialog"><FolderOpen size={18} />Open or record</button>
             <button className="utility-button" onClick={openMeters}><SlidersVertical size={17} />Live meters</button>

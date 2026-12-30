@@ -16,7 +16,8 @@ export type View = 'spectrogram' | 'console' | 'metering';
 type Studio = {
   view: View;
   consoleMeters: boolean;
-  popup: 'open' | 'record' | 'take' | 'io' | 'mixdown' | 'save' | null;
+  popup: 'open' | 'record' | 'take' | 'io' | 'mixdown' | 'save' | 'sonify' | null;
+  media?: { files: File[]; drop?: import('./files').Drop };
   anchor?: DOMRect;
   busy?: { label: string; progress: number; controller: AbortController };
 };
@@ -24,7 +25,7 @@ export const useStudio = create<Studio>(() => ({ view: 'spectrogram', consoleMet
 const set = useStudio.setState;
 export const onConsole = (s: Studio) => s.view === 'console' || (s.view === 'metering' && s.consoleMeters);
 export const showChooser = (button: Element) => set({ popup: 'open', anchor: button.getBoundingClientRect() });
-export function popup(next: Studio['popup']) {
+export function popup(next: Studio['popup'], media?: Studio['media']) {
   if (next === 'record') {
     const { phase, midi } = transport();
     if (phase === 'recording') {
@@ -60,7 +61,7 @@ export function popup(next: Studio['popup']) {
     stopConsole();
     useAppStore.getState().setIsPlaying(false);
   }
-  set({ popup: next });
+  set({ popup: next, media });
 }
 
 export function navigate(view: View, meterConsole?: boolean) {

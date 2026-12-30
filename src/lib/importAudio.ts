@@ -5,6 +5,9 @@ import { foldChannel, mixDecoded, SourcePeaks } from './dsp/surround';
 import type { JobProgress } from './dsp/pool';
 
 export class AudioImportError extends Error {}
+export class SilentVideoError extends AudioImportError {
+  constructor() { super('No audio track was found in this video. Try Media to sound to use its pictures.'); }
+}
 
 const channelError = 'Xpectrum supports up to eight audio channels. Try a stereo mix.';
 const truncated = 'This WAV is incomplete. Download the original file in Files, then try again.';

@@ -45,7 +45,7 @@ export interface SelectionArea {
 
 export interface EditOperationMetadata {
   id: string;
-  type: 'load' | 'match-time' | 'match-level' | 'gain' | 'watermark-embed' | 'band-cut' | 'copy' | 'move' | Effect['kind'];
+  type: 'load' | 'match-time' | 'match-level' | 'gain' | 'watermark-embed' | 'band-cut' | 'copy' | 'move' | 'sonify' | Effect['kind'];
   effect?: Effect;
   anchors?: { before: Stretch; after: Stretch };
   previousVolume?: number;

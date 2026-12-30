@@ -8,7 +8,7 @@ function chunk(type, ...parts) {
   return Buffer.concat([header, data, Buffer.alloc(data.length & 1)]);
 }
 
-function movie(name, frames) {
+function movie(name, frames, silent = false) {
   const picture = Buffer.alloc(56);
   picture.write('vidsMJPG');
   picture.writeUInt32LE(1, 20);
@@ -16,14 +16,13 @@ function movie(name, frames) {
   const audio = wav(3);
   const alternate = wav(3, 0.2);
   const stream = chunk('LIST', 'strl', chunk('strh', 'auds', Buffer.alloc(52)), chunk('strf', audio.subarray(20, 36)));
-  const header = chunk('LIST', 'hdrl', chunk('LIST', 'strl', chunk('strh', picture)), stream, stream);
+  const header = chunk('LIST', 'hdrl', chunk('LIST', 'strl', chunk('strh', picture)), ...(silent ? [] : [stream, stream]));
   const images = [...frames, ...frames].map((frame) => chunk('00dc', frame));
   const body = chunk(
     'LIST',
     'movi',
     ...images,
-    chunk('01wb', audio.subarray(44)),
-    chunk('02wb', alternate.subarray(44)),
+    ...(silent ? [] : [chunk('01wb', audio.subarray(44)), chunk('02wb', alternate.subarray(44))]),
   );
   return { name: name + '.avi', mimeType: 'video/x-msvideo', buffer: chunk('RIFF', 'AVI ', header, body) };
 }
@@ -43,5 +42,5 @@ export async function filmFixtures(page) {
   const frames = jpegs.map((frame) => Buffer.from(frame, 'base64'));
   const one = movie('Camera A', frames);
   const two = movie('Camera B', frames.slice().reverse());
-  return { one, two };
+  return { one, two, silent: movie('Silent', frames, true) };
 }
