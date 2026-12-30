@@ -1,3 +1,4 @@
+import { followPlacements } from './tempoEdit';
 import { AutomationRecorder, type AutomationSession } from './automationRecorder';
 import { displayedTracks } from './trackLayout';
 import type { CurveSelection } from './curveSelection';
@@ -136,7 +137,15 @@ function reconcile(project: Project, library: Library, s: ConsoleState, focus: F
 export function commit(label: string, update: (p: Project) => Project, gesture?: string) {
   const current = session().project;
   const project = update(current);
-  if (current !== project) storeEdit(project, label, gesture);
+  if (current === project) return;
+  let aligned: Project;
+  try {
+    aligned = followPlacements(current, project, session().library);
+  } catch (e) {
+    useAppStore.getState().setProcessingWarning((e as Error).message);
+    return;
+  }
+  storeEdit(aligned, label, gesture);
 }
 function storeEdit(project: Project, label: string, gesture?: string, extra?: Partial<AutomationSession>) {
   const s = session();
@@ -380,6 +389,13 @@ export function syncSources(app: AppState) {
   }
   // An overdub on multiple armed lanes is one undo step. Removing its
   // placements never closes the captured documents in the Editor.
+  if (added && !recorded) {
+    try {
+      project = followPlacements(s.project, project, library);
+    } catch (e) {
+      useAppStore.getState().setProcessingWarning((e as Error).message);
+    }
+  }
   const remember = added && (dirty || s.library.size || s.before.length);
   setSession({
     ...reconcile(project, library, s),

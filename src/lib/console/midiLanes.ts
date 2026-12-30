@@ -1,3 +1,4 @@
+import { type Pulse, afterBeats, beatsBetween } from './tempo';
 import type { AutomationParameter } from './automation';
 import { LaneCursor } from './lanePlayback';
 import type { Point, Strip, Track } from './model';
@@ -231,7 +232,7 @@ export function sameLanes(a: Lanes, b: Lanes) {
 // sample lanes. Wait for the shifted onset before advancing the readout.
 // Otherwise an odd step at 75% swing displays the next value almost a
 // whole step before that note is actually played.
-export function midiClock(d: MidiDevices, unit: MidiUnit, bpm: number, motion: Lanes) {
+export function midiClock(d: MidiDevices, unit: MidiUnit, bpm: Pulse, motion: Lanes) {
   const seq = unit === 'sequence' ? d?.sequence : undefined;
   const sparks = unit === 'melody' ? d?.melody : undefined;
   const clock = seq ?? sparks;
@@ -243,29 +244,28 @@ export function midiClock(d: MidiDevices, unit: MidiUnit, bpm: number, motion: L
   const count = phrase?.degrees.length ?? seq?.count ?? sparks?.tokens.length ?? 1;
   const beats = phrase?.beats ?? 1;
   const division = clock?.division ?? 1;
-  const denominator = bpm * division;
   const limit = (clock?.repeats ?? phrase?.repeats ?? 1) * count;
   const swing = clock && motion?.find((l) => l.name === 'swing');
   function time(slot: number, repeat: boolean) {
     if (!clock && !phrase) return slot;
     const i = repeat ? Math.floor(slot / count) * count : slot;
-    return start + (i * beats * 60) / denominator;
+    return afterBeats(bpm, start, (i * beats) / division);
   }
   function slotAt(seconds: number) {
     if (!clock && !phrase) return seconds;
-    let i = Math.floor(((seconds - start) * denominator) / (60 * beats) + 1e-8);
+    let i = Math.floor((beatsBetween(bpm, start, seconds) * division) / beats + 1e-8);
     if (i <= 0) return 0;
     if (i >= limit) return limit - 1;
     if (clock && division % 2 === 0 && i % 2) {
       const amount = swing ? Math.round(swing.cursor.read(time(i, false))) : clock.swing;
-      if (seconds < start + ((i + amount / 100) * 60) / denominator - 1e-8) i--;
+      if (seconds < afterBeats(bpm, start, (i + amount / 100) / division) - 1e-8) i--;
     }
     return i;
   }
   return { time, slotAt, count };
 }
 
-export function midiLatch(t: Track, key: string, bpm: number, seconds: number) {
+export function midiLatch(t: Track, key: string, bpm: Pulse, seconds: number) {
   const info = catalog.get(key);
   if (!info || !t.mix.curves[key]?.length) return;
   const motion = midiMotion(t.mix.curves)[info.unit];

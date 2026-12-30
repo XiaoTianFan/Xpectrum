@@ -1,3 +1,4 @@
+import { tempoLimit, validTempo } from './tempo';
 // Local, versioned, lossless session format. A bounded JSON header precedes
 // planar little-endian float32 audio. No device IDs, file paths, scripts,
 // external resources or automatic device activation on restore.
@@ -96,6 +97,7 @@ const strip = z.object({
 });
 const track = z.object({
   id: key,
+  followTempo: z.object({ bpm: real(20, 400), mode: z.enum(['music', 'rhythm', 'tape']) }).optional(),
   kind: z.enum(['audio', 'instrument', 'aux', 'bus', 'master']),
   channels: z.union([z.literal(1), z.literal(2)]).optional(),
   instrument: instrumentSchema.optional(),
@@ -116,6 +118,9 @@ const track = z.object({
 });
 const fadePhase = z.object({ elapsed: seconds, duration: seconds.positive() }).refine((p) => p.elapsed < p.duration);
 const clip = z.object({
+  tempoBase: z
+    .object({ origin: seconds, warp: warp.optional(), offset: seconds, length: seconds.nullable() })
+    .optional(),
   id: z.uuid(),
   track: key,
   source: number,
@@ -142,6 +147,12 @@ const schema = z.object({
     clips: z.array(clip).max(50000),
     videos: videoLanesSchema.optional(),
     bpm: real(20, 400),
+    tempo: z
+      .array(z.object({ time: seconds, bpm: real(20, 400), shape: z.enum(['step', 'ramp']) }))
+      .min(1)
+      .max(tempoLimit)
+      .optional(),
+    tempoHidden: z.boolean().optional(),
     beats: z.int().min(1).max(16),
     snap: z.int().refine((n) => [0, 1, 2, 4, 8, 16, 32].includes(n)),
     click: z.boolean(),
@@ -179,6 +190,8 @@ export function validateSessionHeader(input: unknown) {
   const returns = documents.filter((d) => d.print).map((d) => d.print.track);
   const audio = new Set(p.tracks.filter((t) => t.kind === 'audio').map((t) => t.id));
   if (
+    p.clips.some((c) => c.tempoBase && !c.warp) ||
+    (p.tempo && (!validTempo(p.tempo, maxTime) || p.tempo[0].bpm !== p.bpm)) ||
     !ids.has(MASTER) ||
     (p.trackOrder &&
       (p.trackOrder.length !== lanes.size ||
@@ -190,7 +203,7 @@ export function validateSessionHeader(input: unknown) {
     p.tracks.at(-1)?.id !== MASTER ||
     returns.some((id) => audio.has(id)) ||
     new Set(p.markers.map((m) => m.id)).size !== p.markers.length ||
-    p.tracks.some((t) => t.kind !== 'audio' && (t.armed || t.source !== undefined)) ||
+    p.tracks.some((t) => t.kind !== 'audio' && (t.armed || t.source !== undefined || !!t.followTempo)) ||
     p.tracks.some(
       (t) =>
         (t.kind === 'instrument') !== !!t.instrument ||

@@ -1,3 +1,4 @@
+import { pulse, type TempoPoint } from './tempo';
 import {
   MASTER,
   dbToGain,
@@ -93,6 +94,7 @@ export type Plan = {
   frames: number;
   channels: Channel[];
   bpm: number;
+  tempo?: TempoPoint[];
   beats: number;
   click: boolean;
   loop: boolean;
@@ -201,6 +203,7 @@ function stripPlan(prior: SessionPlan, project: Project, lib: Library) {
     a.loop !== project.loop ||
     a.click !== project.click ||
     a.bpm !== project.bpm ||
+    a.tempo !== project.tempo ||
     a.beats !== project.beats ||
     a.tail !== project.tail ||
     a.tracks.length !== project.tracks.length
@@ -506,7 +509,7 @@ export function buildPlan(
         end,
         samples(
           Math.max(
-            patternEnd(t.midiDevices, project.bpm, midiMotion(t.mix.curves)),
+            patternEnd(t.midiDevices, pulse(project), midiMotion(t.mix.curves)),
             instrumentEnd(instrument, strip.curves),
           ),
           rate,
@@ -544,6 +547,7 @@ export function buildPlan(
     frames,
     channels,
     bpm: project.bpm,
+    tempo: project.tempo,
     beats: project.beats,
     click: project.click,
     loop: project.loop && end > start,

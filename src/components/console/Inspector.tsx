@@ -1,3 +1,4 @@
+import { AudioTimebase } from './TempoTrack';
 import { ride, useRide, useTrim, usePendingLane } from './liveControls';
 import { monitorProject } from '../../lib/console/automationRecorder';
 import {
@@ -163,6 +164,7 @@ function Channel({ track: t, strip }: { track: Track; strip: Strip }) {
             </select>
           </label>
         )}
+        {t.kind === 'audio' && <AudioTimebase track={t} />}
       </div>
       <Slider
         label="Fader"

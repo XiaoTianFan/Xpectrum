@@ -610,7 +610,7 @@ export default function AudioSetup({
           )}
           {!!bars && (
             <label className="field-wide">
-              Count-in at {project.bpm} BPM
+              {project.tempo?.length > 1 ? 'Count-in follows tempo track' : 'Count-in at ' + project.bpm + ' BPM'}
               <select value={bars} onChange={(e) => setBars(+e.target.value)}>
                 <option value={1}>1 bar</option>
                 <option value={2}>2 bars</option>

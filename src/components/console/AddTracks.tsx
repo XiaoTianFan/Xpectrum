@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
-import { AudioLines, Cable, FilePlus, FolderOpen, GitMerge, Mic, Piano, Plus, Save } from 'lucide-react';
+import { toggleTempo } from './TempoTrack';
+import { Gauge, AudioLines, Cable, FilePlus, FolderOpen, GitMerge, Mic, Piano, Plus, Save } from 'lucide-react';
 import { insertTracks, useConsole } from '../../lib/console/session';
 import { loadSound } from '../../lib/console/sampleJobs';
 import { sampleNames, type FactorySample } from '../../lib/console/sampleBank';
@@ -13,6 +14,7 @@ const kinds = [
   ['instrument', 'Instrument', Piano],
   ['bus', 'Bus', GitMerge],
   ['aux', 'Aux', Cable],
+  ['tempo', 'Tempo', Gauge],
 ] as const;
 const groups = Array.from(new Set(instrumentPresets.map((p) => p.group)));
 
@@ -67,9 +69,15 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
     return () => job.abort();
   }, [using, sample, prepared]);
   const preparing = using && prepared?.which !== sample;
-  const valid = !preparing && Number.isInteger(count) && count >= 1 && count <= available;
+  const hasTempo = useConsole((s) => !!s.project.tempo);
+  const valid = kind === 'tempo' || (!preparing && Number.isInteger(count) && count >= 1 && count <= available);
   const make = () => {
     if (!valid) return;
+    if (kind === 'tempo') {
+      toggleTempo(true);
+      close();
+      return;
+    }
     const tracks = insertTracks(
       kind,
       count,
@@ -105,7 +113,17 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
             Cancel
           </button>
           <button className="desk-button desk-primary" type="submit" form={id} disabled={!valid}>
-            Add {valid ? count : ''} {count === 1 ? 'track' : 'tracks'}
+            {kind === 'tempo' ? (
+              hasTempo ? (
+                'Show tempo track'
+              ) : (
+                'Add tempo track'
+              )
+            ) : (
+              <>
+                Add {valid ? count : ''} {count === 1 ? 'track' : 'tracks'}
+              </>
+            )}
           </button>
         </>
       }
@@ -125,82 +143,91 @@ function TrackDialog({ close, instrument }: { close: () => void; instrument: boo
             </button>
           ))}
         </div>
-        <div className="track-options">
-          <label>
-            Number of tracks
-            <input
-              type="number"
-              min={1}
-              max={available}
-              step={1}
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-            />
-          </label>
-          <label>
-            Channels
-            <select value={channels} onChange={(e) => setChannels(+e.target.value === 1 ? 1 : 2)}>
-              <option value={1}>Mono</option>
-              <option value={2}>Stereo</option>
-            </select>
-          </label>
-        </div>
-        {kind === 'instrument' && (
-          <div className="instrument-types" role="group" aria-label="Instrument type">
-            <button type="button" aria-pressed={!useSampler} onClick={() => sampling(false)}>
-              Synthesizer
-            </button>
-            <button type="button" aria-pressed={useSampler} onClick={() => sampling(true)}>
-              Sampler
-            </button>
-          </div>
-        )}
-        {kind === 'instrument' && useSampler && (
-          <label>
-            Starting sample
-            <select value={sample} onChange={(e) => sound(e.target.value as FactorySample)}>
-              {Object.entries(sampleNames).map(([id, name]) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            <span className="studio-note" role="status">
-              {failed ||
-                (preparing
-                  ? 'Preparing instrument…'
-                  : 'Open Sampler to replace this sound with a session clip or a local file.')}
-            </span>
-          </label>
-        )}
-        {kind === 'instrument' && !useSampler && (
-          <label>
-            Instrument preset
-            <select value={preset} onChange={(e) => setPreset(e.target.value)}>
-              {groups.map((g) => (
-                <optgroup key={g} label={g}>
-                  {instrumentPresets
-                    .filter((p) => p.group === g)
-                    .map((p) => (
-                      <option key={p.id} value={p.id}>
-                        {p.name}
-                      </option>
-                    ))}
-                </optgroup>
-              ))}
-            </select>
-          </label>
-        )}
-        <label>
-          Track name
-          <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automatic" maxLength={200} />
-        </label>
-        {!valid && (
-          <span role="alert">
-            {available > 0
-              ? 'Enter a whole number from 1 to ' + available + '.'
-              : 'This session has reached 512 tracks.'}
-          </span>
+        {kind === 'tempo' ? (
+          <p className="tempo-track-info">
+            <strong>One tempo for the session</strong>Draw a curve or add individual tempo changes. MIDI follows
+            automatically. Audio stays fixed until you enable Tempo follow on its channel.
+          </p>
+        ) : (
+          <>
+            <div className="track-options">
+              <label>
+                Number of tracks
+                <input
+                  type="number"
+                  min={1}
+                  max={available}
+                  step={1}
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                />
+              </label>
+              <label>
+                Channels
+                <select value={channels} onChange={(e) => setChannels(+e.target.value === 1 ? 1 : 2)}>
+                  <option value={1}>Mono</option>
+                  <option value={2}>Stereo</option>
+                </select>
+              </label>
+            </div>
+            {kind === 'instrument' && (
+              <div className="instrument-types" role="group" aria-label="Instrument type">
+                <button type="button" aria-pressed={!useSampler} onClick={() => sampling(false)}>
+                  Synthesizer
+                </button>
+                <button type="button" aria-pressed={useSampler} onClick={() => sampling(true)}>
+                  Sampler
+                </button>
+              </div>
+            )}
+            {kind === 'instrument' && useSampler && (
+              <label>
+                Starting sample
+                <select value={sample} onChange={(e) => sound(e.target.value as FactorySample)}>
+                  {Object.entries(sampleNames).map(([id, name]) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                <span className="studio-note" role="status">
+                  {failed ||
+                    (preparing
+                      ? 'Preparing instrument…'
+                      : 'Open Sampler to replace this sound with a session clip or a local file.')}
+                </span>
+              </label>
+            )}
+            {kind === 'instrument' && !useSampler && (
+              <label>
+                Instrument preset
+                <select value={preset} onChange={(e) => setPreset(e.target.value)}>
+                  {groups.map((g) => (
+                    <optgroup key={g} label={g}>
+                      {instrumentPresets
+                        .filter((p) => p.group === g)
+                        .map((p) => (
+                          <option key={p.id} value={p.id}>
+                            {p.name}
+                          </option>
+                        ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </label>
+            )}
+            <label>
+              Track name
+              <input value={name} onChange={(e) => setName(e.target.value)} placeholder="Automatic" maxLength={200} />
+            </label>
+            {!valid && (
+              <span role="alert">
+                {available > 0
+                  ? 'Enter a whole number from 1 to ' + available + '.'
+                  : 'This session has reached 512 tracks.'}
+              </span>
+            )}
+          </>
         )}
       </form>
       <div className="track-files">

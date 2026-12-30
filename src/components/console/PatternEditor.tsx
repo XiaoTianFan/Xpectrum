@@ -34,10 +34,11 @@ function ClockPanel({ track, unit, children }: { track: Track; unit: 'sequence' 
   const read = useMidiReadout(track, unit);
   const fixedKit = unit === 'melody' && track.midiDevices.melody.part === 'percussion';
   const bpm = useConsole((s) => s.project.bpm);
+  const tempo = useConsole(s=>s.project.tempo);
   const beats = useConsole((s) => s.project.beats);
   const after = useMemo(
-    () => (unit === 'melody' ? replyStart(track, { bpm, beats }) : undefined),
-    [unit, track.midiDevices.sequence, track.midiDevices.melody?.prompt, track.instrument.notes, bpm, beats],
+    () => (unit === 'melody' ? replyStart(track, { bpm, beats, tempo }) : undefined),
+    [unit, track.midiDevices.sequence, track.midiDevices.melody?.prompt, track.instrument.notes, bpm, beats, tempo],
   );
   const change = (values: Partial<Clock>, key?: string, generate = false) =>
     editDevice(track, unit, values, key, generate);

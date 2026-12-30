@@ -1,3 +1,4 @@
+import { pulse, beatAt, timeAt, tempoIndex } from './tempo';
 import { AutomationQueue } from './automationQueue';
 import { pauseRequested, publishCursor } from './automationClock';
 import { type Plan, type Revision, mergeChanges, AudioEditBuffers } from './graph';
@@ -169,6 +170,7 @@ export class ConsoleProcessor {
           if (cmd.drop) for (const id of cmd.drop) this.mixer.bank.delete(id);
         }
         if (!this.mixer) return;
+        if (this.mixer.plan.tempo) tempoIndex(this.mixer.plan.tempo);
         this.mixer.loops(this.mixer.plan.loop && !this.capture);
         this.scope.attach(this.mixer.nodes);
         const next = this.mixer.channels;
@@ -445,13 +447,16 @@ export class ConsoleProcessor {
     this.deliver(block, end);
   }
 
-  private metronome(out: Planes, offset: number, n: number, time: number, plan: Plan) {
-    const interval = (this.rate * 60) / plan.bpm;
+  private metronome(out: Planes, offset: number, n: number, time: number, plan: Plan, punch = 0) {
+    const clock = pulse(plan),
+      phase = punch ? beatAt(clock, punch / this.rate) : 0;
     const width = 0.034 * this.rate;
     const stop = time + n;
-    let beat = Math.floor(time / interval);
-    for (; Math.round(beat * interval) < stop; beat++) {
-      const frame = Math.round(beat * interval);
+    // Align the count-in to the punch point, even in the middle of a ramp.
+    let beat = Math.floor(beatAt(clock, time / this.rate) - phase);
+    for (; ; beat++) {
+      const frame = Math.round(timeAt(clock, beat + phase) * this.rate);
+      if (frame >= stop) break;
       const freq = ((beat % plan.beats === 0 ? 1700 : 1100) * 2 * Math.PI) / this.rate;
       for (let j = Math.max(frame, time); j < Math.min(frame + width, stop); j++) {
         const x = j - frame;
@@ -555,7 +560,7 @@ export class ConsoleProcessor {
         // Count-in and monitor are never on the captured or printed bus.
         if (take && this.elapsed < take.lead) {
           const lead = Math.min(count, take.lead - this.elapsed);
-          this.metronome(out, index, lead, this.elapsed - take.lead, plan);
+          this.metronome(out, index, lead, this.position, plan, take.origin);
           if (plan.click && take.backing && lead < count)
             this.metronome(out, index + lead, count - lead, this.position + lead, plan);
         } else if (plan.click && (!take || take.backing)) this.metronome(out, index, count, this.position, plan);

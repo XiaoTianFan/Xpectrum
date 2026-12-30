@@ -1,3 +1,4 @@
+import { pulse } from '../../lib/console/tempo';
 import type { Args } from '../catalog';
 import { consoleCatalog } from './schema';
 import { check, runJob, type Job } from '../jobs';
@@ -205,7 +206,7 @@ export async function output(a: Save, job: Job) {
           return { ...event, start: event.start - start };
         });
     }
-    const bytes = writeMidi(notes, p.bpm, p.beats, isKit(track.instrument));
+    const bytes = writeMidi(notes, pulse(p), p.beats, isKit(track.instrument));
     return {
       revision,
       previewId,

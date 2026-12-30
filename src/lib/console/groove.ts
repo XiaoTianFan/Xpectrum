@@ -1,3 +1,4 @@
+import { type Pulse, beatAt } from './tempo';
 // Quantized eight-voice rhythm model. See dsp/pattern/train_groove.py.
 // The network is unpacked only when the user generates percussion.
 import { GROOVE_WEIGHTS } from './grooveWeights';
@@ -62,17 +63,17 @@ function unpack() {
   return net;
 }
 let model: ReturnType<typeof unpack>;
-export function groovePrimer(m: Melody, notes: readonly MidiNote[], bpm: number, beats: number) {
+export function groovePrimer(m: Melody, notes: readonly MidiNote[], bpm: Pulse, beats: number) {
   const bar = beats * 4,
     lookback = Math.max(16, bar);
   const lead = new Uint8Array(lookback * 8);
   if (!notes.length || m.prompt === 'fresh') return lead;
   let end = 0;
   for (const n of notes) end = Math.max(end, n.start + n.duration);
-  const rate = (bpm * 4) / 60;
-  const start = Math.ceil((end * rate) / bar - 1e-6) * bar - lookback;
+  const rate = 4;
+  const start = Math.ceil((beatAt(bpm, end) * rate) / bar - 1e-6) * bar - lookback;
   for (const n of notes) {
-    const step = Math.round(n.start * rate) - start;
+    const step = Math.round(beatAt(bpm, n.start) * rate) - start;
     if (step < 0 || step >= lookback) continue;
     const i = drumPitches.indexOf(n.pitch);
     // A pitched prompt gives the model a kick/snare rhythmic skeleton.
@@ -82,7 +83,7 @@ export function groovePrimer(m: Melody, notes: readonly MidiNote[], bpm: number,
 }
 export function generateGroove(
   m: Melody,
-  bpm: number,
+  bpm: Pulse,
   prompt: readonly MidiNote[] = [],
   beats = 4,
   prepared?: Uint8Array,

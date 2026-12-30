@@ -1,3 +1,4 @@
+import { pulse, afterBeats } from '../../lib/console/tempo';
 import { adjust, useDesk } from './desk';
 import { tapAfterDrag } from './Controls';
 import { lazy, Suspense, useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
@@ -94,7 +95,7 @@ export default function MidiEditor({ track }: { track: Track }) {
   const active = useTransport((s) => s.midi);
   const busy = useTransport((s) => recordingPhase(s.phase));
   const rendered = useConsole((s) => !!editedSource(track, s.library));
-  const bpm = useConsole((s) => s.project.bpm);
+  const clock = useConsole((s) => pulse(s.project));
   const velocity = usePerformance((s) => s.velocity);
   const external = usePerformance((s) => !!s.device);
   const notes = track.instrument.notes;
@@ -108,7 +109,7 @@ export default function MidiEditor({ track }: { track: Track }) {
   const grid = useRef<GridHandle>(null);
   const items = useMemo(() => notes.filter((n) => selection.has(n.id)), [notes, selection]);
   const ids = useMemo(() => new Set(items.map((n) => n.id)), [items]);
-  const snap = division ? 240 / (bpm * division) : 0;
+  const snap = division ? 4 / division : 0;
   const locked = active || busy;
   const editing = items.length > 0 && !locked;
   const update = useCallback(
@@ -150,12 +151,12 @@ export default function MidiEditor({ track }: { track: Track }) {
     if (update(ids, added, label) && focus) grid.current?.center(added);
   }
   function duplicate() {
-    if (editing) add(duplicateNotes(items), 'Duplicate notes');
+    if (editing) add(duplicateNotes(items, undefined, clock), 'Duplicate notes');
   }
   function quantizeSelection() {
     if (locked || !snap || !notes.length) return;
     const target = items.length ? items : notes;
-    update(new Set(target.map((n) => n.id)), quantizeNotes(target, snap), 'Quantize notes');
+    update(new Set(target.map((n) => n.id)), quantizeNotes(target, snap, clock), 'Quantize notes');
   }
   function setVelocity(v: number) {
     performanceUpdate({ velocity: v });
@@ -179,7 +180,7 @@ export default function MidiEditor({ track }: { track: Track }) {
       clipboard = items;
       if (key === 'x') modify([], 'Cut notes');
     } else if (mod && key === 'v' && clipboard.length)
-      add(duplicateNotes(clipboard, quantize(transport().seconds, snap)), 'Paste notes');
+      add(duplicateNotes(clipboard, quantize(transport().seconds, snap, clock), clock), 'Paste notes');
     else if (mod && key === 'd') duplicate();
     else if (mod) return;
     else if (key === 'escape') select(new Set());
@@ -188,9 +189,11 @@ export default function MidiEditor({ track }: { track: Track }) {
     else if (key === '+' || key === '=') grid.current?.zoom(1.4);
     else if (key === '-') grid.current?.zoom(1 / 1.4);
     else if (key === 'arrowleft' || key === 'arrowright') {
-      const delta = step * (key === 'arrowleft' ? -1 : 1);
+      const amount = step * (key === 'arrowleft' ? -1 : 1);
+      const anchor = items[0]?.start ?? 0;
+      const delta = snap ? afterBeats(clock, anchor, amount) - anchor : amount;
       if (e.shiftKey) modify(resizeNotes(items, delta), 'Resize notes', true);
-      else modify(moveNotes(items, delta, 0), 'Move notes', true);
+      else modify(moveNotes(items, delta, 0, clock, anchor), 'Move notes', true);
     } else if (key === 'arrowup' || key === 'arrowdown') {
       const pitch = (key === 'arrowup' ? 1 : -1) * (e.shiftKey ? 12 : 1);
       modify(moveNotes(items, 0, pitch), 'Transpose notes', true);

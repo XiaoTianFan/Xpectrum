@@ -1,3 +1,4 @@
+import {bpmAt,pulse} from '../../lib/console/tempo';
 import { useRide } from './liveControls';
 import { bands, resetInsert, settings, updateInsert, useEQBand } from './insertControls';
 import {
@@ -70,7 +71,8 @@ function Audition() {
 type Props = { track: Track; strip: Strip; id: InsertId; close: () => void };
 export function InsertDialog({ track, strip, id, close }: Props) {
   const [selected, select] = useEQBand(track.id);
-  const bpm = useConsole((s) => s.project.bpm);
+  const clock=useConsole(s=>pulse(s.project));
+  const bpm=useTransport(s=>+bpmAt(clock,s.seconds).toFixed(1));
   const rate = useTransport((s) => s.rate) || mixRate();
   const fx = useInsertValues(strip);
   const name = insertNames[id];

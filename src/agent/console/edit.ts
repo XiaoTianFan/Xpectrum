@@ -1,3 +1,4 @@
+import { followAudio, followPlacements, setTempo, showTempo } from '../../lib/console/tempoEdit';
 import type { ReviewChange } from '../linkState';
 import type { Args } from '../catalog';
 import { check, AgentError, type Job } from '../jobs';
@@ -29,10 +30,35 @@ import type { Operation } from './schema';
 
 function perform(c: Context, a: Operation, job: Job) {
   switch (a.op) {
+    case 'tempo': {
+      check(a.points || a.visible !== undefined || a.flatten, 'Specify tempo points, visibility or flatten.');
+      check(!(a.points && a.flatten), 'Choose points or flatten.');
+      if (a.points || a.flatten) c.project = setTempo(c.project, c.library, a.points ?? c.project.bpm);
+      if (a.visible !== undefined || a.points) c.project = showTempo(c.project, a.visible ?? true);
+      return { summary: 'Tempo · ' + (c.project.tempo?.length ?? 1) + ' points' };
+    }
+    case 'audioTempo': {
+      const t = findTrack(c, a.track);
+      c.project = followAudio(
+        c.project,
+        c.library,
+        t.id,
+        a.mode === 'fixed' ? undefined : { mode: a.mode, bpm: a.sourceBpm ?? t.followTempo?.bpm ?? c.project.bpm },
+      );
+      return { track: t.id, summary: t.name + ' · Tempo follow · ' + a.mode };
+    }
     case 'project': {
       const { op, ...values } = a;
       check(supplied(values), 'Specify tempo, transport or project settings.');
       if (values.range) validRange(values.range);
+      if (values.bpm !== undefined) {
+        const map = c.project.tempo;
+        c.project = setTempo(
+          c.project,
+          c.library,
+          map ? [{ ...map[0], bpm: values.bpm }, ...map.slice(1)] : values.bpm,
+        );
+      }
       c.project = { ...c.project, ...values };
       return {
         summary:
@@ -144,7 +170,9 @@ export async function edit(a: Args<'console_edit'>, job: Job) {
     const step = (p: number, phase?: string) => job.update((i + p) / n, phase ?? 'Console · ' + op.op);
     step(0);
     try {
+      const previous = c.project;
       const item = await perform(c, op, { signal: job.signal, update: step });
+      c.project = followPlacements(previous, c.project, c.library);
       const { summary, cueAt, ...info } = item as typeof item & ReviewChange;
       check(c.project.clips.length <= 50000, 'Maximum 50,000 clips.');
       changes.push({ summary, cueAt });

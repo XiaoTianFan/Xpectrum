@@ -176,6 +176,7 @@ const outputs: Record<Name, object> = {
         insertOrder: list(string),
         devices: list(string),
         heightScale: number,
+        followTempo: record({bpm:number,mode:string}),
         instrument: string,
         preset: string,
         recorded: boolean,
@@ -228,6 +229,8 @@ const outputs: Record<Name, object> = {
     timeline: record({
       order: list({ type: ['string', 'number'] }),
       bpm: number,
+      tempo: list(record({time:number,bpm:number,shape:string})),
+      tempoVisible:boolean,
       beats: number,
       click: boolean,
       loop: boolean,

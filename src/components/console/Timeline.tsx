@@ -1,3 +1,5 @@
+import { TempoTrack, tempoHeight } from './TempoTrack';
+import { beatLines } from '../../lib/console/tempo';
 import { ride, useRide, useMonitor } from './liveControls';
 import { AutomationModeControl } from './AutomationModeControl';
 import { monitorTrack } from '../../lib/console/automationRecorder';
@@ -72,9 +74,9 @@ function tickSpacing(scale: number, grid: string, bpm: number, beats: number) {
   return seconds.find((d) => d * scale >= (d < 1 ? 72 : 46)) ?? 86400;
 }
 
-const TimeRuler = memo(function TimeRuler({ view, step }: { view: Viewport; step: number }) {
+const TimeRuler = memo(function TimeRuler({ view, step, bars }: { view: Viewport; step: number; bars?: ReturnType<typeof beatLines> }) {
   const p = useConsole(
-    useShallow(({ project: { bpm, beats, snap, range, markers } }) => ({ bpm, beats, snap, range, markers })),
+    useShallow(({ project: { bpm, beats, tempo, snap, range, markers } }) => ({ bpm, beats, tempo, snap, range, markers })),
   );
   const grid = useDesk((s) => s.grid);
   const range = p.range;
@@ -113,20 +115,20 @@ const TimeRuler = memo(function TimeRuler({ view, step }: { view: Viewport; step
   }, [view.scale]);
   const ticks = [];
   for (
-    let j = Math.max(0, Math.floor(view.offset / view.scale / step));
-    j * step <= Math.min(view.extent, (view.offset + view.visible + 90) / view.scale);
+    let j = bars ? 0 : Math.max(0, Math.floor(view.offset / view.scale / step));
+    bars ? j < bars.length : j * step <= Math.min(view.extent, (view.offset + view.visible + 90) / view.scale);
     j++
   ) {
-    const time = j * step;
+    const time = bars ? bars[j].time : j * step;
     const label =
       grid === 'bars'
-        ? String(Math.round((time * p.bpm) / (60 * p.beats)) + 1)
+        ? String(bars ? bars[j].beat / p.beats + 1 : Math.round((time * p.bpm) / (60 * p.beats)) + 1)
         : step < 1
           ? timecode(time, true).slice(0, step >= 0.1 ? -2 : step >= 0.01 ? -1 : undefined)
           : timecode(time);
     const right = (view.extent - time) * view.scale;
     const transform =
-      j === 0 ? 'translateX(3px)' : right < label.length * 3.7 ? 'translateX(calc(-100% + 5px))' : undefined;
+      time === 0 ? 'translateX(3px)' : right < label.length * 3.7 ? 'translateX(calc(-100% + 5px))' : undefined;
     ticks.push(
       <span key={j} style={{ left: time * view.scale, transform }}>
         {label}
@@ -140,6 +142,7 @@ const TimeRuler = memo(function TimeRuler({ view, step }: { view: Viewport; step
       aria-label="Timeline ruler"
       title="Click to seek · Drag a range to loop or punch in · Shift bypasses snap"
     >
+      {bars?.map(({beat,time})=><i key={beat} className="tempo-grid" style={{left:time*view.scale}}/>)}
       {ticks}
       <i className="head-pointer" ref={pointer} />
       {range && (
@@ -941,6 +944,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
     project.videos?.reduce((n, v) => Math.max(n, v.start + v.length), 0) ?? 0,
     project.range?.end ?? 0,
     project.markers.at(-1)?.time ?? 0,
+    project.tempo?.at(-1)?.time??0,
     inProgress,
   );
   const scale = holding ?? Math.min((visible / extent) * zoom, Math.max(visible / extent, 6000000 / extent));
@@ -956,11 +960,19 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
   );
   const onDrag = useCallback((dragging: boolean) => hold(dragging ? scale : null), [scale]);
   const step = tickSpacing(scale, grid, project.bpm, project.beats);
+  const showClock = !!project.tempo && !project.tempoHidden;
+  const bars=useMemo(()=>{
+    if(grid!=='bars'||!project.tempo || visible<=1)return;
+    const fastest=Math.max(...project.tempo.map(pt=>pt.bpm));
+    let stride=project.beats;
+    while(stride*scale*60/fastest<52)stride*=2;
+    return beatLines(project.tempo,paint.offset/scale,(paint.offset+paint.visible+90)/scale,stride).filter(b=>b.time<=extent);
+  },[grid,project.tempo,project.beats,visible,paint,scale,extent]);
   const visibleTracks = displayedLanes(project).filter(
     (t) => !('kind' in t) || t.kind === 'audio' || t.kind === 'instrument' || showOutputs,
   );
   const lanes = visibleTracks.length + (recording?.targets.some((t) => !t.lane) ? 1 : 0);
-  const emptyState = !lanes
+  const emptyState = showClock ? undefined : !lanes
     ? 'empty'
     : lanes === 1 && visibleTracks[0] && 'kind' in visibleTracks[0] && visibleTracks[0].kind === 'master'
       ? 'master'
@@ -987,9 +999,9 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
     if (lane.top < top || lane.height > area.bottom - top) list.scrollTop += lane.top - top;
     else if (lane.bottom > area.bottom) list.scrollTop += lane.bottom - area.bottom;
   }, [recording, height, scroller]);
-  let top = width <= 540 ? 39 : 44;
+  let top = (width <= 540 ? 39 : 44)+(showClock?tempoHeight:0);
   let stripIndex = 0;
-  const gridSize = { '--step': step * scale + 'px' } as CSSProperties;
+  const gridSize = { '--step': bars ? '0px' : step * scale + 'px' } as CSSProperties;
   const vars = {
     '--rail': rail + 'px',
     width: length + rail + 12,
@@ -1074,9 +1086,12 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
                 run={() => adjust({ pane: pane === 'timeline' ? 'both' : 'timeline' })}
               />
             </div>
-            <TimeRuler view={paint} step={step} />
+            <TimeRuler view={paint} step={step} bars={bars} />
           </div>
-          <div className="lane-backdrop" style={gridSize} />
+          <div className="lane-backdrop" style={gridSize}>
+            {bars?.map(({beat,time})=><i className="tempo-grid" key={beat} style={{left:time*scale}}/>)}
+          </div>
+          {showClock && <TempoTrack view={paint}/>}
           {drop && (
             <div className="drop-point" style={{ left: rail + drop.time * scale }}>
               <span style={{ transform: drop.time * scale - desk().offset > visible * 0.6 ? 'translateX(-100%)' : undefined }}>

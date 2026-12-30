@@ -1,3 +1,4 @@
+import { type Pulse, afterBeats } from './tempo';
 import type { Chords } from './midiDevices';
 import type { MidiNote } from './instrument';
 import { clamp, maxTime } from './model';
@@ -284,10 +285,10 @@ function voicePath(info: ReturnType<typeof chordInfo>[], settings: (i: number) =
   }
   return info.map((chord, i) => ({ ...chord, pitches: vs[i].voices[selected[i]].pitches }));
 }
-export const progressionEnd = (c: Chords | undefined, bpm: number, automated = false) => {
+export const progressionEnd = (c: Chords | undefined, bpm: Pulse, automated = false) => {
   const p = c?.progression;
   return (c?.enabled || automated) && c?.mode === 'progression' && p
-    ? p.start + (60 / bpm) * p.degrees.length * p.beats * p.repeats
+    ? afterBeats(bpm,p.start,p.degrees.length * p.beats * p.repeats)
     : 0;
 };
 // Recompute the voicing path only for controls which change pitches.
@@ -301,11 +302,10 @@ export function progressionVoicings(c: Chords, steps?: Chords[]) {
     base.ending === 'loop' || base.repeats > 1,
   );
 }
-export function progressionNotes(c: Chords, bpm: number, steps?: Chords[], chords = progressionVoicings(c, steps)) {
+export function progressionNotes(c: Chords, bpm: Pulse, steps?: Chords[], chords = progressionVoicings(c, steps)) {
   const base = c.progression,
     result: MidiNote[] = [];
   if ((!c.enabled && !steps) || c.mode !== 'progression' || !base) return result;
-  const seconds = (base.beats * 60) / bpm;
   let sort = false;
   for (let i = 0; i < base.degrees.length * base.repeats; i++) {
     if (steps && !steps[i].enabled) continue;
@@ -313,14 +313,14 @@ export function progressionNotes(c: Chords, bpm: number, steps?: Chords[], chord
     sort ||= p.strum < 0;
     const arp = p.rhythm === 'rise' || p.rhythm === 'fall' || p.rhythm === 'broken';
     const divisions = p.rhythm === 'hold' ? 1 : Math.max(1, Math.round(p.beats * (arp ? 2 : 1)));
-    const span = seconds / divisions;
+    const subdivision = base.beats / divisions;
     const chord = chords[i % chords.length],
       ns = chord.pitches;
     const m = ns.length;
-    const delay = Math.min(span * 0.65, Math.abs(p.strum) * 0.001 * (m - 1));
+    const delay = Math.abs(p.strum) * 0.001 * (m - 1);
     for (let d = 0; d < divisions; d++) {
-      const pos = p.start + seconds * i + span * (d + (p.rhythm === 'offbeat' ? 0.5 : 0));
-      const width = span * (p.rhythm === 'offbeat' ? 0.5 : 1);
+      const pos = afterBeats(bpm, p.start, base.beats*i + subdivision * (d + (p.rhythm === 'offbeat' ? 0.5 : 0)));
+      const width = afterBeats(bpm, p.start, base.beats*i + subdivision * (d+1)) - pos;
       const ramp = arp ? 0 : Math.min(width * 0.65, delay);
       const at = d % (2 * m - 2);
       const which = p.rhythm === 'rise' ? d % m : p.rhythm === 'fall' ? m - 1 - (d % m) : Math.min(at, 2 * m - 2 - at);

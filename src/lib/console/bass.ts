@@ -1,3 +1,4 @@
+import { type Pulse, beatsBetween } from './tempo';
 // Two passes keep the groove independent from the pitch choices. Choose
 // attacks first so a passing tone knows exactly which chord it leads to.
 import type { MidiNote } from './instrument';
@@ -9,7 +10,7 @@ import { promptTokens } from './melody';
 
 export function generateBass(
   m: Melody,
-  bpm: number,
+  bpm: Pulse,
   beats: number,
   prompt: readonly MidiNote[] = [],
   prepared?: number[],
@@ -21,7 +22,7 @@ export function generateBass(
   const n = m.tokens.length,
     tokens = new Array<number>(n).fill(0),
     accents = new Array<number>(n).fill(90);
-  const origin = ((m.start - (m.guide?.start ?? 0)) * bpm) / 60;
+  const origin = beatsBetween(bpm, m.guide?.start ?? 0, m.start);
   const root = (i: number) => guideDegree(m.guide, origin + i / d);
   const style = m.bassStyle ?? 'anchor';
   const groove = (m.syncopation ?? (style === 'funk' ? 78 : 40)) / 100;

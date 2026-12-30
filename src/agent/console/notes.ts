@@ -1,3 +1,4 @@
+import {pulse} from '../../lib/console/tempo';
 import { check } from '../jobs';
 import { type Context, bind, instrument, only, setTrack, validRange } from './context';
 import type { Op } from './schema';
@@ -53,7 +54,7 @@ export function notes(c: Context, a: Op<'notes'>) {
     if (range) validRange(range);
     check(!(ids && range), 'Specify note IDs or a time range.');
     if (mode === 'transpose') check(a.semitones, 'Specify a nonzero semitone change.');
-    const grid = 60 / c.project.bpm / (a.division ?? 4);
+    const grid = 1 / (a.division ?? 4);
     const chosen = ids && new Set(ids);
     const remove = new Set<string>();
     const changes: MidiNote[] = [];
@@ -64,7 +65,7 @@ export function notes(c: Context, a: Op<'notes'>) {
       const after =
         mode === 'transpose'
           ? { ...n, pitch: n.pitch + a.semitones }
-          : { ...n, start: n.start + ((quantize(n.start, grid) - n.start) * (a.strength ?? 100)) / 100 };
+          : { ...n, start: n.start + ((quantize(n.start, grid, pulse(c.project)) - n.start) * (a.strength ?? 100)) / 100 };
       check(
         after.pitch >= 0 && after.pitch <= 127 && after.start + after.duration <= 86400,
         'Note would leave the timeline or MIDI pitch range.',

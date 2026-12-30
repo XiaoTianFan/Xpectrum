@@ -168,7 +168,7 @@ const EMPTY: Project = newProject();
 const punched = new WeakMap<RecordOptions, { library: Library; source: Project['clips']; clips: Project['clips'] }>();
 function backingProject(project: Project, library: Library, options?: RecordOptions) {
   if (!options) return project;
-  if (!options.backing) return { ...EMPTY, bpm: project.bpm, beats: project.beats };
+  if (!options.backing) return { ...EMPTY, bpm: project.bpm, tempo: project.tempo, beats: project.beats };
   if (!options.replace) return project;
   const cached = punched.get(options),
     source = project.clips;
@@ -992,7 +992,12 @@ export function stageInstruments() {
     }, 540);
   }
   const stopProject = useConsole.subscribe((s, o) => {
-    if (s.project.tracks !== o.project.tracks || s.project.bpm !== o.project.bpm || s.project.beats !== o.project.beats)
+    if (
+      s.project.tracks !== o.project.tracks ||
+      s.project.bpm !== o.project.bpm ||
+      s.project.tempo !== o.project.tempo ||
+      s.project.beats !== o.project.beats
+    )
       schedule();
   });
   const stopTransport = useTransport.subscribe((s, o) => {

@@ -1,3 +1,4 @@
+import { pulse } from '../../lib/console/tempo';
 import { useRide } from './liveControls';
 import type { Track } from '../../lib/console/model';
 import { midiClock, midiMotion, midiSetting, type MidiMotion } from '../../lib/console/midiLanes';
@@ -9,7 +10,7 @@ import { useConsole } from '../../lib/console/session';
 // No React work on transport ticks when this device has no moving controls.
 export function useMidiReadout(t: Track, unit: keyof MidiMotion) {
   const motion = midiMotion(t.mix.curves)[unit];
-  const bpm = useConsole((s) => s.project.bpm);
+  const bpm = useConsole((s) => pulse(s.project));
   const d = t.midiDevices;
   // Return the latched settings, not a clock tick. Continuous transport
   // updates between notes and repeated values don't reconcile the grid.

@@ -1,3 +1,4 @@
+import { type Pulse } from './tempo';
 import { samplerRange, samplerCatalog } from './samplerParameters';
 import { movesWindow, windowAt, windowNames, type Boundary, type SampleWindow } from './samplerWindow';
 import { midiParameters, midiRange, midiLatch } from './midiLanes';
@@ -133,7 +134,7 @@ export function curveValue(p: AutomationParameter, points: Point[], time: number
 // A point's stored value is not always the setting the user hears.
 // Share trim, swing, repeat timing and bounded sample windows between
 // contextual controls and the page-local agent interface.
-export function readingAt(track: Track, strip: Strip, p: AutomationParameter, bpm: number, at: number) {
+export function readingAt(track: Track, strip: Strip, p: AutomationParameter, bpm: Pulse, at: number) {
   const { key } = p;
   const lane = curveValue(p, strip.curves[key] ?? [], at);
   const latched = midiLatch(track, key, bpm, at);

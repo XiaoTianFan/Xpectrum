@@ -1,3 +1,4 @@
+import { afterBeats, beatAt, pulse, timeAt as secondsAt } from '../../lib/console/tempo';
 import { isKit } from '../../lib/console/instrument';
 import {
   useCallback,
@@ -171,6 +172,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
       : (p?.root ?? 62);
   const active = useTransport((s) => s.midi);
   const bpm = useConsole((s) => s.project.bpm);
+  const clock = useConsole((s) => pulse(s.project));
   const beats = useConsole((s) => s.project.beats);
   const held = usePerformance((s) => s.held);
   const pitches = useMemo(
@@ -188,8 +190,8 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
     };
   });
   const frame = useMemo(
-    () => layout(view, size, drums, velocityLane, bpm, beats, snap),
-    [view, size, drums, velocityLane, bpm, beats, snap],
+    () => layout(view, size, drums, velocityLane, clock, beats, snap),
+    [view, size, drums, velocityLane, clock, beats, snap],
   );
   // A phrase can be requested before the lazy piano roll is measurable.
   // Consume it once and leave manual panning, zoom and selection intact.
@@ -379,7 +381,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
     drag.current = d;
     if (p.y < frame.ruler) {
       d.type = 'ruler';
-      seek(quantize(time, snapNow));
+      seek(quantize(time, snapNow, clock));
       return;
     }
     if (mode === 'pan' || e.button === 1 || active) {
@@ -421,13 +423,17 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
       setBoxIds(d.selected);
       return;
     }
-    const start = clamp(snapNow ? Math.floor(time / snapNow + 1e-7) * snapNow : time, 0, maxTime - minDuration);
+    const start = clamp(
+      snapNow ? secondsAt(clock, Math.floor(beatAt(clock, time) / snapNow + 1e-7) * snapNow) : time,
+      0,
+      maxTime - minDuration,
+    );
     d.note = {
       id: crypto.randomUUID(),
       start,
       pitch,
       velocity: performanceState().velocity,
-      duration: Math.min(snapNow || 0.5 * frame.beat, maxTime - start),
+      duration: Math.min(afterBeats(clock, start, snapNow || 0.5) - start, maxTime - start),
     };
     ghost(d, [d.note]);
     play(id, pitch);
@@ -483,7 +489,7 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
     const step = e.altKey ? 0 : d.snap;
     switch (d.type) {
       case 'ruler':
-        seek(quantize(time, step));
+        seek(quantize(time, step, l.clock));
         return;
       case 'pan':
         setView(scaling(l, q, p, l.scale, l.row));
@@ -518,18 +524,29 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
       let start = n.start,
         end = n.start + n.duration;
       if (Math.abs(dx) > 3) {
-        if (time < start) start = clamp(quantize(time, step), 0, start);
-        else end = clamp(quantize(time, step), start + (step || minDuration), maxTime);
+        if (time < start) start = clamp(quantize(time, step, l.clock), 0, start);
+        else
+          end = clamp(
+            quantize(time, step, l.clock),
+            step ? afterBeats(clock, start, step) : start + minDuration,
+            maxTime,
+          );
       }
       ghost(d, [{ ...n, start, pitch, duration: Math.max(minDuration, end - start) }]);
       play(id, pitch);
     } else if (d.type === 'move') {
-      const next = moveNotes(d.notes, quantize(n.start + dx / l.scale, step) - n.start, pitch - d.pitch);
+      const next = moveNotes(
+        d.notes,
+        quantize(n.start + dx / l.scale, step, l.clock) - n.start,
+        pitch - d.pitch,
+        l.clock,
+        n.start,
+      );
       ghost(d, next);
       play(id, next.find((note) => note.id === n.id).pitch);
     } else if (d.type === 'resize') {
       const end = n.start + n.duration;
-      ghost(d, resizeNotes(d.notes, quantize(end + dx / l.scale, step) - end));
+      ghost(d, resizeNotes(d.notes, quantize(end + dx / l.scale, step, l.clock) - end));
     }
   }
 

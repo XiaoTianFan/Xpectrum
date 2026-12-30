@@ -1,3 +1,4 @@
+import { pulse, afterBeats } from '../../lib/console/tempo';
 import { pendingLane } from '../../lib/console/automationRecorder';
 import { activeParameter, automationParameters, withLane } from '../../lib/console/automation';
 import { nudgePoints, removeSelection, selectedSpan, type CurveSelection } from '../../lib/console/curveSelection';
@@ -68,10 +69,14 @@ export function pointAction(action: Command, big = false, step?: number) {
   }
   const p = automationParameters(t, strip).find((p) => p.key === key);
   if (!p || !selectedSpan(points, range).count) return;
-  const tick = step ?? (project.snap ? 240 / (project.bpm * project.snap) : 0.01);
   const dx = +(action === 'arrowright') - +(action === 'arrowleft');
   const dy = +(action === 'arrowup') - +(action === 'arrowdown');
-  const moved = nudgePoints(points, range, p, tick * dx * (big ? 10 : 1), dy * (big ? 10 : 1));
+  const distance = dx * (big ? 10 : 1);
+  const offset =
+    step === undefined && project.snap
+      ? afterBeats(pulse(project), range.start, (4 * distance) / project.snap) - range.start
+      : (step ?? 0.01) * distance;
+  const moved = nudgePoints(points, range, p, offset, dy * (big ? 10 : 1));
   if (moved.points === points) return;
   writePoints(id, key, moved.points);
   if (dx) focusPoints(moved.range);

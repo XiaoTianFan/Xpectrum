@@ -1,3 +1,4 @@
+import { pulse } from './tempo';
 import { addTrack, changeTrack, newTrack, clamp, type Project, type Track } from './model';
 import { noteSummary, noteLimit, expressionLimit } from './instrument';
 import { omitLanes } from './midiLanes';
@@ -20,7 +21,8 @@ export function guideFor(t: Track, m: Melody): Partial<Melody> {
     tokens: new Array(clamp(Math.round(division * length), 4, 64)).fill(0),
   };
 }
-export function compose(m: Melody, track: Track, { bpm, beats }: Project) {
+export function compose(m: Melody, track: Track, project: Project) {
+  const bpm=pulse(project), beats=project.beats;
   const seq = track.midiDevices?.sequence;
   const prompt =
     m.prompt === 'sequence' && seq

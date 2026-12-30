@@ -1,3 +1,4 @@
+import { beatAt, timeAt as secondsAt, bpmAt, type Pulse } from './tempo';
 import { blackKey, noteName, percussionName, type MidiNote } from './instrument';
 import { clamp, maxTime } from './model';
 
@@ -12,6 +13,7 @@ export type RollLayout = RollView & {
   top: number;
   drums: boolean;
   beat: number;
+  clock: Pulse;
   beats: number;
   snap: number;
 };
@@ -23,7 +25,7 @@ export function layout(
   size: { width: number; height: number },
   drums: boolean,
   velocities: boolean,
-  bpm: number,
+  bpm: Pulse,
   beats: number,
   snap: number,
 ): RollLayout {
@@ -44,7 +46,8 @@ export function layout(
     ruler,
     bottom,
     drums,
-    beat: 60 / bpm,
+    beat: 60 / bpmAt(bpm, left),
+    clock: bpm,
     beats,
     snap,
     row,
@@ -124,14 +127,16 @@ function timing(ctx: CanvasRenderingContext2D, l: RollLayout) {
     beatWidth = beat * scale;
   // Skip subdivisions as the user zooms out. One grid pass scales with
   // viewport width even for day-long sessions at maximum overview.
-  if (snap && snap < beat && snap * scale >= 6) {
-    for (let i = Math.ceil(left / snap); i <= Math.ceil(right / snap); i++) {
-      vertical(ctx, lineX(l, i * snap), ruler, height - ruler, '#e9e7e1');
+  const from = beatAt(l.clock, left),
+    to = beatAt(l.clock, right);
+  if (snap && snap < 1 && snap * beatWidth >= 6) {
+    for (let i = Math.ceil(from / snap); i <= Math.ceil(to / snap); i++) {
+      vertical(ctx, lineX(l, secondsAt(l.clock, i * snap)), ruler, height - ruler, '#e9e7e1');
     }
   }
   const stride = beatWidth >= 11 ? 1 : beats * 2 ** Math.max(0, Math.ceil(Math.log2(45 / barWidth)));
-  for (let i = Math.ceil(left / beat / stride) * stride; i <= Math.ceil(right / beat); i += stride) {
-    const x = lineX(l, i * beat);
+  for (let i = Math.ceil(from / stride) * stride; i <= Math.ceil(to); i += stride) {
+    const x = lineX(l, secondsAt(l.clock, i));
     const first = !(i % beats);
     const y = first ? 0 : ruler - 4;
     vertical(ctx, x, y, height - y, first ? '#aca9a2' : '#d3d0ca');

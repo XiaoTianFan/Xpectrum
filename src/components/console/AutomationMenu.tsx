@@ -1,3 +1,4 @@
+import { pulse } from '../../lib/console/tempo';
 import { AutomationModeControl } from './AutomationModeControl';
 import { bindControlGestures, usePendingLane } from './liveControls';
 import { useLayoutEffect, useState } from 'react';
@@ -68,7 +69,7 @@ function Choices({ target, close }: { target: Request; close(): void }) {
   const data = disabled ?? strip.curves[key] ?? [];
   const count = data.length;
   const on = !disabled && count > 0;
-  const { current, lane } = readingAt(t, strip, p, session().project.bpm, at);
+  const { current, lane } = readingAt(t, strip, p, pulse(session().project), at);
   const value = disabled ? curveValue(p, data, at) : lane;
   const differs = on && parameterLabel(p, value) !== parameterLabel(p, current);
   const trim = key === 'gain' || key === 'pan';

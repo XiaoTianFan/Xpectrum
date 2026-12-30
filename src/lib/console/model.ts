@@ -1,3 +1,4 @@
+import { type TempoPoint, pulse, snapTime } from './tempo';
 // Times in the document are seconds. Only the render plan uses device frames.
 // A clip is a window on an Editor document. It never owns or modifies PCM.
 import type { PcmAudio } from '../dsp/pcm';
@@ -48,7 +49,9 @@ export type Send = { to: string; gain: number; pre: boolean };
 // Source window in seconds. Once stretched, trims and cuts address the
 // virtual output and can share it without duplicating the source audio.
 export type ClipWarp = Stretch & { sourceStart: number; sourceLength: number };
+export type AudioFollow = { bpm: number; mode: 'music' | 'rhythm' | 'tape' };
 export type Track = {
+  followTempo?: AudioFollow;
   id: string;
   kind: Kind;
   channels?: 1 | 2;
@@ -73,7 +76,11 @@ export type Track = {
   live: boolean;
 };
 export type FadePhase = { elapsed: number; duration: number };
+// Original source geometry, not a chain of rendered revisions. Editing
+// tempo never uses the previous stretch's resampled audio as its input.
+export type TempoBase = { origin: number; warp?: ClipWarp; offset: number; length: number | null };
 export type Clip = {
+  tempoBase?: TempoBase;
   id: string;
   track: string;
   source: number;
@@ -101,6 +108,8 @@ export type Project = {
   clips: Clip[];
   videos?: VideoLane[];
   bpm: number;
+  tempo?: TempoPoint[];
+  tempoHidden?: boolean;
   beats: number;
   snap: number;
   click: boolean;
@@ -411,9 +420,8 @@ export function punchLane(
   if (take) clips.push({ ...take, fadeIn, fadeOut });
   return { ...project, clips };
 }
-export function snapped(t: number, p: Pick<Project, 'bpm' | 'snap'>, disable = false) {
-  const unit = p.snap ? 240 / (p.bpm * p.snap) : 0;
-  return clamp(!unit || disable ? t : Math.round(t / unit) * unit, 0, maxTime);
+export function snapped(t: number, p: Pick<Project, 'bpm' | 'tempo' | 'snap'>, disable = false) {
+  return clamp(!p.snap || disable ? t : snapTime(pulse(p), t, 4 / p.snap), 0, maxTime);
 }
 export function valueAt(points: Point[], time: number, base: number) {
   if (!points.length) return base;

@@ -68,6 +68,7 @@ export class AutomationQueue {
       previous.loop !== change.loop ||
       previous.click !== change.click ||
       previous.bpm !== change.bpm ||
+      previous.tempo !== change.tempo ||
       previous.beats !== change.beats
     )
       return false;

@@ -113,6 +113,7 @@ export function capturePlan(
       (backing && (!!project.clips.length || project.click || project.tracks.some((t) => !!t.instrument))),
     bars: options.bars,
     bpm: project.bpm,
+    tempo: project.tempo,
     beats: project.beats,
     replace: !!armed.length && options.replace,
     crossfade: options.crossfade / 1000,

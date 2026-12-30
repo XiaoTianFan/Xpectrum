@@ -1,3 +1,4 @@
+import { type Pulse } from './tempo';
 import { generateBass } from './bass';
 import { generateGroove, groovePrimer } from './groove';
 import { generateMelody, promptTokens, type Primer } from './melody';
@@ -13,13 +14,13 @@ export function asPart(m: Melody, part: SparksOptions['part']): Melody {
   const root = (part === 'bass' ? 36 : part === 'melody' ? 60 : 36) + (m.root % 12);
   return { ...m, part, division, root, tokens: new Array(steps).fill(0), groove: undefined, accents: undefined };
 }
-export function generateSparks(m: Melody, bpm: number, beats: number, prompt: readonly MidiNote[] = []): Melody {
+export function generateSparks(m: Melody, bpm: Pulse, beats: number, prompt: readonly MidiNote[] = []): Melody {
   return generate(m, bpm, beats, prompt);
 }
 // Pitch key, division, source identity and tempo are fixed for all
 // repeat settings in this pass. Encode the MIDI lead-in only once.
 // Retain just the last bars, even for a 50,000-note performance.
-export function repeatGenerator(base: Melody, bpm: number, beats: number, prompt: readonly MidiNote[]) {
+export function repeatGenerator(base: Melody, bpm: Pulse, beats: number, prompt: readonly MidiNote[]) {
   const cue = !prompt.length
     ? undefined
     : base.part === 'percussion'
@@ -29,7 +30,7 @@ export function repeatGenerator(base: Melody, bpm: number, beats: number, prompt
 }
 function generate(
   m: Melody,
-  bpm: number,
+  bpm: Pulse,
   beats: number,
   prompt: readonly MidiNote[],
   cue?: { pitched?: Primer; rhythm?: Uint8Array },

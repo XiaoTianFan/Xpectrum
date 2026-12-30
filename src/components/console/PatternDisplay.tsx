@@ -1,3 +1,4 @@
+import { pulse, beatsBetween } from '../../lib/console/tempo';
 import { midiClock, midiMotion, activeChords, type Lanes } from '../../lib/console/midiLanes';
 import { padPitch } from '../../lib/console/sampler';
 import { parts, drumNames } from '../../lib/console/sparksTypes';
@@ -35,7 +36,7 @@ export function useStepMarker<T extends Element>(
 ) {
   const ref = useRef<T>(null);
   const previousPage = useRef(-1);
-  const bpm = useConsole((s) => s.project.bpm);
+  const bpm = useConsole((s) => pulse(s.project));
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -132,13 +133,18 @@ export function StepDisplay({ s, track }: { s: Sequencer; track: Track }) {
 }
 
 export function PhraseDisplay({ track }: { track: Track }) {
-  const bpm = useConsole((s) => s.project.bpm);
+  const bpm = useConsole((s) => pulse(s.project));
   const beats = useConsole((s) => s.project.beats);
   const lanes = midiMotion(track.mix.curves).melody;
   const clock = lanes && midiClock(track.midiDevices, 'melody', bpm, lanes);
   const repeat = useTransport((s) => (clock ? Math.floor(clock.slotAt(s.seconds) / clock.count) : 0));
   const { phrase: m, pitches } = useMemo(
-    () => sparksDisplay(track, { bpm, beats }, repeat),
+    () =>
+      sparksDisplay(
+        track,
+        { bpm: typeof bpm === 'number' ? bpm : bpm[0].bpm, beats, tempo: Array.isArray(bpm) ? bpm : undefined },
+        repeat,
+      ),
     [track, bpm, beats, repeat],
   );
   const n = m.tokens.length,
@@ -280,13 +286,13 @@ export function ChordDisplay({ c, root = 60 + c.key, voices: held }: { c: Chords
 
 export function useProgressionDisplay(track: Track) {
   const c = track.midiDevices.chords;
-  const bpm = useConsole((s) => s.project.bpm);
+  const bpm = useConsole((s) => pulse(s.project));
   const p = c.progression;
   const motion = midiMotion(track.mix.curves);
   const { voices, steps } = progressionPlayback(c, bpm, motion);
   const n = p.degrees.length;
   const index = useTransport((s) =>
-    clamp(Math.floor(((s.seconds - p.start) * bpm) / (60 * p.beats) + 1e-8), -1, n * p.repeats),
+    clamp(Math.floor(beatsBetween(bpm, p.start, s.seconds) / p.beats + 1e-8), -1, n * p.repeats),
   );
   const playing = useTransport((s) => ['playing', 'recording', 'paused'].includes(s.phase));
   const active =

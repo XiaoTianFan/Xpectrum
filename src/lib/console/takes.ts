@@ -1,3 +1,4 @@
+import { type TempoPoint, afterBeats, pulse } from './tempo';
 import { GrowingSpectrum } from '../audioEngine';
 import { SLAB } from './source';
 import { samples } from './graph';
@@ -20,6 +21,7 @@ export type RecordOptions = {
   length: number;
   bars: number;
   bpm: number;
+  tempo?: TempoPoint[];
   beats: number;
   replace: boolean;
   crossfade: number;
@@ -55,7 +57,10 @@ export class Recorder {
     const inputs = [...new Set(maps.flat())];
     this.routes = maps.map((map) => map.map((i) => inputs.indexOf(i)));
     this.planes = inputs.map(() => []);
-    const lead = samples((options.bars * options.beats * 60) / options.bpm, rate);
+    const lead = samples(
+      options.origin - afterBeats(pulse(options), options.origin, -options.bars * options.beats),
+      rate,
+    );
     // A first take with no backing or click has no device playback to
     // align against. Preserve its first samples even in an empty Console.
     const shift = correction(prefs, info, options.timed);

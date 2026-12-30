@@ -1,3 +1,4 @@
+import { TempoReadout, editTempo, toggleTempo } from './TempoTrack';
 import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from 'react';
 import { RegionTools, TrackHeight, type LaneSize } from './TimelineTools';
 import { DemoGuide } from './DemoGuide';
@@ -63,6 +64,8 @@ export function Action({
 }
 function Tempo() {
   const bpm = useConsole((s) => s.project.bpm);
+  const tempo = useConsole((s) => s.project.tempo);
+  const visible = useConsole((s) => !!s.project.tempo && !s.project.tempoHidden);
   const beats = useConsole((s) => s.project.beats);
   const click = useConsole((s) => s.project.click);
   const [anchor, set] = useState<DOMRect>();
@@ -72,24 +75,24 @@ function Tempo() {
         className="desk-button tempo-button"
         aria-haspopup="dialog"
         title="Tempo and metronome"
-        aria-label={bpm + ' BPM'}
+        aria-label={tempo?.length > 1 ? 'Tempo and metronome' : bpm + ' BPM'}
         data-on={click}
         onClick={(e) => set(e.currentTarget.getBoundingClientRect())}
       >
         <Gauge size={18} />
-        <span className="tempo-value">{+bpm.toFixed(2)}</span>
+        <TempoReadout />
         <span>BPM</span>
         <ChevronDown size={15} />
       </button>
       {anchor && (
         <Popover title="Tempo and metronome" anchor={anchor} close={() => set(undefined)} className="tempo-options">
           <NumberField
-            label="Tempo"
+            label={tempo?.length > 1 ? 'Initial tempo' : 'Tempo'}
             value={bpm}
             min={20}
             max={400}
             unit="BPM"
-            update={(bpm) => commit('Tempo', (p) => ({ ...p, bpm }))}
+            update={(bpm) => editTempo(tempo ? [{ ...tempo[0], bpm }, ...tempo.slice(1)] : bpm)}
             neutral={120}
           />
           <NumberField
@@ -109,7 +112,30 @@ function Tempo() {
             />
             Metronome
           </label>
-          <p className="studio-note">Tempo controls the grid and click. Audio keeps its original speed.</p>
+          <div className="tempo-toggle">
+            <button
+              className="desk-button"
+              onClick={() => {
+                toggleTempo(!visible);
+                set(undefined);
+              }}
+            >
+              {visible ? 'Hide' : 'Show'} tempo track
+            </button>
+            {tempo?.length > 1 && (
+              <button
+                className="desk-button"
+                title="Reset to initial tempo"
+                onClick={() => {
+                  editTempo([{ ...tempo[0] }]);
+                  set(undefined);
+                }}
+              >
+                Flatten
+              </button>
+            )}
+          </div>
+          <p className="studio-note">MIDI and the click follow tempo. Set Tempo follow on each audio channel.</p>
         </Popover>
       )}
     </>

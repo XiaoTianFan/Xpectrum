@@ -1,0 +1,191 @@
+.arrange-row .track-head.tempo-head {
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--color-brand-blue);
+  background: #f0f3fa;
+  border-left: 4px solid var(--color-brand-blue);
+  font-variant-numeric: tabular-nums;
+}
+.track-head.tempo-head::before {
+  display: none;
+}
+.tempo-head > div {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.tempo-head strong {
+  flex: 1;
+  font-size: 14px;
+}
+.tempo-head > div:nth-child(2) button {
+  flex: 1;
+}
+.tempo-head button,
+.tempo-head input,
+.tempo-head select {
+  height: 28px;
+  min-width: 0;
+  background: #fff;
+  border: 1px solid #b9c3da;
+  border-radius: 4px;
+  color: #18213d;
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  flex: 1;
+  padding: 0 4px;
+  touch-action: manipulation;
+}
+.tempo-head button {
+  flex: 0 0 28px;
+}
+.tempo-head button[aria-pressed='true'] {
+  background: var(--color-brand-blue);
+  color: white;
+  border-color: var(--color-brand-blue);
+}
+.tempo-head button:disabled {
+  opacity: 0.42;
+}
+.tempo-head input {
+  width: 100%;
+  appearance: textfield;
+}
+.tempo-head input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.tempo-head select {
+  flex: 1.35;
+  width: 100%;
+}
+.tempo-viewport {
+  position: relative;
+  overflow: clip;
+  min-width: 0;
+  background: #f2f6ff90;
+}
+.tempo-surface {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+.tempo-surface > svg {
+  display: block;
+  pointer-events: none;
+}
+.tempo-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  transform: translate(-50%, -50%);
+  cursor: grab;
+  touch-action: none;
+  z-index: 1;
+}
+.tempo-handle::before {
+  content: '';
+  display: block;
+  height: 10px;
+  width: 10px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--color-brand-blue);
+}
+.tempo-handle[aria-pressed='true'] {
+  z-index: 2;
+}
+.tempo-handle[aria-pressed='true']::before {
+  background: var(--color-brand-blue);
+  box-shadow: 0 0 0 3px #1740b127;
+  height: 13px;
+  width: 13px;
+}
+.tempo-handle > span {
+  position: absolute;
+  bottom: 20px;
+  left: 14px;
+  color: #11337b;
+  font: 650 11px/1.4 var(--font-epilogue);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+.tempo-handle > span.below {
+  top: 20px;
+  bottom: auto;
+}
+.tempo-handle > span[data-end='true'] {
+  left: auto;
+  right: 14px;
+}
+.tempo-handle[aria-pressed='true'] > span {
+  padding: 1px 5px;
+  background: var(--color-brand-blue);
+  color: white;
+  border-radius: 4px;
+}
+.tempo-scale {
+  position: sticky;
+  top: 0;
+  padding: 7px 0;
+  width: 32px;
+  height: 100%;
+  pointer-events: none;
+  display: flex;
+  align-items: flex-end;
+  flex-direction: column;
+  justify-content: space-between;
+  font-size: 10px;
+  font-weight: 650;
+  color: #3d5079;
+}
+.tempo-scale span {
+  background: #f2f6ffca;
+  padding: 1px 3px;
+  border-radius: 2px;
+}
+.tempo-grid {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-left: 1px solid #cfccc6;
+  pointer-events: none;
+}
+.time-ruler .tempo-grid {
+  top: auto;
+  height: 15px;
+}
+.tempo-track-info {
+  font-size: 14px;
+  line-height: 1.55;
+  color: #3b4259;
+  margin: 0;
+}
+.tempo-track-info > strong {
+  color: var(--color-brand-blue);
+  display: block;
+  margin-bottom: 3px;
+}
+.tempo-options .tempo-toggle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.tempo-options .tempo-toggle button {
+  flex: 1;
+}
+.tempo-row .tempo-surface button:focus-visible {
+  outline: 2px solid var(--color-brand-blue);
+}

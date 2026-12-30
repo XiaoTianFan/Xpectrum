@@ -77,6 +77,27 @@ const project = obj({
   range: range.nullable().optional(),
   tail: tail.optional(),
 });
+const tempo = obj({
+  op: z.literal('tempo'),
+  points: z
+    .array(obj({ time: sec, bpm: num(20, 400), shape: z.enum(['ramp', 'step']).default('ramp') }))
+    .min(1)
+    .max(4096)
+    .optional()
+    .describe(
+      'Replace the tempo lane. Start at time 0, strictly increasing seconds. Shape applies to the following segment.',
+    ),
+  visible: flag.optional().describe('Hiding the lane keeps the tempo map active.'),
+  flatten: flag.optional().describe('Remove changes and keep the initial BPM.'),
+});
+const audioTempo = obj({
+  op: z.literal('audioTempo'),
+  track: ref,
+  mode: z
+    .enum(['fixed', 'music', 'rhythm', 'tape'])
+    .describe('Fixed time, pitch-preserving music or transients, or varispeed.'),
+  sourceBpm: num(20, 400).optional(),
+});
 const add = obj({
   op: z.literal('add'),
   kind: choice,
@@ -268,6 +289,8 @@ const phrase = obj({
 });
 export const operation = z.discriminatedUnion('op', [
   project,
+  tempo,
+  audioTempo,
   add,
   channel,
   parameters,

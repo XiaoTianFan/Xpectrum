@@ -1,3 +1,4 @@
+import { pulse, afterBeats } from '../../lib/console/tempo';
 import { pointShortcut } from './automationEdit';
 import { displayedTracks } from '../../lib/console/trackLayout';
 import { hasScore } from '../../lib/console/demoScore';
@@ -346,10 +347,12 @@ export function shortcuts(e: KeyboardEvent) {
   else if (key === '=' || key === '+') zoom(desk().zoom * 2);
   else if (key === '-') zoom(desk().zoom / 2);
   else if (key === 'arrowleft' || key === 'arrowright') {
-    const step =
-      (key === 'arrowleft' ? -1 : 1) *
-      (e.shiftKey ? 1 : s.project.snap ? 240 / (s.project.bpm * s.project.snap) : 0.01);
-    seek(Math.max(0, at + step));
+    const sign = key === 'arrowleft' ? -1 : 1;
+    const target =
+      s.project.snap && !e.shiftKey
+        ? afterBeats(pulse(s.project), at, (sign * 4) / s.project.snap)
+        : at + sign * (e.shiftKey ? 1 : 0.01);
+    seek(Math.max(0, target));
   } else return;
   e.preventDefault();
 }

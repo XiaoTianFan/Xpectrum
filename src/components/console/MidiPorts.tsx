@@ -1,3 +1,4 @@
+import { pulse } from '../../lib/console/tempo';
 import { isKit } from '../../lib/console/instrument';
 import { useState, type ChangeEvent } from 'react';
 import { ArrowDownToLine, ArrowUpFromLine, Cable, Unplug } from 'lucide-react';
@@ -44,7 +45,7 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
     try {
       if (file.size > midiFileLimit) throw new Error('Choose a MIDI file up to 8 MB.');
       const bytes = new Uint8Array(await file.arrayBuffer());
-      const notes = readMidi(bytes, origin === 'cursor' ? transport().seconds : 0);
+      const notes = readMidi(bytes, origin === 'cursor' ? transport().seconds : 0, session().project.tempo);
       if (transport().midi || !session().project.tracks.some((t) => t.id === track.id))
         throw new Error('Return to your instrument before importing.');
       if (add(notes)) close();
@@ -56,8 +57,8 @@ export default function MidiPorts({ track, close, add, showKeys }: Props) {
   }
   function save() {
     try {
-      const { bpm, beats } = session().project;
-      const data = writeMidi(notes, bpm, beats, isKit(track.instrument));
+      const project = session().project;
+      const data = writeMidi(notes, pulse(project), project.beats, isKit(track.instrument));
       const link = document.createElement('a');
       link.href = URL.createObjectURL(new Blob([data], { type: 'audio/midi' }));
       link.download = track.name.replace(/[\\/:*?"<>|]/g, '-') + '.mid';

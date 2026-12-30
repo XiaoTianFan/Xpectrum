@@ -1,3 +1,4 @@
+import { type Pulse, beatAt, beatsBetween } from './tempo';
 // Browser-only inference for the quantized recurrent network trained in
 // dsp/pattern. Weights are decoded only on first use by the MIDI compiler.
 import { guideDegree } from './sparksTypes';
@@ -97,19 +98,19 @@ export function melodyNetwork(state = new Float32Array(width)) {
 
 // Encode up to two bars of the highest voice, retaining the rhythm
 // of the performance, including ties and rests. No file leaves the tab.
-export function promptTokens(notes: readonly MidiNote[], m: Melody, bpm: number, beats: number) {
+export function promptTokens(notes: readonly MidiNote[], m: Melody, bpm: Pulse, beats: number) {
   if (!notes.length || m.prompt === 'fresh') return [];
-  const dt = 60 / (bpm * m.division),
+  const dt = 1 / m.division,
     bar = beats * m.division;
   let end = 0;
   for (const n of notes) end = Math.max(end, n.start + n.duration);
-  const stop = Math.ceil(end / dt / bar - 1e-7) * bar;
+  const stop = Math.ceil(beatAt(bpm, end) / dt / bar - 1e-7) * bar;
   const start = Math.max(0, stop - 2 * bar);
   const tokens = new Array<number>(stop - start).fill(0);
   const heights = new Array<number>(tokens.length).fill(-1);
   for (const n of notes) {
-    let i = Math.round(n.start / dt) - start;
-    const last = Math.min(tokens.length, Math.max(i + 1, Math.round((n.start + n.duration) / dt) - start));
+    let i = Math.round(beatAt(bpm, n.start) / dt) - start;
+    const last = Math.min(tokens.length, Math.max(i + 1, Math.round(beatAt(bpm, n.start + n.duration) / dt) - start));
     if (last <= 0 || i >= tokens.length) continue;
     i = Math.max(0, i);
     const p = clamp(nearestDegree(n.pitch, m.root, m.scale) + 9, 2, 22);
@@ -129,7 +130,7 @@ export type Primer = {
   tokens: number[];
   warm: { state: Float32Array; last: number }[];
 };
-export function generateMelody(m: Melody, bpm: number, beats: number, prompt: readonly MidiNote[] = [], cue?: Primer) {
+export function generateMelody(m: Melody, bpm: Pulse, beats: number, prompt: readonly MidiNote[] = [], cue?: Primer) {
   // Only density can alter the recurrent inputs during an automated
   // repeat. Store the state *before* its first generated token. Clone it
   // so two repeats, seeks or previews can never advance one another.
@@ -176,7 +177,7 @@ export function generateMelody(m: Melody, bpm: number, beats: number, prompt: re
                 ? Math.sin(Math.PI * u)
                 : 0.5 - 0.5 * Math.cos(4 * Math.PI * u)) *
             Math.min(9, m.span ?? 9);
-    const guide = guideDegree(m.guide, beat + ((m.start - (m.guide?.start ?? 0)) * bpm) / 60);
+    const guide = guideDegree(m.guide, beat + beatsBetween(bpm, m.guide?.start ?? 0, m.start));
     let total = 0;
     for (let k = 0; k < vocabulary; k++) {
       // Constrain the sampler to playable phrases. The first attack cannot

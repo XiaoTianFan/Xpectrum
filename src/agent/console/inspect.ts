@@ -1,3 +1,4 @@
+import { pulse } from '../../lib/console/tempo';
 import type { Args } from '../catalog';
 import { version } from '../spec';
 import { read, instrument, findTrack, reviewInfo, validRange } from './context';
@@ -97,7 +98,7 @@ export function monitor(a: Args<'console_monitor'>, job: Job) {
       check(p && !seen.has(key), 'Unknown or duplicate control ' + key + '. Use console_parameters.');
       seen.add(key);
       const owner = recorder.owner(id, key);
-      const { current, sampledAt } = readingAt(t, strip, p, c.project.bpm, at);
+      const { current, sampledAt } = readingAt(t, strip, p, pulse(c.project), at);
       return {
         key,
         current,
@@ -236,6 +237,7 @@ export function state(a: Args<'console_state'>) {
       id: t.id,
       index: i + 1,
       heightScale: p.trackSizes?.[t.id] ?? 1,
+      followTempo: t.followTempo,
       kind: t.kind,
       name: t.name,
       color: t.color,
@@ -311,6 +313,8 @@ export function state(a: Args<'console_state'>) {
     timeline: {
       order: displayedLanes(p).map((row) => ('kind' in row ? row.id : row.source)),
       bpm: p.bpm,
+      tempo: p.tempo,
+      tempoVisible: !!p.tempo && !p.tempoHidden,
       beats: p.beats,
       snap: p.snap,
       click: p.click,

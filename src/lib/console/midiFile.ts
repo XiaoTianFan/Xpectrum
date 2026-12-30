@@ -1,5 +1,6 @@
 // Standard MIDI Files 0 and 1. One selected instrument plays the merged
 // notes. Apply the file's tempo map before placing it on the project clock.
+import { beatAt, timeAt, afterBeats, type Pulse } from './tempo';
 import { noteLimit, expressionLimit, withExpression, wheelBend, type Expression, type MidiNote } from './instrument';
 
 export const midiFileLimit = 8 * 1024 * 1024;
@@ -8,7 +9,7 @@ const bad = () => new Error('Invalid or incomplete MIDI file.');
 const tooMany = () => new Error('Use a shorter MIDI file with at most 50,000 notes.');
 type Change = { tick: number; status: number; key: number; value: number };
 
-export function readMidi(bytes: Uint8Array, origin = 0): MidiNote[] {
+export function readMidi(bytes: Uint8Array, origin = 0, clock?: Pulse): MidiNote[] {
   if (!Number.isFinite(origin) || origin < 0 || origin >= maxTime)
     throw new Error('Select an insertion point within the timeline.');
   if (bytes.byteLength > midiFileLimit) throw new Error('Choose a MIDI file up to 8 MB.');
@@ -138,7 +139,7 @@ export function readMidi(bytes: Uint8Array, origin = 0): MidiNote[] {
     delayed.delete(ch);
   }
   for (const c of changes.sort((a, b) => a.tick - b.tick)) {
-    seconds += (c.tick - stamp) * step;
+    seconds = clock && !fixed ? afterBeats(clock, origin, c.tick / division) : seconds + (c.tick - stamp) * step;
     stamp = c.tick;
     if (c.status === 0xff) {
       if (!fixed) step = (1e-6 * c.value) / division;
@@ -177,7 +178,7 @@ export function readMidi(bytes: Uint8Array, origin = 0): MidiNote[] {
       if (group.first === group.notes.length) active.delete(key);
     }
   }
-  seconds += (totalTicks - stamp) * step;
+  seconds = clock && !fixed ? afterBeats(clock, origin, totalTicks / division) : seconds + (totalTicks - stamp) * step;
   for (const [key, g] of active) while (g.first < g.notes.length) close(key >> 7, g.notes[g.first++]);
   for (const ch of pedals) lift(ch);
   if (!notes.length) throw new Error('No MIDI notes in this file.');
@@ -190,10 +191,10 @@ function variable(bytes: number[], value: number) {
   bytes.push(value & 127);
 }
 
-export function writeMidi(notes: MidiNote[], bpm: number, beats: number, percussion = false) {
+export function writeMidi(notes: MidiNote[], bpm: Pulse, beats: number, percussion = false) {
   if (!notes.length) throw new Error('Add MIDI notes before exporting.');
   if (notes.length > noteLimit) throw tooMany();
-  const tempo = Math.round(60000000 / bpm);
+  const tempo = Math.round(60000000 / (typeof bpm === 'number' ? bpm : bpm[0].bpm));
   if (!Number.isFinite(tempo) || tempo < 1 || tempo > 0xffffff || !Number.isInteger(beats) || beats < 1 || beats > 255)
     throw new Error('Choose a valid MIDI tempo and meter.');
   if (
@@ -212,10 +213,11 @@ export function writeMidi(notes: MidiNote[], bpm: number, beats: number, percuss
     )
   )
     throw bad();
-  // The export stores a fixed project tempo. Derive note ticks from that
-  // same integer tempo to avoid drift at fractional BPM over long takes.
+  // Constant clocks follow the exact MIDI integer tempo. Mapped tracks
+  // keep musical ticks, then approximate ramps with tempo meta-events.
   let division = 960;
-  const tick = (s: number) => Math.round((s * division * 1000000) / tempo);
+  const tick = (s: number) =>
+    Math.round(typeof bpm === 'number' ? (s * division * 1000000) / tempo : beatAt(bpm, s) * division);
   type Event = { at: number; order: number; note: MidiNote; control?: Expression };
   let events: Event[] = [];
   for (;;) {
@@ -250,7 +252,47 @@ export function writeMidi(notes: MidiNote[], bpm: number, beats: number, percuss
     body.push(status, a, b);
     last = at;
   }
+  // SMF tempo commands are steps. Split until midpoint drift from the
+  // analytic map is under 0.25 ms. Accumulate rounding residuals so a
+  // long sequence of ramps cannot walk away from the audio clock.
+  const changes: { at: number; value: number }[] = [];
+  if (typeof bpm !== 'number') {
+    const end = events.at(-1).at;
+    const seconds = (ticks: number) => timeAt(bpm, ticks / division);
+    let elapsed = 0;
+    function segment(a: number, b: number, ta: number, tb: number) {
+      if (b <= a) return;
+      if (b > a + 1) {
+        const m = Math.floor((a + b) / 2),
+          tm = seconds(m);
+        if (Math.abs(tm - ta - ((tb - ta) * (m - a)) / (b - a)) > 0.00025) {
+          segment(a, m, ta, tm);
+          segment(m, b, tm, tb);
+          return;
+        }
+      }
+      const value = Math.max(1, Math.min(0xffffff, Math.round(((tb - elapsed) * 1e6 * division) / (b - a))));
+      elapsed += ((b - a) * value) / (1e6 * division);
+      if ((changes.at(-1)?.value ?? tempo) !== value) changes.push({ at: a, value });
+    }
+    let start = 0;
+    for (const point of bpm.slice(1)) {
+      const stop = Math.min(end, tick(point.time));
+      segment(start, stop, seconds(start), seconds(stop));
+      start = stop;
+      if (stop === end) break;
+    }
+    segment(start, end, seconds(start), seconds(end));
+  }
+  let nextTempo = 0;
   for (const { at, order: action, note, control } of events) {
+    while (changes[nextTempo]?.at <= at) {
+      const event = changes[nextTempo++],
+        value = event.value;
+      variable(body, event.at - last);
+      body.push(255, 81, 3, value >> 16, (value >> 8) & 255, value & 255);
+      last = event.at;
+    }
     const { pitch } = note;
     let channel = assign.get(note);
     if (action === 0) {

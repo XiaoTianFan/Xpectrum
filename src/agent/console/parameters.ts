@@ -1,3 +1,4 @@
+import { pulse } from '../../lib/console/tempo';
 import type { Args } from '../catalog';
 import { check } from '../jobs';
 import { type Context, read, findTrack, validRange, setTrack, changedStrip, only } from './context';
@@ -89,7 +90,7 @@ export function parameters(a: Args<'console_parameters'>) {
   const controls = (one ? [one] : list.slice(a.offset, a.offset + a.limit)).map((p) => {
     const { key, label, group, min, max, step, unit, toggle, choices, log, timing } = p;
     const ps = s.curves[key] ?? [];
-    const { base, lane, current, sampledAt } = readingAt(t, s, p, c.project.bpm, at);
+    const { base, lane, current, sampledAt } = readingAt(t, s, p, pulse(c.project), at);
     return {
       key,
       label,
@@ -105,7 +106,7 @@ export function parameters(a: Args<'console_parameters'>) {
       display: parameterLabel(p, current),
       ...(pending(key) && {
         pending: true,
-        liveValue: readingAt(monitor, live, p, c.project.bpm, now).current,
+        liveValue: readingAt(monitor, live, p, pulse(c.project), now).current,
         writing: !!state.writing[t.id]?.includes(key),
       }),
       type: toggle ? 'boolean' : choices ? 'choice' : p.discrete || key.startsWith('midi.') ? 'integer' : 'number',
