@@ -410,6 +410,9 @@
   border-radius: 0;
   background: transparent;
 }
+.audio-clip.shared-clip {
+  background: transparent;
+}
 .audio-clip.compact-clip.selected {
   background: color-mix(in srgb, var(--clip-color) 17%, transparent);
   box-shadow: inset 0 1px var(--clip-color), inset 0 -1px var(--clip-color);

@@ -257,7 +257,7 @@ const ClipBlock = memo(function ClipBlock({
   rows,
 }: {
   key?: string;
-  overview: boolean;
+  overview?: 'compact' | 'shared';
   clip: Clip;
   view: Viewport;
   lib: Library;
@@ -353,9 +353,12 @@ const ClipBlock = memo(function ClipBlock({
     <div
       data-clip-id={clip.id}
       className={
-        'audio-clip' + (overview ? ' compact-clip' : '') + (selected ? ' selected' : '') + (clip.muted ? ' muted' : '')
+        'audio-clip' +
+        (overview ? ' ' + overview + '-clip' : '') +
+        (selected ? ' selected' : '') +
+        (clip.muted ? ' muted' : '')
       }
-      style={{ left: x, width: Math.max(width, overview ? 1 : 4), '--clip-color': color, ...vertical } as CSSProperties}
+      style={{ left: x, width: Math.max(width, overview === 'compact' ? 1 : 4), '--clip-color': color, ...vertical } as CSSProperties}
       role="button"
       tabIndex={0}
       aria-label={'Clip ' + source.name}
@@ -388,8 +391,10 @@ const ClipBlock = memo(function ClipBlock({
           fadeOut={Math.min(length, clip.fadeOut)}
         />
       )}
-      {!overview && !!clip.fadeIn && <i className="fade-in" style={{ width: Math.min(length, clip.fadeIn) * scale }} />}
-      {!overview && !!clip.fadeOut && (
+      {overview !== 'compact' && !!clip.fadeIn && (
+        <i className="fade-in" style={{ width: Math.min(length, clip.fadeIn) * scale }} />
+      )}
+      {overview !== 'compact' && !!clip.fadeOut && (
         <i className="fade-out" style={{ width: Math.min(length, clip.fadeOut) * scale }} />
       )}
       {selected && width > 87 && (
@@ -446,20 +451,27 @@ const LaneClips = memo(function LaneClips({
     const { clip, row, end } = layer.clips[i];
     if (clip.start > stop) break;
     if (end < start) continue;
-    const overview =
-      layer.clips.length > 48 && (active.size > 20 || !active.has(clip.id)) && (end - clip.start) * view.scale <= 16;
-    if (overview) cuts.push(layer.clips[i]);
+    const pixels = (end - clip.start) * view.scale;
+    const selected = active.has(clip.id);
+    const compact = layer.clips.length > 48 && (active.size > 20 || !selected) && pixels <= 16;
+    // In a whole-song view even a modest number of clips can each
+    // promote a canvas, two fades and their overlaps into GPU layers.
+    // Share the static peaks but keep the clip borders, fades, trim
+    // handles and focus targets. Selecting or zooming restores detail.
+    const shared = layer.clips.length >= 8 && view.scale <= 12 && pixels <= 72 && !selected && !clip.muted;
+    if (compact) cuts.push(layer.clips[i]);
+    else if (shared) cuts.push({ clip, row, end, framed: true });
     visible.push(
       <ClipBlock
         key={'clip:' + clip.id}
-        overview={overview}
+        overview={compact ? 'compact' : shared ? 'shared' : undefined}
         clip={clip}
         row={row}
         rows={layer.ends.length}
         lib={lib}
         color={color}
         view={view}
-        selected={active.has(clip.id)}
+        selected={selected}
         onDrag={onDrag}
       />,
     );

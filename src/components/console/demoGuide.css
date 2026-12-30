@@ -64,6 +64,18 @@
 .score-player progress::-webkit-progress-value {
   background: var(--blue);
 }
+.score-reference {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  color: var(--blue);
+  font-weight: 700;
+  min-height: 36px;
+  white-space: nowrap;
+}
+.score-reference:hover {
+  text-decoration: underline;
+}
 .demo-guide li {
   display: grid;
   padding: 0 16px 11px 20px;
@@ -154,6 +166,10 @@
   }
 }
 @media (max-width: 520px) {
+  .demo-guide .score-player {
+    gap: 8px;
+    font-size: 12px;
+  }
   .demo-guide.studio-dialog header,
   .demo-guide .score-player,
   .demo-guide li,

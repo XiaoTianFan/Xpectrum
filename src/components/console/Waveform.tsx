@@ -253,16 +253,8 @@ export const Waveform = memo(function Waveform({
 // Thousands of narrow canvas elements are expensive to composite even
 // behind a dialog. Share one viewport-sized bitmap for short cuts. Their
 // individual hit targets and focus order stay in the DOM above it.
-export type OverviewCut = { clip: Clip; row: number; end: number };
-export const ClipOverview = memo(function ClipOverview({
-  cuts,
-  lib,
-  scale,
-  rows,
-  color,
-  left,
-  width,
-}: {
+export type OverviewCut = { clip: Clip; row: number; end: number; framed?: boolean };
+type OverviewProps = {
   cuts: OverviewCut[];
   lib: Library;
   scale: number;
@@ -270,7 +262,9 @@ export const ClipOverview = memo(function ClipOverview({
   color: string;
   left: number;
   width: number;
-}) {
+};
+
+function LanePeaks({ cuts, lib, scale, rows, color, left, width }: OverviewProps) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(
     () =>
@@ -278,7 +272,7 @@ export const ClipOverview = memo(function ClipOverview({
         const rowHeight = h / rows;
         const pad = Math.round((rows === 1 && h / pixel >= 62 ? 6 : rows === 1 ? 4 : 3) * pixel);
         const height = Math.max(1, Math.round(rowHeight - pad * 2));
-        for (const { clip, row, end } of cuts) {
+        for (const { clip, row, end, framed } of cuts) {
           const audio = lib.get(clip.source)?.buffer;
           if (!audio) continue;
           const x = Math.round((clip.start * scale - left) * pixel);
@@ -287,6 +281,40 @@ export const ClipOverview = memo(function ClipOverview({
           const y = Math.round(row * rowHeight) + pad;
           const duration = end - clip.start;
           const n = Math.max(1, right - x);
+          if (framed) {
+            // The foreground hit target still owns the rounded 1px
+            // border. Match the standalone waveform's content box.
+            const inset = Math.round(pixel);
+            const frame = Math.max(n, Math.round(4 * pixel));
+            ctx.save();
+            ctx.beginPath();
+            if (ctx.roundRect) ctx.roundRect(x, y, frame, height, 5 * pixel);
+            else ctx.rect(x, y, frame, height);
+            ctx.clip();
+            ctx.globalAlpha = 1;
+            ctx.fillStyle = '#fff';
+            ctx.fillRect(x, y, frame, height);
+            ctx.globalAlpha = 0.11;
+            ctx.fillStyle = color;
+            ctx.fillRect(x, y, frame, height);
+            ctx.globalAlpha = 1;
+            yield* drawPeaks(
+              ctx,
+              x + inset,
+              y + inset,
+              n,
+              Math.max(1, height - 2 * inset),
+              pixel,
+              color,
+              audio,
+              0,
+              duration,
+              duration,
+              clip,
+            );
+            ctx.restore();
+            continue;
+          }
           ctx.fillStyle = color;
           ctx.globalAlpha = clip.muted ? 0.05 : 0.12;
           ctx.fillRect(x, y, n, height);
@@ -301,4 +329,22 @@ export const ClipOverview = memo(function ClipOverview({
     [cuts, lib, scale, rows, color, left],
   );
   return <canvas className="clip-overview" aria-hidden="true" ref={ref} width={0} height={0} style={{ left, width }} />;
-});
+}
+
+// Moving a selected clip rebuilds the row list. Keep the other cuts
+// painted while the pointer is down, unless their row or audio changed.
+export const ClipOverview = memo(
+  LanePeaks,
+  (a, b) =>
+    a.lib === b.lib &&
+    a.color === b.color &&
+    a.scale === b.scale &&
+    a.rows === b.rows &&
+    a.left === b.left &&
+    a.width === b.width &&
+    a.cuts.length === b.cuts.length &&
+    a.cuts.every((cut, i) => {
+      const next = b.cuts[i];
+      return cut.clip === next.clip && cut.row === next.row && cut.end === next.end && cut.framed === next.framed;
+    }),
+);

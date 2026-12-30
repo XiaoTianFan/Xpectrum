@@ -13,6 +13,13 @@
   ],
   "headers": [
     {
+      "source": "/demo/The-Weather-Inside-Glass.mp3",
+      "headers": [
+        { "key": "Content-Type", "value": "audio/mpeg" },
+        { "key": "Cache-Control", "value": "public, max-age=3600, must-revalidate" }
+      ]
+    },
+    {
       "source": "/demo/The-Weather-Inside-Glass.xpectrum",
       "headers": [
         { "key": "Content-Type", "value": "application/octet-stream" },

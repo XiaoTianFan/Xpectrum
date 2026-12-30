@@ -101,6 +101,9 @@ test('demo guide opens native devices and turns an original image into a new edi
   await button(page.getByRole('dialog', { name: 'Open', exact: true }), 'Open demo').click();
   await button(page, 'Demo guide').click();
   const guide = page.getByRole('dialog', { name: title });
+  const mix = guide.getByRole('link', { name: /Original mix/ });
+  assert.equal(await mix.getAttribute('href'), '/demo/The-Weather-Inside-Glass.mp3');
+  assert.equal(await mix.getAttribute('target'), '_blank');
   for (const [device, time] of [
     ['Sequencer', '0:52'],
     ['Sparks', '3:40'],
@@ -130,6 +133,46 @@ test('demo guide opens native devices and turns an original image into a new edi
     requests.filter((path) => path.includes('/demo/')),
     ['GET ' + file, 'GET /demo/Meniscus.png'],
   );
+});
+
+test('the fitted score shares waveform layers without losing individual clips, fades or trims', async (t) => {
+  const { browser, url } = await distribution(t);
+  const page = await browser.newPage({ viewport: { width: 1300, height: 850 } });
+  page.setDefaultTimeout(60000);
+  await page.goto(url + '/studio/#demo');
+  await button(page, 'Demo guide').waitFor();
+  const lane = page.locator('.arrange-lane').first();
+  await lane.locator('.shared-clip').first().waitFor();
+  assert.equal(await lane.locator('.audio-clip').count(), 24);
+  assert.ok((await lane.locator('canvas').count()) <= 2);
+  const clip = lane.locator('.audio-clip').nth(1);
+  assert.match(await clip.getAttribute('class'), /shared-clip/);
+  assert.equal(await clip.locator('[data-trim]').count(), 2);
+  assert.ok(await clip.locator('.fade-out').count());
+  // Look for blue peaks within the second cut, away from its DOM border.
+  await page.waitForFunction(() => {
+    const lane = document.querySelector('.arrange-lane');
+    const canvas = lane.querySelector('.clip-overview');
+    if (!canvas?.width || !canvas.height) return false;
+    const { left, width } = lane.querySelectorAll('.audio-clip')[1].getBoundingClientRect();
+    const box = canvas.getBoundingClientRect();
+    const x = Math.ceil(((left + 2 - box.left) * canvas.width) / box.width);
+    const w = Math.floor(((width - 4) * canvas.width) / box.width);
+    const data = canvas.getContext('2d').getImageData(x, 0, w, canvas.height).data;
+    return data.some((v, i) => i % 4 === 0 && data[i + 2] > v + 60 && data[i + 3] > 120);
+  });
+  await clip.click();
+  await clip.locator('canvas[data-channels]').waitFor();
+  assert.equal(await clip.getAttribute('aria-pressed'), 'true');
+  const before = await clip.boundingBox();
+  const edge = await clip.locator('[data-trim="right"]').boundingBox();
+  await page.mouse.move(edge.x + 1, edge.y + 10);
+  await page.mouse.down();
+  await page.mouse.move(edge.x - 5, edge.y + 10, { steps: 4 });
+  await page.mouse.up();
+  assert.ok((await clip.boundingBox()).width < before.width - 3);
+  await button(page, 'Undo · Edit clip').click();
+  assert.ok(Math.abs((await clip.boundingBox()).width - before.width) < 0.1);
 });
 
 test('direct demo link opens paused, survives a save, and never reloads a working tab', async (t) => {

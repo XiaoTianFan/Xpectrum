@@ -138,6 +138,19 @@ function Guide({ close }: { close: () => void }) {
         <span>
           {phase === 'preparing' ? 'Preparing ' + progress + '%' : timecode(seconds) + ' / ' + timecode(duration)}
         </span>
+        <a
+          className="score-reference"
+          href={demo.originalMix}
+          target="_blank"
+          rel="noopener"
+          title="Listen to the original mix in a new tab (MP3, 8 MB)"
+          aria-label="Original mix (MP3, opens in a new tab)"
+          onClick={() => {
+            if (playing) toggleConsole();
+          }}
+        >
+          Original mix <ArrowUpRight size={14} />
+        </a>
       </div>
       <ol>
         {cues.map(({ marker, cue }, i) => {

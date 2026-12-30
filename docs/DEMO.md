@@ -8,6 +8,8 @@ In an empty Studio choose **Open demo**, then **Play**. Open the book in the Con
 
 To see the drawing inside the sound, switch to **Editor** and select **Image · Meniscus**. Move the display slider all the way to **Spectrogram**. The drop appears around the middle of the fifteen-second clip. Return to **Console** to play the arrangement.
 
+The guide’s [Original mix](https://xpectrum.xiaotianfanx.com/demo/The-Weather-Inside-Glass.mp3) opens the finished Console mixdown in a new tab. Use it to compare your edits or listen on a device that struggles with the live instruments. The MP3 streams only when requested. Studio always plays the editable tracks.
+
 ## Listening map
 
 | Start | Passage | Try this in Console |
