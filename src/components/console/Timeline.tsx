@@ -44,6 +44,7 @@ import { openMedia, type Drop } from '../../lib/console/files';
 import { adjust, desk, focusClip, inspect, moveGroup, selectClip, selectedClips, useDesk } from './desk';
 import { drag, useSize } from './Controls';
 import { ClipOverview, Waveform, type OverviewCut } from './Waveform';
+import { paintTiles, paintWindow, scrollBucket } from '../../lib/console/paintWindow';
 import { Action } from './Toolbar';
 
 import { useTimelineGestures, timelineHeld, toTime, editBlocked, type Viewport } from './timelineGestures';
@@ -273,8 +274,8 @@ const ClipBlock = memo(function ClipBlock({
   const scale = view.scale,
     x = clip.start * scale,
     width = length * scale;
-  const from = Math.max(0, Math.floor((view.offset - x) / 256) * 256),
-    to = Math.min(width, Math.ceil((view.offset + view.visible - x) / 256) * 256);
+  const from = Math.max(0, view.offset - x),
+    to = Math.min(width, view.offset + view.visible - x);
   if (!selected && (to <= 0 || from >= Math.max(width, 1))) return null;
   function begin(e: PointerEvent<HTMLDivElement>) {
     if (editBlocked() || e.button !== 0) return;
@@ -433,8 +434,9 @@ const LaneClips = memo(function LaneClips({
   active: Set<string>;
   onDrag: (v: boolean) => void;
 }) {
-  const start = (view.offset - 256) / view.scale;
-  const stop = (view.offset + view.visible + 256) / view.scale;
+  const tiles = paintTiles(view.offset, view.offset + view.visible, view.extent * view.scale);
+  const start = ((tiles[0]?.left ?? view.offset) - 5) / view.scale;
+  const stop = (tiles.length ? tiles.at(-1).left + tiles.at(-1).width : view.offset + view.visible) / view.scale;
   const visible = [];
   const cuts: OverviewCut[] = [];
   // Prefix maxima keep long overlapping takes visible without linearly
@@ -475,22 +477,25 @@ const LaneClips = memo(function LaneClips({
       />,
     );
   }
-  if (cuts.length)
-    visible.unshift(
-      <ClipOverview
-        key="overview"
-        cuts={cuts}
-        lib={lib}
-        rows={layer.ends.length}
-        color={color}
-        scale={view.scale}
-        left={Math.max(0, view.offset - 256)}
-        width={Math.max(
-          0,
-          Math.min(view.extent * view.scale, view.offset + view.visible + 256) - Math.max(0, view.offset - 256),
-        )}
-      />,
-    );
+  if (cuts.length) {
+    for (const { left, width } of tiles.reverse()) {
+      const intersecting = cuts.filter(({ clip, end }) =>
+        clip.start * view.scale < left + width && end * view.scale + 5 > left);
+      if (intersecting.length)
+        visible.unshift(
+          <ClipOverview
+            key={'overview:' + left}
+            cuts={intersecting}
+            lib={lib}
+            rows={layer.ends.length}
+            color={color}
+            scale={view.scale}
+            left={left}
+            width={width}
+          />,
+        );
+    }
+  }
   return visible;
 });
 
@@ -914,7 +919,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
   } = useDesk(
     useShallow(({ zoom, offset, grid, showOutputs, pane, follow, railWidth, rowHeight }) => ({
       zoom,
-      offset,
+      offset: Math.floor(offset / scrollBucket) * scrollBucket,
       grid,
       showOutputs,
       pane,
@@ -943,6 +948,11 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
   const view = useMemo(
     () => ({ offset, visible, scale, rail, extent, scroller }),
     [offset, visible, scale, rail, extent, scroller],
+  );
+  const windowedArea = paintWindow(offset, visible, length);
+  const paint = useMemo(
+    () => ({ offset: windowedArea.left, visible: windowedArea.width, screen: visible, scale, rail, extent, scroller }),
+    [windowedArea.left, windowedArea.width, visible, scale, rail, extent, scroller],
   );
   const onDrag = useCallback((dragging: boolean) => hold(dragging ? scale : null), [scale]);
   const step = tickSpacing(scale, grid, project.bpm, project.beats);
@@ -1064,12 +1074,12 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
                 run={() => adjust({ pane: pane === 'timeline' ? 'both' : 'timeline' })}
               />
             </div>
-            <TimeRuler view={view} step={step} />
+            <TimeRuler view={paint} step={step} />
           </div>
           <div className="lane-backdrop" style={gridSize} />
           {drop && (
             <div className="drop-point" style={{ left: rail + drop.time * scale }}>
-              <span style={{ transform: drop.time * scale - offset > visible * 0.6 ? 'translateX(-100%)' : undefined }}>
+              <span style={{ transform: drop.time * scale - desk().offset > visible * 0.6 ? 'translateX(-100%)' : undefined }}>
                 {project.tracks.find((t) => t.id === drop.lane)?.name ?? 'New tracks'} · {timecode(drop.time, true)}
               </span>
             </div>
@@ -1118,7 +1128,7 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
                 parameter={automation[t.id]}
                 mode={mode}
                 layer={layer}
-                view={visibleRow ? view : undefined}
+                view={visibleRow ? paint : undefined}
                 lib={lib}
                 active={active}
                 selectedClip={mode === 'stretch' ? selected[0] : undefined}

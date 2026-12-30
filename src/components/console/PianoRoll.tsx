@@ -13,7 +13,7 @@ import { Piano, SlidersHorizontal } from 'lucide-react';
 import { useConsole, session, change, setSession } from '../../lib/console/session';
 import { useTransport, recordingPhase } from '../../lib/console/transport';
 import { type Track, clamp, maxTime, snapped } from '../../lib/console/model';
-import { instrumentName } from '../../lib/console/instrument';
+import { instrumentName, noteSummary } from '../../lib/console/instrument';
 import { performedNotes, shiftPerformance } from '../../lib/console/midiDevices';
 import { noteBounds } from '../../lib/console/midiNotes';
 import { usePerformance, toggleMidiTake } from '../../lib/console/midiPerformance';
@@ -97,7 +97,6 @@ export const MidiLane = memo(function MidiLane(props: LaneProps) {
       <button
         className="midi-empty"
         data-midi-clip=""
-        style={{ left: Math.max(6, props.origin * props.scale + 6) }}
         onPointerDown={(e) => e.stopPropagation()}
         onClick={props.open}
         aria-label={'Open piano roll · ' + props.track.name}
@@ -125,6 +124,18 @@ function NoteClip({
   const [offset, setOffset] = useState(0);
   const notes = useConsole((s) => performedNotes(track, s.project));
   const bounds = useMemo(() => noteBounds(notes), [notes]);
+  // Index by the last sounding note, including overlapping sustains. Only
+  // examine the visible phrase when scrolling a densely recorded take.
+  const index = useMemo(() => {
+    const sorted = noteSummary(notes).ordered ? notes : [...notes].sort((a, b) => a.start - b.start);
+    const through = new Float64Array(notes.length);
+    let end = 0;
+    for (let i = 0; i < sorted.length; i++) {
+      const n = sorted[i];
+      through[i] = end = Math.max(end, n.start + n.duration);
+    }
+    return { sorted, through };
+  }, [notes]);
   const take = usePerformance((s) => (recording ? s.recording : undefined));
   const revision = usePerformance((s) => (recording ? s.revision : 0));
   const now = useTransport((s) => (recording ? s.seconds : 0));
@@ -148,10 +159,12 @@ function NoteClip({
   );
   const visible = stop > x;
   useLayoutEffect(() => {
-    if (!visible || !size.height || !size.width) return;
+    if (!visible || !size.height) return;
     const canvas = ref.current;
     const dpr = Math.min(devicePixelRatio || 1, 2);
-    const w = size.width,
+    // Derive x and width from the same timeline revision. ResizeObserver
+    // can still be reporting the previous window for the current frame.
+    const w = Math.max(1, stop - x - 2),
       h = size.height;
     if (canvas.width !== Math.round(w * dpr)) canvas.width = Math.round(w * dpr);
     if (canvas.height !== Math.round(h * dpr)) canvas.height = Math.round(h * dpr);
@@ -173,12 +186,23 @@ function NoteClip({
       );
     }
     ctx.fillStyle = track.color;
-    for (const n of notes) draw(n.start, n.start + n.duration, n.pitch, n.velocity);
+    let low = 0, high = index.sorted.length;
+    const from = (x - 2) / scale - offset;
+    while (low < high) {
+      const mid = (low + high) >>> 1;
+      if (index.through[mid] < from) low = mid + 1;
+      else high = mid;
+    }
+    for (let i = low; i < index.sorted.length; i++) {
+      const n = index.sorted[i];
+      if (n.start > stop / scale - offset) break;
+      draw(n.start, n.start + n.duration, n.pitch, n.velocity);
+    }
     if (take) {
       ctx.fillStyle = '#bc282b';
       for (const n of take.notes) draw(n.start, n.end ?? now, n.pitch, n.velocity);
     }
-  }, [visible, extent, now, offset, notes, track.color, take, x, scale, size]);
+  }, [visible, extent, now, offset, index, track.color, take, x, stop, scale, size.height]);
   function begin(e: PointerEvent<HTMLButtonElement>) {
     if (e.button !== 0 || !e.isPrimary || move.current || recording) return;
     e.preventDefault();

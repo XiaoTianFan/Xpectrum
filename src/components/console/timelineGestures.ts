@@ -10,6 +10,8 @@ import { adjust, desk, type Region } from './desk';
 export type Viewport = {
   offset: number;
   visible: number;
+  // For overscanned drawing windows, keep the physical width for controls.
+  screen?: number;
   scale: number;
   rail: number;
   extent: number;
@@ -93,7 +95,7 @@ function scrollY({ node, ruler, part }: RowAnchor, height: number) {
 // pin can consume the second pointer. Keep changes out of the audio project
 // until a real edit is made. Zoom and region selection are view state.
 export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: number, zoom: number) {
-  const { scroller, scale, offset, visible } = view;
+  const { scroller, scale, visible } = view;
   const now = useRef({ view, rowHeight, minimum });
   const anchor = useRef<ScrollAnchor>(null);
   const prev = useRef({ zoom, scale: 0, visible });
@@ -103,6 +105,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
   useLayoutEffect(() => {
     const el = scroller.current;
     if (!el || visible <= 1) return;
+    const offset = desk().offset;
     const focal = anchor.current;
     const prior = prev.current;
     if (focal) {
@@ -120,7 +123,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
     }
     if (el.scrollLeft !== offset) adjust({ offset: el.scrollLeft });
     prev.current = { zoom, scale, visible };
-  }, [scroller, visible, rowHeight, zoom, scale, offset]);
+  }, [scroller, visible, rowHeight, zoom, scale]);
 
   useLayoutEffect(() => {
     const el = scroller.current;

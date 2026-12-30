@@ -519,12 +519,13 @@
 }
 .automation-lane {
   contain: layout paint style;
-  overflow: hidden;
+  overflow: clip;
   isolation: isolate;
 }
 .automation-legend {
-  position: absolute;
-  top: 2px;
+  position: sticky;
+  left: calc(var(--rail) + 5px);
+  margin: 2px 0 0 5px;
   display: flex;
   align-items: center;
   gap: 4px;

@@ -112,7 +112,9 @@ export function automationGesture(
     publish();
   }
 
-  const canScroll = (!moving || !!dot) && !grip && view.visible < view.extent * view.scale - 1;
+  const viewportLeft = owner.getBoundingClientRect().left + view.rail;
+  const viewportRight = viewportLeft + (view.screen ?? view.visible);
+  const canScroll = (!moving || !!dot) && !grip && (view.screen ?? view.visible) < view.extent * view.scale - 1;
   const apply = (ev: PointerEvent, delta: number) => {
     const dx = ev.clientX - x + delta;
     const t = clamp(at + dx / view.scale, 0, view.extent);
@@ -157,8 +159,8 @@ export function automationGesture(
     // Extend a range or stroke past the screen boundary without dropping
     // the pointer. A vertical move on the band never changes its time.
     if (edge) {
-      const left = rect.left + 18 - edge.clientX,
-        right = edge.clientX - rect.right + 18;
+      const left = viewportLeft + 18 - edge.clientX,
+        right = edge.clientX - viewportRight + 18;
       const dx = Math.max(0, right) - Math.max(0, left);
       const previous = owner.scrollLeft;
       if (dx) owner.scrollLeft += clamp(dx * 0.65, -16, 16);
@@ -177,7 +179,7 @@ export function automationGesture(
       lastY = ev.clientY;
       pending = undefined;
       edge =
-        canScroll && Math.abs(lastX - x) > 8 && (lastX < rect.left + 18 || lastX > rect.right - 18) ? ev : undefined;
+        canScroll && Math.abs(lastX - x) > 8 && (lastX < viewportLeft + 18 || lastX > viewportRight - 18) ? ev : undefined;
       if (mode === 'pencil' || mode === 'erase') {
         const batch = ev.getCoalescedEvents?.();
         if (batch?.length) samples.push(...batch);

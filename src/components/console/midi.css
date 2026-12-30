@@ -31,13 +31,17 @@ button.midi-patch-button span {
   text-overflow: ellipsis;
   overflow: hidden;
 }
+.arrange-lane:has(> button.midi-empty) {
+  display: flex;
+  align-items: center;
+}
 button.midi-empty {
   display: flex;
   align-items: center;
   gap: 5px;
-  position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
+  position: sticky;
+  left: calc(var(--rail) + 6px);
+  margin-left: 6px;
   padding: 3px 7px;
   font-size: 11px;
   line-height: 18px;

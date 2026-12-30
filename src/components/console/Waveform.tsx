@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef } from 'react';
 import { peakColumns } from '../../lib/analysis/waveform';
+import { paintTiles } from '../../lib/console/paintWindow';
 import type { PcmAudio } from '../../lib/dsp/pcm';
 import {
   clamp,
@@ -57,7 +58,7 @@ function watch(el: HTMLCanvasElement, entry: CanvasWatch) {
           }
         }
       },
-      { root, rootMargin: '220px 400px' },
+      { root, rootMargin: '220px 800px' },
     );
     views.set(root, (view = { targets, size, visible }));
   }
@@ -207,7 +208,13 @@ function* drawPeaks(
 // The canvas covers the visible interval plus an overscan gutter, never
 // the width of a highly zoomed timeline. Translating a visible clip
 // without changing its source window does not rescan the waveform.
-export const Waveform = memo(function Waveform({
+export const Waveform = memo(function Waveform(props: WaveProps) {
+  return paintTiles(props.from, props.to, props.duration * props.scale).map(({ left, width }) => (
+    <WaveTile key={left} {...props} from={left} to={left + width} />
+  ));
+});
+
+const WaveTile = memo(function WaveTile({
   audio,
   warp,
   offset,
@@ -277,7 +284,7 @@ function LanePeaks({ cuts, lib, scale, rows, color, left, width }: OverviewProps
           if (!audio) continue;
           const x = Math.round((clip.start * scale - left) * pixel);
           const right = Math.round((end * scale - left) * pixel);
-          if (x >= w || right < 0) continue;
+          if (x >= w || right + 5 * pixel < 0) continue;
           const y = Math.round(row * rowHeight) + pad;
           const duration = end - clip.start;
           const n = Math.max(1, right - x);

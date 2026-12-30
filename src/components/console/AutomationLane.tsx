@@ -325,7 +325,8 @@ function ActiveTrace({
   start?: number;
   tip?: number;
 }) {
-  const [ref, { width, height }] = useSize<HTMLCanvasElement>();
+  const [ref, { height }] = useSize<HTMLCanvasElement>();
+  const width = Math.round(view.visible);
   const prior = useRef<Trace>(undefined);
   // A dense saved curve can contain thousands of segments. Keep its
   // pixels during a ride and reveal only the unplayed section and the
@@ -428,7 +429,9 @@ export const AutomationLane = memo(function AutomationLane({
     if (!point) return;
     const label = timecode(point.time, true) + ' · ' + parameterLabel(p, point.value);
     if (node.textContent !== label) node.textContent = label;
-    node.style.left = clamp(point.time * scale - scroll.current, 68, visible - 68) + 'px';
+    const left = view.scroller.current.scrollLeft - scroll.current;
+    node.style.left =
+      clamp(point.time * scale - scroll.current, left + 68, left + (view.screen ?? visible) - 68) + 'px';
   };
   const begin = (e: PointerEvent<HTMLElement>) =>
     pending ? e.stopPropagation() : !held && automationGesture(e, track.id, p, points, handles, view, setDragging);
@@ -476,7 +479,7 @@ export const AutomationLane = memo(function AutomationLane({
       <div
         className="automation-legend"
         data-multiple={!!others.length}
-        style={{ left: offset + 5, width: Math.max(0, visible - 10) }}
+        style={{ width: Math.max(0, (view.screen ?? visible) - 10) }}
       >
         {selection && (
           <div
@@ -582,77 +585,79 @@ export const AutomationLane = memo(function AutomationLane({
       <div
         className="automation-plot"
         data-dense={!!live || handles.length > visible / 18}
-        style={{ left: offset, width: visible }}
+        style={{ left: offset, width: view.screen ?? visible }}
       >
-        <svg viewBox={'0 0 ' + visible + ' 100'} preserveAspectRatio="none" aria-hidden="true">
-          <line
-            x1="0"
-            x2={visible}
-            y1={y(p.value)}
-            y2={y(p.value)}
-            vectorEffect="non-scaling-stroke"
-            strokeDasharray="4 3"
-            stroke="#71798d"
-            opacity=".55"
-          />
-          {others.map((other) =>
-            other.trace ? (
-              <RecordingCurve key={other.parameter.key} {...other} view={view} />
-            ) : (
-              <BackgroundCurve key={other.parameter.key} {...other} view={view} />
-            ),
-          )}
-          {live ? (
-            <RecordingCurve
-              current
-              rasterBase={dense}
-              index={activeIndex}
-              color={curveColor(activeIndex, true)}
-              parameter={p}
-              trace={live}
-              view={view}
+        <div style={{ position: 'absolute', insetBlock: 0, left: 0, width: visible }}>
+          <svg viewBox={'0 0 ' + visible + ' 100'} preserveAspectRatio="none" aria-hidden="true">
+            <line
+              x1="0"
+              x2={visible}
+              y1={y(p.value)}
+              y2={y(p.value)}
+              vectorEffect="non-scaling-stroke"
+              strokeDasharray="4 3"
+              stroke="#71798d"
+              opacity=".55"
             />
-          ) : (
-            !dense && (
-              <path
-                data-curve={p.key}
-                data-current="true"
-                strokeDasharray={held ? '5 4' : undefined}
-                d={curvePoints(p, plot, view)}
-                vectorEffect="non-scaling-stroke"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2.3}
+            {others.map((other) =>
+              other.trace ? (
+                <RecordingCurve key={other.parameter.key} {...other} view={view} />
+              ) : (
+                <BackgroundCurve key={other.parameter.key} {...other} view={view} />
+              ),
+            )}
+            {live ? (
+              <RecordingCurve
+                current
+                rasterBase={dense}
+                index={activeIndex}
+                color={curveColor(activeIndex, true)}
+                parameter={p}
+                trace={live}
+                view={view}
               />
-            )
-          )}
-        </svg>
-        {dense && (
-          <ActiveTrace
-            parameter={p}
-            plot={raster}
-            view={view}
-            color={curveColor(activeIndex, true)}
-            fallback={fallback}
-            start={live?.start}
-            tip={live?.tip.time}
-          />
-        )}
-        {!held &&
-          !pending &&
-          handles.map((i) => (
-            <Handle
-              key={i}
-              index={i}
-              point={points[i]}
+            ) : (
+              !dense && (
+                <path
+                  data-curve={p.key}
+                  data-current="true"
+                  strokeDasharray={held ? '5 4' : undefined}
+                  d={curvePoints(p, plot, view)}
+                  vectorEffect="non-scaling-stroke"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2.3}
+                />
+              )
+            )}
+          </svg>
+          {dense && (
+            <ActiveTrace
               parameter={p}
-              track={track.id}
-              active={inRange(i)}
-              scale={scale}
-              offset={offset}
+              plot={raster}
+              view={view}
+              color={curveColor(activeIndex, true)}
+              fallback={fallback}
+              start={live?.start}
+              tip={live?.tip.time}
             />
-          ))}
-        <output ref={bubble} hidden />
+          )}
+          {!held &&
+            !pending &&
+            handles.map((i) => (
+              <Handle
+                key={i}
+                index={i}
+                point={points[i]}
+                parameter={p}
+                track={track.id}
+                active={inRange(i)}
+                scale={scale}
+                offset={offset}
+              />
+            ))}
+          <output ref={bubble} hidden />
+        </div>
       </div>
     </div>
   );
