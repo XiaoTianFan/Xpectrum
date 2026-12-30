@@ -5,8 +5,11 @@ import { useAppStore } from '../../store';
 import { stopLiveInput } from '../audioSession';
 import { selectRecording } from '../useAudioPlayback';
 import { buildPlan, revisionOf } from './graph';
-import { newProject, printFor } from './model';
-import { session, change, setSession, restoreProject } from './session';
+import { printFor } from './model';
+import { session, change, setSession, clearProject, restoreProject, isEmptySession } from './session';
+import { loadDemo } from './demo';
+import { releaseWarps } from './warpAudio';
+import type { OpenedSession } from './project';
 import { checkInput, levels, mixRate, recordingPhase, seek, stopConsole, transport } from './transport';
 import { renderChannel } from './prepare';
 import { analyze } from './documents';
@@ -17,7 +20,7 @@ type Studio = {
   view: View;
   consoleMeters: boolean;
   popup: 'open' | 'record' | 'take' | 'io' | 'mixdown' | 'save' | 'sonify' | null;
-  media?: { files: File[]; drop?: import('./files').Drop };
+  media?: { files: File[]; drop?: import('./files').Drop; settings?: Partial<import('../sonify/model').Settings> };
   anchor?: DOMRect;
   busy?: { label: string; progress: number; controller: AbortController };
 };
@@ -217,7 +220,7 @@ export function newSession() {
   stopConsole();
   s.closeAll();
   levels.clear();
-  restoreProject(newProject(), 'Session');
+  clearProject();
   seek(0);
   popup(null);
 }
@@ -237,6 +240,17 @@ export function saveSession(title: string, template = false) {
       setSession({ dirty: false, title });
   });
 }
+function installSession({ title, project, imports }: OpenedSession) {
+  const s = useAppStore.getState();
+  s.setIsProcessing(false);
+  s.closeAll();
+  levels.clear();
+  s.openFiles(imports);
+  restoreProject(project, title);
+  seek(0);
+  navigate('console');
+}
+
 export async function openSession(file: File) {
   if (
     (session().library.size || session().dirty) &&
@@ -245,15 +259,32 @@ export async function openSession(file: File) {
     return;
   await task('Opening session', async (signal, step) => {
     const { readArchive } = await import('./project');
-    const { title, project, imports } = await readArchive(file, signal, step);
+    const next = await readArchive(file, signal, step);
     signal.throwIfAborted();
-    const s = useAppStore.getState();
-    s.setIsProcessing(false);
-    s.closeAll();
-    levels.clear();
-    s.openFiles(imports);
-    restoreProject(project, title);
-    seek(0);
-    navigate('console');
+    installSession(next);
+  });
+}
+
+export function demoTransportReady({ phase, midi, recovery }: ReturnType<typeof transport>) {
+  return (phase === 'idle' || phase === 'paused') && !midi && !recovery.length;
+}
+
+export async function openDemo() {
+  const available = () =>
+    isEmptySession(session()) && !useAppStore.getState().recordings.length && demoTransportReady(transport());
+  if (!available()) return;
+  await task('Opening demo', async (signal, step) => {
+    try {
+      const next = await loadDemo(signal, step);
+      signal.throwIfAborted();
+      // An instrument, take or edit can arrive while the request is in flight.
+      if (!available()) throw Error('Open the demo in an empty session. Your current work has been kept.');
+      installSession(next);
+    } catch (error) {
+      // A cancelled transfer can already have rendered some stretched
+      // audio. No library update will run the usual cache cleanup here.
+      releaseWarps(session().library);
+      throw error;
+    }
   });
 }

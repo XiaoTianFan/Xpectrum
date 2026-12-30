@@ -1,5 +1,6 @@
 import { lazy, Suspense, useMemo, useState, useSyncExternalStore } from 'react';
 import { RegionTools, TrackHeight, type LaneSize } from './TimelineTools';
+import { DemoGuide } from './DemoGuide';
 import {
   AudioLines,
   AudioWaveform,
@@ -271,6 +272,7 @@ export function Toolbar({ size }: { size?: LaneSize }) {
       data-region={!!(size && region)}
       aria-label="Console tools"
     >
+      <DemoGuide disabled={!!recording} />
       <button
         type="button"
         title="Match clips"

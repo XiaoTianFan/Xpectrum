@@ -4,7 +4,7 @@
 import { z } from 'zod';
 import { PAGE_SIZE, PcmAudio, residentBlock } from '../dsp/pcm';
 import type { ImportedRecording } from '../recordings';
-import { MASTER, maxTime, type Library, type Project } from './model';
+import { MASTER, maxTime, type ClipWarp, type Library, type Project } from './model';
 import { ordered } from './graph';
 import { analyze } from './documents';
 import { rackShape } from './rackSchema';
@@ -395,17 +395,32 @@ export async function archive(
   return new Blob(parts, { type: 'application/octet-stream' });
 }
 
-export async function readArchive(file: Blob, signal: AbortSignal, step: (p: number) => void) {
+// Network sessions can feed the same bounded parser as a local file. All
+// reads are consecutive. Never install a partially read arrangement.
+export type ArchiveStream = {
+  size: number;
+  take: (bytes: number) => Promise<ArrayBuffer>;
+  prepare?: (audio: PcmAudio, edits: ClipWarp[]) => void;
+};
+
+export type OpenedSession = { title: string; project: Project; imports: ImportedRecording[] };
+export async function readArchive(
+  file: Blob | ArchiveStream,
+  signal: AbortSignal,
+  step: (p: number) => void,
+): Promise<OpenedSession> {
   signal.throwIfAborted();
-  const prefix = await file.slice(0, 12).arrayBuffer();
+  const bytes = (a: number, b: number) => ('take' in file ? file.take(b - a) : file.slice(a, b).arrayBuffer());
+  const prefix = await bytes(0, 12);
   if (prefix.byteLength !== 12 || new TextDecoder().decode(prefix.slice(0, 8)) !== signature || !littleEndian)
     throw new Error('Choose an Xpectrum session file.');
   const length = new DataView(prefix).getUint32(8, true);
   if (length > headerLimit || length + 12 > file.size) throw new Error('Invalid session header.');
   let pos = length + 12;
   let metadata: unknown;
+  const json = await bytes(12, pos);
   try {
-    metadata = JSON.parse(await file.slice(12, pos).text());
+    metadata = JSON.parse(new TextDecoder().decode(json));
   } catch {
     throw new Error('The session header is damaged.');
   }
@@ -424,7 +439,7 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
       for (let start = 0; start < d.frames; start += PAGE_SIZE * 128) {
         signal.throwIfAborted();
         const end = pos + 4 * Math.min(PAGE_SIZE * 128, d.frames - start);
-        const block = residentBlock(new Float32Array(await file.slice(pos, end).arrayBuffer()));
+        const block = residentBlock(new Float32Array(await bytes(pos, end)));
         pos = end;
         for (let j = 0; j < block.length; j++)
           if (!Number.isFinite(block[j])) throw new Error('Non-finite audio in session.');
@@ -432,7 +447,12 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
       }
       planes.push(pages);
     }
-    return PcmAudio.fromPages(planes, d.rate, d.frames);
+    const audio = PcmAudio.fromPages(planes, d.rate, d.frames);
+    if ('prepare' in file && file.prepare) {
+      const edits = project.clips.flatMap((clip) => (clip.source === d.id && clip.warp ? [clip.warp] : []));
+      file.prepare(audio, edits as ClipWarp[]);
+    }
+    return audio;
   };
   // While workers analyze the current document, read and validate the
   // next one. Keep one file reader and a bounded number of DSP jobs. Both
@@ -459,7 +479,7 @@ export async function readArchive(file: Blob, signal: AbortSignal, step: (p: num
       for (let start = 0; start < info.frames; start += PAGE_SIZE * 128) {
         signal.throwIfAborted();
         const end = pos + 4 * Math.min(info.frames - start, PAGE_SIZE * 128);
-        const block = new Float32Array(await file.slice(pos, end).arrayBuffer());
+        const block = new Float32Array(await bytes(pos, end));
         for (let j = 0; j < block.length; j++)
           if (!Number.isFinite(block[j])) throw new Error('Non-finite instrument sample.');
         plane.set(block, start);

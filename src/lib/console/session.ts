@@ -48,9 +48,15 @@ type ConsoleState = Focus &
     title: string;
     dirty: boolean;
   };
+// Projects are immutable. Only a fresh workspace owns this empty project.
+// A saved template can also have just one master strip and no recordings.
+const emptyProject = newProject();
+export function isEmptySession(s: ConsoleState) {
+  return s.project === emptyProject && !s.library.size && !s.dirty && !s.gesture && !s.before.length && !s.after.length;
+}
 function initial(): ConsoleState {
   return {
-    project: newProject(),
+    project: emptyProject,
     library: new Map(),
     duration: 0,
     before: [],
@@ -248,6 +254,9 @@ export function insertTracks(
 export function placeClip(clip: Clip, label = 'Add clip') {
   commit(label, (p) => ({ ...p, clips: [...p.clips, clip] }));
   setSession({ selected: [clip.id], track: clip.track });
+}
+export function clearProject() {
+  setSession(initial(), true);
 }
 export function restoreProject(project: Project, title: string) {
   const s = session();

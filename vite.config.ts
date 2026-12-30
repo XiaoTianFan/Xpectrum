@@ -13,9 +13,9 @@ const isolation = {
 
 function tourRoutes({ middlewares }: { middlewares: Connect.Server }, dev: boolean) {
   middlewares.use((req, res, next) => {
-    // Vite's dev module fast path can finish a 304 before server.headers
-    // run. WebKit checks the worker's cached imports for isolation again.
-    if (dev) for (const [key, value] of Object.entries(isolation)) res.setHeader(key, value);
+    // Both Vite servers can finish a 304 before their headers run.
+    // WebKit checks cached worker responses for isolation again.
+    for (const [key, value] of Object.entries(isolation)) res.setHeader(key, value);
     const path = req.url?.split('?')[0] || '';
     const query = req.url?.slice(path.length) || '';
     if (['/launch', '/launch/', '/launch/index.html'].includes(path)) {

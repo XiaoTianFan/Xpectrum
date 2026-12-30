@@ -13,6 +13,14 @@
   ],
   "headers": [
     {
+      "source": "/demo/The-Weather-Inside-Glass.xpectrum",
+      "headers": [
+        { "key": "Content-Type", "value": "application/octet-stream" },
+        { "key": "Content-Disposition", "value": "attachment; filename=\"The-Weather-Inside-Glass.xpectrum\"" },
+        { "key": "Cache-Control", "value": "public, max-age=0, must-revalidate" }
+      ]
+    },
+    {
       "source": "/launch/film-v1/(.*).m3u8",
       "headers": [
         { "key": "Content-Type", "value": "application/vnd.apple.mpegurl" },

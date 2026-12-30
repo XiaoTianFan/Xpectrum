@@ -564,6 +564,11 @@
   padding: 1px 5px;
   cursor: grab;
 }
+.time-marker[data-short='true'] {
+  padding-inline: 1px;
+  width: 24px;
+  text-align: center;
+}
 .marker-line {
   position: absolute;
   top: var(--ruler);
@@ -625,6 +630,15 @@
   font: 800 20px var(--font-epilogue);
   color: var(--ink);
   letter-spacing: -0.035em;
+}
+.arrangement-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 7px;
+}
+.arrangement-actions button {
+  white-space: nowrap;
 }
 
 /* Mixer */
@@ -1398,7 +1412,7 @@
   flex-shrink: 0;
 }
 .arrange-content[data-empty='master'] .empty-arrangement {
-  height: auto;
+  height: fit-content;
   flex-grow: 1;
   min-height: 60px;
   background: var(--color-surface-main);

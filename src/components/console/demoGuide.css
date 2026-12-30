@@ -1,0 +1,212 @@
+.desk-button.guide-open {
+  color: var(--blue);
+  border-color: #9cacda;
+  background: #e6ecfa;
+}
+.demo-guide.studio-dialog {
+  width: min(598px, calc(100vw - 22px));
+  white-space: normal;
+}
+.demo-guide .studio-body {
+  padding: 0;
+  gap: 0;
+}
+.demo-guide button {
+  cursor: pointer;
+}
+.demo-guide button:focus-visible {
+  outline: 2px solid var(--blue);
+  outline-offset: -2px;
+}
+.score-player,
+.score-player button,
+.score-seek,
+.score-seek span,
+.score-route,
+.score-sources,
+.score-sources > div,
+.score-sources button {
+  display: flex;
+  align-items: center;
+}
+.score-player {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  gap: 13px;
+  padding: 10px 20px;
+  color: var(--blue);
+  background: var(--color-surface-main);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.score-player button {
+  flex: none;
+  justify-content: center;
+  height: 36px;
+  width: 36px;
+  color: white;
+  border-radius: 50%;
+  background: var(--blue);
+}
+.score-player progress {
+  flex: 1;
+  min-width: 0;
+  height: 5px;
+  border: 0;
+  border-radius: 3px;
+  accent-color: var(--blue);
+  overflow: hidden;
+}
+.score-player progress::-webkit-progress-bar {
+  background: #dcd9d3;
+}
+.score-player progress::-webkit-progress-value {
+  background: var(--blue);
+}
+.demo-guide li {
+  display: grid;
+  padding: 0 16px 11px 20px;
+  border-top: 1px solid var(--color-surface-border);
+  grid-template-columns: 1fr auto;
+  column-gap: 6px;
+  border-left: 3px solid transparent;
+}
+.demo-guide li[aria-current] {
+  background: #e6ecfa;
+  border-left-color: var(--blue);
+}
+.score-seek {
+  min-width: 0;
+  gap: 14px;
+  text-align: left;
+  min-height: 38px;
+}
+.score-seek span {
+  flex: none;
+  gap: 6px;
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.score-seek strong {
+  margin-top: 3px;
+  letter-spacing: -0.02em;
+  font: 700 15px/1.3 var(--font-epilogue);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.demo-guide li p {
+  grid-area: 2/1/3/3;
+  color: #524d47;
+  font-weight: 500;
+  font-size: 13px;
+  text-wrap: pretty;
+}
+.score-route {
+  padding-inline: 4px;
+  justify-self: end;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--blue);
+  font-weight: 700;
+}
+.score-route:hover,
+.score-seek:hover strong {
+  text-decoration: underline;
+}
+.demo-guide footer {
+  padding-block: 11px;
+}
+.score-sources {
+  flex: 1;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: space-between;
+}
+.score-sources span {
+  font-size: 13px;
+}
+.score-sources > div {
+  gap: 6px;
+}
+.demo-guide .score-sources button {
+  border: 1px solid var(--color-surface-border);
+  border-radius: 5px;
+  padding: 0 11px;
+  background: #fcfbf8;
+  color: var(--blue);
+  min-height: 37px;
+  font-size: 13px;
+  gap: 6px;
+  justify-content: center;
+}
+.score-sources button:hover {
+  border-color: var(--blue);
+}
+.score-sources small {
+  color: #922a23;
+}
+@media (max-width: 1120px) {
+  .desk-button.guide-open span {
+    display: none;
+  }
+}
+@media (max-width: 520px) {
+  .demo-guide.studio-dialog header,
+  .demo-guide .score-player,
+  .demo-guide li,
+  .demo-guide.studio-dialog footer {
+    padding-inline: 12px;
+  }
+  .demo-guide.studio-dialog header h2 {
+    font-size: 16px;
+  }
+  .demo-guide.studio-dialog header {
+    gap: 8px;
+  }
+  .score-seek {
+    gap: 7px;
+  }
+  .score-seek strong {
+    font-size: 13px;
+  }
+  .score-seek span,
+  .score-route {
+    font-size: 12px;
+  }
+  .score-route {
+    padding: 0;
+  }
+  .score-sources > div {
+    width: 100%;
+  }
+  .demo-guide .score-sources button {
+    flex: 1;
+    padding-inline: 4px;
+  }
+}
+@media (max-width: 370px) {
+  .score-seek span svg,
+  .demo-guide header > svg {
+    display: none;
+  }
+  .score-seek strong {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+@media (max-height: 480px) {
+  .demo-guide.studio-dialog header,
+  .demo-guide.studio-dialog footer,
+  .score-player {
+    padding-block: 6px;
+  }
+  .score-sources span {
+    display: none;
+  }
+  .score-sources > div {
+    margin: auto;
+  }
+}

@@ -1,0 +1,32 @@
+[
+  {
+    "tool": "console_render",
+    "args": {
+      "kind": "spectrogram",
+      "track": "ad468152-3372-4db2-a086-00000000000a",
+      "range": { "start": 0.48, "end": 15.48 },
+      "low": 90, "high": 3650, "width": 1200, "height": 540, "floorDb": -70
+    },
+    "save": "Meniscus-score.png"
+  },
+  {
+    "tool": "console_render",
+    "args": { "kind": "audio", "range": { "start": 22, "end": 30 } },
+    "save": "Reflections.wav"
+  },
+  {
+    "tool": "console_edit",
+    "args": {
+      "mode": "preview",
+      "operations": [
+        { "op": "channel", "track": "ad468152-3372-4db2-a086-000000000028", "mute": true },
+        { "op": "channel", "track": "ad468152-3372-4db2-a086-000000000029", "mute": true }
+      ]
+    }
+  },
+  {
+    "tool": "console_render",
+    "args": { "kind": "audio", "range": { "start": 22, "end": 30 }, "previewId": "$preview" },
+    "save": "Reflections-no-returns.wav"
+  }
+]

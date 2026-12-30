@@ -4,6 +4,7 @@ import App from './App.tsx';
 import playbackScript from '../public/xpectrum-audio-worklet.js?raw';
 import { preparePlaybackModule } from './lib/playbackModule';
 import { warmConsole } from './lib/console/transport';
+import { openDemo } from './lib/console/actions';
 import { warmUpDsp } from './lib/audioEngine';
 import './index.css';
 import './agent/boot';
@@ -17,6 +18,10 @@ createRoot(document.getElementById('root')!).render(
 // Run once, outside React's effects. No audio device or input is opened.
 preparePlaybackModule(playbackScript);
 warmUpDsp();
+
+// A direct link opens the score on a fresh Studio visit. Changing the
+// fragment on a working tab never loads media or interrupts playback.
+if (location.hash === '#demo' && location.pathname === '/studio/') void openDemo();
 
 // M4A and phone videos share the demuxer. Keep these larger modules
 // off the critical rendering path. Models and encoders stay on demand.

@@ -1,5 +1,6 @@
 import { pointShortcut } from './automationEdit';
 import { displayedTracks } from '../../lib/console/trackLayout';
+import { hasScore } from '../../lib/console/demoScore';
 import { splitRegion, pasteRegion, type TrackRegion } from '../../lib/console/regions';
 import type { InsertId } from '../../lib/console/rack';
 import { create } from 'zustand';
@@ -349,6 +350,11 @@ useStudio.subscribe((s, prev) => {
   if (prev.view === 'console' && s.view !== 'console') adjust({ device: undefined, inspector: undefined });
 });
 useConsole.subscribe((s, prev) => {
+  if (!s.dirty && s.project.markers !== prev.project.markers && hasScore(s.project) && !hasScore(prev.project)) {
+    // The demo always opens at the full score, even if the empty desk
+    // was zoomed in or displaying just the piano roll.
+    adjust({ pane: 'both', bottom: 'mixer', regionTool: false, grid: 'time', zoom: 1, offset: 0, multiple: false });
+  }
   const request = desk().device;
   if (request && s.project.tracks !== prev.project.tracks) {
     const t = s.project.tracks.find((t) => t.id === request.id);

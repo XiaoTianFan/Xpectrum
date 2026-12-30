@@ -60,7 +60,11 @@ function Workbench({
   const [base] = useState(() => useAppStore.getState());
   const [entry] = useState(() => editorTarget(base));
   const [draft, change] = useState<Draft>(() => {
-    if (initial) return make(medium(initial) ?? 'video', initial);
+    if (initial) {
+      const draft = make(medium(initial) ?? 'video', initial);
+      const settings = useStudio.getState().media?.settings;
+      return settings ? { ...draft, settings: { ...draft.settings, ...settings, output: 'track' } } : draft;
+    }
     const cached = entry && memory.get(entry.source.audioBuffer);
     if (cached) return { ...cached, settings: { ...cached.settings, output: 'track' } };
     return base.video ? make('video', base.video.file) : make('image');

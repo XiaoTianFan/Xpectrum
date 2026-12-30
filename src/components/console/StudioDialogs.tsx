@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type RefObject } from 'react';
 import { AudioLines, Download, FilePlus, FolderOpen, FolderSync, Headphones, Mic, Save } from 'lucide-react';
 import { Mixdown } from './Mixdown';
+import { OpenDemo } from './OpenDemo';
 import { encodePcmWav } from '../../lib/exportAudio';
 import { useConsole } from '../../lib/console/session';
 import { useTransport } from '../../lib/console/transport';
@@ -144,6 +145,7 @@ export function StudioDialogs({ fileInput }: { fileInput: RefObject<HTMLInputEle
             <FolderSync />
             Open session
           </button>
+          <OpenDemo placement="menu" />
           <button onClick={() => popup('save')}>
             <Save />
             Save session

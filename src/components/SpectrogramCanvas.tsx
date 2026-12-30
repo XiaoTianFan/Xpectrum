@@ -1,6 +1,7 @@
 import { scaleRegions } from '../lib/processors/warp';
 import {hitSelection,resizeSelection,type ResizeHit} from '../lib/resizeSelection';
 import { useEditorHistory } from './EditorHistory';
+import { OpenDemo } from './console/OpenDemo';
 import { PlacementBar, RegionGhost } from './RegionPlacement';
 import { cancelPlacement, placementKey, position, usePlacement } from '../lib/placement';
 import { timeRanges, type Placement } from '../lib/dsp/region';
@@ -557,6 +558,7 @@ export function SpectrogramCanvas({ chooseFile, openMeters }: { chooseFile: (el:
             <button className="utility-button primary" onClick={e=>chooseFile(e.currentTarget)} aria-haspopup="dialog"><FolderOpen size={18} />Open or record</button>
             <button className="utility-button" onClick={openMeters}><SlidersVertical size={17} />Live meters</button>
           </div>
+          <OpenDemo placement="editor" />
         </div>
       ) : null}
 

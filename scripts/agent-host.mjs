@@ -12,6 +12,7 @@ const types = {
   '.wasm': 'application/wasm',
   '.svg': 'image/svg+xml',
   '.png': 'image/png',
+  '.mp4': 'video/mp4',
   '.html': 'text/html',
   '.txt': 'text/plain',
   '.json': 'application/json',
@@ -48,6 +49,10 @@ export async function staticFiles() {
   for (const name of [
     'index.html',
     'studio/index.html',
+    'demo/The-Weather-Inside-Glass.xpectrum',
+    'demo/Meniscus.png',
+    'demo/Crossings.mp4',
+    'demo/Weather.txt',
     'agent/index.html',
     'agent/xpectrum.mjs',
     'agent/connect.txt',

@@ -40,6 +40,7 @@ import {
 } from '../../lib/console/session';
 import { recordingPhase, seek, useTransport, transport, recordingPeaks } from '../../lib/console/transport';
 import { editOutput, showChooser, showSource } from '../../lib/console/actions';
+import { OpenDemo } from './OpenDemo';
 import { openMedia, type Drop } from '../../lib/console/files';
 import { adjust, desk, focusClip, inspect, moveGroup, selectClip, selectedClips, useDesk } from './desk';
 import { drag, useSize } from './Controls';
@@ -151,42 +152,52 @@ const TimeRuler = memo(function TimeRuler({ view, step }: { view: Viewport; step
           {dragging && <strong>{timecode(range.end - range.start, true)}</strong>}
         </div>
       )}
-      {p.markers.map((m) => (
-        <button
-          className="time-marker"
-          title={m.name}
-          aria-label={'Marker ' + m.name}
-          key={m.id}
-          style={{ left: m.time * view.scale }}
-          onPointerDown={(e) => {
-            if (editBlocked()) return;
-            const x = e.clientX;
-            let moved = false;
-            drag(
-              e,
-              (event) => {
-                if (!moved && Math.abs(event.clientX - x) < 3) return;
-                moved = true;
-                const time = snapped(toTime(event, view), p, event.shiftKey);
-                commit(
-                  'Move marker',
-                  (s) => ({
-                    ...s,
-                    markers: s.markers.map((a) => (a.id === m.id ? { ...a, time } : a)).sort((a, b) => a.time - b.time),
-                  }),
-                  gesture,
-                );
-              },
-              () => {
-                if (!moved) seek(m.time);
-              },
-            );
-          }}
-          onDoubleClick={() => adjust({ selectedMarker: m.id })}
-        >
-          {m.name}
-        </button>
-      ))}
+      {p.markers.map((m, i) => {
+        // Leave a gap between adjacent flags. A numbered movement can
+        // keep its short prefix even when the whole piece fits a phone.
+        const room = ((p.markers[i + 1]?.time ?? view.extent) - m.time) * view.scale - 3;
+        const prefix = room < 58 && m.name.match(/^(.{1,4}) · /)?.[1];
+        return (
+          <button
+            className="time-marker"
+            title={m.name}
+            aria-label={'Marker ' + m.name}
+            key={m.id}
+            style={{ left: m.time * view.scale, maxWidth: clamp(room, 12, 120) }}
+            data-short={room < 58}
+            onClick={(e) => {
+              if (e.detail === 0 && !editBlocked()) seek(m.time);
+            }}
+            onPointerDown={(e) => {
+              if (editBlocked()) return;
+              const x = e.clientX;
+              let moved = false;
+              drag(
+                e,
+                (event) => {
+                  if (!moved && Math.abs(event.clientX - x) < 3) return;
+                  moved = true;
+                  const time = snapped(toTime(event, view), p, event.shiftKey);
+                  commit(
+                    'Move marker',
+                    (s) => ({
+                      ...s,
+                      markers: s.markers.map((a) => (a.id === m.id ? { ...a, time } : a)).sort((a, b) => a.time - b.time),
+                    }),
+                    gesture,
+                  );
+                },
+                () => {
+                  if (!moved) seek(m.time);
+                },
+              );
+            }}
+            onDoubleClick={() => adjust({ selectedMarker: m.id })}
+          >
+            {prefix || m.name}
+          </button>
+        );
+      })}
     </div>
   );
 });
@@ -1081,9 +1092,12 @@ export function Timeline({ reportSize }: { reportSize: (size: LaneSize) => void 
             <div className="empty-arrangement">
               <ListMusic size={28} />
               <strong>Start a session</strong>
-              <button className="desk-button desk-primary" onClick={(e) => showChooser(e.currentTarget)}>
-                Open or record
-              </button>
+              <div className="arrangement-actions">
+                <button className="desk-button desk-primary" onClick={(e) => showChooser(e.currentTarget)}>
+                  Open or record
+                </button>
+                <OpenDemo placement="console" />
+              </div>
             </div>
           )}
           {project.range && (
