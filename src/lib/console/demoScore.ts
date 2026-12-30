@@ -49,6 +49,7 @@ export const score = [
     line: 'The opening figure returns with a changed interval. The keyboard thins to a single strike and its reflection.',
     action: 'Piano roll',
     view: 'piano',
+    notes: [0x704, 0x705],
   },
 ] as const;
 

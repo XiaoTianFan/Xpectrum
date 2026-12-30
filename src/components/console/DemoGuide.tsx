@@ -3,6 +3,7 @@ import { ArrowUpRight, BookOpen, FileText, Film, Image, Pause, Play } from 'luci
 import { popup } from '../../lib/console/actions';
 import { demo } from '../../lib/console/demo';
 import { hasScore, originals, score, scoreId } from '../../lib/console/demoScore';
+import { noteBounds } from '../../lib/console/midiNotes';
 import { timecode, type Track } from '../../lib/console/model';
 import { session, setLaneTools, setSession, useConsole } from '../../lib/console/session';
 import { seek, toggleConsole, transport, useTransport } from '../../lib/console/transport';
@@ -30,9 +31,10 @@ function playable(cue: Cue, track: Track | undefined) {
 
 // These routes only move focus. Use the real device views so changes
 // are audible in the mix and share the session's normal edit history.
-function explore(cue: Cue, id: string) {
+function explore(cue: Cue, track: Track, time?: number) {
+  const { id } = track;
   setSession({ track: id, selected: [], pointSelection: undefined, region: undefined });
-  adjust({ regionTool: false, showOutputs: true, reveal: id, pane: 'both' });
+  adjust({ regionTool: false, showOutputs: true, reveal: id, revealPhrase: undefined, pane: 'both' });
   if (cue.view === 'stretch') {
     const clip = session().project.clips.find((c) => c.id === scoreId(cue.clip));
     if (!clip) return;
@@ -40,16 +42,23 @@ function explore(cue: Cue, id: string) {
     setLaneTools(id, { mode: 'stretch', stretchClip: clip.id });
     seek(clip.start);
     zoom(14);
-  } else if (cue.view === 'automation') {
+    return;
+  }
+  if (cue.view === 'automation') {
     automate(id, cue.lane);
     zoom(3);
   } else if (cue.view === 'piano') {
-    showPiano(id);
-    adjust({ keys: true });
+    const ids = new Set(cue.notes.map(scoreId));
+    const notes = track.instrument.notes.filter((n) => ids.has(n.id));
+    const phrase = notes.length ? noteBounds(notes) : undefined;
+    if (phrase) time = phrase.first;
+    showPiano(id, phrase);
   } else {
+    if (cue.view === 'sequence' || cue.view === 'melody') time = track.midiDevices[cue.view].start;
     adjust({ bottom: 'inserts' });
     editDevicePanel(id, cue.view);
   }
+  if (time != null) seek(time);
 }
 
 function Sources({ close }: { close: () => void }) {
@@ -156,8 +165,7 @@ function Guide({ close }: { close: () => void }) {
                   className="score-route"
                   onClick={() => {
                     close();
-                    if (active !== i) seek(marker.time);
-                    explore(cue, track.id);
+                    explore(cue, track, active === i ? undefined : marker.time);
                   }}
                 >
                   {cue.action} <ArrowUpRight size={14} />

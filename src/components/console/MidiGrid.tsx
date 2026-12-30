@@ -35,7 +35,7 @@ import {
   context,
 } from '../../lib/console/midiPaint';
 import { useSize } from './Controls';
-import { useDesk } from './desk';
+import { adjust, useDesk } from './desk';
 
 export type Tool = 'draw' | 'select' | 'erase' | 'pan';
 export type GridHandle = {
@@ -131,6 +131,16 @@ function Cursor({ frame, onFollow }: { frame: RollLayout; onFollow: (time: numbe
   return <div className="midi-line" style={{ left: lineX(frame, seconds) }} aria-hidden="true" />;
 }
 
+function fitNotes(frame: RollLayout, { first, end, low, high }: ReturnType<typeof noteBounds>): RollView {
+  const w = Math.max(0.25, end - first);
+  return {
+    left: Math.max(0, first - 0.025 * w),
+    scale: clamp(((frame.width - frame.keys) * 0.94) / w, 0.01, 800),
+    center: (low + high) / 2,
+    row: clamp((frame.bottom - frame.ruler) / (high - low + 2), 10, 26),
+  };
+}
+
 export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
   { track, mode, snap, velocityLane, selected, select, update, keys },
   api,
@@ -181,6 +191,14 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
     () => layout(view, size, drums, velocityLane, bpm, beats, snap),
     [view, size, drums, velocityLane, bpm, beats, snap],
   );
+  // A phrase can be requested before the lazy piano roll is measurable.
+  // Consume it once and leave manual panning, zoom and selection intact.
+  const phrase = useDesk((s) => s.revealPhrase);
+  useLayoutEffect(() => {
+    if (phrase?.track !== track.id || !frame.width || frame.bottom <= frame.ruler) return;
+    setView(fitNotes(frame, phrase));
+    adjust({ revealPhrase: undefined });
+  }, [phrase, track.id, frame]);
   const index = useMemo(() => noteIndex(notes), [notes]);
   const visible = useMemo(() => index(frame), [index, frame]);
   const generated = useMemo(() => overlay?.(frame), [overlay, frame]);
@@ -226,18 +244,11 @@ export const MidiGrid = forwardRef<GridHandle, Props>(function MidiGrid(
       },
       rows: (factor) => setView((v) => ({ ...v, row: clamp(v.row * factor, 10, 44) })),
       fit: () => {
-        const { first, end, high, low } = noteBounds(all);
         if (!all.length) {
           setView({ left: 0, center: centerPitch, row: 16, scale: bpm });
           return;
         }
-        const w = Math.max(0.25, end - first);
-        setView({
-          left: Math.max(0, first - 0.025 * w),
-          scale: clamp(((frame.width - frame.keys) * 0.94) / w, 0.01, 800),
-          center: (low + high) / 2,
-          row: clamp((frame.bottom - frame.ruler) / (high - low + 2), 10, 26),
-        });
+        setView(fitNotes(frame, noteBounds(all)));
       },
       center: (items) => {
         if (!items.length) return;

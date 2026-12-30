@@ -18,7 +18,7 @@ To see the drawing inside the sound, switch to **Editor** and select **Image · 
 | 2:37.5 | IV · Under glass | **Stretch pins** opens the film phrase at 3:05. Move one pin to change the timing between the rising and falling voices. |
 | 3:30 | V · Cloud chamber | The generated answer enters at 3:40. Open **Wire pairs** in Inserts. Bypass the chord device to hear the Sparks line without its shadow. |
 | 4:25 | VI · Downpour | Open **Automation** on **Felt & brass**. Follow the changing timbre through the swell. Mute **Ricochet**, then **Cistern**, to separate the struck sounds from their echoes. |
-| 5:32.5 | VII · The lip | The rim returns in a quieter register. Open **Piano roll** on Glass keys and play your own answer. |
+| 5:32.5 | VII · The lip | The rim returns in a quieter register. **Piano roll** takes you to the last pair of glass notes at 6:25. Move the second one or play your own answer. |
 
 ## Three scores for the same water
 

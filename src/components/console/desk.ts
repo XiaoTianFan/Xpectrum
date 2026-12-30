@@ -1,6 +1,7 @@
 import { pointShortcut } from './automationEdit';
 import { displayedTracks } from '../../lib/console/trackLayout';
 import { hasScore } from '../../lib/console/demoScore';
+import type { noteBounds } from '../../lib/console/midiNotes';
 import { splitRegion, pasteRegion, type TrackRegion } from '../../lib/console/regions';
 import type { InsertId } from '../../lib/console/rack';
 import { create } from 'zustand';
@@ -44,6 +45,7 @@ type Desk = {
   rowResize?: { id: string | number; height: number };
   regionTool: boolean;
   reveal?: string;
+  revealPhrase?: { track: string } & ReturnType<typeof noteBounds>;
   matching?: boolean;
   sourceLane?: { id: string; key: string };
   device?: { id: string; unit: Unit | 'instrument' };
@@ -120,10 +122,18 @@ export function automate(id: string, parameter = 'gain') {
     regionTool: false,
   });
 }
-export function showPiano(id: string) {
+export function showPiano(id: string, phrase?: ReturnType<typeof noteBounds>) {
   setSession({ track: id, selected: [] });
-  const small = document.querySelector('.desk-panels')?.clientHeight < 345;
-  adjust({ bottom: 'piano', pane: small || desk().pane === 'mixer' ? 'mixer' : 'both' });
+  const height = document.querySelector('.desk-panels')?.clientHeight ?? Infinity;
+  // A phrase needs room for the note rows as well as the two toolbars.
+  // Expand the roll first. On very short screens keep Keys one tap away.
+  const small = height < (phrase ? 460 : 345);
+  adjust({
+    bottom: 'piano',
+    pane: small || desk().pane === 'mixer' ? 'mixer' : 'both',
+    revealPhrase: phrase ? { track: id, ...phrase } : undefined,
+    ...(phrase ? { keys: height >= 285 } : {}),
+  });
 }
 // Recording from the rack should leave the controls under the player's fingers.
 export function showRecordingKeys(id: string) {

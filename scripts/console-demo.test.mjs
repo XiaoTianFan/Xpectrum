@@ -50,7 +50,32 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   await button(guide, 'Play V · Cloud chamber').tap();
   await page.waitForFunction(() => /3:3[1-9] /.test(document.querySelector('.playback-time')?.textContent));
   await button(guide, 'Pause demo').tap();
-  await button(guide, 'Close').tap();
+  for (const [width, height] of [
+    [390, 790],
+    [320, 596],
+    [793, 378],
+  ]) {
+    if (width !== 390) {
+      await page.setViewportSize({ width, height });
+      await button(page, 'Demo guide').tap();
+    }
+    await button(guide, 'Piano roll').tap();
+    await page.waitForFunction(() => {
+      const board = document.querySelector('canvas.midi-board');
+      if (!board?.height || !board.width) return false;
+      // Look for the two differently pitched note bars on a phone-sized roll.
+      function noteY(x) {
+        const { data } = board.getContext('2d').getImageData(Math.floor(board.width * x), 0, 1, board.height);
+        for (let y = 0; y < board.height; y++) if (data[y * 4 + 1] > data[y * 4] + 35) return y;
+        return -1;
+      }
+      const left = noteY(0.32),
+        right = noteY(0.8);
+      return right >= 0 && left > right;
+    });
+    assert.match(await page.locator('.playback-time').innerText(), /^6:25 /);
+  }
+  await page.setViewportSize({ width: 390, height: 790 });
   await button(page, 'Open another').tap();
   assert.equal(await button(page, 'Open demo').count(), 0);
   await page.keyboard.press('Escape');
@@ -76,6 +101,18 @@ test('demo guide opens native devices and turns an original image into a new edi
   await button(page.getByRole('dialog', { name: 'Open', exact: true }), 'Open demo').click();
   await button(page, 'Demo guide').click();
   const guide = page.getByRole('dialog', { name: title });
+  for (const [device, time] of [
+    ['Sequencer', '0:52'],
+    ['Sparks', '3:40'],
+  ]) {
+    await button(guide, device).click();
+    await button(
+      page.getByRole('dialog', { name: device === 'Sequencer' ? 'Step sequencer' : device }),
+      'Close',
+    ).click();
+    assert.equal(await page.locator('.playback-time').innerText(), time + ' / 6:36');
+    await button(page, 'Demo guide').click();
+  }
   await button(guide, 'Rain slices').click();
   await button(page.getByRole('dialog', { name: 'Sampler', exact: true }), 'Close').click();
   await button(page, 'Demo guide').click();

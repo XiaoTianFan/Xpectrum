@@ -59,7 +59,12 @@ test('the advertised demo is a playable native score with embedded PCM and stabl
       assert.ok(project.clips.find((c) => c.id === scoreId(cue.clip) && c.track === track.id)?.warp);
     else if (cue.view === 'sequence' || cue.view === 'melody') assert.ok(track.midiDevices[cue.view].enabled);
     else if (cue.view === 'automation') assert.ok(track.mix.curves[cue.lane].length > 1);
-    else assert.ok(track.instrument?.sampler);
+    else {
+      assert.ok(track.instrument?.sampler);
+      if (cue.view === 'piano') {
+        for (const id of cue.notes) assert.ok(track.instrument.notes.some((note) => note.id === scoreId(id)));
+      }
+    }
   }
   for (const rate of [44100, 48000]) {
     const plan = buildPlan(project, library, rate);
