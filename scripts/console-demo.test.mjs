@@ -22,7 +22,7 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   await chooser.waitFor();
   assert.equal(await demo.count(), 0);
   await chooser.tap();
-  assert.match(await demo.getAttribute('title'), /15 tracks · 6:36/);
+  assert.match(await demo.getAttribute('title'), /18 tracks · 7:36/);
   assert.ok(!requests.some((r) => r.includes('/demo/')));
 
   const address = url + file;
@@ -40,7 +40,7 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   const pending = await stalled;
   const loading = page.getByRole('dialog', { name: 'Opening demo' });
   await loading.getByText('Connecting to the demo').waitFor();
-  assert.match(await loading.innerText(), /0.0 \/ 11.7 MB/);
+  assert.match(await loading.innerText(), /0.0 \/ 14.5 MB/);
   await button(loading, 'Cancel').tap();
   await pending.abort().catch(() => {});
   await loading.waitFor({ state: 'hidden' });
@@ -60,10 +60,10 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   await demo.tap();
   await button(page, 'Demo guide').waitFor();
   const updates = await page.evaluate(() => window.demoUpdates);
-  assert.ok(updates.some(({ text, value }) => value > 0 && /Preparing audio/.test(text) && /\d \/ 7/.test(text)));
-  assert.ok(updates.some(({ text }) => /7 \/ 7/.test(text) && /\d \/ 2/.test(text)));
+  assert.ok(updates.some(({ text, value }) => value > 0 && /Preparing audio/.test(text) && /\d \/ 8/.test(text)));
+  assert.ok(updates.some(({ text }) => /8 \/ 8/.test(text) && /\d \/ 4/.test(text)));
   const markers = page.locator('.time-marker');
-  assert.equal(await markers.count(), 7);
+  assert.equal(await markers.count(), 8);
   assert.ok(
     await markers.evaluateAll((items) =>
       items.every((el, i) => !i || el.getBoundingClientRect().left >= items[i - 1].getBoundingClientRect().right),
@@ -71,8 +71,8 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   );
   await button(page, 'Demo guide').tap();
   const guide = page.getByRole('dialog', { name: title });
-  await button(guide, 'Play V · Cloud chamber').tap();
-  await page.waitForFunction(() => /3:3[1-9] /.test(document.querySelector('.playback-time')?.textContent));
+  await button(guide, 'Play V · One lung').tap();
+  await page.waitForFunction(() => /3:(4[5-9]|5[0-4]) /.test(document.querySelector('.playback-time')?.textContent));
   await button(guide, 'Pause demo').tap();
   for (const [width, height] of [
     [390, 790],
@@ -97,7 +97,7 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
         right = noteY(0.8);
       return right >= 0 && left > right;
     });
-    assert.match(await page.locator('.playback-time').innerText(), /^6:25 /);
+    assert.match(await page.locator('.playback-time').innerText(), /^7:22 /);
   }
   await page.setViewportSize({ width: 390, height: 790 });
   await button(page, 'Open another').tap();
@@ -106,11 +106,11 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   await page.evaluate(() => xpectrum.ready);
   const current = await state(page);
   assert.equal(current.title, title);
-  assert.equal(current.tracks.length, 19);
-  assert.equal(current.media.length, 7);
-  assert.equal(current.duration, 396);
-  assert.equal(current.total, 259);
-  assert.equal(current.timeline.markers[4].time, 210);
+  assert.equal(current.tracks.length, 23);
+  assert.equal(current.media.length, 8);
+  assert.equal(current.duration, 456);
+  assert.equal(current.total, 247);
+  assert.equal(current.timeline.markers[4].time, 224);
   await button(page, 'Editor').tap();
   assert.equal(await demo.count(), 0);
   assert.deepEqual(errors, []);
@@ -123,24 +123,34 @@ test('demo guide opens native devices and turns an original image into a new edi
   await page.goto(url + '/studio/');
   await button(page, 'Open').click();
   await button(page.getByRole('dialog', { name: 'Open', exact: true }), 'Open demo').click();
+  await button(page, 'Hide tempo track').click();
+  await button(page, 'Collapse Projector').click();
   await button(page, 'Demo guide').click();
   const guide = page.getByRole('dialog', { name: title });
   const mix = guide.getByRole('link', { name: /Original mix/ });
-  assert.equal(await mix.getAttribute('href'), '/demo/The-Weather-Inside-Glass.mp3');
+  assert.equal(await mix.getAttribute('href'), '/demo/The-Weather-Inside-Glass.mp3?v=2');
   assert.equal(await mix.getAttribute('target'), '_blank');
+  await button(guide, 'Tempo track').click();
+  await button(page, 'Hide tempo track').waitFor();
+  assert.equal(await page.locator('.playback-time').innerText(), '5:36 / 7:36');
+  await button(page, 'Demo guide').click();
+  await button(guide, 'Stretch pins').click();
+  await button(page, 'Collapse Projector').waitFor();
+  await page.locator('.arrange-row[data-view=stretch]').first().waitFor();
+  await button(page, 'Demo guide').click();
   for (const [device, time] of [
-    ['Sequencer', '0:52'],
-    ['Sparks', '3:40'],
+    ['Sequencer', '1:56'],
+    ['Sparks', '5:07'],
   ]) {
     await button(guide, device).click();
     await button(
       page.getByRole('dialog', { name: device === 'Sequencer' ? 'Step sequencer' : device }),
       'Close',
     ).click();
-    assert.equal(await page.locator('.playback-time').innerText(), time + ' / 6:36');
+    assert.equal(await page.locator('.playback-time').innerText(), time + ' / 7:36');
     await button(page, 'Demo guide').click();
   }
-  await button(guide, 'Rain slices').click();
+  await button(guide, 'Cello sampler').click();
   await button(page.getByRole('dialog', { name: 'Sampler', exact: true }), 'Close').click();
   await button(page, 'Demo guide').click();
   await button(guide, 'Image').click();
@@ -150,9 +160,9 @@ test('demo guide opens native devices and turns an original image into a new edi
   await media.waitFor({ state: 'hidden' });
   await page.evaluate(() => xpectrum.ready);
   const updated = await state(page);
-  assert.equal(updated.tracks.length, 20);
-  assert.equal(updated.media.length, 8);
-  assert.equal(updated.total, 260);
+  assert.equal(updated.tracks.length, 24);
+  assert.equal(updated.media.length, 9);
+  assert.equal(updated.total, 248);
   assert.deepEqual(
     requests.filter((path) => path.includes('/demo/')),
     ['GET ' + file, 'GET /demo/Meniscus.png'],
@@ -161,13 +171,13 @@ test('demo guide opens native devices and turns an original image into a new edi
 
 test('the fitted score shares waveform layers without losing individual clips, fades or trims', async (t) => {
   const { browser, url } = await distribution(t);
-  const page = await browser.newPage({ viewport: { width: 1300, height: 850 } });
+  const page = await browser.newPage({ viewport: { width: 1650, height: 850 } });
   page.setDefaultTimeout(60000);
   await page.goto(url + '/studio/#demo');
   await button(page, 'Demo guide').waitFor();
   const lane = page.locator('.arrange-lane').first();
   await lane.locator('.shared-clip').first().waitFor();
-  assert.equal(await lane.locator('.audio-clip').count(), 24);
+  assert.equal(await lane.locator('.audio-clip').count(), 38);
   assert.ok((await lane.locator('canvas').count()) <= 2);
   const clip = lane.locator('.audio-clip').nth(1);
   assert.match(await clip.getAttribute('class'), /shared-clip/);
@@ -205,7 +215,7 @@ test('direct demo link opens paused, survives a save, and never reloads a workin
   page.setDefaultTimeout(60000);
   await page.goto(url + '/studio/#demo');
   await button(page, 'Demo guide').waitFor();
-  assert.equal(await page.locator('.playback-time').innerText(), '0:00 / 6:36');
+  assert.equal(await page.locator('.playback-time').innerText(), '0:00 / 7:36');
   await button(page, 'Play').waitFor();
   await button(page, 'Open another').click();
   await button(page, 'Save session').click();
@@ -224,8 +234,8 @@ test('direct demo link opens paused, survives a save, and never reloads a workin
   await page.evaluate(() => xpectrum.ready);
   const copy = await state(page);
   assert.equal(copy.title, 'My weather');
-  assert.equal(copy.total, 259);
-  assert.equal(copy.duration, 396);
+  assert.equal(copy.total, 247);
+  assert.equal(copy.duration, 456);
   await page.evaluate(() => {
     history.replaceState(null, '', location.pathname);
     location.hash = 'demo';

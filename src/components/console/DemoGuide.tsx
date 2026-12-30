@@ -8,7 +8,8 @@ import { timecode, type Track } from '../../lib/console/model';
 import { session, setLaneTools, setSession, useConsole } from '../../lib/console/session';
 import { seek, toggleConsole, transport, useTransport } from '../../lib/console/transport';
 import { Dialog } from './Controls';
-import { adjust, automate, editDevicePanel, focusClip, showPiano, zoom } from './desk';
+import { toggleTempo } from './TempoTrack';
+import { adjust, automate, editDevicePanel, expandTrack, focusClip, showPiano, zoom } from './desk';
 import './demoGuide.css';
 
 type Cue = (typeof score)[number];
@@ -22,6 +23,8 @@ function playable(cue: Cue, track: Track | undefined) {
     case 'instrument':
     case 'piano':
       return !!track.instrument?.sampler;
+    case 'tempo':
+      return !!session().project.tempo;
     case 'automation':
       return !!track.mix.curves[cue.lane]?.length;
     case 'stretch':
@@ -29,10 +32,19 @@ function playable(cue: Cue, track: Track | undefined) {
   }
 }
 
-// These routes only move focus. Use the real device views so changes
-// are audible in the mix and share the session's normal edit history.
+// Reveal the original lane or device. Edits stay audible in the mix
+// and use the session's normal undo history.
 function explore(cue: Cue, track: Track, time?: number) {
   const { id } = track;
+  if (cue.view === 'tempo') {
+    if (session().project.tempoHidden) toggleTempo(true);
+    adjust({ pane: 'both', reveal: undefined, regionTool: false });
+    if (time != null) seek(time);
+    zoom(1);
+    requestAnimationFrame(() => document.querySelector('.arrange-scroll')?.scrollTo({ top: 0 }));
+    return;
+  }
+  expandTrack(id);
   setSession({ track: id, selected: [], pointSelection: undefined, region: undefined });
   adjust({ regionTool: false, showOutputs: true, reveal: id, revealPhrase: undefined, pane: 'both' });
   if (cue.view === 'stretch') {
@@ -143,7 +155,7 @@ function Guide({ close }: { close: () => void }) {
           href={demo.originalMix}
           target="_blank"
           rel="noopener"
-          title="Listen to the original mix in a new tab (MP3, 8 MB)"
+          title="Listen to the original mix in a new tab (MP3)"
           aria-label="Original mix (MP3, opens in a new tab)"
           onClick={() => {
             if (playing) toggleConsole();

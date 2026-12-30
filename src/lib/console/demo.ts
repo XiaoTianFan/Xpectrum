@@ -6,11 +6,11 @@ import { warpAudio } from './warpAudio';
 // Studio link fetches the audio.
 export const demo = {
   url: '/demo/The-Weather-Inside-Glass.xpectrum',
-  originalMix: '/demo/The-Weather-Inside-Glass.mp3',
+  originalMix: '/demo/The-Weather-Inside-Glass.mp3?v=2',
   title: 'The Weather Inside Glass',
-  duration: 396,
-  tracks: 15,
-  bytes: 11_719_434,
+  duration: 456,
+  tracks: 18,
+  bytes: 14_494_924,
 };
 
 const failed = 'Couldn’t download the demo. Check your connection and try again.';

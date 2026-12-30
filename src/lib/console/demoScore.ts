@@ -3,53 +3,59 @@ import type { Project } from './model';
 
 // Persistent session IDs keep the guide attached across renames, moves,
 // saves and undo. Never match a person's recording by filename or title.
-export const scoreId = (n: number) => 'ad468152-3372-4db2-a086-' + n.toString(16).padStart(12, '0');
+export const scoreId = (n: number) => 'bd762961-2d4a-41e0-ac37-' + n.toString(16).padStart(12, '0');
 
 export const score = [
   {
-    track: 0x0b,
-    line: 'A struck rim becomes a keyboard. Open Image · Meniscus in Editor to see the whistle trace a droplet.',
+    track: 0x102,
+    line: 'A fingernail strikes glass. Hear it slow down, bounce across the room and turn into five pitches.',
     action: 'Glass sampler',
     view: 'instrument',
   },
   {
-    track: 0x11,
-    line: 'A thirteen-step pattern slips across the beat. Paper, water and glass take turns keeping time.',
+    track: 0x106,
+    line: 'Piano and cello trade the five notes over a returning bass. The entire cello grows from one bowed D.',
+    action: 'Cello sampler',
+    view: 'instrument',
+  },
+  {
+    track: 0x10b,
+    line: 'A sheet tears. Thirteen steps cut across the pulse as the paper track accelerates from 120 to 160 BPM.',
     action: 'Sequencer',
     view: 'sequence',
   },
   {
-    track: 0x11,
-    line: 'The pulse fractures. Short cuts of the rain kit answer a rhythm carved into water by the words “rain in, rain out”.',
-    action: 'Rain slices',
-    view: 'instrument',
-  },
-  {
-    track: 0x17,
-    line: 'The drums recede. Moving lights in a silent film steer three voices, then stretch out of time.',
+    track: 0x10f,
+    line: 'Hear one image scanned, then played as a waveform. Three lights cross in slow motion. A poem gates the water.',
     action: 'Stretch pins',
     view: 'stretch',
-    clip: 0x315,
+    clip: 0x301,
   },
   {
-    track: 0x18,
-    line: 'Sparks answers the opening notes. A second voice shadows the reply through the chord device.',
+    track: 0x109,
+    line: 'A breath across a bottle splits into beating pitches. Follow the filter as the sound grows into an organ.',
+    action: 'Automation',
+    view: 'automation',
+    lane: 'synth.cutoff',
+  },
+  {
+    track: 0x107,
+    line: 'The players pass the tune in three-beat groups. Sparks answers on prepared wire before the entries tighten.',
     action: 'Sparks',
     view: 'melody',
   },
   {
-    track: 0x0d,
-    line: 'Glass and torn paper gather into a storm. Listen for the piano hardening into brass as its timbre changes.',
-    action: 'Automation',
-    view: 'automation',
-    lane: 'synth.morph',
+    track: 0x10a,
+    line: 'A low riff and a cloud of droplets converge. Follow the rush up to 184 BPM and the long braking curve.',
+    action: 'Tempo track',
+    view: 'tempo',
   },
   {
-    track: 0x0b,
-    line: 'The opening figure returns with a changed interval. The keyboard thins to a single strike and its reflection.',
+    track: 0x102,
+    line: 'Two notes change. The duet opens into major, then the room empties until only the glass is left.',
     action: 'Piano roll',
     view: 'piano',
-    notes: [0x704, 0x705],
+    notes: [0x302, 0x303],
   },
 ] as const;
 

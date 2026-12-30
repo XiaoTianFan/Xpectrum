@@ -3,8 +3,8 @@
     "tool": "console_render",
     "args": {
       "kind": "spectrogram",
-      "track": "ad468152-3372-4db2-a086-00000000000a",
-      "range": { "start": 0.48, "end": 15.48 },
+      "track": "bd762961-2d4a-41e0-ac37-00000000010e",
+      "range": { "start": 168.51, "end": 183.51 },
       "low": 90, "high": 3650, "width": 1200, "height": 540, "floorDb": -70
     },
     "save": "Meniscus-score.png"
@@ -19,8 +19,8 @@
     "args": {
       "mode": "preview",
       "operations": [
-        { "op": "channel", "track": "ad468152-3372-4db2-a086-000000000028", "mute": true },
-        { "op": "channel", "track": "ad468152-3372-4db2-a086-000000000029", "mute": true }
+        { "op": "channel", "track": "bd762961-2d4a-41e0-ac37-000000000115", "mute": true },
+        { "op": "channel", "track": "bd762961-2d4a-41e0-ac37-000000000116", "mute": true }
       ]
     }
   },

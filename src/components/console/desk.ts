@@ -1,3 +1,5 @@
+import { parentOf } from '../../lib/console/folderOrder';
+import { editFolder } from '../../lib/console/folders';
 import { pulse, afterBeats } from '../../lib/console/tempo';
 import { pointShortcut } from './automationEdit';
 import { displayedTracks } from '../../lib/console/trackLayout';
@@ -99,6 +101,12 @@ export function needsLive(id: string, key: string) {
   const t = project.tracks.find((t) => t.id === id);
   return !!t?.instrument && !!editedSource(t, library);
 }
+// A direct lane shortcut (including from a mixer strip) should never
+// focus a hidden row. Expanding leaves the summing route untouched.
+export function expandTrack(id: string) {
+  const folder = parentOf(session().project, id);
+  if (folder?.collapsed) commit('Expand ' + folder.name, (p) => editFolder(p, folder.id, { collapsed: false }));
+}
 export function automate(id: string, parameter = 'gain') {
   // Dedicated lane shortcuts and the contextual action must both let the
   // user decide before switching away from an edited instrument return.
@@ -106,6 +114,7 @@ export function automate(id: string, parameter = 'gain') {
     adjust({ sourceLane: { id, key: parameter } });
     return;
   }
+  expandTrack(id);
   setSession((s) => ({
     track: id,
     selected: [],
@@ -128,12 +137,15 @@ export function showPiano(id: string, phrase?: ReturnType<typeof noteBounds>) {
   const height = document.querySelector('.desk-panels')?.clientHeight ?? Infinity;
   // A phrase needs room for the note rows as well as the two toolbars.
   // Expand the roll first. On very short screens keep Keys one tap away.
-  const small = height < (phrase ? 460 : 345);
+  const rollHeight = phrase ? 120 + (phrase.high - phrase.low + 2) * 12 : 0;
+  const keys = height >= Math.max(285, rollHeight + 115);
+  const available = height - Math.max(260, Math.round(height * desk().ratio));
+  const small = phrase ? available < rollHeight + (keys ? 115 : 0) : height < 345;
   adjust({
     bottom: 'piano',
     pane: small || desk().pane === 'mixer' ? 'mixer' : 'both',
     revealPhrase: phrase ? { track: id, ...phrase } : undefined,
-    ...(phrase ? { keys: height >= 285 } : {}),
+    ...(phrase ? { keys } : {}),
   });
 }
 // Recording from the rack should leave the controls under the player's fingers.
