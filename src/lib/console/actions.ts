@@ -8,6 +8,7 @@ import { buildPlan, revisionOf } from './graph';
 import { printFor } from './model';
 import { session, change, setSession, clearProject, restoreProject, isEmptySession } from './session';
 import { loadDemo, type DemoProgress } from './demo';
+import { entranceTime, type DemoEntrance } from './demoScore';
 import { releaseWarps } from './warpAudio';
 import type { OpenedSession } from './project';
 import type { SessionTemplate } from './templates';
@@ -251,14 +252,14 @@ export function saveSession(title: string, template = false) {
       setSession({ dirty: false, title });
   });
 }
-function installSession({ title, project, imports }: OpenedSession) {
+function installSession({ title, project, imports }: OpenedSession, position = 0) {
   const s = useAppStore.getState();
   s.setIsProcessing(false);
   s.closeAll();
   levels.clear();
   s.openFiles(imports);
   restoreProject(project, title);
-  seek(0);
+  seek(position);
   navigate('console');
 }
 
@@ -306,7 +307,7 @@ export async function createFromTemplate(recipe: SessionTemplate, title: string,
   return installed;
 }
 
-export async function openDemo() {
+export async function openDemo(entry?: DemoEntrance) {
   const available = () =>
     isEmptySession(session()) && !useAppStore.getState().recordings.length && sessionReady(transport());
   if (!available()) return;
@@ -318,7 +319,7 @@ export async function openDemo() {
       signal.throwIfAborted();
       // An instrument, take or edit can arrive while the request is in flight.
       if (!available()) throw Error('Open the demo in an empty session. Your current work has been kept.');
-      installSession(next);
+      installSession(next, entry ? entranceTime(next.project, entry) : 0);
     } catch (error) {
       // A cancelled transfer can already have rendered some stretched
       // audio. No library update will run the usual cache cleanup here.

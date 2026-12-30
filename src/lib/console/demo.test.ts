@@ -1,10 +1,21 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { open, readFile } from 'node:fs/promises';
 import { demo, demoSource } from './demo';
-import { hasScore, originals, score, scoreId } from './demoScore';
+import {
+  demoEntrance,
+  entranceTime,
+  hasScore,
+  originals,
+  score,
+  scoreId,
+  studies,
+  studyTime,
+  studyId,
+} from './demoScore';
 import { validateSessionHeader } from './project';
 import { PcmAudio } from '../dsp/pcm';
+import { beatAt } from './tempo';
 import { buildPlan } from './graph';
 import { newProject, type Library, type Project } from './model';
 
@@ -21,7 +32,7 @@ test('the advertised demo is a playable native score with embedded PCM and stabl
   assert.equal(header.title, demo.title);
   assert.equal(hasScore(newProject()), false);
   assert.ok(hasScore(project));
-  assert.equal(header.documents.length, 8);
+  assert.equal(header.documents.length, 13);
   const read = (info: { channels: number; frames: number }) =>
     Array.from({ length: info.channels }, () => {
       const start = position;
@@ -44,17 +55,17 @@ test('the advertised demo is a playable native score with embedded PCM and stabl
     if (!samples.has(source.id)) samples.set(source.id, read(source));
     source.planes = samples.get(source.id);
   }
-  assert.equal(samples.size, 4);
+  assert.equal(samples.size, 7);
   assert.equal(position, bytes.length);
   assert.equal(project.tracks.filter((t) => t.kind === 'audio' || t.kind === 'instrument').length, demo.tracks);
-  assert.equal(project.clips.length, 247);
-  assert.equal(project.clips.filter((c) => c.warp).length, 38);
+  assert.equal(project.clips.length, 438);
+  assert.equal(project.clips.filter((c) => c.warp).length, 122);
   assert.equal(project.markers.length, 8);
   assert.deepEqual(
     project.markers.map((m) => m.time),
-    [0, 40, 112, 168, 224, 288, 336, 392],
+    [0, 92, 260, 356, 460, 628, 724, 844],
   );
-  assert.equal(project.folders.length, 4);
+  assert.equal(project.folders.length, 5);
   assert.equal(project.folders.filter((f) => f.bus).length, 2);
   for (const f of project.folders.filter((f) => f.bus)) {
     assert.ok(f.members.length > 2);
@@ -85,17 +96,85 @@ test('the advertised demo is a playable native score with embedded PCM and stabl
       }
     }
   }
+  assert.equal(studies.length, score.length);
+  for (const hash of ['', '#', '#demo/0', '#demo/9', '#demo/3/extra', '#demolition', '#demo/1.5', '#demo/01'])
+    assert.equal(demoEntrance(hash), undefined);
+  assert.equal(entranceTime(project, demoEntrance('#demo')), 0);
+  assert.equal(project.tempo.length, 56);
+  for (const [i, study] of studies.entries()) {
+    assert.equal(entranceTime(project, demoEntrance('#demo/' + (i + 1))), project.markers[i].time);
+    assert.equal(entranceTime(project, demoEntrance('#demo/' + (i + 1) + '/variation')), studyTime(project, i) - 0.23);
+    const bar = beatAt(project.tempo, project.markers[i].time) / project.beats;
+    assert.ok(Math.abs(Math.round(bar) - bar) < 1e-5);
+    const time = studyTime(project, i);
+    assert.ok(time > project.markers[i].time && time < (project.markers[i + 1]?.time ?? demo.duration));
+    const channel = project.tracks.find((t) => t.id === scoreId(study.track));
+    if (study.view === 'resonator') {
+      assert.equal(channel.kind, 'aux');
+      assert.equal(channel.mix.fx.resonance, 100);
+      assert.ok(project.tracks.filter((t) => t.sends.some((s) => s.to === channel.id)).length >= 12);
+    } else if (study.view === 'automation') assert.ok(channel.mix.curves[study.lane].length >= 5);
+    else if (study.view === 'stretch') {
+      const cut = project.clips.find((c) => c.track === channel.id && c.id === scoreId(study.clip));
+      assert.ok(cut.warp.percent > 650 && !cut.warp.preserve);
+    } else assert.ok(channel.instrument.sample);
+  }
+  const anchor = project.clips.find((c) => c.id === studyId(0));
+  assert.equal(studyTime({ ...project, clips: [{ ...anchor, start: 108 }] }, 0), 108);
+  assert.equal(studyTime({ ...project, clips: [] }, 0), undefined);
+  assert.equal(studyTime(newProject(), 1), undefined);
   for (const rate of [44100, 48000]) {
     const plan = buildPlan(project, library, rate);
-    assert.equal(plan.channels.length, 23);
+    assert.equal(plan.channels.length, 32);
     assert.equal(plan.frames / rate, demo.duration);
-    assert.ok(demo.duration >= 360);
+    assert.ok(demo.duration >= 900);
     assert.equal(
       plan.channels.reduce((n, c) => n + (c.instrument?.notes.length ?? 0), 0),
-      1948,
+      3303,
     );
   }
   for (const original of originals) assert.ok((await asset('/demo/' + original.name)).length > 0);
+});
+
+test('the reference mix has a gapless chapter for every entry in the playable score', async () => {
+  // Reading the ID3v2.3 chapter table is sufficient. Avoid decoding a
+  // sixteen-minute file or requiring ffprobe to run the unit suite.
+  const file = await open(new URL('../../../public' + demo.originalMix, import.meta.url));
+  const prefix = Buffer.alloc(10);
+  let tag: Buffer;
+  try {
+    await file.read(prefix, 0, prefix.length, 0);
+    const size = prefix.subarray(6).reduce((a, b) => 128 * a + b, 0);
+    assert.ok(size < (await file.stat()).size);
+    tag = Buffer.alloc(10 + size);
+    await file.read(tag, 0, tag.length, 0);
+  } finally {
+    await file.close();
+  }
+  assert.equal(tag.toString('ascii', 0, 3), 'ID3');
+  assert.equal(tag[3], 3);
+  assert.ok(tag.includes(await asset('/demo/Sleeve.jpg')));
+  const chapters: [number, number][] = [];
+  for (let at = 10; at + 10 < tag.length && tag[at]; at += 10 + tag.readUInt32BE(at + 4)) {
+    if (tag.toString('ascii', at, at + 4) !== 'CHAP') continue;
+    const start = tag.indexOf(0, at + 10) + 1;
+    chapters.push([tag.readUInt32BE(start), tag.readUInt32BE(start + 4)]);
+  }
+  const ends = [0, 92, 260, 356, 460, 628, 724, 844, demo.duration];
+  assert.deepEqual(
+    chapters,
+    score.map((_, i) => [ends[i] * 1000, ends[i + 1] * 1000]),
+  );
+});
+
+test('the listening score links to the current mix and all sixteen playable entrances', async () => {
+  const guide = (await asset('/demo/Listening-score.pdf')).toString('latin1');
+  const site = 'https://xpectrum.xiaotianfanx.com';
+  assert.ok(guide.startsWith('%PDF'));
+  assert.ok(guide.includes(site + demo.originalMix));
+  for (let i = 1; i <= score.length; i++) {
+    for (const suffix of ['', '/variation']) assert.ok(guide.includes(site + '/studio/#demo/' + i + suffix + ')'));
+  }
 });
 
 function source(signal = new AbortController().signal) {

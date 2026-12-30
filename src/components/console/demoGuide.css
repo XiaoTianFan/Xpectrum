@@ -4,7 +4,7 @@
   background: #e6ecfa;
 }
 .demo-guide.studio-dialog {
-  width: min(598px, calc(100vw - 22px));
+  width: min(632px, calc(100vw - 22px));
   white-space: normal;
 }
 .demo-guide .studio-body {
@@ -49,20 +49,56 @@
   border-radius: 50%;
   background: var(--blue);
 }
-.score-player progress {
+.score-readout {
+  display: grid;
+  justify-items: start;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.score-readout small {
+  color: #57534e;
+  font-size: 11px;
+  font-weight: 550;
+}
+.score-curve {
+  position: relative;
   flex: 1;
-  min-width: 0;
-  height: 5px;
-  border: 0;
-  border-radius: 3px;
-  accent-color: var(--blue);
-  overflow: hidden;
+  min-width: 24px;
+  height: 36px;
+  margin-inline: 3px;
 }
-.score-player progress::-webkit-progress-bar {
-  background: #dcd9d3;
+.score-curve svg {
+  width: 100%;
+  height: 100%;
+  border-bottom: 1px solid #cbd1e0;
 }
-.score-player progress::-webkit-progress-value {
-  background: var(--blue);
+.score-curve input[type='range'] {
+  position: absolute;
+  inset: 0 -7px;
+  width: calc(100% + 14px);
+  height: 100%;
+  opacity: 0;
+  cursor: ew-resize;
+  touch-action: none;
+}
+.score-curve:has(:focus-visible) {
+  outline: 2px solid currentColor;
+  outline-offset: 3px;
+}
+.score-curve i {
+  position: absolute;
+  inset-block: 0;
+  width: 2px;
+  background: #bf411e;
+  transform: translateX(-50%);
+}
+.score-curve i::after {
+  content: '';
+  position: absolute;
+  left: -3px;
+  top: 0;
+  border: 4px solid transparent;
+  border-top: 6px solid #bf411e;
 }
 .score-reference {
   display: inline-flex;
@@ -80,7 +116,8 @@
   display: grid;
   padding: 0 16px 11px 20px;
   border-top: 1px solid var(--color-surface-border);
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  scroll-margin-top: 60px;
   column-gap: 6px;
   border-left: 3px solid transparent;
 }
@@ -96,10 +133,27 @@
 }
 .score-seek span {
   flex: none;
+  min-width: 59px;
   gap: 6px;
   color: var(--blue);
   font-variant-numeric: tabular-nums;
   font-size: 13px;
+}
+.demo-guide li:has(.score-study) {
+  padding-bottom: 4px;
+}
+.score-seek.score-study {
+  font-size: 13px;
+  font-weight: 600;
+  color: #302e2c;
+  line-height: 1.28;
+}
+.score-study span,
+.score-study + .score-route {
+  color: #076561;
+}
+.score-study:hover {
+  text-decoration: underline;
 }
 .score-seek strong {
   margin-top: 3px;
@@ -139,6 +193,11 @@
 }
 .score-sources span {
   font-size: 13px;
+}
+.score-sources .score-booklet {
+  font-size: 13px;
+  margin-right: auto;
+  min-height: 32px;
 }
 .score-sources > div {
   gap: 6px;
@@ -188,12 +247,20 @@
   .score-seek strong {
     font-size: 13px;
   }
+  .score-seek span {
+    min-width: 50px;
+  }
+  .score-seek.score-study,
   .score-seek span,
   .score-route {
     font-size: 12px;
   }
   .score-route {
     padding: 0;
+  }
+  .score-sources .score-booklet {
+    min-height: 25px;
+    font-size: 12px;
   }
   .score-sources > div {
     width: 100%;
@@ -204,6 +271,18 @@
   }
 }
 @media (max-width: 370px) {
+  .score-sources span span {
+    display: none;
+  }
+  .score-seek span {
+    min-width: 34px;
+  }
+  .score-reference {
+    font-size: 11px;
+  }
+  .score-reference svg {
+    display: none;
+  }
   .score-seek span svg,
   .demo-guide header > svg {
     display: none;

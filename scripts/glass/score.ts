@@ -169,7 +169,10 @@ export function gesture(nodes: number[][]) {
   return [...values, nodes.at(-1)];
 }
 export function movement(number: number) {
-  const beat = beatAt(p.tempo, sections[number - 1][0]);
+  return phrase(sections[number - 1][0]);
+}
+export function phrase(start: number) {
+  const beat = beatAt(p.tempo, start);
   const at = (b: number) => timeAt(p.tempo, b + beat);
   const tone = (t: Track, b: number, h: number, len: number, v: number, late = 0, curve?: number[][]) =>
     n(t, at(b) + late, h, at(b + len) - at(b), v, curve ? gesture(curve) : undefined);

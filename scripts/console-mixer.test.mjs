@@ -118,9 +118,21 @@ for (const touch of [false, true]) {
       const slots = channel.locator('.slot-open');
       const grip = await channel.locator('.slot-grip').first().boundingBox();
       await drag(grip.x + grip.width / 2, grip.y + grip.height / 2, 0, grip.height * 2);
-      assert.deepEqual(await slots.allTextContents(), ['Compressor', 'Delay', 'Equalizer', 'Reverb']);
+      assert.deepEqual(await slots.allTextContents(), ['Compressor', 'Delay', 'Equalizer', 'Reverb', 'Resonator']);
       await press('Inserts · Voice');
       await press('Move Equalizer earlier');
+      // Drag the lowest mode up one octave on the log axis. The preset
+      // loaded during playback below should replace this pitch on save.
+      await press('Ring', panel);
+      const modes = panel.locator('.insert-chart canvas');
+      await modes.scrollIntoViewIfNeeded();
+      await page.waitForFunction(() => document.querySelector('.insert-chart canvas')?.width > 64);
+      const base = await modes.boundingBox();
+      const dx = ((base.width - 64) * Math.log(2)) / Math.log(1000);
+      await drag(base.x + 32 + dx * Math.log2(220 / 20), base.y + base.height / 2, dx, 0);
+      const pitch = +(await panel.getByRole('spinbutton', { name: 'Pitch value' }).inputValue());
+      assert.ok(Math.abs(pitch - 440) < 18, 'Resonator drag landed at ' + pitch + ' Hz');
+      await press('EQ', panel);
       await entry('Low cut value', 245);
       const low = panel.getByRole('slider', { name: 'Low cut', exact: true });
       assert.equal(await low.inputValue(), '245');
@@ -154,6 +166,7 @@ for (const touch of [false, true]) {
       for (const [slot, preset] of [
         ['Reverb', 'Hall'],
         ['Delay', 'Slap'],
+        ['Ring', 'Hollow wood'],
       ]) {
         await press(slot, panel);
         await press(preset, panel);
@@ -161,7 +174,7 @@ for (const touch of [false, true]) {
         assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth + 1));
       }
       await press('Done', panel);
-      assert.deepEqual(await slots.allTextContents(), ['Compressor', 'Equalizer', 'Delay', 'Reverb']);
+      assert.deepEqual(await slots.allTextContents(), ['Compressor', 'Equalizer', 'Delay', 'Reverb', 'Resonator']);
       await press('Jump to faders');
       await page.waitForFunction(() => Number.isFinite(Number(document.querySelector('.strip-meters output').value)));
       await press('Pause');
@@ -195,10 +208,12 @@ for (const touch of [false, true]) {
       for (const m of bounds)
         assert.ok(m.width <= 140 && m.overflow <= 1 && m.fader >= 120 && !m.clipped, JSON.stringify(m));
       const source = await savedChannel(ctx);
-      assert.deepEqual(source.mix.fx.order, ['compressor', 'eq', 'echo', 'reverb']);
+      assert.deepEqual(source.mix.fx.order, ['compressor', 'eq', 'echo', 'reverb', 'resonator']);
       assert.equal(source.mix.fx.mid, gain);
       assert.equal(source.mix.fx.ratio, 3);
       assert.equal(source.mix.fx.room, 24);
+      assert.equal(source.mix.fx.tuneHz, 146.8);
+      assert.equal(source.mix.fx.resonance, 43);
       assert.equal(source.mix.fx.delayMs, 93);
       assert.equal(source.sends[0].gain, -17.4);
       assert.equal(source.sends[0].pre, true);

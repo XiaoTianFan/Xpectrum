@@ -166,6 +166,28 @@ test('preparing multiple warped clips reports monotone progress, preserves sourc
   releaseWarps(new Map());
 });
 
+test('a dense score reuses small edits past 48 clips and releases them with their input', async () => {
+  const { project, clip, lib, audio } = example();
+  project.clips = Array.from({ length: 134 }, (_, i) => ({
+    ...clip,
+    id: crypto.randomUUID(),
+    start: i * 0.05,
+    warp: { ...newWarp(i * 0.02, 0.016), preserve: false, percent: 110 + (i % 3) },
+  }));
+  const jobs = warpedVoices(buildPlan(project, lib, rate));
+  assert.equal(jobs.size, 134);
+  const ready = await withWarpedMedia(jobs, lib, signal, () => {});
+  const progress: number[] = [];
+  const again = await withWarpedMedia(jobs, lib, signal, (n) => progress.push(n));
+  assert.deepEqual(progress, [1]);
+  for (const [id, { edit }] of jobs) {
+    assert.equal(again.get(id).buffer, ready.get(id).buffer);
+    assert.equal(cachedWarp(audio, edit), ready.get(id).buffer);
+  }
+  releaseWarps(new Map());
+  for (const { edit } of jobs.values()) assert.equal(cachedWarp(audio, edit), undefined);
+});
+
 test('preparing a clip accepts independent cancellation without detaching a history buffer', async () => {
   const { audio, pcm } = example();
   const a = new AbortController();

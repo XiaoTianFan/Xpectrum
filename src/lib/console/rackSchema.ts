@@ -5,12 +5,13 @@ import { controls, insertIds, toneKeys, toneShapes } from './rack';
 import { newStrip } from './model';
 
 const legacy = newStrip().fx;
+export const rackOrder = z
+  .array(z.enum(insertIds))
+  .min(4)
+  .max(insertIds.length)
+  .refine((ids) => new Set(ids).size === ids.length && (ids.length === insertIds.length || !ids.includes('resonator')));
 export const rackShape = {
-  order: z
-    .array(z.enum(insertIds))
-    .length(insertIds.length)
-    .refine((ids) => new Set(ids).size === insertIds.length)
-    .optional(),
+  order: rackOrder.optional(),
   ...Object.fromEntries(toneKeys.map((key) => [key + 'Shape', z.enum(toneShapes).optional()])),
   ...Object.fromEntries(
     Object.entries(controls)

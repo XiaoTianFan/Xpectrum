@@ -1,4 +1,4 @@
-import { audio, inst, track, master, fx, level, pan, send, sampler, p, lib, lane } from './score.ts';
+import { audio, inst, track, master, fx, level, pan, send, sampler, p, lib } from './score.ts';
 import { chordDefault } from '../../src/lib/console/midiDevices.ts';
 import { editFolder } from '../../src/lib/console/folders.ts';
 import { followAudio } from '../../src/lib/console/tempoEdit.ts';
@@ -196,8 +196,8 @@ sampler(felt, 'felt', 'clean', {
 });
 fx(felt, { highpass: 57, body: 1.6, bodyHz: 248, mid: -1.3, midHz: 1035, treble: 1.6 });
 felt.mix.pan = -14;
-const chamber = track('Chamber', '#97411a', 0, 'bus');
-const engine = track('Pressure', '#75369b', 0.6, 'bus');
+export const chamber = track('Chamber', '#97411a', 0, 'bus');
+export const engine = track('Pressure', '#75369b', 0.6, 'bus');
 export const vault = track('Cistern', '#57379e', 0.4, 'aux');
 export const taps = track('Reflected light', '#146c79', -0.4, 'aux');
 fx(chamber, {
@@ -337,20 +337,23 @@ piano.mix.pan = -19;
 cello.mix.pan = 13;
 wind.mix.pan = 21;
 wire.mix.pan = -28;
-p.trackSizes = Object.fromEntries(p.tracks.map((t) => [t.id, ['bus', 'aux', 'master'].includes(t.kind) ? 0.71 : 0.84]));
 
 // Use the same folder editor and tempo conformer as the Studio. In
 // particular, keep paper's source timing, so Follow can be turned off.
-export function groupAndConform() {
+export function groupAndConform(additions: { air: Track[]; body: Track[]; players: Track[]; drums: Track[] }) {
   function group(i: number, name: string, color: string, members: Track[], bus?: Track) {
     const id = scoreId(0x200 + i);
     p.folders ??= [];
     p.folders.push({ id, name, color, members: [], collapsed: false, bus: bus?.id });
     Object.assign(p, editFolder(p, id, { members: members.map((t) => t.id) }));
   }
-  group(1, 'Mouths & vessels', '#1447b4', [breath, glass, water, tape]);
-  group(2, chamber.name, chamber.color, [felt, cello, piano, wire, wind, halo], chamber);
-  group(3, engine.name, engine.color, [paper, kit, pulse, bass], engine);
+  group(1, 'Mouths & vessels', '#1447b4', [breath, glass, water, tape, ...additions.body]);
+  group(5, 'Either side of the pane', '#0b696b', additions.air);
+  group(2, chamber.name, chamber.color, [felt, cello, ...additions.players, piano, wire, wind, halo], chamber);
+  group(3, engine.name, engine.color, [paper, kit, ...additions.drums, pulse, bass], engine);
   group(4, 'Projector', '#7037ba', [ink, film, poem, reed]);
+  p.trackSizes = Object.fromEntries(
+    p.tracks.map((t) => [t.id, ['bus', 'aux', 'master'].includes(t.kind) ? 0.71 : 0.84]),
+  );
   Object.assign(p, followAudio(p, lib, paper.id, { mode: 'rhythm', bpm: 132 }));
 }

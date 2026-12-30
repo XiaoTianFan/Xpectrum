@@ -1,3 +1,4 @@
+import { meterPool } from './meterPool';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { AutomationClock } from './automationClock';
@@ -273,6 +274,35 @@ test('pause resumes at the exact sample with effect history intact', () => {
   processor.command({ type: 'resume' });
   assert.equal(run(128)[0][0], data[315 - 96]);
 });
+test('a delayed meter worker does not interrupt the output or reset the loudness history', () => {
+  const { processor, plan, data, load, events, run } = fixture();
+  plan.loop = true;
+  load();
+  processor.command({ type: 'tap', channel: MASTER, pool: meterPool(plan.rate) });
+  processor.command({ type: 'play', frame: 0 });
+  for (let i = 0; i < 256; i++) {
+    const output = run(1024);
+    if (!i)
+      assert.ok(
+        events.find((e) => e.type === 'tap'),
+        'first packet should leave immediately',
+      );
+    assert.deepEqual(output[0], data);
+  }
+  // Leave all packets outstanding for over five seconds, then drain.
+  const packets = events.filter((e) => e.type === 'tap');
+  assert.equal(packets.length, 256);
+  for (const packet of packets) processor.command({ type: 'recycle', block: packet.block });
+  for (let i = 0; i < 80; i++) run(1024);
+  assert.equal(events.filter((e) => e.type === 'meterGap').length, 0);
+  for (const rate of [44100, 48000, 88200, 96000, 192000]) {
+    const pool = meterPool(rate);
+    const frames = pool[0][0].length * pool.length;
+    assert.ok(frames / rate >= (rate <= 48000 ? 6 : 2));
+    assert.ok(frames * 8 <= 3 * 1024 * 1024);
+  }
+});
+
 test('returning a meter block halfway through the next one preserves order and the tail', () => {
   const { processor, plan, load, run, events, data } = fixture();
   plan.loop = true;

@@ -1,3 +1,4 @@
+import { meterPool } from './meterPool';
 import { create } from 'zustand';
 import workletUrl from './audio.worklet.ts?worker&url';
 import { useAppStore } from '../../store';
@@ -285,13 +286,8 @@ class Driver {
     const input = tap.input && this.recorder ? inputChannels(tap.input, this.info.inputs) : undefined;
     const channel = tapSource();
     const feed = tap.engine.openFeed(() => this.setTap());
-    // Roughly 21 ms per readout and two seconds of reserve. Allocate
-    // outside the realtime thread, including for the MessagePort fallback.
-    const size = Math.max(256, 2 ** Math.round(Math.log2(this.ctx.sampleRate / 47)));
-    const pool = Array.from({ length: Math.ceil((2 * this.ctx.sampleRate) / size) }, () => [
-      new Float32Array(size),
-      new Float32Array(size),
-    ]);
+    // Allocate off the realtime thread for the direct port and its fallback.
+    const pool = meterPool(this.ctx.sampleRate);
     const buffers = pool.flatMap(postTransfers);
     if (feed) {
       try {

@@ -22,7 +22,7 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   await chooser.waitFor();
   assert.equal(await demo.count(), 0);
   await chooser.tap();
-  assert.match(await demo.getAttribute('title'), /18 tracks · 7:36/);
+  assert.match(await demo.getAttribute('title'), /26 tracks · 16:20/);
   assert.ok(!requests.some((r) => r.includes('/demo/')));
 
   const address = url + file;
@@ -40,7 +40,7 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   const pending = await stalled;
   const loading = page.getByRole('dialog', { name: 'Opening demo' });
   await loading.getByText('Connecting to the demo').waitFor();
-  assert.match(await loading.innerText(), /0.0 \/ 14.5 MB/);
+  assert.match(await loading.innerText(), /0\.0 \/ 27\.3 MB/);
   await button(loading, 'Cancel').tap();
   await pending.abort().catch(() => {});
   await loading.waitFor({ state: 'hidden' });
@@ -60,8 +60,8 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   await demo.tap();
   await button(page, 'Demo guide').waitFor();
   const updates = await page.evaluate(() => window.demoUpdates);
-  assert.ok(updates.some(({ text, value }) => value > 0 && /Preparing audio/.test(text) && /\d \/ 8/.test(text)));
-  assert.ok(updates.some(({ text }) => /8 \/ 8/.test(text) && /\d \/ 4/.test(text)));
+  assert.ok(updates.some(({ text, value }) => value > 0 && /Preparing audio/.test(text) && /\d+ \/ 13/.test(text)));
+  assert.ok(updates.some(({ text }) => /13 \/ 13/.test(text) && /\d \/ 7/.test(text)));
   const markers = page.locator('.time-marker');
   assert.equal(await markers.count(), 8);
   assert.ok(
@@ -71,8 +71,12 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   );
   await button(page, 'Demo guide').tap();
   const guide = page.getByRole('dialog', { name: title });
+  assert.equal(await guide.locator('.score-study').count(), 8);
+  await button(guide, 'Play Inside the break').tap();
+  await page.waitForFunction(() => /12:(2[8-9]|3[0-6]) /.test(document.querySelector('.playback-time')?.textContent));
+  await button(guide, 'Pause demo').tap();
   await button(guide, 'Play V · One lung').tap();
-  await page.waitForFunction(() => /3:(4[5-9]|5[0-4]) /.test(document.querySelector('.playback-time')?.textContent));
+  await page.waitForFunction(() => /7:(4[0-9]|5[0-1]) /.test(document.querySelector('.playback-time')?.textContent));
   await button(guide, 'Pause demo').tap();
   for (const [width, height] of [
     [390, 790],
@@ -97,7 +101,7 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
         right = noteY(0.8);
       return right >= 0 && left > right;
     });
-    assert.match(await page.locator('.playback-time').innerText(), /^7:22 /);
+    assert.match(await page.locator('.playback-time').innerText(), /^16:06 /);
   }
   await page.setViewportSize({ width: 390, height: 790 });
   await button(page, 'Open another').tap();
@@ -106,11 +110,11 @@ test('demo is opt-in, cancellable and recoverable without replacing a session', 
   await page.evaluate(() => xpectrum.ready);
   const current = await state(page);
   assert.equal(current.title, title);
-  assert.equal(current.tracks.length, 23);
-  assert.equal(current.media.length, 8);
-  assert.equal(current.duration, 456);
-  assert.equal(current.total, 247);
-  assert.equal(current.timeline.markers[4].time, 224);
+  assert.equal(current.tracks.length, 32);
+  assert.equal(current.media.length, 13);
+  assert.equal(current.duration, 980);
+  assert.equal(current.total, 438);
+  assert.equal(current.timeline.markers[4].time, 460);
   await button(page, 'Editor').tap();
   assert.equal(await demo.count(), 0);
   assert.deepEqual(errors, []);
@@ -127,27 +131,65 @@ test('demo guide opens native devices and turns an original image into a new edi
   await button(page, 'Collapse Projector').click();
   await button(page, 'Demo guide').click();
   const guide = page.getByRole('dialog', { name: title });
+  const map = guide.getByRole('link', { name: /Listening score/ });
+  assert.equal(await map.getAttribute('href'), '/demo/Listening-score.pdf');
   const mix = guide.getByRole('link', { name: /Original mix/ });
-  assert.equal(await mix.getAttribute('href'), '/demo/The-Weather-Inside-Glass.mp3?v=2');
+  assert.equal(await mix.getAttribute('href'), '/demo/The-Weather-Inside-Glass.mp3?v=3');
   assert.equal(await mix.getAttribute('target'), '_blank');
+  const clock = guide.getByRole('slider', { name: 'Demo position' });
+  await clock.press('End');
+  assert.equal(await clock.inputValue(), '980');
+  await page.waitForFunction(() => {
+    const last = document.querySelector('.demo-guide li:last-child[aria-current]');
+    return (
+      last &&
+      last.getBoundingClientRect().bottom <=
+        document.querySelector('.demo-guide .studio-body').getBoundingClientRect().bottom + 1
+    );
+  });
+  await clock.press('Home');
+  const bounds = await clock.boundingBox();
+  await page.mouse.move(bounds.x + bounds.width * 0.49, bounds.y + bounds.height * 0.5);
+  await page.mouse.down();
+  await page.mouse.move(bounds.x + bounds.width * 0.7, bounds.y + bounds.height * 0.5, { steps: 6 });
+  assert.equal(await page.locator('.playback-time').innerText(), '0:00 / 16:20');
+  await page.mouse.up();
+  assert.match(await page.locator('.playback-time').innerText(), /^11:/);
+  await button(guide, 'Resonator').click();
+  const wall = page.getByRole('dialog', { name: 'Resonator · Singing wall' });
+  await wall.getByText('Modes · Hz').waitFor();
+  assert.equal(await wall.locator('.insert-chart canvas').getAttribute('data-drag'), 'false');
+  assert.ok(await wall.getByRole('slider', { name: 'Pitch', exact: true }).isDisabled());
+  await button(wall, 'Close').click();
+  await button(page, 'Demo guide').click();
+  await button(guide, 'Tuning').click();
+  await page.locator('.arrange-row[data-view=automation]').first().waitFor();
+  assert.match(await page.locator('.playback-time').innerText(), /^6:27/);
+  await button(page, 'Demo guide').click();
   await button(guide, 'Tempo track').click();
   await button(page, 'Hide tempo track').waitFor();
-  assert.equal(await page.locator('.playback-time').innerText(), '5:36 / 7:36');
+  assert.equal(await page.locator('.playback-time').innerText(), '12:04 / 16:20');
   await button(page, 'Demo guide').click();
   await button(guide, 'Stretch pins').click();
   await button(page, 'Collapse Projector').waitFor();
   await page.locator('.arrange-row[data-view=stretch]').first().waitFor();
+  // Both ends and the intermediate pins are reachable, even when the
+  // last viewed cue was hundreds of seconds away.
+  await page.waitForFunction(() => {
+    const clip = document.querySelector('.warp-map[data-active=true]')?.getBoundingClientRect();
+    return clip && clip.left > 100 && clip.right < innerWidth && clip.width > innerWidth * 0.48;
+  });
   await button(page, 'Demo guide').click();
   for (const [device, time] of [
-    ['Sequencer', '1:56'],
-    ['Sparks', '5:07'],
+    ['Sequencer', '4:24'],
+    ['Sparks', '10:47'],
   ]) {
     await button(guide, device).click();
     await button(
       page.getByRole('dialog', { name: device === 'Sequencer' ? 'Step sequencer' : device }),
       'Close',
     ).click();
-    assert.equal(await page.locator('.playback-time').innerText(), time + ' / 7:36');
+    assert.equal(await page.locator('.playback-time').innerText(), time + ' / 16:20');
     await button(page, 'Demo guide').click();
   }
   await button(guide, 'Cello sampler').click();
@@ -160,9 +202,9 @@ test('demo guide opens native devices and turns an original image into a new edi
   await media.waitFor({ state: 'hidden' });
   await page.evaluate(() => xpectrum.ready);
   const updated = await state(page);
-  assert.equal(updated.tracks.length, 24);
-  assert.equal(updated.media.length, 9);
-  assert.equal(updated.total, 248);
+  assert.equal(updated.tracks.length, 33);
+  assert.equal(updated.media.length, 14);
+  assert.equal(updated.total, 439);
   assert.deepEqual(
     requests.filter((path) => path.includes('/demo/')),
     ['GET ' + file, 'GET /demo/Meniscus.png'],
@@ -177,9 +219,14 @@ test('the fitted score shares waveform layers without losing individual clips, f
   await button(page, 'Demo guide').waitFor();
   const lane = page.locator('.arrange-lane').first();
   await lane.locator('.shared-clip').first().waitFor();
-  assert.equal(await lane.locator('.audio-clip').count(), 38);
+  assert.equal(await lane.locator('.audio-clip').count(), 41);
   assert.ok((await lane.locator('canvas').count()) <= 2);
   const clip = lane.locator('.audio-clip').nth(1);
+  assert.match(await clip.getAttribute('class'), /shared-clip/);
+  // The second cut is under 16 px when all sixteen minutes fit on the screen.
+  // Zoom once to expose the handles, keeping the lane on shared overview tiles.
+  await button(page, 'Zoom in').click();
+  await clip.locator('[data-trim="right"]').waitFor();
   assert.match(await clip.getAttribute('class'), /shared-clip/);
   assert.equal(await clip.locator('[data-trim]').count(), 2);
   assert.ok(await clip.locator('.fade-out').count());
@@ -209,13 +256,42 @@ test('the fitted score shares waveform layers without losing individual clips, f
   assert.ok(Math.abs((await clip.boundingBox()).width - before.width) < 0.1);
 });
 
+test('a listening score link opens a variation paused and leaves a working tab untouched', async (t) => {
+  const { browser, url, requests } = await distribution(t);
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const errors = [];
+  page.on('pageerror', (e) => errors.push(e.message));
+  page.setDefaultTimeout(60000);
+  await page.goto(url + '/studio/#demo/7/variation');
+  await button(page, 'Demo guide').waitFor();
+  await button(page, 'Play').waitFor();
+  assert.equal(await page.locator('.playback-time').innerText(), '12:27 / 16:20');
+  await button(page, 'Demo guide').tap();
+  const guide = page.getByRole('dialog', { name: title });
+  await guide.locator('[aria-current=step]').getByText('VII · Cloudburst').waitFor();
+  const cue = button(guide, 'Play Inside the break');
+  assert.ok(
+    await cue.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }),
+  );
+  await button(guide, 'Close').tap();
+  await page.evaluate(() => {
+    location.hash = 'demo/2';
+  });
+  assert.equal(await page.locator('.playback-time').innerText(), '12:27 / 16:20');
+  assert.equal(requests.filter((path) => path === 'GET ' + file).length, 1);
+  assert.deepEqual(errors, []);
+});
+
 test('direct demo link opens paused, survives a save, and never reloads a working tab', async (t) => {
   const { browser, url, requests } = await distribution(t);
   const page = await browser.newPage();
   page.setDefaultTimeout(60000);
   await page.goto(url + '/studio/#demo');
   await button(page, 'Demo guide').waitFor();
-  assert.equal(await page.locator('.playback-time').innerText(), '0:00 / 7:36');
+  assert.equal(await page.locator('.playback-time').innerText(), '0:00 / 16:20');
   await button(page, 'Play').waitFor();
   await button(page, 'Open another').click();
   await button(page, 'Save session').click();
@@ -234,8 +310,8 @@ test('direct demo link opens paused, survives a save, and never reloads a workin
   await page.evaluate(() => xpectrum.ready);
   const copy = await state(page);
   assert.equal(copy.title, 'My weather');
-  assert.equal(copy.total, 247);
-  assert.equal(copy.duration, 456);
+  assert.equal(copy.total, 438);
+  assert.equal(copy.duration, 980);
   await page.evaluate(() => {
     history.replaceState(null, '', location.pathname);
     location.hash = 'demo';

@@ -3,6 +3,7 @@ import { dbToGain, type Insert, type Strip } from './model';
 import { applied, eqFor, insertIds, isInsertParameter, resolveInsert, type ResolvedInsert } from './rack';
 import type { RackProbe } from './rackMeter';
 import { InsertAutomation } from './rackMotion';
+import { Resonator } from './resonator';
 import { MovingEQ } from './rackFilter';
 
 type Samples = Float64Array;
@@ -482,6 +483,7 @@ class Room {
 const dbUnit = Math.LN10 / 20;
 const compMix = (f: ResolvedInsert) => (f.enabled && f.compressorOn ? f.blend * 0.01 : 0);
 const echoMix = (f: ResolvedInsert) => (f.enabled && f.echoOn ? f.echo * 0.01 : 0);
+const resonantMix = (f: ResolvedInsert) => (f.enabled && f.resonatorOn ? f.resonance * 0.01 : 0);
 const roomMix = (f: ResolvedInsert) => (f.enabled && f.reverbOn ? f.room * 0.01 : 0);
 const delayTime = (f: ResolvedInsert, rate: number) => Math.max(1, (f.delayMs * rate) / 1000);
 export function hasInsert(f: Insert, curves?: Strip['curves']) {
@@ -495,6 +497,8 @@ export class Rack {
   private right: Filter[] = [];
   private echo?: Echo;
   private room?: Room;
+  private resonator?: Resonator;
+  private resonantMix = new Ramp();
   private fx: ResolvedInsert;
   private active = false;
   private reduction = 0;
@@ -542,6 +546,9 @@ export class Rack {
     this.blend.set(this.blend.target, 0);
     this.echoMix.set(this.echoMix.target, 0);
     this.roomMix.set(this.roomMix.target, 0);
+    this.resonantMix.set(this.resonantMix.target, 0);
+    if (!this.resonantMix.target && !this.motion?.resonator) this.resonator = undefined;
+    this.resonator?.reset();
     if (!this.echoMix.target && !this.motion?.echo) this.echo = undefined;
     if (!this.roomMix.target && !this.motion?.reverb) this.room = undefined;
     this.echo?.reset();
@@ -616,13 +623,19 @@ export class Rack {
     if (reset) {
       this.reduction = 0;
       this.movingEQ?.reset();
-      this.echo = this.room = undefined;
+      this.echo = this.room = this.resonator = undefined;
     }
     this.dynamics(f);
     this.makeup.set(dbToGain(f.makeup), duration);
     this.blend.set(compMix(f), duration);
     this.echoMix.set(echoMix(f), duration);
     this.roomMix.set(roomMix(f), duration);
+    this.resonantMix.set(resonantMix(f), duration);
+    if (this.resonantMix.target || this.motion?.wetResonator || (this.motion?.resonator && f.resonance)) {
+      const opening = !this.resonator;
+      this.resonator ??= new Resonator(this.rate);
+      if (opening || !this.motion?.resonator || !this.handoff) this.resonator.configure(f, opening ? 0 : duration);
+    }
     if (this.echoMix.target || this.motion?.wetDelay || (this.motion?.echo && f.echo)) {
       const delay = delayTime(f, this.rate);
       if (!this.echo) this.echo = new Echo(this.rate, delay);
@@ -641,6 +654,8 @@ export class Rack {
     if (
       this.echo?.ringing ||
       this.room?.ringing ||
+      this.resonator?.ringing ||
+      this.resonantMix.moving ||
       this.movingEQ?.ringing ||
       this.morph ||
       this.makeup.moving ||
@@ -742,6 +757,13 @@ export class Rack {
             if (!this.echoMix.target && !this.echoMix.value && !this.motion?.echo) this.echo = undefined;
           }
           break;
+        case 'resonator':
+          if (this.resonator) {
+            this.resonator.apply(l, r, start, end, this.resonantMix);
+            if (!this.resonantMix.target && !this.resonantMix.value && !this.motion?.resonator)
+              this.resonator = undefined;
+          }
+          break;
         case 'reverb':
           if (this.room) {
             this.room.apply(l, r, start, end, this.roomMix, this.fx, gap);
@@ -800,6 +822,14 @@ export class Rack {
         n,
         live ? this.transition : 0,
       );
+    }
+    if (m.resonator && this.resonator) {
+      const fade = m.fade.resonator - frame;
+      this.resonantMix.automate(resonantMix(f), resonantMix(to), n, fade);
+      // At a seek the initial frequency must be exact. On a live edit,
+      // always depart from the actual pole reached in the previous block.
+      if (fade <= 0 && !remainder) this.resonator.configure(f, 0);
+      this.resonator.configure(to, fade > 0 ? fade : n);
     }
     if (m.reverb && this.room) {
       this.roomMix.automate(roomMix(f), roomMix(to), n, m.fade.reverb - frame);

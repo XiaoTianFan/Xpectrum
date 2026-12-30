@@ -58,6 +58,56 @@ export const settings: Record<Exclude<InsertId, 'eq'>, { name: string; patch: Pa
     { name: 'Tape', patch: { echo: 20, delayMs: 270, feedback: 44, pingPong: 10, echoTone: 3200 } },
     { name: 'Ping-pong', patch: { echo: 30, delayMs: 375, feedback: 60, pingPong: 100, echoTone: 8000 } },
   ],
+  resonator: [
+    {
+      name: 'Crystal',
+      patch: {
+        resonance: 26,
+        tuneHz: 587.3,
+        dispersion: 100,
+        ringTime: 3.1,
+        absorption: 23,
+        splitCents: 5,
+        excitation: -3,
+      },
+    },
+    {
+      name: 'Hollow wood',
+      patch: {
+        resonance: 43,
+        tuneHz: 146.8,
+        dispersion: 72,
+        ringTime: 0.3,
+        absorption: 70,
+        splitCents: 0,
+        excitation: 0,
+      },
+    },
+    {
+      name: 'Wire choir',
+      patch: {
+        resonance: 33,
+        tuneHz: 220,
+        dispersion: 0,
+        ringTime: 4.8,
+        absorption: 31,
+        splitCents: 11,
+        excitation: -4,
+      },
+    },
+    {
+      name: 'Porcelain',
+      patch: {
+        resonance: 62,
+        tuneHz: 830.6,
+        dispersion: 52,
+        ringTime: 0.71,
+        absorption: 41,
+        splitCents: 21,
+        excitation: 1,
+      },
+    },
+  ],
   reverb: [
     { name: 'Room', patch: { room: 16, decay: 0.6, predelay: 5, damping: 4500, roomWidth: 95 } },
     { name: 'Chamber', patch: { room: 21, decay: 1.5, predelay: 18, damping: 7300, roomWidth: 105 } },
@@ -71,6 +121,11 @@ export function graphLanes(id: InsertId, band: BandKey) {
     return { 'data-lane-key': 'fx.threshold', 'data-other-keys': 'fx.ratio fx.knee fx.makeup fx.blend' };
   if (id === 'echo')
     return { 'data-lane-key': 'fx.echo', 'data-other-keys': 'fx.delayMs fx.feedback fx.pingPong fx.echoTone' };
+  if (id === 'resonator')
+    return {
+      'data-lane-key': 'fx.tuneHz',
+      'data-other-keys': 'fx.dispersion fx.ringTime fx.absorption fx.splitCents fx.excitation fx.resonance',
+    };
   if (id === 'reverb')
     return { 'data-lane-key': 'fx.room', 'data-other-keys': 'fx.decay fx.predelay fx.damping fx.roomWidth' };
   const key = 'fx.' + band;

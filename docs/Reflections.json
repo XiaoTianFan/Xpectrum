@@ -4,14 +4,14 @@
     "args": {
       "kind": "spectrogram",
       "track": "bd762961-2d4a-41e0-ac37-00000000010e",
-      "range": { "start": 168.51, "end": 183.51 },
+      "range": { "start": 356.51, "end": 371.51 },
       "low": 90, "high": 3650, "width": 1200, "height": 540, "floorDb": -70
     },
     "save": "Meniscus-score.png"
   },
   {
     "tool": "console_render",
-    "args": { "kind": "audio", "range": { "start": 22, "end": 30 } },
+    "args": { "kind": "audio", "range": { "start": 48, "end": 60 } },
     "save": "Reflections.wav"
   },
   {
@@ -20,13 +20,14 @@
       "mode": "preview",
       "operations": [
         { "op": "channel", "track": "bd762961-2d4a-41e0-ac37-000000000115", "mute": true },
-        { "op": "channel", "track": "bd762961-2d4a-41e0-ac37-000000000116", "mute": true }
+        { "op": "channel", "track": "bd762961-2d4a-41e0-ac37-000000000116", "mute": true },
+        { "op": "channel", "track": "bd762961-2d4a-41e0-ac37-00000000011f", "mute": true }
       ]
     }
   },
   {
     "tool": "console_render",
-    "args": { "kind": "audio", "range": { "start": 22, "end": 30 }, "previewId": "$preview" },
+    "args": { "kind": "audio", "range": { "start": 48, "end": 60 }, "previewId": "$preview" },
     "save": "Reflections-no-returns.wav"
   }
 ]

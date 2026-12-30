@@ -19,7 +19,7 @@ export const fftSize = 2048;
 const ringMask = fftSize - 1;
 type Samples = Float64Array;
 
-// Only the EQ needs raw audio. Reuse two stereo rings. The normal clock
+// The EQ and resonator overlay both spectra. Reuse two stereo rings. The normal clock
 // structured-clones their last window, never the complete recording.
 export class RackProbe {
   private input?: Float32Array;
@@ -35,7 +35,7 @@ export class RackProbe {
     readonly target: RackTarget,
     private rate: number,
   ) {
-    if (target.insert === 'eq') {
+    if (target.insert === 'eq' || target.insert === 'resonator') {
       this.input = new Float32Array(fftSize * 2);
       this.output = new Float32Array(fftSize * 2);
     }

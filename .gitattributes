@@ -1,0 +1,2 @@
+# Keep demo scores byte-for-byte intact across platforms.
+public/demo/*.pdf binary

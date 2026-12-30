@@ -500,3 +500,23 @@ test('silent lanes sleep only after the filters, compressor and longest delay ha
   assert.ok(slept > rate / 128);
   assert.ok(delta < 1e-25, 'peak difference ' + delta);
 });
+test('muted send plateaus sleep without swallowing a one-sample accent or truncating its ringing tail', () => {
+  const { a, aux, graph, bank } = fixture();
+  a.sends = [{ to: aux.id, pre: false, gain: 0 }];
+  const frames = [0, 1015, 1016, 1017, 11000];
+  a.mix.curves['send.' + aux.id + '.gain'] = frames.map((v) => ({ time: v / rate, value: v === 1016 ? 0 : -90 }));
+  Object.assign(aux.mix.fx, { resonance: 100, ringTime: 0.1 });
+  const m = new Mixer(graph(), bank, 128);
+  const bus = m.channels.find((c) => c.id === aux.id);
+  for (let i = 0; i < 7; i++) {
+    m.process(i * 128, 128);
+    assert.equal(bus.dirty, 0);
+  }
+  m.process(896, 128);
+  assert.ok(bus.left.slice(0, 121).every((v) => v === 0));
+  assert.ok(bus.left.slice(121).some((v) => Math.abs(v) > 0.00001));
+  m.process(1024, 128);
+  assert.ok(bus.left.some((v) => Math.abs(v) > 0.00001));
+  for (let i = 9; i < 152; i++) m.process(i * 128, 128);
+  assert.equal(bus.dirty, 0);
+});

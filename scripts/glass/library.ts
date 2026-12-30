@@ -48,6 +48,14 @@ const names = {
   reed: 'Image • Wavetable and ice',
   light: 'Film • Crossing lights',
   poem: 'Text • Weather and water',
+  fog: 'Breath • Four sides of a pane',
+  rush: 'Breath • In pursuit',
+  pour: 'Water • Filling the neck',
+  pane: 'Rain • Skylight',
+  shards: 'Glass • Three fractures',
+  knocks: 'Percussion • Table for two',
+  rim: 'Glass • Singing rim',
+  clarinet: 'Clarinet • Chalumeau D',
 };
 export type Sound = keyof typeof names;
 export function recording(key: Sound, id: string): SampleSource {

@@ -7,6 +7,7 @@ import peakModule from './lib/dsp/waveform.wasm?url';
 import { preparePeaks } from './lib/analysis/waveform';
 import { warmConsole } from './lib/console/transport';
 import { openDemo } from './lib/console/actions';
+import { demoEntrance } from './lib/console/demoScore';
 import { warmUpDsp } from './lib/audioEngine';
 import './index.css';
 import './agent/boot';
@@ -27,7 +28,10 @@ void fetch(peakModule).then((r) => r.arrayBuffer()).then(preparePeaks).catch(() 
 
 // A direct link opens the score on a fresh Studio visit. Changing the
 // fragment on a working tab never loads media or interrupts playback.
-if (location.hash === '#demo' && location.pathname === '/studio/') void openDemo();
+if (location.pathname === '/studio/') {
+  const entry = demoEntrance(location.hash);
+  if (entry) void openDemo(entry);
+}
 
 // M4A and phone videos share the demuxer. Keep these larger modules
 // off the critical rendering path. Models and encoders stay on demand.

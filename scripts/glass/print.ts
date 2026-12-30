@@ -1,19 +1,21 @@
 import { writeFileSync, readFileSync, mkdirSync, openSync, closeSync, writeSync } from 'node:fs';
-import { execFileSync } from 'node:child_process';
+import { pcmBlock, pcmHeader } from '../../src/lib/export/pcm.ts';
 import { buildPlan } from '../../src/lib/console/graph.ts';
-import { Mixer, type Bank } from '../../src/lib/console/render.ts';
+import { Mixer, warmInserts, type Bank } from '../../src/lib/console/render.ts';
 import { SLAB, makeFilter } from '../../src/lib/console/source.ts';
 import { warpWindow } from '../../src/lib/console/model.ts';
-import { archive } from '../../src/lib/console/project.ts';
+import { archive, warp } from '../../src/lib/console/project.ts';
 import { validLane } from '../../src/lib/console/automation.ts';
 import { instrumentSchema } from '../../src/lib/console/instrumentSchema.ts';
 import { midiDevicesSchema } from '../../src/lib/console/midiDevicesSchema.ts';
 import { time } from './time.ts';
+import { listeningCopy } from './preview.ts';
 import { p, lib, title } from './score.ts';
 import { decode } from './library.ts';
 import { groupAndConform } from './ensemble.ts';
-import './movements.ts';
-groupAndConform();
+import { additions } from './objects.ts';
+import './variations.ts';
+groupAndConform(additions);
 const rate = +(process.env.HZ ?? 48000);
 const dir = (process.env.OUT ?? './glass-print') + '/',
   label = process.env.TAKE ?? 'glass';
@@ -29,6 +31,9 @@ for (const t of p.tracks) {
     if (!validLane(k, ps, t)) throw Error(t.name + ' ' + k + ' invalid ' + JSON.stringify(ps).slice(0, 520));
 }
 p.clips.sort((a, b) => a.start - b.start);
+for (const c of p.clips)
+  if (c.warp && !warp.safeParse(c.warp).success)
+    throw Error('Stretch out of range at ' + c.start + ' on ' + lib.get(c.source)?.name);
 const a = await archive(p, lib, title, new AbortController().signal, () => {});
 const bytes = Buffer.from(await a.arrayBuffer());
 writeFileSync(dir + label + '.xpectrum', bytes);
@@ -75,23 +80,28 @@ console.log(
   'bytes',
 );
 if (process.env.CHECK) process.exit(0);
-const block = +(process.env.BLOCK ?? 1024);
+const block = +(process.env.BLOCK ?? 2048);
 const mix = new Mixer(plan, bank, block);
 const end = Math.min(plan.frames, Math.round(rate * +(process.env.END || 10000))),
   start = Math.round(rate * +(process.env.START || 0));
-const fd = openSync(dir + label + '.f32', 'w');
-const data = new Float32Array(block * 2);
+// Match Studio's offline mixdown, including the insert tails on a partial
+// audition. Run the same quantizer and channel-independent TPDF as Export.
+// Keep the float stream only when comparing two renders at sample precision.
+if (!(start >= 0 && start < end) || !Number.isInteger(block) || block <= 0) throw Error('Invalid render range');
+warmInserts(mix, start, () => {});
+const fd = openSync(dir + label + '.wav', 'w');
+const raw = process.env.FLOAT ? openSync(dir + label + '.f32', 'w') : null;
+const stats = { saturated: 0 };
+writeSync(fd, Buffer.from(pcmHeader(end - start, 2, rate, 24, false).header));
 const stat = log.map(() => [0, 0, 0]);
 const clock = performance.now();
 for (let i = start; i < end; i += block) {
   const frames = Math.min(end - i, block);
   mix.process(i, frames);
   const { left, right } = mix.master;
-  for (let j = 0; j < frames; j++) {
-    data[j * 2] = left[j];
-    data[j * 2 + 1] = right[j];
-  }
-  writeSync(fd, data, 0, frames * 8);
+  const planes = [left.subarray(0, frames), right.subarray(0, frames)];
+  writeSync(fd, Buffer.from(pcmBlock(planes, 24, false, 'triangular', i, 0, stats)));
+  if (raw !== null) writeSync(raw, Buffer.from(pcmBlock(planes, 32, false)));
   const finish = i + frames === end || Math.floor((i + frames) / rate) !== Math.floor(i / rate);
   mix.channels.forEach(({ left, right }, k) => {
     const s = stat[k];
@@ -112,23 +122,10 @@ for (let i = start; i < end; i += block) {
   });
 }
 closeSync(fd);
+if (raw !== null) closeSync(raw);
+if (stats.saturated) throw Error('Clipped samples in mixdown: ' + stats.saturated);
 writeFileSync(dir + label + '.json', JSON.stringify(log));
 console.log('Render', ((performance.now() - clock) / 1000).toFixed(3));
 if (!process.env.QUIET)
   console.log(log.map((t) => t.name + ' ' + Math.round(20 * Math.log10(t.peak)) + 'dB').join(' / '));
-execFileSync('ffmpeg', [
-  '-v',
-  'error',
-  '-y',
-  '-f',
-  'f32le',
-  '-ar',
-  String(rate),
-  '-ac',
-  '2',
-  '-i',
-  dir + label + '.f32',
-  '-c:a',
-  'pcm_f32le',
-  dir + label + '.wav',
-]);
+if (start === 0 && end === plan.frames) listeningCopy(dir + label, title, score.markers, end / rate);

@@ -34,7 +34,7 @@ export function OpenDemo() {
   const idle = useAppStore((s) => !s.recordings.length && !s.isProcessing);
   if (!empty || !ready || !idle) return null;
   return (
-    <button type="button" title={demo.title + ' · ' + details} onClick={openDemo}>
+    <button type="button" title={demo.title + ' · ' + details} onClick={() => void openDemo()}>
       <Disc3 />
       Open demo
       <small className="demo-size" aria-hidden="true">

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { rackOrder } from '../../lib/console/rackSchema';
 import { midiDevicesSchema } from '../../lib/console/midiDevicesSchema';
 import { meterOptions } from '../meterOptions';
 import { alignmentSettings, num, int, obj, label, track as source, depth } from '../parameters';
@@ -34,7 +35,6 @@ const choice = z.enum(['audio', 'instrument', 'bus', 'aux']);
 const key = label.describe(
   'Control from console_parameters. Send destinations also accept send.@alias.gain or send.#2.pre.',
 );
-const insert = z.enum(['eq', 'compressor', 'echo', 'reverb']);
 const sequence = midiDevicesSchema.shape.sequence.unwrap();
 const melody = midiDevicesSchema.shape.melody.unwrap();
 const chords = midiDevicesSchema.shape.chords.unwrap();
@@ -141,7 +141,7 @@ const channel = obj({
   invert: flag.optional(),
   armed: flag.optional(),
   output: ref.optional(),
-  insertOrder: z.array(insert).length(4).optional(),
+  insertOrder: rackOrder.optional(),
   live: flag.optional(),
   sends: z
     .array(obj({ to: ref, gain: gain.default(-12), pre: flag.default(false) }))
@@ -503,6 +503,7 @@ export const consoleCatalog = {
           'compressor',
           'echo',
           'reverb',
+          'resonator',
           'close',
         ])
         .optional()

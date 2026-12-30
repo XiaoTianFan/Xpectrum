@@ -256,6 +256,20 @@ function AudioDevice(props: InsertProps) {
             {knob('echo', 'Mix')}
           </>
         );
+      case 'resonator':
+        return more ? (
+          <>
+            {knob('dispersion')}
+            {knob('absorption')}
+            {knob('splitCents', 'Split')}
+          </>
+        ) : (
+          <>
+            {knob('tuneHz')}
+            {knob('ringTime')}
+            {knob('resonance', 'Mix')}
+          </>
+        );
       case 'reverb':
         return more ? (
           <>

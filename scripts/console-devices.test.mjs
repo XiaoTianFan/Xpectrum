@@ -73,7 +73,7 @@ async function setup(t, touch) {
 
 async function moveCards(ctx, touch) {
   const { lane, page, order, press, drag } = ctx;
-  const original = ['eq', 'compressor', 'echo', 'reverb'];
+  const original = ['eq', 'compressor', 'echo', 'reverb', 'resonator'];
   assert.deepEqual(await order(), original);
   assert.ok(await lane.evaluate((el) => el.scrollWidth > el.clientWidth));
   const plot = lane.locator('.device-plot').first();
@@ -92,23 +92,23 @@ async function moveCards(ctx, touch) {
   assert.equal(await lane.evaluate((el) => el.scrollLeft), 0);
   const grip = lane.locator('[data-device="compressor"] .device-grip');
   await grip.press('ArrowLeft');
-  assert.deepEqual(await order(), ['compressor', 'eq', 'echo', 'reverb']);
+  assert.deepEqual(await order(), ['compressor', 'eq', 'echo', 'reverb', 'resonator']);
   await grip.press('ArrowRight');
   assert.deepEqual(await order(), original);
   // Begin with the entire compressor in view even on a narrow phone.
   await lane.evaluate((el) => (el.scrollLeft = el.querySelector('[data-device="compressor"]').offsetLeft - 8));
   await drag(grip, -141, 0);
-  assert.deepEqual(await order(), ['compressor', 'eq', 'echo', 'reverb']);
+  assert.deepEqual(await order(), ['compressor', 'eq', 'echo', 'reverb', 'resonator']);
   await page.locator('.desk-toolbar [aria-label^="Undo"]').click();
   assert.deepEqual(await order(), original);
   await lane.press('Home');
-  await press('Move Equalizer · Position 1 of 4', lane);
+  await press('Move Equalizer · Position 1 of 5', lane);
   await press('Move later');
   await page.waitForFunction(() => {
     const card = document.querySelector('.device-lane [data-device="eq"]');
     return card.contains(document.activeElement) && card.getBoundingClientRect().right <= innerWidth;
   });
-  assert.deepEqual(await order(), ['compressor', 'eq', 'echo', 'reverb']);
+  assert.deepEqual(await order(), ['compressor', 'eq', 'echo', 'reverb', 'resonator']);
 }
 
 async function audition(ctx, touch) {
@@ -184,7 +184,7 @@ async function route(ctx) {
   await press('Pre-fader send 1 · Voice', lane);
   await lane.getByRole('slider', { name: /Send to Aux/ }).press('ArrowRight');
   await channel.selectOption({ label: 'Aux 1' });
-  assert.deepEqual(await order(), ['eq', 'compressor', 'echo', 'reverb']);
+  assert.deepEqual(await order(), ['eq', 'compressor', 'echo', 'reverb', 'resonator']);
   await edit('Reverb mix', 75);
   await channel.selectOption({ label: 'Master' });
   assert.equal(await value('Reverb mix'), 0);
@@ -197,7 +197,7 @@ async function route(ctx) {
     await press('Add 1 track', dialog);
     await press('Inserts');
     await channel.selectOption({ label: 'Test ' + kind });
-    assert.equal((await order()).length, 4);
+    assert.equal((await order()).length, 5);
     await edit('Compressor ratio', 4);
   }
   assert.deepEqual(
@@ -218,7 +218,7 @@ async function route(ctx) {
   }
   assert.deepEqual(
     await lane.locator(':scope > [data-device]').evaluateAll((cards) => cards.map((c) => c.dataset.device)),
-    ['midi', 'sequence', 'melody', 'chords', 'synth', 'eq', 'compressor', 'echo', 'reverb', 'output'],
+    ['midi', 'sequence', 'melody', 'chords', 'synth', 'eq', 'compressor', 'echo', 'reverb', 'resonator', 'output'],
   );
   await press('Expand inserts');
   assert.ok(
@@ -236,7 +236,13 @@ async function route(ctx) {
   await lane.getByLabel('Output · Voice').selectOption({ label: 'Test Bus' });
   await press('Mixer');
   const strip = page.locator('[aria-label="Voice channel"]');
-  assert.deepEqual(await strip.locator('.slot-open').allTextContents(), ['Compressor', 'Equalizer', 'Delay', 'Reverb']);
+  assert.deepEqual(await strip.locator('.slot-open').allTextContents(), [
+    'Compressor',
+    'Equalizer',
+    'Delay',
+    'Reverb',
+    'Resonator',
+  ]);
   await press('Open another');
   await press('Save session');
   const pending = page.waitForEvent('download');
@@ -244,7 +250,7 @@ async function route(ctx) {
   const bytes = await readFile(await (await pending).path());
   const tracks = JSON.parse(bytes.subarray(12, 12 + bytes.readUInt32LE(8))).project.tracks;
   const voice = tracks.find((t) => t.name === 'Voice');
-  assert.deepEqual(voice.mix.fx.order, ['compressor', 'eq', 'echo', 'reverb']);
+  assert.deepEqual(voice.mix.fx.order, ['compressor', 'eq', 'echo', 'reverb', 'resonator']);
   assert.equal(voice.mix.fx.mid, 8);
   assert.equal(voice.mix.fx.threshold, -21);
   assert.ok(voice.mix.curves['fx.threshold'].length);

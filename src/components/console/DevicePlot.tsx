@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { clamp, dB } from '../../lib/console/model';
 import { bandFor, bandKeys, eqFor, type BandKey, type InsertId, type ResolvedInsert } from '../../lib/console/rack';
+import { modeAmplitude, modeHz, modeCount } from '../../lib/console/resonator';
 import { transfer } from '../../lib/console/rackDisplay';
 import { coefficients, eqMaxHz, magnitude } from '../../lib/processors/eq';
 
@@ -111,6 +112,26 @@ function delayPlot(f: ResolvedInsert) {
     ),
   };
 }
+function resonatorPlot(f: ResolvedInsert, rate: number) {
+  const top = Math.min(20000, eqMaxHz(rate));
+  const peaks = [];
+  for (let m = 0; m < modeCount; m++) {
+    const hz = modeHz(f, m);
+    const amp = modeAmplitude(f, m, hz, rate);
+    if (amp === 0) continue;
+    const u = round((W * Math.log(hz / 20)) / Math.log(top / 20));
+    const v = 76 - round(68 * amp);
+    peaks.push(
+      <g key={m}>
+        <path className="plot-area" d={`M${u - 7} 80Q${u - 2} 78 ${u} ${v}Q${u + 2} 78 ${u + 7} 80Z`} />
+        <path className="plot-tap" d={`M${u} 80V${v}`} />
+        <circle cx={u} cy={v} r={m ? 2.4 : 4} fill="currentColor" />
+      </g>,
+    );
+  }
+  return { first: f.tuneHz.toFixed(1) + ' Hz', last: f.ringTime.toFixed(2) + ' s', graph: peaks };
+}
+
 function roomPlot(f: ResolvedInsert) {
   const span = [250, 500, 1000, 2000, 4000, 8000, 10000].find((ms) => ms >= f.predelay + f.decay * 1000) ?? 10000;
   const x = round((W * f.predelay) / span);
@@ -159,6 +180,8 @@ export function DevicePlot({
         return compressorPlot(fx);
       case 'echo':
         return delayPlot(fx);
+      case 'resonator':
+        return resonatorPlot(fx, rate);
       case 'reverb':
         return roomPlot(fx);
     }

@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowRight,
   AudioWaveform,
+  AudioLines,
   ChartSpline,
   Pause,
   Play,
@@ -37,8 +38,14 @@ import { automate, inspect } from './desk';
 import { useInsertValues } from './mixerClock';
 import { InsertDisplay } from './InsertDisplay';
 
-const icons = { eq: ChartSpline, compressor: SlidersHorizontal, reverb: Waves, echo: AudioWaveform };
-const labels = { eq: 'EQ', compressor: 'Comp', reverb: 'Reverb', echo: 'Delay' };
+const icons = {
+  eq: ChartSpline,
+  compressor: SlidersHorizontal,
+  reverb: Waves,
+  echo: AudioWaveform,
+  resonator: AudioLines,
+};
+const labels = { eq: 'EQ', compressor: 'Comp', reverb: 'Reverb', echo: 'Delay', resonator: 'Ring' };
 const abbreviations = {
   highpass: 'LC',
   bass: 'Bass',
@@ -287,7 +294,16 @@ export function InsertDialog({ track, strip, id, close }: Props) {
           Reset
         </button>
       </div>
-      <InsertDisplay key={id} id={id} track={track.id} fx={fx} selected={selected} select={select} update={update} />
+      <InsertDisplay
+        key={id}
+        id={id}
+        track={track.id}
+        fx={fx}
+        selected={selected}
+        select={select}
+        update={update}
+        tuningLocked={id === 'resonator' && automated('tuneHz')}
+      />
       {id === 'eq' ? (
         drawEQ()
       ) : (
@@ -302,6 +318,12 @@ export function InsertDialog({ track, strip, id, close }: Props) {
           <div className="plugin-fields">
             {(Object.keys(insertGroups[id]) as FxKey[]).map((k) => !fxRange(k).toggle && field(k))}
           </div>
+          {id === 'resonator' && (
+            <p className="studio-note">
+              {automated('tuneHz') ? 'Pitch follows the timeline.' : 'Drag the blue handle to tune.'} Glass moves the
+              upper tones from a harmonic series to the resonances of a struck rim. Damping shortens their ring.
+            </p>
+          )}
           {id === 'echo' && <DelayBeats automated={automated('delayMs')} set={(delayMs) => update({ delayMs })} />}
         </>
       )}

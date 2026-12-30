@@ -41,9 +41,11 @@ export class InsertAutomation {
   compressor = false;
   echo = false;
   reverb = false;
+  resonator = false;
+  wetResonator = false;
   wetDelay = false;
   wetRoom = false;
-  readonly fade = { eq: 0, compressor: 0, echo: 0, reverb: 0 };
+  readonly fade = { eq: 0, compressor: 0, echo: 0, reverb: 0, resonator: 0 };
   private ramp: number;
   through = -Infinity;
   start = -Infinity;
@@ -74,6 +76,7 @@ export class InsertAutomation {
       if (group === 'all') for (const id of insertIds) this[id] = true;
       else this[group] = true;
       if (key === 'echo') this.wetDelay = true;
+      if (key === 'resonance') this.wetResonator = true;
       if (key === 'room') this.wetRoom = true;
     }
   }
@@ -99,7 +102,7 @@ export class InsertAutomation {
     // Look up each lane just once. Keep an index on sequential playback
     // and binary search on jumps. Last point wins at a rounded collision.
     let end = Infinity;
-    if (!continuous) this.fade.eq = this.fade.compressor = this.fade.echo = this.fade.reverb = 0;
+    if (!continuous) this.fade.eq = this.fade.compressor = this.fade.echo = this.fade.reverb = this.fade.resonator = 0;
     for (let j = 0; j < this.lanes.length; j++) {
       const lane = this.lanes[j],
         points = lane.points,
@@ -121,7 +124,8 @@ export class InsertAutomation {
         lane.points[Math.max(0, previous)].value !== lane.points[Math.max(0, k)].value
       ) {
         const until = frame + this.ramp;
-        if (lane.group === 'all') this.fade.eq = this.fade.compressor = this.fade.echo = this.fade.reverb = until;
+        if (lane.group === 'all')
+          this.fade.eq = this.fade.compressor = this.fade.echo = this.fade.reverb = this.fade.resonator = until;
         else this.fade[lane.group] = until;
       }
       if (k + 1 === points.length) continue;

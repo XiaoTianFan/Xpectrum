@@ -1,6 +1,6 @@
 # Console mixer
 
-Each channel has a single ordered chain with an equalizer, compressor, delay and reverb. The same chain is used during Console playback, channel monitoring, rendering to Editor and mixdown. **Save session** retains the settings, order and automation with the project.
+Each channel has a single ordered chain with an equalizer, compressor, delay, reverb and resonator. The same chain is used during Console playback, channel monitoring, rendering to Editor and mixdown. **Save session** retains the settings, order and automation with the project.
 
 ## Work in the horizontal Inserts panel
 
@@ -9,7 +9,7 @@ Choose **Inserts** beside **Mixer** and **Piano roll**. Select an audio track, i
 - On an instrument, enable **Recorded notes** to hear the piano roll. Add a step sequence, a [Sparks part or a chord progression](CONSOLE-MIDI.md) from **MIDI input**. Click the synthesizer or [sampler](SAMPLER.md) title to edit its sound. Keep **Keys** open to play while changing effects.
 - Drag a knob up or down. Hold Shift for finer changes, double-click or double-tap for its default, or select the value below it to enter a number. From the keyboard, arrows adjust one step, Page Up and Page Down adjust ten steps, and Enter edits the number. Home and End reach the limits.
 - Click the small curve beside a knob to automate it. A blue curve button identifies an active lane. Gain and pan remain adjustable as trims, with a green tick showing the effective value. Other automated knobs follow the timeline.
-- Choose an EQ band or an effect preset from the card header. The EQ graph shows the configured response, the compressor graph shows steady output, and the delay and reverb graphs estimate repeats and decay. Click the title or graph for all controls and the live scope. Enlarge the panel vertically to expose another row of controls.
+- Choose an EQ band or an effect preset from the card header. The EQ graph shows the configured response, the compressor graph shows steady output, and the delay and reverb graphs estimate repeats and decay. The resonator card shows four tuned peaks. Click the title or graph for all controls and the live scope. Enlarge the panel vertically to expose another row of controls.
 - Drag the dotted handle to change the order of the four audio effects. The other cards move to show the landing position. Escape cancels a drag. With the handle focused, Left and Right move one position and Home and End move to the first or last position. Click the handle for move commands, bypass automation and reset.
 - Use the power icon to bypass one effect. **FX** on **Output** switches the audio effects chain while preserving individual bypass settings. **Add send** on Output creates the first send. Add further sends on the **Sends** card. The destination menu on Output routes the direct signal. Click the Output title for channel settings.
 - Swipe the graph or use a trackpad to scroll along the chain. A vertical mouse wheel scrolls horizontally if the row fits vertically. For a short panel, use Shift-wheel for horizontal travel. With the panel itself focused, use Left and Right to browse cards or Home and End to reach either end.
@@ -26,6 +26,8 @@ Choose **Inserts** beside **Mixer** and **Piano roll**. Select an audio track, i
 
 For a shared effect, create an aux with the send menu and set the aux reverb or delay mix to 100%. Adjust the send from each track to control how much reaches the effect. Pre-fader sends follow inserts and mute. Post-fader sends also follow level and pan.
 
+The fifth insert, **Resonator**, is dry by default. Start with **Crystal** on a rim shot. For a shared instrument, add an aux, put Resonator on it and set Resonator mix to 100%. Send a short sound to that aux. Draw a Pitch lane and listen to the sound change pitch *after* the strike. To move the same sound closer to a string, turn Glass toward zero. In Read mode an active pitch curve owns the tuning. Edit the lane, disable that curve or use Touch to record a ride.
+
 ## Read the insert windows
 
 The input and output readings come from the selected slot in the chain. If the compressor follows the EQ, the compressor input already includes the EQ. Amber shows input, green shows output and blue shows the configured response. During bypass the pre and post signals converge while the response remains available for editing.
@@ -36,6 +38,7 @@ The input and output readings come from the selected slot in the chain. If the c
 | Compressor | The blue curve shows the steady output for each input level. Drag the threshold or enter an exact value. The moving point uses measured peaks. Attack and release can move it away from the static curve. GR is the linked detector's gain reduction before makeup and parallel mix. |
 | Delay | The left graph estimates the first five repeats from delay time, mix and feedback. High cut and ping-pong affect the actual sound. Beat buttons copy a duration at the displayed tempo. The dotted eighth is marked with a dot. |
 | Reverb | The solid line estimates the low-frequency decay after pre-delay and the first reflection. The dashed line estimates the faster decay near 6 kHz. Adjust length, damping, width and wet level, or start with Room, Chamber or Hall. |
+| Resonator | The four blue marks show the lowest mode and three upper modes. Drag the graph to tune the lowest between 36 Hz and 2,400 Hz. Glass moves the upper three from harmonic multiples toward the proportions measured on a wineglass. Ring sets the time for the lowest mode to fall 60 dB. Damping shortens the upper modes. Stereo split detunes the higher modes in opposite directions by up to 30 cents between ears. Excite changes the drive on the wet path. |
 
 The delay and reverb windows both show the last three seconds of measured input and output peaks during active processing. Their left-hand diagrams describe the settings and are approximate. They do not measure an impulse response from the recording.
 
@@ -95,7 +98,7 @@ Gain and pan automation offset the channel controls. The menu shows the trim and
 - Live edits smooth changes to trims, mute, polarity, sends, compressor makeup, wet levels and reverb width. Edits to future points leave the current ramp intact. An EQ edit preserves running filter state. Switching between fixed and automated EQ transfers the stored energy of matching sections and crossfades the two banks for 8 ms. Even a narrow resonant bass band can keep ringing while you arm its curve. Both delay and reverb pre-delay crossfade a live jump between taps while the incoming tap follows its curve. Seeking and offline mixdown evaluate the saved automation directly.
 - Integer delay taps read a single sample. Fractional echo and room pre-delay use a shared 32-tap windowed sinc with phase interpolation. For sub-16-sample pre-delay the renderer shortens the filter to stay causal. No look-ahead or extra output buffering is needed.
 - The compressor has a stereo-linked peak detector, a quadratic knee and a smoothed log-gain envelope without look-ahead. The room uses four delays, orthogonal feedback and frequency-dependent loss. Session auto tails include pre-delay and use the upper envelope of automated delay and decay settings. The existing 30-second cap on delay tails still applies.
-- Only the visible [insert scope](../src/lib/console/rackMeter.ts) collects slot-level measurements. Only EQ requests raw audio windows. The display uses a 2,048-sample Hann window and mean channel power so opposite-polarity stereo signals remain visible. A packed complex FFT handles both channels together. Audio and analysis stay in the browser.
+- Only the visible [insert scope](../src/lib/console/rackMeter.ts) collects slot-level measurements. EQ and Resonator request raw audio windows. The display uses a 2,048-sample Hann window and mean channel power so opposite-polarity stereo signals remain visible. A packed complex FFT handles both channels together. Audio and analysis stay in the browser.
 - Run `npm run test:console` for DSP and routing tests. After a production build, run `node --test --test-concurrency=1 scripts/console-mixer.test.mjs scripts/console-devices.test.mjs` for the mouse and touch workflows in both panels. `npm run bench:console` measures the shared render kernel on the current machine. Driver latency requires a separate measurement.
 
 ### References

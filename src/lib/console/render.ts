@@ -26,6 +26,7 @@ type Feed = {
   edgeTap: number;
   tapBridge: number;
   gainBridge: number;
+  silent?: boolean;
 };
 // Bridge rapid *live* revisions only. During a multi-block ramp the next
 // block continues from the last audible level, including when interrupted.
@@ -75,8 +76,25 @@ export function warmInserts(mixer: Mixer, first: number, step: (n: number) => vo
 // even when a clip crosses an arbitrary quantum or two points coincide.
 // Resolve just the neighbouring knots. Converting the entire curve to a
 // second array on each live edit allocates on the audio thread.
-function automation(points: Point[], target: Float64Array, time: number, count: number, gain: boolean, rate: number) {
+function automation(
+  points: Point[],
+  target: Float64Array,
+  time: number,
+  count: number,
+  gain: boolean,
+  rate: number,
+  skipMuted = false,
+) {
   let hi = afterFrame(points, time, rate);
+  // A muted plateau on an automated send can last many minutes. Prove
+  // silence for the entire block before touching the return buffer.
+  // Never skip over a knot or a live bridge into/out of the plateau.
+  if (
+    skipMuted &&
+    points[Math.max(0, hi - 1)].value <= mutedDb &&
+    (hi === points.length || (points[hi].value <= mutedDb && samples(points[hi].time, rate) >= time + count))
+  )
+    return false;
   let i = 0;
   if (!hi) {
     i = Math.min(count, samples(points[0].time, rate) - time);
@@ -114,6 +132,7 @@ function automation(points: Point[], target: Float64Array, time: number, count: 
       }
     } else for (; i < stop; i++) target[i] = a.value + slope * (base + i);
   }
+  return true;
 }
 
 function changedFamily(before: Strip['curves'] | undefined, after: Strip['curves'], prefix: string) {
@@ -381,7 +400,7 @@ export class ChannelBuffer {
   private send(pre: boolean, n: number, ramp: number) {
     for (let j = 0; j < this.feeds.length; j++) {
       const f = this.feeds[j];
-      if ((!f.tap && f.pre !== pre) || (!f.current && !f.level && !f.curve)) continue;
+      if (f.silent || (!f.tap && f.pre !== pre) || (!f.current && !f.level && !f.curve)) continue;
       f.to.dirty = n;
       const l = f.to.left,
         r = f.to.right;
@@ -513,9 +532,14 @@ export class ChannelBuffer {
     for (let k = 0; k < this.feeds.length; k++) {
       const f = this.feeds[k];
       if (f.curve) {
-        automation(f.curve, f.values, time, n, true, this.rate);
-        f.gainBridge = bridgeSend(f.values, f.gainBridge, n, f.edgeGain);
-        f.edgeGain = f.values[n - 1];
+        f.silent = !automation(f.curve, f.values, time, n, true, this.rate, !ramp && !f.gainBridge);
+        if (f.silent) {
+          f.current = f.level;
+          f.edgeGain = 0;
+        } else {
+          f.gainBridge = bridgeSend(f.values, f.gainBridge, n, f.edgeGain);
+          f.edgeGain = f.values[n - 1];
+        }
       }
       if (f.preLane) f.tap = f.preLane.read(time, n);
       else if (f.tapBridge) f.tap.fill(Number(f.pre), 0, n);

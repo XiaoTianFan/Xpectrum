@@ -5,7 +5,7 @@ import { session, setSession } from '../../lib/console/session';
 import { recordingPhase, seek, transport } from '../../lib/console/transport';
 import { useAppStore } from '../../store';
 import { maxRowHeight } from '../../lib/console/trackLayout';
-import { adjust, desk, type Region } from './desk';
+import { adjust, desk, useDesk, type Region } from './desk';
 
 export type Viewport = {
   offset: number;
@@ -96,6 +96,7 @@ function scrollY({ node, ruler, part }: RowAnchor, height: number) {
 // until a real edit is made. Zoom and region selection are view state.
 export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: number, zoom: number) {
   const { scroller, scale, visible } = view;
+  const frameTime = useDesk((s) => s.frameTime);
   const now = useRef({ view, rowHeight, minimum });
   const anchor = useRef<ScrollAnchor>(null);
   const prev = useRef({ zoom, scale: 0, visible });
@@ -108,7 +109,10 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
     const offset = desk().offset;
     const focal = anchor.current;
     const prior = prev.current;
-    if (focal) {
+    if (frameTime != null) {
+      el.scrollLeft = frameTime * scale - visible * 0.09;
+      adjust({ frameTime: undefined });
+    } else if (focal) {
       el.scrollLeft = focal.time * scale - focal.x;
       el.scrollTop = scrollY(focal.row, rowHeight) - focal.y;
       anchor.current = null;
@@ -123,7 +127,7 @@ export function useTimelineGestures(view: Viewport, rowHeight: number, minimum: 
     }
     if (el.scrollLeft !== offset) adjust({ offset: el.scrollLeft });
     prev.current = { zoom, scale, visible };
-  }, [scroller, visible, rowHeight, zoom, scale]);
+  }, [scroller, visible, rowHeight, zoom, scale, frameTime]);
 
   useLayoutEffect(() => {
     const el = scroller.current;

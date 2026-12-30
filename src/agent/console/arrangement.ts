@@ -68,7 +68,7 @@ export function channel(c: Context, a: Op<'channel'>) {
   );
   if (supplied({ gain, pan, invert, insertOrder })) {
     const s = stripFor(t, c.library);
-    check(!insertOrder || new Set(insertOrder).size === 4, 'Include each insert exactly once.');
+    check(!insertOrder || new Set(insertOrder).size === insertOrder.length, 'Include each insert exactly once.');
     const strip = {
       ...s,
       gain: gain ?? s.gain,

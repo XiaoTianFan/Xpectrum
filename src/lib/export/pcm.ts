@@ -79,7 +79,9 @@ function mix(x:number) {
   return (x^(x>>>16))>>>0;
 }
 const uniform=(n:number,key:number)=>mix(mix(n)^key)/4294967296;
-export function pcmBlock(planes: Float32Array[], depth: number, aiff: boolean,
+// Accept the mixer's double-precision planes directly so offline exports
+// can round and dither once at the chosen output depth.
+export function pcmBlock(planes: readonly (Float32Array | Float64Array)[], depth: number, aiff: boolean,
   dither:Dither='off', first=0, seed=0, stats?:{saturated:number}) {
   const noise=depth!==32 && dither!=='off';
   const keys=noise?planes.map((_,c)=>mix(seed+c*2)):null;

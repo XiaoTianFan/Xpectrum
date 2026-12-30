@@ -18,6 +18,11 @@ type Task = {
 type Ready = { input: PcmAudio; edit: ClipWarp; audio: PcmAudio; bytes: number };
 const transient = new Set<Task>();
 const cache = new Set<Ready>();
+const cachedByInput = new WeakMap<PcmAudio, Map<ClipWarp, Ready>>();
+// An arrangement can contain hundreds of tiny time maps. Limit their
+// metadata independently of the PCM budget. The old ceiling of 48
+// entries evicted still-needed hits in a single pass through a score.
+const maxEntries = 512;
 const memory = (globalThis.navigator as Navigator & { deviceMemory?: number })?.deviceMemory ?? 4;
 const budget = Math.min(256, Math.max(48, 32 * memory)) * 1024 ** 2;
 let bytes = 0;
@@ -48,7 +53,9 @@ function recycle(worker: Worker) {
 }
 
 function release(r: Ready) {
-  if (cache.delete(r)) bytes -= r.bytes;
+  if (!cache.delete(r)) return;
+  cachedByInput.get(r.input)?.delete(r.edit);
+  bytes -= r.bytes;
 }
 export function releaseWarps(library: Library) {
   const inputs = new Set(Array.from(library.values(), (m) => m.buffer));
@@ -127,12 +134,11 @@ async function render(input: PcmAudio, edit: ClipWarp, signal: AbortSignal, step
 }
 
 export function cachedWarp(input: PcmAudio, edit: ClipWarp) {
-  for (const r of cache)
-    if (r.input === input && r.edit === edit) {
-      cache.delete(r);
-      cache.add(r);
-      return r.audio;
-    }
+  const r = cachedByInput.get(input)?.get(edit);
+  if (!r) return;
+  cache.delete(r);
+  cache.add(r);
+  return r.audio;
 }
 
 // An idle preview, transport start, matching and offline print can ask for
@@ -157,9 +163,13 @@ export async function warpAudio(input: PcmAudio, edit: ClipWarp, signal: AbortSi
         controller.signal.throwIfAborted();
         const size = input === audio ? 0 : audio.length * 4 * audio.numberOfChannels;
         if (size <= budget) {
-          while (cache.size >= 48 || bytes + size > budget) release(cache.values().next().value);
+          while (cache.size >= maxEntries || bytes + size > budget) release(cache.values().next().value);
+          const entry = { input, edit, audio, bytes: size };
           bytes += size;
-          cache.add({ input, edit, audio, bytes: size });
+          cache.add(entry);
+          let edits = cachedByInput.get(input);
+          if (!edits) cachedByInput.set(input, (edits = new Map()));
+          edits.set(edit, entry);
         }
         return audio;
       })
@@ -210,7 +220,7 @@ export function stageWarps(plan: Plan, library: Library, busy: () => boolean) {
   const jobs = warpedVoices(plan);
   if (!jobs.size) return;
   let spare = Math.min(budget / 2, budget - bytes);
-  let slots = 48 - cache.size;
+  let slots = maxEntries - cache.size;
   for (const [id, { document, edit }] of jobs) {
     const input = library.get(document).buffer;
     const cost = footprint(input, edit);
@@ -255,10 +265,23 @@ export async function withWarpedMedia(
 ) {
   const result = new Map(library);
   signal.throwIfAborted();
-  const queue = jobs.entries();
+  // Acquire all hits before a miss can evict one. With a working set
+  // larger than the budget, sequentially rendering misses in track order
+  // used to flush the rest of the timeline just before reaching it.
+  const pending: [number, Voice['warped']][] = [];
+  for (const [id, job] of jobs) {
+    const source = library.get(job.document);
+    const buffer = cachedWarp(source.buffer, job.edit);
+    if (buffer) result.set(id, { ...source, id, buffer });
+    else pending.push([id, job]);
+  }
+  const queue = pending.values();
+  let done = jobs.size - pending.length;
+  if (done) step(done / jobs.size);
+  signal.throwIfAborted();
+  if (!pending.length) return result;
   const group = new AbortController();
   const abort = () => group.abort(signal.reason);
-  let done = 0;
   async function next() {
     for (const [id, { document, edit }] of queue) {
       const source = library.get(document);

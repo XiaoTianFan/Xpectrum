@@ -3,7 +3,7 @@ import { editFolder } from '../../lib/console/folders';
 import { pulse, afterBeats } from '../../lib/console/tempo';
 import { pointShortcut } from './automationEdit';
 import { displayedTracks } from '../../lib/console/trackLayout';
-import { hasScore } from '../../lib/console/demoScore';
+import { hasScore, studyTime } from '../../lib/console/demoScore';
 import type { noteBounds } from '../../lib/console/midiNotes';
 import { splitRegion, pasteRegion, type TrackRegion } from '../../lib/console/regions';
 import type { InsertId } from '../../lib/console/rack';
@@ -48,6 +48,7 @@ type Desk = {
   rowResize?: { id: string | number; height: number };
   regionTool: boolean;
   reveal?: string;
+  frameTime?: number;
   revealPhrase?: { track: string } & ReturnType<typeof noteBounds>;
   matching?: boolean;
   sourceLane?: { id: string; key: string };
@@ -169,6 +170,16 @@ export function insertSource(source: number) {
   const lane = s.project.tracks.find((t) => t.id === s.track && t.kind === 'audio') ?? insertTrack('audio');
   if (!lane) return;
   placeClip(newClip(lane.id, source, snapped(transport().seconds, s.project)));
+}
+// Frame a single passage independently of the playhead's previous screen
+// position. Keep a small lead-in and leave the rest of the viewport for
+// the actual content, even when jumping from the end of another passage.
+export function framePassage(start: number, seconds: number) {
+  adjust({
+    pane: 'timeline',
+    zoom: clamp((session().duration * 0.82) / Math.max(0.001, seconds), 1, 65536),
+    frameTime: start,
+  });
 }
 export function zoom(next: number) {
   adjust({ zoom: clamp(next, 1, 65536), offset: next === 1 ? 0 : desk().offset });
@@ -378,7 +389,20 @@ useConsole.subscribe((s, prev) => {
   if (!s.dirty && s.project.markers !== prev.project.markers && hasScore(s.project) && !hasScore(prev.project)) {
     // The demo always opens at the full score, even if the empty desk
     // was zoomed in or displaying just the piano roll.
-    adjust({ pane: 'both', bottom: 'mixer', regionTool: false, grid: 'time', zoom: 1, offset: 0, multiple: false });
+    // A 32-strip mixer can leave just one visible lane beneath the
+    // tempo map. Start the long score with the arrangement in view,
+    // keeping the pane switcher accessible on very short screens.
+    const overview = studyTime(s.project, 0) != null && window.innerHeight >= 600;
+    adjust({
+      pane: overview ? 'timeline' : 'both',
+      bottom: 'mixer',
+      regionTool: false,
+      grid: 'time',
+      zoom: 1,
+      offset: 0,
+      frameTime: undefined,
+      multiple: false,
+    });
   }
   const request = desk().device;
   if (request && s.project.tracks !== prev.project.tracks) {
@@ -387,7 +411,15 @@ useConsole.subscribe((s, prev) => {
       adjust({ device: undefined });
   }
   if (!s.library.size && prev.library.size) {
-    adjust({ offset: 0, zoom: 1, multiple: false, inspector: undefined, detail: undefined, selectedMarker: undefined });
+    adjust({
+      offset: 0,
+      zoom: 1,
+      frameTime: undefined,
+      multiple: false,
+      inspector: undefined,
+      detail: undefined,
+      selectedMarker: undefined,
+    });
     if (!recordingPhase(transport().phase)) seek(0);
   }
 });

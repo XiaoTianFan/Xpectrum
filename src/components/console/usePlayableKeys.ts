@@ -65,7 +65,18 @@ export function usePlayableKeys(track: string, drums: boolean, prefix: string) {
   function playPending() {
     clear();
     if (slide.current?.panning) return;
-    for (const [id, f] of fingers) play(id, f.pitch);
+    // Two notes started by this single gesture share one decision.
+    // Starting a cold instrument can take long enough between key-ons
+    // for just the first one to expire. With sustain down that used to
+    // leave half a chord in the recording after a swipe. Never extend
+    // the deadline of a key that was already sounding when the pair formed.
+    const together = slide.current && !sounding.size;
+    let deadline = 0;
+    for (const [id, f] of fingers) {
+      play(id, f.pitch);
+      if (together) deadline = Math.max(deadline, f.provisionalUntil);
+    }
+    if (together) for (const f of fingers.values()) f.provisionalUntil = deadline;
   }
   function down(e: KeyPointer) {
     const right = !drums && e.button === 2 && e.pointerType === 'mouse';

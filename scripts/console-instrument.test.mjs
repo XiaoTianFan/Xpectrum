@@ -61,7 +61,10 @@ async function instrument(t, touch = false, preset = touch ? 'studio' : 'grand')
         if (name !== 'xpectrum-console') return;
         const send = this.port.postMessage.bind(this.port);
         this.port.postMessage = (msg, ...rest) => {
-          if (msg.type === 'midi') window.sentMidi.push(msg.event);
+          if (msg.type === 'midi') {
+            window.sentMidi.push(msg.event);
+            window.keyProbe?.(msg.event);
+          }
           if (msg.type === 'play') window.parts.push({ count: msg.prepared?.size ?? 0, rate: ctx.sampleRate });
           if (msg.type === 'load')
             window.scheduled = msg.plan.channels.flatMap((c) => c.instrument?.notes ?? []).length;
@@ -255,11 +258,13 @@ test('two-finger glide retracts provisional notes, works under sustain and keeps
   const pad = page.locator('.midi-keys');
   const handle = page.getByRole('separator', { name: 'Resize playable keys' });
   const cdp = await page.context().newCDPSession(page);
-  const touch = (type, ...points) =>
+  const touchAt = (timestamp, type, ...points) =>
     cdp.send('Input.dispatchTouchEvent', {
       type: 'touch' + type,
+      timestamp,
       touchPoints: points.map(([x, y], i) => ({ id: i + 1, x, y })),
     });
+  const touch = (type, ...points) => touchAt(undefined, type, ...points);
   const h = await handle.boundingBox(),
     old = await pad.boundingBox();
   const hx = h.x + h.width / 2,
@@ -274,11 +279,33 @@ test('two-finger glide retracts provisional notes, works under sustain and keeps
   const y = area.y + area.height * 0.8;
   const x = area.x + area.width * 0.52;
   const start = await page.locator('[data-midi-key="72"]').boundingBox();
-  await touch('Start', [x, y], [x + 82, y]);
-  await page.waitForFunction(() => window.events.length >= 2);
-  // Both notes have reached the worklet. Delay delivery of the move so
-  // handler wall time can no longer distinguish the gesture from a chord.
+  await page.waitForFunction(() => window.frame > 0);
+  // A busy first key-on can split one simultaneous touch pair across
+  // the provisional cut-off. Both notes must be retracted together.
   await page.evaluate(() => {
+    let first = true;
+    window.keyProbe = (event) => {
+      if (event.type !== 'on') return;
+      if (first) {
+        first = false;
+        const until = performance.now() + 370;
+        while (performance.now() < until) {
+          /* simulate a cold instrument */
+        }
+      } else {
+        window.chordTime = performance.timeOrigin + performance.now();
+        window.keyProbe = undefined;
+      }
+    };
+  });
+  await touch('Start', [x, y], [x + 82, y]);
+  await page.waitForFunction(
+    () => window.events.length >= 2 && performance.timeOrigin + performance.now() >= window.chordTime + 250,
+  );
+  // Both notes reached the worklet. Timestamp the physical swipe 250 ms
+  // after the chord, independently of how long the test driver takes.
+  // Also stall delivery of the move to rule out using handler wall time.
+  const swipe = await page.evaluate(() => {
     window.addEventListener(
       'pointermove',
       () => {
@@ -289,9 +316,10 @@ test('two-finger glide retracts provisional notes, works under sustain and keeps
       },
       { once: true, capture: true },
     );
+    return (window.chordTime + 250) / 1000;
   });
-  await touch('Move', [x - 46, y], [x + 36, y]);
-  await touch('Move', [x - 94, y], [x - 12, y]);
+  await touchAt(swipe, 'Move', [x - 46, y], [x + 36, y]);
+  await touchAt(swipe + 0.04, 'Move', [x - 94, y], [x - 12, y]);
   await touch('End');
   const finish = await page.locator('[data-midi-key="72"]').boundingBox();
   assert.ok(Math.abs(finish.x - start.x + 94) < 1);

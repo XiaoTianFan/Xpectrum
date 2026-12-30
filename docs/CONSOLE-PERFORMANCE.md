@@ -212,13 +212,23 @@ Each immutable PCM page holds an index of 128-frame peak pairs and a whole-page 
 
 The touch test plays a six-minute fixture with a long recording, short cuts, MIDI and gain automation. It pans forward with touch events and back in smaller steps. In one Linux Chromium run, the forward movement covered 1,180 CSS pixels. The backing canvases moved **0 px relative to their clips**. All 35 observations contained the expected MIDI notes and waveform coverage. The greatest difference between a gain point and its calculated position was 0.016 px. The test also reads pixels from the waveforms to check for missing pulses or stray signal in the silent intervals while the transport runs. It does not measure device frame rate.
 
-Live insert windows collect the maximum input, output and gain reduction between screen refreshes. EQ runs one spectrum calculation per displayed stereo pair. The delay and reverb plots keep a bounded three-second history at the original reporting rate. Only the delay timing readout needs to follow a moving tempo.
+Live insert windows collect the maximum input, output and gain reduction between screen refreshes. The EQ and Resonator windows use the same pre/post spectrum analyzer. Only the open window requests those readings. The delay and reverb plots keep a bounded three-second history at the original reporting rate. Only the delay timing readout needs to follow a moving tempo.
 
 The tempo test plays eight attacks through a ramp from 60 to 180 BPM, a hold and a step down to 90. It calculates the expected attack times independently from the integrated tempo, then finds the first crossing of 25% of the local peak in the rendered WAV. In a 48 kHz browser render the greatest absolute offsets were 0.05 ms in Rhythm, 0.06 ms in Tape and 1.19 ms in Music. The synthesizer's attack envelope reached this threshold about 1.69 ms after a note began, with less than one sample of variation. The test also checks that fixed audio keeps its original times.
 
 An edit to a step preserves earlier prepared warps. Moving a ramp endpoint can change audio as far back as the preceding point. A shifted clip can reuse its prepared audio when the full interval has the same initial BPM and slope. Manual pins are factored back into the source timing before another tempo edit.
 
 Run these checks against a production build with `node --test --test-concurrency=1 scripts/console-scroll.test.mjs scripts/console-tempo.test.mjs`.
+
+## Longer scores and short clips
+
+The [16:20 demo](DEMO.md) has 122 stretch edits. Four have neutral timing. With the earlier 48-entry cache, a cold Chromium open and first play of this arrangement asked workers for 183 renders. The cache now holds up to 512 entries within the same PCM byte budget. The same open and first play requested 118 renders, and a second play reused them. These are job counts. Preparation times depend on CPU load and the length and sample rate of each clip.
+
+The cache indexes each edit by its source buffer and timing object. Playback reserves hits before starting any missing jobs, so a late clip already in memory survives a run of earlier misses. Idle preparation reserves at least half the budget for explicit edits. A separate fast path skips a muted send only after checking both sides of the current block, the next automation knot and any live transition.
+
+Meter packets are independent of the speaker path. At ordinary session rates the pool can supply six seconds of packets during an interruption in recycling, for example while opening a scope on a busy tablet. Delivery starts with the first packet. The pool limits this reserve to 3 MiB while retaining at least two seconds at high sample rates.
+
+Run the regression checks with `node --import tsx --test src/lib/console/{demo,timing,render,processor,resonator}.test.ts` and the browser checks with `node --test scripts/console-demo.test.mjs` after a production build.
 
 ## Reproduce
 

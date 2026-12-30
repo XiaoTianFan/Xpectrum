@@ -1,22 +1,35 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { ArrowUpRight, BookOpen, FileText, Film, Image, Pause, Play } from 'lucide-react';
 import { popup } from '../../lib/console/actions';
 import { demo } from '../../lib/console/demo';
-import { hasScore, originals, score, scoreId } from '../../lib/console/demoScore';
+import { hasScore, originals, score, scoreId, studies, studyTime } from '../../lib/console/demoScore';
+import { bpmAt, pulse } from '../../lib/console/tempo';
 import { noteBounds } from '../../lib/console/midiNotes';
-import { timecode, type Track } from '../../lib/console/model';
+import { clipLength, timecode, type Track } from '../../lib/console/model';
 import { session, setLaneTools, setSession, useConsole } from '../../lib/console/session';
 import { seek, toggleConsole, transport, useTransport } from '../../lib/console/transport';
 import { Dialog } from './Controls';
 import { toggleTempo } from './TempoTrack';
-import { adjust, automate, editDevicePanel, expandTrack, focusClip, showPiano, zoom } from './desk';
+import {
+  adjust,
+  automate,
+  editDevicePanel,
+  expandTrack,
+  focusClip,
+  framePassage,
+  inspect,
+  showPiano,
+  zoom,
+} from './desk';
 import './demoGuide.css';
 
-type Cue = (typeof score)[number];
+type Cue = (typeof score)[number] | (typeof studies)[number];
 
 function playable(cue: Cue, track: Track | undefined) {
   if (!track) return false;
   switch (cue.view) {
+    case 'resonator':
+      return true;
     case 'melody':
     case 'sequence':
       return !!track.midiDevices?.[cue.view];
@@ -38,7 +51,7 @@ function explore(cue: Cue, track: Track, time?: number) {
   const { id } = track;
   if (cue.view === 'tempo') {
     if (session().project.tempoHidden) toggleTempo(true);
-    adjust({ pane: 'both', reveal: undefined, regionTool: false });
+    adjust({ pane: 'timeline', reveal: undefined, regionTool: false });
     if (time != null) seek(time);
     zoom(1);
     requestAnimationFrame(() => document.querySelector('.arrange-scroll')?.scrollTo({ top: 0 }));
@@ -53,12 +66,16 @@ function explore(cue: Cue, track: Track, time?: number) {
     focusClip(clip);
     setLaneTools(id, { mode: 'stretch', stretchClip: clip.id });
     seek(clip.start);
-    zoom(14);
+    framePassage(clip.start, clipLength(clip, session().library));
     return;
   }
-  if (cue.view === 'automation') {
+  if (cue.view === 'resonator') {
+    inspect(id, 'Inserts', 'resonator');
+  } else if (cue.view === 'automation') {
     automate(id, cue.lane);
-    zoom(3);
+    const at = time ?? transport().seconds;
+    const end = session().project.markers.find((m) => m.time > at + 1)?.time ?? session().duration;
+    framePassage(at, Math.min(90, Math.max(12, end - at)));
   } else if (cue.view === 'piano') {
     const ids = new Set(cue.notes.map(scoreId));
     const notes = track.instrument.notes.filter((n) => ids.has(n.id));
@@ -99,7 +116,18 @@ function Sources({ close }: { close: () => void }) {
   }
   return (
     <div className="score-sources">
-      <span>Remix in Media to sound</span>
+      <a
+        className="score-reference score-booklet"
+        href="/demo/Listening-score.pdf"
+        target="_blank"
+        rel="noopener"
+        aria-label="Listening score (PDF, opens in a new tab)"
+      >
+        Listening score <ArrowUpRight size={14} />
+      </a>
+      <span>
+        Remix<span> in Media to sound</span>
+      </span>
       <div>
         {originals.map((source, i) => {
           const Icon = [Image, Film, FileText][i];
@@ -116,18 +144,145 @@ function Sources({ close }: { close: () => void }) {
   );
 }
 
+// Read the project's live tempo map. Scrub visually during a drag, then
+// seek once on release. Do not repeatedly rebuild 32 strips of playback.
+function ScoreClock({ scrub }: { scrub: (value: number) => void }) {
+  const project = useConsole((s) => s.project);
+  const duration = useConsole((s) => s.duration);
+  const time = useTransport((s) => Math.floor(s.seconds * 5) / 5);
+  const phase = useTransport((s) => s.phase);
+  const progress = useTransport((s) => (s.phase === 'preparing' ? Math.round(s.progress * 100) : 0));
+  const drag = useRef<number>();
+  const [pending, setPending] = useState<number>();
+  const durationSafe = Math.max(1, duration);
+  const t = Math.min(durationSafe, pending ?? time);
+  const bpm = Math.round(bpmAt(pulse(project), t));
+  const path = useMemo(() => {
+    const pts = project.tempo?.length ? project.tempo : [{ time: 0, bpm: project.bpm, shape: 'step' }];
+    const high = Math.max(120, ...pts.map((p) => p.bpm));
+    const y = (b: number) => 31 - (27 * b) / high;
+    let d = 'M0 ' + y(pts[0].bpm);
+    for (let i = 1; i < pts.length; i++) {
+      const x = (400 * pts[i].time) / durationSafe;
+      if (pts[i - 1].shape === 'step') d += ' H' + x;
+      d += ' L' + x + ' ' + y(pts[i].bpm);
+    }
+    return d + ' H400';
+  }, [project.tempo, project.bpm, durationSafe]);
+  const endDrag = (apply: boolean) => {
+    if (drag.current != null && apply) scrub(drag.current);
+    drag.current = undefined;
+    setPending(undefined);
+  };
+  const label = timecode(t) + ' · ' + bpm + ' BPM';
+  return (
+    <>
+      <div className="score-curve" title={'Tempo · ' + label}>
+        <svg viewBox="0 0 400 32" preserveAspectRatio="none" aria-hidden="true">
+          <path d={path + ' V32 H0 Z'} fill="currentColor" opacity=".1" />
+          {project.markers.map((m) => (
+            <path
+              key={m.id}
+              d={'M' + (400 * m.time) / durationSafe + ' 1v31'}
+              stroke="currentColor"
+              opacity=".28"
+              vectorEffect="non-scaling-stroke"
+            />
+          ))}
+          <path d={path} stroke="currentColor" strokeWidth="1.5" fill="none" vectorEffect="non-scaling-stroke" />
+        </svg>
+        <i aria-hidden="true" style={{ left: (100 * t) / durationSafe + '%' }} />
+        <input
+          type="range"
+          step={0.1}
+          min={0}
+          max={durationSafe}
+          value={t}
+          aria-label="Demo position"
+          aria-valuetext={label}
+          disabled={!duration}
+          onPointerDown={(e) => {
+            e.currentTarget.setPointerCapture(e.pointerId);
+            drag.current = t;
+          }}
+          onChange={(e) => {
+            const value = e.currentTarget.valueAsNumber;
+            if (drag.current == null) scrub(value);
+            else {
+              drag.current = value;
+              setPending(value);
+            }
+          }}
+          onPointerUp={() => endDrag(true)}
+          onPointerCancel={() => endDrag(false)}
+          onLostPointerCapture={() => endDrag(false)}
+          onBlur={() => endDrag(false)}
+        />
+      </div>
+      <span className="score-readout">
+        {phase === 'preparing' ? 'Preparing ' + progress + '%' : timecode(t) + ' / ' + timecode(duration)}
+        <small>{bpm} BPM</small>
+      </span>
+    </>
+  );
+}
+
 function Guide({ close }: { close: () => void }) {
   const project = useConsole((s) => s.project);
   const duration = useConsole((s) => s.duration);
   const phase = useTransport((s) => s.phase);
   const playing = phase === 'playing' || phase === 'preparing';
-  const seconds = useTransport((s) => Math.floor(s.seconds));
-  const cues = project.markers.flatMap((marker) => {
-    const cue = score.find((_, i) => marker.id === scoreId(i + 1));
-    return cue ? [{ marker, cue }] : [];
-  });
+  const cues = useMemo(
+    () =>
+      project.markers.flatMap((marker) => {
+        const index = score.findIndex((_, i) => marker.id === scoreId(i + 1));
+        if (index === -1) return [];
+        const time = studyTime(project, index);
+        return [{ marker, cue: score[index], study: time == null ? undefined : studies[index], time }];
+      }),
+    [project],
+  );
   const active = useTransport((s) => cues.reduce((last, { marker }, i) => (marker.time <= s.seconds ? i : last), -1));
-  const progress = useTransport((s) => (phase === 'preparing' ? Math.round(s.progress * 100) : 0));
+  const list = useRef<HTMLOListElement>(null);
+  const revealCurrent = () => {
+    // Recent Chromium returns a Promise here. An effect must return
+    // either nothing or a cleanup function, including when the guide closes.
+    void list.current?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest' });
+  };
+  // Show where we are when opening or scrubbing, without pulling a
+  // reader away from another cue as playback crosses a movement boundary.
+  useLayoutEffect(revealCurrent, []);
+  function scrub(value: number) {
+    seek(value);
+    requestAnimationFrame(revealCurrent);
+  }
+  function route(cue: Cue, time?: number) {
+    const track = project.tracks.find((t) => t.id === scoreId(cue.track));
+    if (!playable(cue, track)) return null;
+    return (
+      <button
+        className="score-route"
+        onClick={() => {
+          close();
+          // Inspect the sound currently playing without restarting its phrase.
+          const here = transport().seconds;
+          const preserve =
+            cue.view === 'resonator' &&
+            playing &&
+            time != null &&
+            here >= time &&
+            !project.markers.some((m) => m.time > time && m.time <= here);
+          explore(cue, track, preserve ? undefined : time);
+        }}
+      >
+        {cue.action} <ArrowUpRight size={14} />
+      </button>
+    );
+  }
+  function listen(time: number) {
+    seek(Math.max(0, time));
+    if (!playing) toggleConsole();
+  }
   return (
     <Dialog
       title={demo.title}
@@ -146,10 +301,7 @@ function Guide({ close }: { close: () => void }) {
         >
           {playing ? <Pause size={16} fill="currentColor" /> : <Play size={16} fill="currentColor" />}
         </button>
-        <progress aria-label="Demo position" value={seconds} max={duration || 1} />
-        <span>
-          {phase === 'preparing' ? 'Preparing ' + progress + '%' : timecode(seconds) + ' / ' + timecode(duration)}
-        </span>
+        <ScoreClock scrub={scrub} />
         <a
           className="score-reference"
           href={demo.originalMix}
@@ -164,19 +316,15 @@ function Guide({ close }: { close: () => void }) {
           Original mix <ArrowUpRight size={14} />
         </a>
       </div>
-      <ol>
-        {cues.map(({ marker, cue }, i) => {
-          const track = project.tracks.find((t) => t.id === scoreId(cue.track));
+      <ol ref={list}>
+        {cues.map(({ marker, cue, study, time }, i) => {
           return (
             <li key={marker.id} aria-current={i === active ? 'step' : undefined}>
               <button
                 className="score-seek"
                 aria-label={'Play ' + marker.name}
                 title={'Play from ' + timecode(marker.time)}
-                onClick={() => {
-                  seek(marker.time);
-                  if (!playing) toggleConsole();
-                }}
+                onClick={() => listen(marker.time)}
               >
                 <span>
                   <Play size={12} fill="currentColor" />
@@ -184,17 +332,24 @@ function Guide({ close }: { close: () => void }) {
                 </span>
                 <strong>{marker.name}</strong>
               </button>
-              <p>{cue.line}</p>
-              {playable(cue, track) && (
-                <button
-                  className="score-route"
-                  onClick={() => {
-                    close();
-                    explore(cue, track, active === i ? undefined : marker.time);
-                  }}
-                >
-                  {cue.action} <ArrowUpRight size={14} />
-                </button>
+              {route(cue, active === i ? undefined : marker.time)}
+              <p>{study?.line ?? cue.line}</p>
+              {study && (
+                <>
+                  <button
+                    className="score-seek score-study"
+                    aria-label={'Play ' + study.title}
+                    title={'Play from ' + timecode(Math.round(time))}
+                    onClick={() => listen(time - 0.23)}
+                  >
+                    <span>
+                      <Play size={11} fill="currentColor" />
+                      {timecode(Math.round(time))}
+                    </span>
+                    {study.title}
+                  </button>
+                  {route(study, Math.max(0, time - 0.23))}
+                </>
               )}
             </li>
           );

@@ -18,7 +18,7 @@ import { desk } from '../../components/console/desk';
 import { laneOrder, parentOf } from '../../lib/console/folderOrder';
 import { displayedTracks } from '../../lib/console/trackLayout';
 import { editedSource, printFor, stripFor, clipLength } from '../../lib/console/model';
-import { insertIds, insertNames, resolveInsert } from '../../lib/console/rack';
+import { insertOrder, insertNames, resolveInsert } from '../../lib/console/rack';
 import { performedNotes, starterNames, grids } from '../../lib/console/midiDevices';
 import { scaleTitles, chordTitles } from '../../lib/console/midiLanes';
 import { instrumentPresets, instrumentName } from '../../lib/console/instrument';
@@ -254,7 +254,7 @@ export function state(a: Args<'console_state'>) {
       gain: strip.gain,
       pan: strip.pan,
       invert: strip.invert,
-      insertOrder: strip.fx.order ?? insertIds,
+      insertOrder: insertOrder(strip.fx),
       print: printFor(t, library)?.id,
       usingPrint: !!editedSource(t, library),
       automationMode: modeFor(s, t.id),

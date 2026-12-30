@@ -10,6 +10,8 @@ import {
   type InsertId,
   type ResolvedInsert,
 } from '../../lib/console/rack';
+import { noteName } from '../../lib/console/instrument';
+import { modeHz, modeAmplitude, modeCount } from '../../lib/console/resonator';
 import { fftSize, observeRack, type RackReading } from '../../lib/console/rackMeter';
 import { rackFrame, StereoSpectrum, transfer } from '../../lib/console/rackDisplay';
 import { mixRate, useTransport } from '../../lib/console/transport';
@@ -65,13 +67,20 @@ function freqScale(rate: number, p: Plot) {
   return { x, hz, y };
 }
 
-function drawEQ(g: Pen, p: Plot, rate: number, f: ResolvedInsert, selected: BandKey, spectrum?: StereoSpectrum) {
+function drawFrequencies(
+  g: Pen,
+  p: Plot,
+  rate: number,
+  f: ResolvedInsert,
+  selected: BandKey | undefined,
+  spectrum?: StereoSpectrum,
+) {
   const { x, hz, y } = freqScale(rate, p);
   const { top, bottom, left, right } = p;
   for (let i = -18; i <= 18; i += 6) {
     const v = y(i);
     stroke(g, left, v, right, v, i ? line : '#b6b0a9');
-    label(g, (i > 0 ? '+' : '') + i, left - 6, v, 'right', blue);
+    if (selected) label(g, (i > 0 ? '+' : '') + i, left - 6, v, 'right', blue);
     label(g, String((i - 18) * 2), right + 6, v, 'left', teal);
   }
   for (const n of [
@@ -114,6 +123,26 @@ function drawEQ(g: Pen, p: Plot, rate: number, f: ResolvedInsert, selected: Band
     };
     trace(spectrum.input, amber);
     trace(spectrum.output, teal);
+  }
+  if (selected === undefined) {
+    // The lines are the mode centres. The actual in/out FFTs are drawn
+    // behind them on the right-hand dB scale, just like the equalizer.
+    const root = x(f.tuneHz);
+    const pitch = Math.round(69 + 12 * Math.log2(f.tuneHz / 440));
+    const labelY = top + 4;
+    label(g, noteName(pitch) + '  ' + f.tuneHz.toFixed(1) + ' Hz', root, labelY, 'center', blue);
+    for (let m = modeCount - 1; m >= 0; m--) {
+      const freq = modeHz(f, m);
+      const strength = modeAmplitude(f, m, freq, rate);
+      if (!strength) continue;
+      const u = x(freq);
+      const v = bottom - (p.height - 24) * strength;
+      const delta = Math.abs(x(modeHz(f, m, 1)) - u);
+      stroke(g, u - delta, v, u - delta, bottom, blue, 1.6);
+      if (delta) stroke(g, u + delta, v, u + delta, bottom, blue, 1.6);
+      dot(g, u, v, m ? 3 : 6, blue, m ? paper : blue);
+    }
+    return;
   }
   const filters = coefficients(eqFor(f), rate);
   g.beginPath();
@@ -249,11 +278,12 @@ type Props = {
   track: string;
   fx: ResolvedInsert;
   selected: BandKey;
+  tuningLocked?: boolean;
   select: (key: BandKey) => void;
   update: (delta: Partial<Insert>, gesture?: string) => void;
 };
 
-export function InsertDisplay({ id, track, fx, selected, select, update }: Props) {
+export function InsertDisplay({ id, track, fx, selected, select, update, tuningLocked }: Props) {
   const [box, size] = useSize<HTMLDivElement>();
   const rate = useTransport((s) => s.rate) || mixRate();
   const active = useTransport((s) => s.phase === 'playing' || s.phase === 'recording' || s.midi);
@@ -276,15 +306,22 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
     }
     const g = c.getContext('2d');
     if (!g) return;
-    const p = plot(width, height, id === 'eq' ? width - 32 : width - 16);
+    const p = plot(width, height, id === 'eq' || id === 'resonator' ? width - 32 : width - 16);
     const draw = (data?: RackReading) => {
       const controls = data?.controls ?? fx;
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, width, height);
       g.font = '600 10px ui-monospace, monospace';
       g.textBaseline = 'middle';
-      if (id === 'eq')
-        drawEQ(g, p, data?.rate ?? rate, controls, selected, data?.frames ? spectrum.current : undefined);
+      if (id === 'eq' || id === 'resonator')
+        drawFrequencies(
+          g,
+          p,
+          data?.rate ?? rate,
+          controls,
+          id === 'eq' ? selected : undefined,
+          data?.frames ? spectrum.current : undefined,
+        );
       else if (id === 'compressor') drawCompressor(g, p, controls, data);
       else drawTime(g, p, id, controls, history.current, data?.rate ?? rate);
       if (data) {
@@ -341,7 +378,7 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
   }, [track, id, active]);
 
   function start(e: ReactPointerEvent<HTMLCanvasElement>) {
-    if (!e.isPrimary || !(id === 'eq' || id === 'compressor')) return;
+    if (!e.isPrimary || !(id === 'eq' || id === 'compressor' || id === 'resonator')) return;
     const direct = e.pointerType === 'mouse';
     function gesture(write: (event: PointerEvent) => void, tap: boolean) {
       if (e.button !== 0) return;
@@ -359,9 +396,20 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
       );
     }
     const bounds = e.currentTarget.getBoundingClientRect();
-    const p = plot(size.width, size.height, id === 'eq' ? size.width - 32 : size.width - 16);
+    const p = plot(size.width, size.height, id === 'eq' || id === 'resonator' ? size.width - 32 : size.width - 16);
     const u = e.clientX - bounds.left,
       v = e.clientY - bounds.top;
+    if (id === 'resonator') {
+      if (tuningLocked) return;
+      const span = Math.log(Math.min(20000, eqMaxHz(rate)) / 20);
+      const near = Math.abs(freqScale(rate, p).x(fx.tuneHz) - u) < 18;
+      const offset = near ? freqScale(rate, p).x(fx.tuneHz) - u : 0;
+      gesture((event) => {
+        const x = ratio(event.clientX - bounds.left + offset, p.left, p.right);
+        update({ tuneHz: clamp(Math.round(200 * Math.exp(span * x)) / 10, 36, 2400) }, 'tuneHz');
+      }, !near);
+      return;
+    }
     if (id === 'compressor') {
       const set = (x: number) =>
         update({ threshold: Math.min(0, Math.round((-60 + 66 * ratio(x, p.left, p.right)) * 10) / 10) }, 'threshold');
@@ -405,9 +453,13 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
       ? 'Drag bands to set frequency and gain. Shift-drag for Q.'
       : id === 'compressor'
         ? 'Drag the threshold left or right.'
-        : id === 'echo'
-          ? 'Predicted repeats and measured peaks.'
-          : 'Nominal decay, high-frequency decay and measured peaks.';
+        : id === 'resonator'
+          ? tuningLocked
+            ? 'Pitch follows automation. Blue lines show the four resonances.'
+            : 'Drag to tune the lowest mode. Blue lines show the four resonances.'
+          : id === 'echo'
+            ? 'Predicted repeats and measured peaks.'
+            : 'Nominal decay, high-frequency decay and measured peaks.';
   return (
     <div className="insert-display">
       <div className="insert-legend">
@@ -423,6 +475,7 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
             GR <b ref={gr}>0.0</b> dB
           </span>
         )}
+        {id === 'resonator' && <span className="eq-signal">Modes · Hz</span>}
         {id === 'eq' && <span className="eq-signal">EQ · dB</span>}
       </div>
       <div className="insert-chart" ref={box}>
@@ -432,7 +485,7 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
           aria-label={title}
           title={title}
           onPointerDown={start}
-          data-drag={id === 'eq' || id === 'compressor'}
+          data-drag={id === 'eq' || id === 'compressor' || (id === 'resonator' && !tuningLocked)}
         />
       </div>
     </div>

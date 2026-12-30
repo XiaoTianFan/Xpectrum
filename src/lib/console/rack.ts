@@ -4,9 +4,15 @@
 import { shapes as shapeNames, type Band, type EQ, type Shape } from '../processors/eq';
 import type { Insert, Strip } from './model';
 
-export const insertIds = ['eq', 'compressor', 'echo', 'reverb'] as const;
+export const insertIds = ['eq', 'compressor', 'echo', 'reverb', 'resonator'] as const;
 export type InsertId = (typeof insertIds)[number];
-export const insertNames = { eq: 'Equalizer', compressor: 'Compressor', echo: 'Delay', reverb: 'Reverb' };
+export const insertNames = {
+  eq: 'Equalizer',
+  compressor: 'Compressor',
+  echo: 'Delay',
+  reverb: 'Reverb',
+  resonator: 'Resonator',
+};
 export const toneKeys = ['bass', 'body', 'mid', 'presence', 'treble'] as const;
 export type ToneKey = (typeof toneKeys)[number];
 export type ShapeKey = `${ToneKey}Shape`;
@@ -97,6 +103,17 @@ const reverb = {
   roomWidth: percent('Width', 100, 200),
 };
 
+const resonator = {
+  resonatorOn: toggle('Enabled'),
+  resonance: percent('Resonator mix'),
+  tuneHz: { label: 'Pitch', min: 36, max: 2400, step: 0.1, unit: 'Hz', log: true, initial: 220 },
+  dispersion: percent('Glass', 100),
+  ringTime: { label: 'Ring', min: 0.05, max: 8, step: 0.01, unit: 's', log: true, initial: 1.8 },
+  absorption: percent('Damping', 35),
+  splitCents: { label: 'Stereo split', min: 0, max: 30, step: 0.1, unit: 'ct', initial: 4 },
+  excitation: db('Excite'),
+};
+
 type Range = {
   label: string;
   min: number;
@@ -108,8 +125,8 @@ type Range = {
   log?: boolean;
   initial: number;
 };
-export const insertGroups = { eq, compressor, echo, reverb };
-export const controls = { enabled: toggle('All inserts'), ...eq, ...compressor, ...echo, ...reverb };
+export const insertGroups = { eq, compressor, echo, reverb, resonator };
+export const controls = { enabled: toggle('All inserts'), ...eq, ...compressor, ...echo, ...reverb, ...resonator };
 export type FxKey = keyof typeof controls;
 export type RackOptions = { order?: InsertId[] } & { [P in ShapeKey]?: Shape } & {
   [P in FxKey]?: P extends 'enabled' | `${string}On` ? boolean : number;
@@ -177,16 +194,22 @@ const defaults = Object.fromEntries(
   Object.entries(controls).map(([key, options]) => [key, 'toggle' in options ? true : options.initial]),
 );
 const shapes = Object.fromEntries(toneKeys.map((key) => [key + 'Shape', bandTypes[key]]));
+// Older sessions can store a four-slot custom order. Preserve it exactly
+// and offer the new, initially dry slot at the end without mutating the file.
+export function insertOrder(fx: Insert): readonly InsertId[] {
+  if (!fx.order) return insertIds;
+  if (fx.order.length === insertIds.length) return fx.order;
+  return [...fx.order, ...insertIds.filter((id) => !fx.order.includes(id))];
+}
 export function resolveInsert(fx: Insert): ResolvedInsert {
-  return { ...defaults, ...shapes, order: insertIds, ...fx } as ResolvedInsert;
+  return { ...defaults, ...shapes, ...fx, order: insertOrder(fx) } as ResolvedInsert;
 }
 export function insertOn(fx: Insert, id: InsertId) {
-  return (
-    fx[id === 'eq' ? 'eqOn' : id === 'compressor' ? 'compressorOn' : id === 'echo' ? 'echoOn' : 'reverbOn'] !== false
-  );
+  return fx[`${id}On` as const] !== false;
 }
 export function applied(fx: Insert, id: InsertId) {
   if (!fx.enabled || !insertOn(fx, id)) return false;
+  if (id === 'resonator') return !!fx.resonance;
   if (id === 'echo') return !!fx.echo;
   if (id === 'reverb') return !!fx.room;
   if (id === 'compressor') return fx.blend !== 0 && (fx.ratio > 1 || !!fx.makeup);
@@ -228,7 +251,9 @@ export function insertTail(strip: Strip) {
   if (!fx.enabled && !curves['fx.enabled']?.length) return 0;
   const delay = (fx.echo || curves['fx.echo']?.length) && (fx.echoOn !== false || curves['fx.echoOn']?.length);
   const room = (fx.room || curves['fx.room']?.length) && (fx.reverbOn !== false || curves['fx.reverbOn']?.length);
-  if (!delay && !room) return 0;
+  const resonator =
+    (fx.resonance || curves['fx.resonance']?.length) && (fx.resonatorOn !== false || curves['fx.resonatorOn']?.length);
+  if (!delay && !room && !resonator) return 0;
   const max = (key: FxKey) => {
     const lane = curves['fx.' + key];
     if (!lane?.length) return Number(fx[key] ?? fxRange(key).initial);
@@ -247,12 +272,13 @@ export function insertTail(strip: Strip) {
     seconds += Math.min(30, (taps * max('delayMs')) / 1000);
   }
   if (room && max('reverbOn') && max('room')) seconds += max('decay') * 1.4 + max('predelay') / 1000;
+  if (resonator && max('resonatorOn') && max('resonance')) seconds += max('ringTime') * 1.4;
   return seconds;
 }
 const maxima = new WeakMap<object, number>();
 
 export function moveInsert(fx: Insert, id: InsertId, to: number): Insert {
-  const order = [...(fx.order ?? insertIds)];
+  const order = [...insertOrder(fx)];
   const from = order.indexOf(id);
   if (from === to || from < 0 || to < 0 || to >= order.length) return fx;
   order.splice(from, 1);

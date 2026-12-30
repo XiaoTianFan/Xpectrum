@@ -922,6 +922,7 @@ test('native device review follows its track and survives orientation changes wi
     ['compressor', /^Compressor/],
     ['echo', /^Delay/],
     ['reverb', /^Reverb/],
+    ['resonator', /^Resonator/],
     ['channel', /Instrument/],
     ['sends', /Instrument/],
     ['points', /Instrument/],
@@ -943,7 +944,7 @@ test('the agent catalog and context menus cover each other across instruments, s
     opened = new Set();
   const dialog = page.locator('dialog.studio-dialog[open]');
   const panels = {
-    synth: ['channel', 'sends', 'eq', 'compressor', 'echo', 'reverb', 'instrument', 'chords', 'sparks'],
+    synth: ['channel', 'sends', 'eq', 'compressor', 'echo', 'reverb', 'resonator', 'instrument', 'chords', 'sparks'],
     pads: ['instrument'],
     bass: ['sparks'],
     kit: ['instrument', 'sparks', 'sequence', 'chords'],
