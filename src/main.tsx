@@ -3,6 +3,8 @@ import {createRoot} from 'react-dom/client';
 import App from './App.tsx';
 import playbackScript from '../public/xpectrum-audio-worklet.js?raw';
 import { preparePlaybackModule } from './lib/playbackModule';
+import peakModule from './lib/dsp/waveform.wasm?url';
+import { preparePeaks } from './lib/analysis/waveform';
 import { warmConsole } from './lib/console/transport';
 import { openDemo } from './lib/console/actions';
 import { warmUpDsp } from './lib/audioEngine';
@@ -18,6 +20,10 @@ createRoot(document.getElementById('root')!).render(
 // Run once, outside React's effects. No audio device or input is opened.
 preparePlaybackModule(playbackScript);
 warmUpDsp();
+
+// Vite inlines this tiny module. Drawing can start before it resolves.
+// Browsers without SIMD keep using the same exact JavaScript peak index.
+void fetch(peakModule).then((r) => r.arrayBuffer()).then(preparePeaks).catch(() => {});
 
 // A direct link opens the score on a fresh Studio visit. Changing the
 // fragment on a working tab never loads media or interrupts playback.

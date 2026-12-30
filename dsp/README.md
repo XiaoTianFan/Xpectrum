@@ -22,6 +22,10 @@ run `git diff --exit-code -- src/lib/dsp/*.wasm` against a clean checkout.
 See [the benchmark instructions](../docs/PERFORMANCE.md) for browser measurements
 and [the processing guide](../docs/WHOLE-TRACK.md) for the 22 editor tools.
 
+## Timeline waveforms
+
+The waveform module builds 128 min/max pairs plus a page-wide pair for an immutable 16,384-frame PCM page. The two-page WebAssembly memory stays separate from playback. The UI copies out the small index and shares it across clips, zoom levels and undo. Partial pages and browsers without WebAssembly SIMD use JavaScript. Both paths read the original samples at the edges of a pixel so peaks stay on their side of an edit.
+
 ## Filtering and sample-rate conversion
 
 `convolution.rs` supplies double-precision FFT convolution for linear-phase EQ

@@ -79,7 +79,21 @@ test('fast touch pans keep waveform tiles, MIDI and automation on their world co
     const r = list.getBoundingClientRect();
     const base = top.getBoundingClientRect();
     const scale = long.querySelector('.audio-clip').getBoundingClientRect().width / 360;
-    const report = { wave: 0, midiFrames: 0, worst: 0, drift: 0, covered: 0, frames: 0, left: 0, tiles: 0 };
+    const report = {
+      filled: 0,
+      empty: 0,
+      missing: 0,
+      stray: 0,
+      signalFrames: 0,
+      wave: 0,
+      midiFrames: 0,
+      worst: 0,
+      drift: 0,
+      covered: 0,
+      frames: 0,
+      left: 0,
+      tiles: 0,
+    };
     const check = () => {
       const origin = top.getBoundingClientRect().left;
       for (const canvas of list.querySelectorAll('.clip-overview,.audio-clip:not(.midi-clip) canvas')) {
@@ -99,6 +113,29 @@ test('fast touch pans keep waveform tiles, MIDI and automation on their world co
         })
       )
         report.covered++;
+      // The long recording is a one-second pulse followed by three
+      // seconds of silence. Inspect actual waveform pixels well inside
+      // both regions so antialiasing at transitions doesn't count.
+      const prior = report.filled;
+      for (const c of long.querySelectorAll('.audio-clip canvas')) {
+        if (!c.width || !c.height) continue;
+        const bounds = c.getBoundingClientRect();
+        const row = c.getContext('2d').getImageData(0, Math.floor(c.height * 0.36), c.width, 1).data;
+        for (let i = 0; i < c.width; i++) {
+          const screen = bounds.left + ((i + 0.5) * bounds.width) / c.width;
+          if (screen < base.left + 5 || screen > r.right - 5) continue;
+          const phase = ((screen - origin) / scale) % 4;
+          const ink = row[i * 4 + 3] > 100;
+          if (phase > 0.32 && phase < 0.68) {
+            if (ink) report.filled++;
+            else report.missing++;
+          } else if (phase > 1.32 && phase < 3.68) {
+            if (ink) report.stray++;
+            else report.empty++;
+          }
+        }
+      }
+      if (report.filled > prior) report.signalFrames++;
       const midi = notes.querySelector('.midi-clip canvas');
       const box = midi.getBoundingClientRect();
       const data = midi.getContext('2d').getImageData(0, 0, midi.width, midi.height).data;
@@ -163,6 +200,11 @@ test('fast touch pans keep waveform tiles, MIDI and automation on their world co
   assert.ok(result.left > 700, JSON.stringify(result));
   assert.ok(
     result.wave < 0.1 && result.midiFrames === result.frames && result.drift < 0.1 && result.worst < 1.55,
+    JSON.stringify(result),
+  );
+  assert.equal(result.signalFrames, result.frames);
+  assert.ok(
+    result.empty > 1000 && result.filled > 1000 && result.missing === 0 && result.stray === 0,
     JSON.stringify(result),
   );
   assert.ok(result.covered >= result.frames - 1 && result.tiles <= 12, JSON.stringify(result));
