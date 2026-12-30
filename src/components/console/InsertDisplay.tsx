@@ -11,7 +11,7 @@ import {
   type ResolvedInsert,
 } from '../../lib/console/rack';
 import { fftSize, observeRack, type RackReading } from '../../lib/console/rackMeter';
-import { StereoSpectrum, transfer } from '../../lib/console/rackDisplay';
+import { rackFrame, StereoSpectrum, transfer } from '../../lib/console/rackDisplay';
 import { mixRate, useTransport } from '../../lib/console/transport';
 import { graphLanes } from './insertControls';
 import { wasHeld } from './laneGesture';
@@ -307,20 +307,37 @@ export function InsertDisplay({ id, track, fx, selected, select, update }: Props
       paint.current?.();
       return;
     }
-    return observeRack({ track, insert: id }, (data) => {
+    let pending: RackReading | undefined;
+    let frame: number | undefined;
+    const flush = () => {
+      frame = undefined;
+      const data = pending;
+      pending = undefined;
+      if (!data) return;
       if (data.input && data.output) {
         const s = (spectrum.current ??= new StereoSpectrum());
         s.analyse(data.input, data.cursor, s.input);
         s.analyse(data.output, data.cursor, s.output);
-      } else if (id === 'echo' || id === 'reverb') {
+      }
+      reading.current = data;
+      paint.current?.(data);
+    };
+    const close = observeRack({ track, insert: id }, (data) => {
+      // Preserve every time-domain sample even when the display is busy.
+      // A background tab holds one FFT window and a bounded three seconds.
+      if (id === 'echo' || id === 'reverb') {
         const ticks = history.current;
         const x = (ticks.at(-1)?.x ?? 0) + data.frames / data.rate;
         ticks.push({ x, input: dB(data.peakIn), output: dB(data.peakOut) });
         while (ticks.length && (x - ticks[0].x > 3 || ticks.length > 320)) ticks.shift();
       }
-      reading.current = data;
-      paint.current?.(data);
+      pending = rackFrame(pending, data);
+      frame ??= requestAnimationFrame(flush);
     });
+    return () => {
+      close();
+      if (frame !== undefined) cancelAnimationFrame(frame);
+    };
   }, [track, id, active]);
 
   function start(e: ReactPointerEvent<HTMLCanvasElement>) {

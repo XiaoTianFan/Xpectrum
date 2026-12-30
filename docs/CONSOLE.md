@@ -93,6 +93,8 @@ Choose **Add tracks → Tempo** or **Tempo and metronome → Show tempo track**.
 
 Switch the ruler to bars to see the beat spacing. Recorded notes, expression, instrument automation, MIDI stretch pins, generated parts, the piano roll, the click and MIDI export follow this map. Clock times for video, markers and the ruler range stay fixed.
 
+The **Delay** note buttons measure the full interval from the playhead, even across a ramp or step. A tap sets the delay in milliseconds. It stays at that value until you adjust it again or automate it.
+
 **Track settings → Tempo follow** controls each audio track. Leave speech, picture sound or free performances on **Off** to preserve seconds. Choose **Music** for sustained sounds, **Rhythm** to protect attacks, or **Tape** to change pitch with speed. Then enter the recording’s **Source BPM**. Clips on that track follow the beat at their starting position. Moving a clip into a new tempo recalculates the warp on drop. Tempo edits use the original audio. Turn follow off to restore the clip’s underlying timing.
 
 When you record on a following track, the new take remembers the tempo you played to, including ramps within the punch range. Playback starts with the take as recorded. Changing the tempo later keeps the performance on those beats. Changing **Source BPM** scales the recorded tempo by the same proportion.

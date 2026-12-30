@@ -1,4 +1,4 @@
-import {bpmAt,pulse} from '../../lib/console/tempo';
+import { afterBeats, bpmAt, pulse } from '../../lib/console/tempo';
 import { useRide } from './liveControls';
 import { bands, resetInsert, settings, updateInsert, useEQBand } from './insertControls';
 import {
@@ -68,11 +68,36 @@ function Audition() {
   );
 }
 
+// A tempo ramp updates just these four readouts. Opening a different
+// insert must never subscribe its graphs and controls to the playhead.
+function DelayBeats({ automated, set }: { automated: boolean; set: (ms: number) => void }) {
+  const clock = useConsole((s) => pulse(s.project));
+  const time = useTransport((s) => (typeof clock === 'number' || clock.length === 1 ? 0 : s.seconds));
+  return (
+    <div className="plugin-presets">
+      <span>At {+bpmAt(clock, time).toFixed(1)} BPM</span>
+      {(
+        [
+          ['1/8', 0.5],
+          ['1/8 ·', 0.75],
+          ['1/4', 1],
+          ['1/2', 2],
+        ] as const
+      ).map(([label, beats]) => {
+        const ms = Math.round((afterBeats(clock, time, beats) - time) * 1000);
+        return (
+          <button key={label} title={ms + ' ms'} disabled={ms > 1500 || automated} onClick={() => set(ms)}>
+            {label}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 type Props = { track: Track; strip: Strip; id: InsertId; close: () => void };
 export function InsertDialog({ track, strip, id, close }: Props) {
   const [selected, select] = useEQBand(track.id);
-  const clock=useConsole(s=>pulse(s.project));
-  const bpm=useTransport(s=>+bpmAt(clock,s.seconds).toFixed(1));
   const rate = useTransport((s) => s.rate) || mixRate();
   const fx = useInsertValues(strip);
   const name = insertNames[id];
@@ -277,29 +302,7 @@ export function InsertDialog({ track, strip, id, close }: Props) {
           <div className="plugin-fields">
             {(Object.keys(insertGroups[id]) as FxKey[]).map((k) => !fxRange(k).toggle && field(k))}
           </div>
-          {id === 'echo' && (
-            <div className="plugin-presets">
-              <span>At {bpm} BPM</span>
-              {[
-                ['1/8', 0.5],
-                ['1/8 ·', 0.75],
-                ['1/4', 1],
-                ['1/2', 2],
-              ].map(([label, beats]) => {
-                const ms = Math.round((60000 * Number(beats)) / bpm);
-                return (
-                  <button
-                    key={label}
-                    title={ms + ' ms'}
-                    disabled={ms > 1500 || automated('delayMs')}
-                    onClick={() => update({ delayMs: ms })}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
+          {id === 'echo' && <DelayBeats automated={automated('delayMs')} set={(delayMs) => update({ delayMs })} />}
         </>
       )}
       {(automated('enabled') ||

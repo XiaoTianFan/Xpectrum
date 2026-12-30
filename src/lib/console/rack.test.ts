@@ -7,7 +7,7 @@ import { type InsertId, insertIds, insertTail, insertParameters, insertRange, to
 import { fftSize, observeRack, displayRack, RackScope, subscribeRack, type RackReading } from './rackMeter';
 import { rackShape } from './rackSchema';
 import { appendSend, sendAt, sendTargets } from './rackSends';
-import { StereoSpectrum, transfer } from './rackDisplay';
+import { rackFrame, StereoSpectrum, transfer } from './rackDisplay';
 
 const rate = 48000;
 const fx = (options: Partial<Insert>): Insert => ({ ...newStrip().fx, ...options });
@@ -542,5 +542,37 @@ test('extreme sweeps remain finite at phone, music and high sample rates', () =>
     const b = render(rack, 12288, 2048);
     compare(a.left, b.left);
     compare(a.right, b.right);
+  }
+});
+
+test('insert reports retain transients between display frames and isolate bypass, silence and track changes', () => {
+  const controls = resolveInsert({ ...newStrip().fx, enabled: true, eqOn: true });
+  const a: RackReading = {
+    track: 'piano',
+    insert: 'eq',
+    rate: 48000,
+    frames: 1280,
+    cursor: 12,
+    controls,
+    input: new Float32Array([1]),
+    peakIn: 0.9,
+    peakOut: 0.2,
+    reduction: 3,
+  };
+  const b: RackReading = { ...a, input: new Float32Array([0.4]), peakIn: 0.3, peakOut: 0.55, cursor: 56, reduction: 0 };
+  const c = rackFrame(rackFrame(undefined, a), b);
+  assert.equal(c.peakIn, a.peakIn);
+  assert.equal(c.peakOut, b.peakOut);
+  assert.equal(c.reduction, 3);
+  assert.equal(c.input, b.input);
+  assert.equal(c.cursor, 56);
+  assert.equal(b.peakIn, 0.3);
+  for (const next of [
+    { ...b, frames: 0 },
+    { ...b, track: 'lead' },
+    { ...b, controls: { ...controls, enabled: false } },
+    { ...b, controls: { ...controls, eqOn: false } },
+  ]) {
+    assert.equal(rackFrame(c, next), next);
   }
 });
